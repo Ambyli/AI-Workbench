@@ -2351,16 +2351,21 @@ once it has been shown to rank right answers above wrong ones.
 off-hours (its calls come on top of production's slots):
 
 ```bash
-docker exec classifier uv run python bin/confidence_calibration.py \
+docker exec classifier uv run --no-sync python bin/confidence_calibration.py \
   --docs /data/calibration/docs --criteria /data/calibration/criteria.json \
   --model muse-glimmer --concurrency 1 --out /data/calibration.json
 ```
+
+(`--no-sync` is required in the container: without it `uv run` tries to
+sync the image's environment first.)
 
 It runs every (criterion, page) through `analyze_document` as configured,
 then again on a DELIBERATE copy of the entry (`<id>@deliberate`: reasoning
 `xhigh`, `max_tokens.score` 32768, `timeout_s` 900) whose verdict is the label
 — or a person's, from `--labels` (`--export-labels` writes the CSV to fill
-in). For each signal (`stated / 100`, `verdict_probability`, `certainty`,
+in; its `fast_reason` column — like a record's `fast.reason` in `--out` — is
+**model output**, the model's own words, which can quote the page or the
+criterion). For each signal (`stated / 100`, `verdict_probability`, `certainty`,
 `agreement`) it prints the agreement rate, AUROC for "fast verdict == label",
 ECE, Brier and a histogram, the seconds and bytes per call, and the isotonic
 fit of the best signal as a ready-to-paste block:
@@ -2410,7 +2415,7 @@ JSON), and `--model` names the fast-capable entry (it needs a `fast` block;
 the default `muse-glimmer` has none):
 
 ```bash
-docker exec classifier uv run python bin/confidence_calibration.py --mode fast \
+docker exec classifier uv run --no-sync python bin/confidence_calibration.py --mode fast \
   --docs /data/calibration/docs --criteria /data/calibration/criteria.json \
   --labels /data/calibration/labels.json --model qwen3.8-solo \
   --concurrency 1 --out /data/calibration-fast.json
@@ -2418,7 +2423,9 @@ docker exec classifier uv run python bin/confidence_calibration.py --mode fast \
 
 For every (criterion, page) it runs the readout on `--model` (capturing the
 raw digit log-probabilities; an incomplete or capped readout is recorded as
-such — adaptive would escalate it) and the reasoned answer on the escalation
+such — adaptive would escalate it — and its record keeps the readout's
+log-probabilities, `coverage` and `unseen_bound` whenever the readout was
+read at all, as a complete one's does) and the reasoned answer on the escalation
 model (`--escalation-model`, else the registry's — `CLASSIFIER_ESCALATION_MODEL`,
 else the default): what adaptive would escalate to. Then it:
 
@@ -2449,13 +2456,132 @@ else the default): what adaptive would escalate to. Then it:
       escalate_below: {rating: 75}
 ```
 
-`--ground-truth` (default `human`) is what the block records. Fit on the
-evaluation set's `tune` split, paste the block, `docker restart classifier`,
-then run the `holdout` split once (a fitted entry's readouts are reported
-calibrated; the records keep the raw log-probabilities either way). Re-fit
-both together after a model, prompt or template change. `--samples`, the
-`--deliberate-*` knobs and `--export-labels` belong to the default mode,
-which `--mode fast` leaves unchanged.
+`--ground-truth` (default `human`) is what the block records. Re-fit both
+together after a model, prompt or template change.
+
+**A fixed temperature — the holdout run.** By default every run fits its
+own temperature, so a holdout run would refit on holdout. Two flags (they
+exclude each other — together they are an argument error) fix it instead,
+and fit nothing:
+
+| Flag | Temperature used | `temperature_source` |
+|---|---|---|
+| (none) | the fit on this run's complete readouts (1.0 when there is none) | `fitted` (`identity` with nothing to fit) |
+| `--temperature T` | `T`, a finite number in [0.01, 100] (the fit's grid is 0.25–8) | `given` |
+| `--no-fit` | the readout model's own `fast.calibration.rating` temperature; 1.0 (the raw readout) when it has none | `configured` / `identity` |
+
+With either flag the calibrated row, the escalation curve,
+`suggested_escalate_below` and the printed block are all at that
+temperature; the summary's `temperature_fit` is null and the printed line
+says the temperature was not fitted on this run. The printed block's
+`calibration.rating` is then `{temperature: T}` (`given` — its `n` /
+`fitted_on` are the tune run's), the entry's own calibration (`configured`)
+or `{}` (`identity`). That block is a **holdout check, not a block to
+paste**: its `escalate_below` was chosen on this run's data, so pasting it
+would refit on holdout. The tool prints it under "Holdout check — … do NOT
+paste this one", naming the `T` and the `max_unseen_mass` it was measured
+under; only a fitted run prints "Merge under the … entry's `fast:` block".
+A run with no complete labelled readout prints no block in any mode
+(nothing was rated, so every curve row is the same).
+
+**The holdout answer — `--escalate-below N`.** A holdout run ends with ONE
+answer: PASS or FAIL for the threshold chosen on tune. `--escalate-below N`
+(an integer in [0, 100]) names that threshold — the tune run's suggested
+`escalate_below` — and is accepted only with `--temperature` or `--no-fit`
+(a run that fits picks its own threshold, so there it is an argument
+error); `--no-fit` without it checks the entry's own
+`fast.escalate_below.rating`. The run reads the escalation curve at `N` —
+the same computation as the curve's rows, over the same labelled units at
+the fixed temperature, on the 50–95 grid or not — and the summary records
+`checked_escalate_below`:
+
+| Key | Value |
+|---|---|
+| `threshold` | `N` |
+| `source` | `given` (`--escalate-below`) or `configured` (`--no-fit` without it: the entry's) |
+| `escalation_rate`, `accuracy`, `model_seconds_per_item` | the curve's row at `N` |
+| `reasoned_accuracy_all` | the reasoned baseline's `acc/all`; null when no reasoned call answered |
+| `floor` | `reasoned_accuracy_all` − `--max-accuracy-loss` |
+| `verdict` | `PASS` when `accuracy` ≥ `floor`, else `FAIL`; null when there is nothing to compare — no labelled unit, or no reasoned answer (every reasoned call failed: an `acc/all` of 0.0 is no baseline) |
+
+The summary's last printed line is that answer, after the holdout block
+(printed as before); only `wrote <path>` follows it, when `--out` is given:
+
+```text
+at escalate_below 75 (given, from tune): accuracy 0.912 vs reasoned 0.918 - 0.01 = 0.908 -> PASS; escalated 23.0%, 1.40 model-s/item
+```
+
+A `--temperature` run without `--escalate-below` records no check, and the
+summary's last line says to pass one. A fitted run records and prints
+neither — its summary and output are as before. The recipe:
+
+1. Run the evaluation set's **`tune`** split with no flag (or with
+   `--max-unseen-mass X`); note the printed temperature `T` and block (its
+   `escalate_below` is the suggested `N`).
+2. Run **`holdout` once** with `--temperature T --escalate-below N` **and
+   the tune run's `--max-unseen-mass X`**, if it had one — the cap decides
+   which readouts are rated and which escalate, so `T`, the curve and `N`
+   were measured under it:
+
+   ```bash
+   docker exec classifier uv run --no-sync python bin/confidence_calibration.py --mode fast \
+     --docs /data/calibration/holdout/docs --criteria /data/calibration/holdout/criteria.json \
+     --labels /data/calibration/holdout/labels.json --model qwen3.8-solo \
+     --temperature 1.4142 --escalate-below 75 --concurrency 1 --out /data/calibration-holdout.json
+   ```
+
+   Or paste the tune block (it carries that `max_unseen_mass`),
+   `docker restart classifier`, and run holdout with `--no-fit` (the
+   entry's own temperature, cap and threshold — the threshold it then
+   checks; the readouts are also reported calibrated by the service). The
+   summary's last line (just before `wrote <path>` when `--out` is given) is
+   the answer, `checked_escalate_below.verdict`; never refit on holdout, and
+   never paste the holdout block. The records keep the raw log-probabilities
+   either way, so a run can be re-scored offline.
+
+**The probability cap — `--max-unseen-mass X`.** Because a capped or
+incomplete readout's record keeps its `unseen_bound`, the records'
+`unseen_bound` distribution shows where `fast.max_unseen_mass` should sit.
+`--max-unseen-mass X` runs the readouts under the cap `X` (0 < X ≤ 1)
+instead of the entry's — a copy of the entry for this run, dropped when it
+returns (a later run in the same process is back on the entry's own cap);
+`models.yaml` is never edited — so the same pages show which readouts a
+different cap would refuse. The summary records `max_unseen_mass` (the cap in force) and
+`max_unseen_mass_source` (`given` | `configured`), the header line names the
+override, and the printed block carries `max_unseen_mass: X` — the curve
+and its threshold were measured under it.
+
+**Errors never quote their message.** A validation error or a model error
+can quote a criterion name, which is customer text, so the tool never prints
+one. Every criterion is validated as each pass sends it (in `--mode fast`:
+as the fast readout and as the escalation's reasoned call) BEFORE any model
+call, and an invalid one stops the run, named by its position, its field
+path and pydantic's error type only — a field name the schema does not
+declare (an unknown key) shows as `<key>`, and a refusal raised by a
+validator as `(criterion) value_error`:
+
+```text
+criteria.json: 1 invalid criterion, nothing was run (field path and pydantic error type only — the message can quote the criterion):
+  criterion 3 of the list (as the fast readout): name string_too_long
+```
+
+A malformed `--criteria` shape — an entry that is not a name or `{name,
+options}`, `options` that are not an object, a file's value that is not a
+list — is named by its position (or file) and type, never quoted. A file
+that fails while running is printed as its basename and the exception TYPE
+only (`bill-01.pdf: skipped — ValueError`), and the service's own warnings
+during the run are printed with every argument redacted (an exception as its
+type, a number as itself, anything else as `<str>` / `<type>`), prefixed
+with the file and, inside a unit, its item — the scheduler's unit-failure
+line included (`bill-01.pdf item 0: error: call_readout(<str>): HTTP error:
+ConnectError`, `bill-01.pdf item 0: warning: scheduler: '<str>' (<str>)
+failed: LLMCallError`). This holds in both modes.
+
+`--samples`, the `--deliberate-*` knobs and `--export-labels` belong to the
+default mode, which `--mode fast` leaves unchanged; `--temperature`,
+`--no-fit`, `--max-unseen-mass` and `--escalate-below` belong to
+`--mode fast` — without it they are an argument error, never silently
+ignored.
 
 ## Fast mode — a one-token readout
 
@@ -2869,8 +2995,15 @@ It suggests the lowest threshold whose accuracy is within
 `--max-accuracy-loss` (0.01) of the baseline, and prints it with the fitted
 temperature as a block for the entry's `fast:` (`calibration` and
 `escalate_below` — fit both together, since the threshold is read on the
-calibrated confidence). Paste it and `docker restart classifier`; a caller
-with its own trade-off sends `options.escalate_below`.
+calibrated confidence). Fit it on a `tune` split and check it once on a
+`holdout` split at that temperature, cap and threshold
+(`--temperature T --escalate-below N` with the tune run's
+`--max-unseen-mass`, or `--no-fit` after pasting; the run ends with PASS or
+FAIL for that threshold — `checked_escalate_below`; never a refit, and the
+holdout run's block is read, not pasted —
+[§ Confidence](#confidence--measured-then-calibrated)). Paste the tune block
+and `docker restart classifier`; a caller with its own trade-off sends
+`options.escalate_below`.
 
 ## Result shape
 

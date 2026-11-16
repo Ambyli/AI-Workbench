@@ -32,7 +32,20 @@ usage row stay real), with ``test_fast_mode.py``'s helpers. What is pinned:
   * **Defaults unchanged** — a criterion without adaptive carries no new key,
     and the escalation env var changes no body.
   * **The calibration tool** — ``bin/confidence_calibration.py --mode fast`` on
-    a scripted model: the temperature fit, the escalation curve, the block.
+    a scripted model: the temperature fit, the escalation curve, the block;
+    a fixed temperature (``--temperature`` / ``--no-fit``: no fit, every
+    calibrated number at it, the block printed as a holdout check, never to
+    paste; no block without a complete readout); the holdout answer
+    (``--escalate-below``, only on a fixed temperature, else ``--no-fit``'s
+    entry's: ``checked_escalate_below``'s PASS / FAIL against the reasoned
+    ``acc/all`` minus the loss, null with no baseline, its printed line; a
+    fitted run without it); a refused readout keeps its
+    probabilities; ``--max-unseen-mass`` moves the cap for the run only (the
+    registry and the patched service functions are restored when ``run``
+    returns); the flags' values and mode are checked through ``main``; an
+    invalid criterion stops the run before any model call, named by position;
+    no criterion text in any printed or recorded error, in either mode, and
+    the scheduler's unit-failure line names its item.
 """
 
 from __future__ import annotations
@@ -43,10 +56,13 @@ import base64
 import importlib.util
 import json
 import logging
+import math
 import pathlib
 import re
 import socket
+import sys
 import textwrap
+import types
 
 import httpx
 import numpy as np
@@ -55,7 +71,7 @@ import yaml
 
 import analysis
 import config
-from analysis import llm_eval, pipeline
+from analysis import llm_eval, pipeline, scheduler
 from api.schemas import AssessRequest, CriterionInput
 from llm import client as llm_client
 from llm import confidence as llm_confidence
@@ -1327,6 +1343,10 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     fit = summary["temperature_fit"]
     assert fit["temperature"] in cc.TEMPERATURE_GRID and fit["log_loss"] <= fit["log_loss_raw"]
     assert rows["fast_calibrated"]["temperature"] == fit["temperature"]
+    # The default fits, under the entry's own cap.
+    assert summary["temperature_source"] == "fitted"
+    assert (summary["max_unseen_mass"], summary["max_unseen_mass_source"]) == (
+        config.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")
     # Each pass ran where it should: readouts on quick, reasoned calls on reasoner.
     assert {m for m, _ in model.readouts()} == {"quick"}
     assert {m for m, _ in model.reasoned()} == {"reasoner"}
@@ -1358,19 +1378,24 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     report = json.loads(out.read_text(encoding="utf-8"))
     by_name = {r["criterion"]: r for r in report["records"]}
     assert by_name[HOUSE]["readout"] == "ok" and set(by_name[HOUSE]["logprobs"]) >= {"9"}
-    assert by_name[door]["readout"] == "incomplete" and by_name[door]["logprobs"] is None
+    # A refused readout that was read keeps its probabilities, as a complete one does.
+    assert by_name[door]["readout"] == "incomplete" and set(by_name[door]["logprobs"]) == {"8", "9"}
+    assert by_name[door]["coverage"] == pytest.approx(0.2, abs=1e-4)
+    assert by_name[door]["unseen_bound"] is not None
     assert by_name[ROOF]["reasoned"] == {"verdict": "FAIL", "confidence": 80}
     assert all(r["fast_seconds"] >= 0 and r["reasoned_seconds"] >= 0 for r in report["records"])
 
 
-def _tool_args(tmp_path, docs, criteria, labels, out=None) -> argparse.Namespace:
-    return argparse.Namespace(
-        docs=str(docs), criteria=str(criteria), labels=str(labels), model="quick",
-        escalation_model=None, concurrency=1, samples=1, export_labels=None,
-        deliberate_reasoning="xhigh", deliberate_max_tokens=32768, deliberate_timeout=900,
-        out=str(out) if out else None, mode="fast", max_accuracy_loss=0.01,
-        ground_truth="human",
-    )
+def _tool_args(tmp_path, docs, criteria, labels, out=None, **extra) -> argparse.Namespace:
+    """The tool's arguments without the flags added since (``extra`` adds
+    them): the defaults must hold when a caller does not set them."""
+    return argparse.Namespace(**{
+        "docs": str(docs), "criteria": str(criteria), "labels": str(labels), "model": "quick",
+        "escalation_model": None, "concurrency": 1, "samples": 1, "export_labels": None,
+        "deliberate_reasoning": "xhigh", "deliberate_max_tokens": 32768,
+        "deliberate_timeout": 900, "out": str(out) if out else None, "mode": "fast",
+        "max_accuracy_loss": 0.01, "ground_truth": "human", **extra,
+    })
 
 
 def test_the_calibration_tool_times_each_file_on_its_own(use, monkeypatch, tmp_path):
@@ -1442,7 +1467,8 @@ def test_the_calibration_curve_and_baseline_count_the_same_units():
 
     args = types.SimpleNamespace(max_accuracy_loss=0.01, ground_truth="human")
     meter = types.SimpleNamespace(summary=lambda: {})
-    spec = types.SimpleNamespace(id="quick")
+    spec = types.SimpleNamespace(id="quick", fast=types.SimpleNamespace(
+        max_unseen_mass=0.02, calibration={}))
     summary = cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
                                  meter, 0.0)
     rows = summary["rows"]
@@ -1468,3 +1494,851 @@ def test_the_calibration_tool_fast_mode_needs_labels_and_a_fast_model(use, tmp_p
     labels.write_text(json.dumps({"p.png": {"x": "PASS"}}), encoding="utf-8")
     with pytest.raises(SystemExit, match="has no fast block"):
         asyncio.run(cc.run(argparse.Namespace(**{**base, "labels": str(labels), "model": "slow"})))
+
+
+# A fast entry with a fitted temperature, for --no-fit's "configured" — and a
+# threshold off the curve's 50..95 grid, for its checked_escalate_below.
+TUNED = {"temperature": 2.0, "n": 50, "fitted_on": "2026-11-01", "ground_truth": "human"}
+TUNED_ESCALATE_BELOW = 77
+TUNED_REGISTRY = {"default": REGISTRY["default"], "models": {
+    **REGISTRY["models"],
+    "tuned": _entry("http://tuned:8000/v1/chat/completions", "tuned-model",
+                    fast={**QUICK_FAST, "calibration": {"rating": TUNED},
+                          "escalate_below": {"rating": TUNED_ESCALATE_BELOW}}),
+}}
+DOOR = "has a door"
+
+
+def _three_units(tmp_path, monkeypatch, **extra) -> tuple[dict, dict]:
+    """The scripted three-criterion page (the house sure and right, the roof
+    unsure and wrong, the door unreadable) through ``cc.run``; ``extra`` are
+    the tool's arguments. ``(summary, the --out report)``."""
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "p.png").write_bytes(_png())
+    criteria = tmp_path / "criteria.json"
+    criteria.write_text(json.dumps([{"name": n, "options": {"hint": "presence"}}
+                                    for n in (HOUSE, ROOF, DOOR)]), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"p.png": {HOUSE: "PASS", ROOF: "FAIL", DOOR: "PASS"}}),
+                      encoding="utf-8")
+    model = Scripted(tops={HOUSE: CONFIDENT_9, ROOF: UNSURE, DOOR: LOW_COVERAGE},
+                     answers={HOUSE: (9, "PASS", 90, "y"), ROOF: (2, "FAIL", 80, "n"),
+                              DOOR: (8, "PASS", 85, "y")})
+    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    out = tmp_path / "out.json"
+    summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out, **extra)))
+    return summary, json.loads(out.read_text(encoding="utf-8"))
+
+
+def _printed_block(printed: str) -> dict:
+    """The printed ``fast:`` block, parsed."""
+    tail = printed[printed.index("      calibration:"):].splitlines()
+    snippet = "\n".join(line for line in tail[:tail.index("")] if line.startswith("      "))
+    return yaml.safe_load(textwrap.dedent(snippet))
+
+
+@pytest.mark.parametrize("model, extra, temperature, source", [
+    ("quick", {}, None, "fitted"),
+    ("tuned", {}, None, "fitted"),              # a configured entry still fits by default
+    ("quick", {"temperature": 2.0}, 2.0, "given"),
+    ("tuned", {"temperature": 0.5}, 0.5, "given"),
+    ("tuned", {"no_fit": True}, 2.0, "configured"),
+    ("quick", {"no_fit": True}, 1.0, "identity"),
+])
+def test_a_fixed_temperature_is_used_everywhere_and_nothing_is_fitted(
+        use, monkeypatch, tmp_path, capsys, model, extra, temperature, source):
+    use("reasoner", data=TUNED_REGISTRY)
+    fits = []
+    real_fit = cc._fit_temperature
+
+    def spy(rows):
+        fits.append(len(rows))
+        return real_fit(rows)
+
+    monkeypatch.setattr(cc, "_fit_temperature", spy)
+    summary, report = _three_units(tmp_path, monkeypatch, model=model, **extra)
+    printed = capsys.readouterr().out
+
+    assert summary["temperature_source"] == source
+    if source == "fitted":
+        assert fits == [2] and summary["temperature_fit"] is not None
+        temperature = summary["temperature_fit"]["temperature"]
+    else:
+        assert fits == [] and summary["temperature_fit"] is None
+        assert f"temperature {temperature}: " in printed and "not fitted on this run" in printed
+    # The calibrated row, the curve and the suggested threshold are at it.
+    labelled = [r for r in report["records"] if r["label"]]
+    complete = [r for r in labelled if r["readout"] == "ok"]
+    calibrated = summary["rows"]["fast_calibrated"]
+    assert calibrated["temperature"] == temperature
+    rated = [(cc._rate(r, temperature), r) for r in complete]
+    expected = cc._metrics([x["confidence"] / 100.0 for x, _ in rated],
+                           [x["verdict"] == r["label"] for x, r in rated])
+    assert {k: calibrated[k] for k in expected} == expected
+    assert summary["rows"]["fast_raw"]["temperature"] == 1.0
+    curve = summary["curve"]
+    assert curve == cc._curve(labelled, temperature)
+    if temperature != 1.0:
+        assert curve != cc._curve(labelled, 1.0)          # the roof's 60 moves
+    floor = summary["rows"]["reasoned"]["accuracy_all"] - 0.01
+    assert summary["suggested_escalate_below"] == next(
+        (c["threshold"] for c in curve if c["accuracy"] >= floor), curve[-1]["threshold"])
+
+    # The block (summary and printed) carries that temperature.
+    block = summary["fast_block"]
+    want = {
+        "fitted": {"temperature": temperature, "n": 2, "fitted_on": block["calibration"].get(
+            "rating", {}).get("fitted_on"), "ground_truth": "human"},
+        "given": {"temperature": temperature},
+        "configured": TUNED,
+        "identity": None,
+    }[source]
+    assert block["calibration"] == ({"rating": want} if want else {})
+    assert block["escalate_below"] == {"rating": summary["suggested_escalate_below"]}
+    assert "max_unseen_mass" not in block
+    # Only a fitted block is to be merged; a fixed temperature's is a holdout
+    # check (its threshold was picked on holdout), naming its T and cap.
+    if source == "fitted":
+        assert "Merge under the" in printed and "Holdout check" not in printed
+    else:
+        assert "Merge under" not in printed and "Holdout check" in printed
+        assert "do NOT paste" in printed
+        assert (f"Measured at T={temperature} under max_unseen_mass "
+                f"{config.FAST_DEFAULT_MAX_UNSEEN_MASS} (the entry's)") in printed
+    # --no-fit also checks the curve at the entry's own threshold (77 is off the grid).
+    if extra.get("no_fit"):
+        threshold = (TUNED_ESCALATE_BELOW if model == "tuned"
+                     else config.FAST_DEFAULT_ESCALATE_BELOW)
+        check = summary["checked_escalate_below"]
+        point = cc._curve_point(labelled, temperature, threshold)
+        assert {k: check[k] for k in point} == point and check["source"] == "configured"
+        assert f"\nat escalate_below {threshold} (configured, the entry's): accuracy " in printed
+    else:
+        assert "checked_escalate_below" not in summary
+    loaded = _printed_block(printed)
+    fast = llm_models.FastConfig.model_validate({**QUICK_FAST, **loaded})
+    if want is None:
+        assert fast.calibration == {}
+    else:
+        assert fast.calibration["rating"].temperature == temperature
+    assert fast.escalate_below == {"rating": summary["suggested_escalate_below"]}
+
+
+def test_temperature_and_no_fit_exclude_each_other(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", [
+        "confidence_calibration.py", "--docs", "d", "--criteria", "c.json", "--mode", "fast",
+        "--labels", "l.json", "--temperature", "1.5", "--no-fit"])
+    with pytest.raises(SystemExit) as exc:
+        cc.main()
+    assert exc.value.code == 2
+    assert "not allowed with argument" in capsys.readouterr().err
+    # A direct caller is refused too, before any model call.
+    with pytest.raises(SystemExit, match="exclude each other"):
+        cc._check_fast_args(argparse.Namespace(temperature=1.5, no_fit=True))
+
+
+_FAST_ARGV = ["confidence_calibration.py", "--docs", "d", "--criteria", "c.json",
+              "--labels", "l.json"]
+# Each one would pass `not x > 0` / `0 < x` alone, or is out of range: inf and
+# 1e400 (= inf) and 1e-320 (subnormal) would only crash after every model call.
+BAD_TEMPERATURES = ["0", "-1", "nan", "inf", "1e400", "1e-320", "0.001", "101"]
+BAD_CAPS = ["0", "-0.1", "1.0000001", "nan", "inf"]
+
+
+@pytest.mark.parametrize("flag, value", [
+    *(("--temperature", v) for v in BAD_TEMPERATURES),
+    *(("--max-unseen-mass", v) for v in BAD_CAPS),
+])
+def test_main_refuses_a_bad_temperature_or_cap_before_running(monkeypatch, capsys, flag, value):
+    ran = []
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, "--mode", "fast", f"{flag}={value}"])
+    with pytest.raises(SystemExit) as exc:
+        cc.main()
+    assert exc.value.code == 2 and not ran
+    assert f"{flag} must be" in capsys.readouterr().err
+    # The same rule for a direct caller.
+    dest = flag[2:].replace("-", "_")
+    with pytest.raises(SystemExit, match=f"{flag} must be"):
+        cc._check_fast_args(argparse.Namespace(**{dest: float(value)}))
+
+
+@pytest.mark.parametrize("argv, attr, expected", [
+    (["--temperature", "0.01"], "temperature", 0.01),
+    (["--temperature", "100"], "temperature", 100.0),
+    (["--temperature", "1.4142"], "temperature", 1.4142),
+    (["--max-unseen-mass", "1"], "max_unseen_mass", 1.0),
+    (["--max-unseen-mass", "0.05"], "max_unseen_mass", 0.05),
+    (["--no-fit"], "no_fit", True),
+])
+def test_main_accepts_a_temperature_and_cap_in_range(monkeypatch, argv, attr, expected):
+    ran = []
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, "--mode", "fast", *argv])
+    cc.main()
+    assert getattr(ran[0], attr) == expected
+    cc._check_fast_args(ran[0])
+
+
+@pytest.mark.parametrize("argv", [
+    ["--temperature", "1.5"], ["--no-fit"], ["--max-unseen-mass", "0.2"],
+    ["--mode", "reasoned", "--max-unseen-mass", "0.2", "--no-fit"],
+    ["--escalate-below", "80"],
+    ["--escalate-below", "0"],          # set, though 0 == False
+])
+def test_the_fast_only_flags_need_mode_fast(monkeypatch, capsys, tmp_path, argv):
+    """Forgetting --mode fast on the holdout run must not silently run the
+    long default (reasoned + deliberate) pass with the flags ignored."""
+    ran = []
+    real_run = cc.run
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, *argv])
+    with pytest.raises(SystemExit) as exc:
+        cc.main()
+    assert exc.value.code == 2 and not ran
+    assert "--mode fast only" in capsys.readouterr().err
+    # A direct caller of the default mode is refused too, before any file is read.
+    args = argparse.Namespace(**{"mode": "reasoned", "docs": str(tmp_path / "none"),
+                                 "temperature": 1.5, "no_fit": False, "max_unseen_mass": None})
+    with pytest.raises(SystemExit, match=r"^--temperature: --mode fast only$"):
+        asyncio.run(real_run(args))
+
+
+@pytest.mark.parametrize("cap, readout, source", [
+    (None, "cap", "configured"),     # the entry's 0.02: the unseen digits could hold 0.25
+    (0.3, "ok", "given"),            # under a 0.3 cap the same readout stands
+])
+def test_a_capped_readout_keeps_its_probabilities_and_the_cap_is_a_flag(
+        use, monkeypatch, tmp_path, capsys, cap, readout, source):
+    reg = use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "p.png").write_bytes(_png())
+    criteria = tmp_path / "criteria.json"
+    criteria.write_text(json.dumps([HOUSE]), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
+    monkeypatch.setattr(llm_client, "_send", Scripted(SPREAD, answer=(9, "PASS", 90, "y")))
+    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    out = tmp_path / "out.json"
+    extra = {} if cap is None else {"max_unseen_mass": cap}
+    summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out,
+                                            model="capped", **extra)))
+    [record] = json.loads(out.read_text(encoding="utf-8"))["records"]
+
+    assert record["readout"] == readout
+    # Capped or not, the record has the readout's probabilities.
+    assert record["logprobs"] == pytest.approx({d: math.log(0.12) for d in "02468"}, abs=1e-6)
+    assert record["coverage"] == pytest.approx(0.6, abs=1e-4)
+    assert record["unseen_bound"] == pytest.approx(0.25, abs=1e-6)
+    expected_cap = config.FAST_DEFAULT_MAX_UNSEEN_MASS if cap is None else cap
+    assert (summary["max_unseen_mass"], summary["max_unseen_mass_source"]) == (
+        expected_cap, source)
+    assert summary["unreadable"] == ({"cap": 1} if readout == "cap" else {})
+    printed = capsys.readouterr().out
+    if cap is None:
+        assert "max_unseen_mass" not in printed
+    else:
+        assert f"max_unseen_mass {cap} (--max-unseen-mass)" in printed
+        assert summary["fast_block"]["max_unseen_mass"] == cap
+        assert _printed_block(printed)["max_unseen_mass"] == cap
+    # For the run only: the entry itself is untouched.
+    assert reg.models["capped"].fast.max_unseen_mass == config.FAST_DEFAULT_MAX_UNSEEN_MASS
+
+
+SENTINEL = "Zq7 customer-text sentinel"
+
+
+def test_a_run_puts_back_the_registry_and_the_service_so_its_cap_ends_with_it(
+        use, monkeypatch, tmp_path):
+    """--max-unseen-mass is for its run only: a second run in the same process
+    (a direct caller) without it runs under the entry's own cap and says so,
+    and everything a run swaps process-wide is the service's own again."""
+    reg = use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "p.png").write_bytes(_png())
+    criteria = tmp_path / "criteria.json"
+    criteria.write_text(json.dumps([HOUSE]), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
+    scripted = Scripted(SPREAD, answer=(9, "PASS", 90, "y"))
+    monkeypatch.setattr(llm_client, "_send", scripted)
+    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(scheduler, "_evaluate", scheduler._evaluate)
+    service = (llm_client.call_readout, llm_usage.usage_store, scheduler._evaluate)
+
+    seen = []
+    for run, extra in enumerate(({"max_unseen_mass": 0.3}, {})):
+        out = tmp_path / f"out{run}.json"
+        summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out,
+                                                model="capped", **extra)))
+        [record] = json.loads(out.read_text(encoding="utf-8"))["records"]
+        seen.append((record["readout"], summary["max_unseen_mass"],
+                     summary["max_unseen_mass_source"]))
+        assert llm_models.get_registry() is reg
+        assert llm_client._send is scripted
+        assert all(a is b for a, b in zip(
+            (llm_client.call_readout, llm_usage.usage_store, scheduler._evaluate), service))
+    # The SPREAD readout's unseen_bound 0.25: under 0.3 it stands; the entry's 0.02 caps it.
+    assert seen == [("ok", 0.3, "given"),
+                    ("cap", config.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")]
+
+
+def test_a_fixed_temperature_with_no_complete_readout_prints_no_block(capsys):
+    """Nothing rated, every curve row the same: no block to paste or check,
+    as in the default mode."""
+    records = [_record("incomplete", "PASS", None, {"verdict": "PASS", "confidence": 90}),
+               _record("cap", "FAIL", None, {"verdict": "FAIL", "confidence": 80})]
+    spec = types.SimpleNamespace(id="quick", fast=types.SimpleNamespace(
+        max_unseen_mass=0.02, calibration={}, escalate_below={"rating": 80}))
+    meter = types.SimpleNamespace(summary=lambda: {})
+    for fixed in ({"temperature": 2.0}, {"no_fit": True}, {}):
+        args = types.SimpleNamespace(max_accuracy_loss=0.01, ground_truth="human", **fixed)
+        summary = cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
+                                     meter, 0.0)
+        assert summary["fast_block"] is None
+        cc._print_fast_summary(summary)
+        printed = capsys.readouterr().out
+        assert "No calibration: no labelled unit had a complete readout." in printed
+        assert "Merge under" not in printed and "Holdout check" not in printed
+        assert "      calibration:" not in printed and "escalate_below: {" not in printed
+
+
+# --- The holdout answer: --escalate-below and checked_escalate_below ---------
+
+CHECK_KEYS = ["threshold", "source", "escalation_rate", "accuracy", "model_seconds_per_item",
+              "reasoned_accuracy_all", "floor", "verdict"]
+# A fitted (tune) run's summary, key for key: no check, as before the flag.
+FITTED_SUMMARY_KEYS = [
+    "mode", "model", "escalation_model", "units", "labelled", "unreadable", "reasoned_failed",
+    "max_unseen_mass", "max_unseen_mass_source", "temperature_fit", "temperature_source",
+    "rows", "curve", "max_accuracy_loss", "suggested_escalate_below", "fast_block", "calls",
+    "elapsed_seconds",
+]
+SURE = {"9": math.log(0.98), "1": math.log(0.02)}          # PASS, confidence 98
+SURE_90 = {"9": math.log(0.9), "1": math.log(0.1)}         # PASS, confidence 90
+NO_ANSWER_HINT = ("No PASS / FAIL: pass --escalate-below <the tune run's suggested "
+                  "escalate_below> to check it.")
+
+
+def _ten_units() -> list[dict]:
+    """Ten labelled units at T=1: seven sure and right; three wrong readouts
+    at 90, which stand at 80 and escalate at 95 — one to a right reasoned
+    answer, two to wrong ones. Adaptive is right on 7 at 80 (0.7), on 8 at
+    95 (0.8); the reasoned acc/all is 0.8."""
+    return ([_record("ok", "PASS", SURE, {"verdict": "PASS", "confidence": 90})] * 7
+            + [_record("ok", "FAIL", SURE_90, {"verdict": "FAIL", "confidence": 90})]
+            + [_record("ok", "FAIL", SURE_90, {"verdict": "PASS", "confidence": 90})] * 2)
+
+
+def _check_summary(records: list[dict], loss: float = 0.01, configured: int = 95,
+                   **fixed) -> dict:
+    """``_summarise_fast`` on ``records``: a readout entry whose own
+    ``fast.escalate_below.rating`` is ``configured``; ``fixed`` the flags."""
+    spec = types.SimpleNamespace(id="quick", fast=types.SimpleNamespace(
+        max_unseen_mass=0.02, calibration={}, escalate_below={"rating": configured}))
+    args = types.SimpleNamespace(max_accuracy_loss=loss, ground_truth="human", **fixed)
+    return cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
+                              types.SimpleNamespace(summary=lambda: {}), 0.0)
+
+
+@pytest.mark.parametrize("loss, suggested", [
+    (0.1, 50),     # the floor is exactly 0.7: unrounded (0.7000000000000001) it skipped 50-90
+    (0.09, 95),    # the floor is 0.71: only 95 (0.8) is within it
+])
+def test_the_suggestion_uses_the_checked_floor(loss, suggested):
+    """``suggested_escalate_below`` and ``checked_escalate_below`` share one
+    floor (FLOOR_DIGITS), so the suggestion never skips a threshold whose
+    check PASSes: on ``_ten_units`` adaptive is 0.7 up to 90 and 0.8 at 95,
+    against a reasoned acc/all of 0.8 (at T=1, so the curve is that one)."""
+    summary = _check_summary(_ten_units(), loss, temperature=1.0)
+    assert summary["suggested_escalate_below"] == suggested
+    check = _check_summary(_ten_units(), loss, temperature=1.0,
+                           escalate_below=suggested)["checked_escalate_below"]
+    assert check["verdict"] == "PASS"
+
+
+def _last_lines(printed: str, count: int = 1) -> list[str]:
+    return [line for line in printed.splitlines() if line][-count:]
+
+
+@pytest.mark.parametrize("value, argv", [
+    (80, []),
+    (80, ["--max-unseen-mass", "0.2"]),     # a cap fixes no temperature
+    (0, []),                                # set, though 0 == False
+])
+def test_escalate_below_needs_a_fixed_temperature(use, monkeypatch, capsys, tmp_path, value,
+                                                  argv):
+    """A fitted (tune) run picks its own threshold: --escalate-below there is
+    refused through main, by the checks a direct caller runs, and by ``run``
+    before any model call."""
+    ran = []
+    real_run = cc.run
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, "--mode", "fast", "--escalate-below",
+                                      str(value), *argv])
+    with pytest.raises(SystemExit) as exc:
+        cc.main()
+    assert exc.value.code == 2 and not ran
+    needs = "--escalate-below needs a fixed temperature (--temperature or --no-fit)"
+    assert needs in capsys.readouterr().err
+    with pytest.raises(SystemExit, match=re.escape(needs)):
+        cc._check_fast_args(argparse.Namespace(escalate_below=value))
+    with pytest.raises(SystemExit, match=re.escape(needs)):
+        cc._check_fast_args(argparse.Namespace(escalate_below=value, temperature=None,
+                                               no_fit=False, max_unseen_mass=0.2))
+
+    use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "p.png").write_bytes(_png())
+    criteria = tmp_path / "criteria.json"
+    criteria.write_text(json.dumps([HOUSE]), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(llm_client, "_send", _failing_send(calls))
+    with pytest.raises(SystemExit, match=re.escape(needs)):
+        asyncio.run(real_run(_tool_args(tmp_path, docs, criteria, labels,
+                                        escalate_below=value)))
+    assert calls == []
+
+
+@pytest.mark.parametrize("value", ["-1", "101", "1000"])
+@pytest.mark.parametrize("fixed", [["--temperature", "1.5"], ["--no-fit"]])
+def test_main_refuses_an_escalate_below_out_of_range(monkeypatch, capsys, value, fixed):
+    ran = []
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, "--mode", "fast", *fixed,
+                                      f"--escalate-below={value}"])
+    with pytest.raises(SystemExit) as exc:
+        cc.main()
+    assert exc.value.code == 2 and not ran
+    assert f"--escalate-below must be an integer in [0, 100], got {value}" in (
+        capsys.readouterr().err)
+
+
+@pytest.mark.parametrize("value", ["80.5", "eighty", ""])
+def test_main_refuses_an_escalate_below_that_is_not_an_integer(monkeypatch, capsys, value):
+    ran = []
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, "--mode", "fast", "--temperature", "1.5",
+                                      f"--escalate-below={value}"])
+    with pytest.raises(SystemExit) as exc:
+        cc.main()
+    assert exc.value.code == 2 and not ran
+    assert "--escalate-below: invalid int value" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", [-1, 101, 80.5, 80.0, True, "80", math.nan])
+@pytest.mark.parametrize("fixed", [{"temperature": 1.5}, {"no_fit": True}])
+def test_a_direct_caller_is_refused_an_escalate_below_out_of_range(value, fixed):
+    with pytest.raises(SystemExit, match=re.escape("--escalate-below must be an integer in "
+                                                   "[0, 100], got ")):
+        cc._check_fast_args(argparse.Namespace(escalate_below=value, **fixed))
+
+
+@pytest.mark.parametrize("argv, expected", [
+    (["--temperature", "1.5", "--escalate-below", "0"], 0),
+    (["--temperature", "1.5", "--escalate-below", "100"], 100),
+    (["--temperature", "1.5", "--escalate-below", "80"], 80),
+    (["--no-fit", "--escalate-below", "77"], 77),
+    (["--no-fit"], None),
+    (["--temperature", "1.5"], None),
+])
+def test_main_accepts_an_escalate_below_on_a_fixed_temperature(monkeypatch, argv, expected):
+    ran = []
+
+    async def run(args):
+        ran.append(args)
+
+    monkeypatch.setattr(cc, "run", run)
+    monkeypatch.setattr(sys, "argv", [*_FAST_ARGV, "--mode", "fast", *argv])
+    cc.main()
+    assert ran[0].escalate_below == expected
+    assert expected is None or type(ran[0].escalate_below) is int
+    cc._check_fast_args(ran[0])
+
+
+def test_a_direct_caller_of_the_default_mode_is_refused_escalate_below(tmp_path):
+    args = argparse.Namespace(mode="reasoned", docs=str(tmp_path / "none"), escalate_below=0)
+    with pytest.raises(SystemExit, match=r"^--escalate-below: --mode fast only$"):
+        asyncio.run(cc.run(args))
+
+
+@pytest.mark.parametrize("loss, floor, verdict", [
+    (0.09, 0.71, "FAIL"),         # just below the floor
+    (0.1, 0.7, "PASS"),           # at it: 0.8 - 0.1 is 0.7000000000000001 unrounded
+    (0.11, 0.69, "PASS"),         # just above
+])
+def test_the_verdict_is_pass_iff_the_accuracy_reaches_the_floor(capsys, loss, floor, verdict):
+    records = _ten_units()
+    summary = _check_summary(records, loss, temperature=1.0, escalate_below=80)
+    check = summary["checked_escalate_below"]
+    assert list(check) == CHECK_KEYS
+    assert check == {"threshold": 80, "source": "given", "escalation_rate": 0.0,
+                     "accuracy": 0.7, "model_seconds_per_item": 1.0,
+                     "reasoned_accuracy_all": 0.8, "floor": floor, "verdict": verdict}
+    # The curve's own row at that threshold: the same units, the same temperature.
+    row = next(c for c in summary["curve"] if c["threshold"] == 80)
+    assert {k: check[k] for k in row} == row == cc._curve_point(records, 1.0, 80)
+    assert summary["rows"]["reasoned"]["accuracy_all"] == check["reasoned_accuracy_all"]
+
+    cc._print_fast_summary(summary)
+    printed = capsys.readouterr().out
+    # The answer is the summary's last line, after the holdout block as it
+    # was (whose escalate_below is this run's own suggestion, never the
+    # one checked).
+    block_line, answer = _last_lines(printed, 2)
+    assert block_line == (f"      escalate_below: {{rating: "
+                          f"{summary['suggested_escalate_below']}}}")
+    assert answer == (
+        f"at escalate_below 80 (given, from tune): accuracy 0.7 vs reasoned 0.8 - {loss} = "
+        f"{floor} -> {verdict}; escalated 0.0%, 1.00 model-s/item")
+    assert ("Holdout check — compare with the tune run's block; do NOT paste this one"
+            in printed)
+
+
+def test_no_fit_checks_the_entrys_threshold_and_the_flag_beats_it(capsys):
+    """Off the curve's grid (93) and on it (95), with escalations: three
+    readouts at 90 escalate, one to a right answer."""
+    expected = {"escalation_rate": 0.3, "accuracy": 0.8, "model_seconds_per_item": 1.6,
+                "reasoned_accuracy_all": 0.8, "floor": 0.79, "verdict": "PASS"}
+    configured = _check_summary(_ten_units(), configured=95, no_fit=True)
+    assert configured["temperature_source"] == "identity"
+    assert configured["checked_escalate_below"] == {"threshold": 95, "source": "configured",
+                                                    **expected}
+    given = _check_summary(_ten_units(), configured=95, no_fit=True, escalate_below=93)
+    assert given["checked_escalate_below"] == {"threshold": 93, "source": "given", **expected}
+    assert 93 not in [c["threshold"] for c in given["curve"]]
+    cc._print_fast_summary(configured)
+    assert _last_lines(capsys.readouterr().out) == [
+        "at escalate_below 95 (configured, the entry's): accuracy 0.8 vs reasoned 0.8 - 0.01 "
+        "= 0.79 -> PASS; escalated 30.0%, 1.60 model-s/item"]
+    # A --temperature run without the flag checks nothing, and says how to.
+    unchecked = _check_summary(_ten_units(), temperature=1.0)
+    assert "checked_escalate_below" not in unchecked
+    cc._print_fast_summary(unchecked)
+    assert _last_lines(capsys.readouterr().out) == [NO_ANSWER_HINT]
+
+
+@pytest.mark.parametrize("fixed", [{"temperature": 1.0}, {"no_fit": True}])
+def test_an_escalate_below_of_0_is_checked_not_taken_for_unset(capsys, fixed):
+    """0 == False: a check that read the flag by truth would record nothing on
+    a --temperature run, and the entry's 95 under --no-fit. At 0 nothing
+    escalates: the three wrong readouts stand."""
+    records = _ten_units()
+    summary = _check_summary(records, configured=95, escalate_below=0, **fixed)
+    assert summary["checked_escalate_below"] == {
+        "threshold": 0, "source": "given", "escalation_rate": 0.0, "accuracy": 0.7,
+        "model_seconds_per_item": 1.0, "reasoned_accuracy_all": 0.8, "floor": 0.79,
+        "verdict": "FAIL"}
+    row = cc._curve_point(records, 1.0, 0)
+    assert {k: summary["checked_escalate_below"][k] for k in row} == row
+    cc._print_fast_summary(summary)
+    assert _last_lines(capsys.readouterr().out) == [
+        "at escalate_below 0 (given, from tune): accuracy 0.7 vs reasoned 0.8 - 0.01 = 0.79 "
+        "-> FAIL; escalated 0.0%, 1.00 model-s/item"]
+
+
+def test_no_baseline_or_no_labelled_unit_is_no_verdict(capsys):
+    # Every reasoned call failed: its acc/all is 0.0, which any threshold
+    # would pass — no baseline, so no verdict.
+    records = [_record("ok", "PASS", SURE, None), _record("ok", "FAIL", SURE_90, None)]
+    summary = _check_summary(records, temperature=1.0, escalate_below=80)
+    assert summary["rows"]["reasoned"]["accuracy_all"] == 0.0
+    assert summary["checked_escalate_below"] == {
+        "threshold": 80, "source": "given", "escalation_rate": 0.0, "accuracy": 0.5,
+        "model_seconds_per_item": 1.0, "reasoned_accuracy_all": None, "floor": None,
+        "verdict": None}
+    cc._print_fast_summary(summary)
+    assert _last_lines(capsys.readouterr().out) == [
+        "at escalate_below 80 (given, from tune): accuracy 0.5 -> no verdict (no reasoned "
+        "answer to compare with); escalated 0.0%, 1.00 model-s/item"]
+
+    # No labelled unit: nothing at all — and no block, but still the answer.
+    records = [_record("ok", None, SURE, {"verdict": "PASS", "confidence": 90})]
+    summary = _check_summary(records, no_fit=True)
+    assert summary["fast_block"] is None
+    assert summary["checked_escalate_below"] == {
+        "threshold": 95, "source": "configured", "escalation_rate": None, "accuracy": None,
+        "model_seconds_per_item": None, "reasoned_accuracy_all": None, "floor": None,
+        "verdict": None}
+    cc._print_fast_summary(summary)
+    assert _last_lines(capsys.readouterr().out, 2) == [
+        "No calibration: no labelled unit had a complete readout.",
+        "at escalate_below 95 (configured, the entry's): accuracy n/a -> no verdict (no "
+        "labelled unit); escalated n/a, n/a model-s/item"]
+
+
+def test_a_reasoned_baseline_of_zero_still_gets_a_verdict(capsys):
+    """Every reasoned call answered and every answer was wrong: acc/all 0.0
+    is a baseline, unlike no reasoned answer at all, so the floor is
+    0.0 - 0.01 and the check has a verdict."""
+    records = [_record("ok", "PASS", SURE, {"verdict": "FAIL", "confidence": 90}),
+               _record("ok", "FAIL", SURE, {"verdict": "PASS", "confidence": 90})]
+    summary = _check_summary(records, temperature=1.0, escalate_below=80)
+    assert summary["reasoned_failed"] == 0
+    assert summary["rows"]["reasoned"]["accuracy_all"] == 0.0
+    assert summary["checked_escalate_below"] == {
+        "threshold": 80, "source": "given", "escalation_rate": 0.0, "accuracy": 0.5,
+        "model_seconds_per_item": 1.0, "reasoned_accuracy_all": 0.0, "floor": -0.01,
+        "verdict": "PASS"}
+    cc._print_fast_summary(summary)
+    assert _last_lines(capsys.readouterr().out) == [
+        "at escalate_below 80 (given, from tune): accuracy 0.5 vs reasoned 0.0 - 0.01 = -0.01 "
+        "-> PASS; escalated 0.0%, 1.00 model-s/item"]
+
+
+@pytest.mark.parametrize("model, extra, threshold, source, verdict", [
+    ("quick", {"temperature": 2.0, "escalate_below": 77}, 77, "given", "PASS"),
+    ("quick", {"temperature": 1.0, "escalate_below": 50}, 50, "given", "FAIL"),  # the roof stands
+    ("tuned", {"no_fit": True}, TUNED_ESCALATE_BELOW, "configured", "PASS"),
+    ("quick", {"no_fit": True}, config.FAST_DEFAULT_ESCALATE_BELOW, "configured", "PASS"),
+    ("tuned", {"no_fit": True, "escalate_below": 60}, 60, "given", "PASS"),    # the flag wins
+    ("quick", {"temperature": 2.0}, None, None, None),                         # nothing checked
+])
+def test_a_holdout_run_ends_with_its_answer(use, monkeypatch, tmp_path, capsys, model, extra,
+                                            threshold, source, verdict):
+    use("reasoner", data=TUNED_REGISTRY)
+    summary, report = _three_units(tmp_path, monkeypatch, model=model, **extra)
+    printed = capsys.readouterr().out
+    last, wrote = _last_lines(printed, 2)
+    assert wrote.startswith("wrote ")
+    assert "Holdout check — compare with the tune run's block; do NOT paste" in printed
+    if threshold is None:
+        assert "checked_escalate_below" not in summary and last == NO_ANSWER_HINT
+        return
+    labelled = [r for r in report["records"] if r["label"]]
+    temperature = summary["rows"]["fast_calibrated"]["temperature"]
+    baseline = summary["rows"]["reasoned"]["accuracy_all"]
+    check = summary["checked_escalate_below"]
+    assert list(check) == CHECK_KEYS
+    assert check == {**cc._curve_point(labelled, temperature, threshold), "source": source,
+                     "reasoned_accuracy_all": baseline, "floor": round(baseline - 0.01, 10),
+                     "verdict": verdict}
+    assert report["summary"]["checked_escalate_below"] == check
+    wording = {"given": "given, from tune", "configured": "configured, the entry's"}[source]
+    assert last == (
+        f"at escalate_below {threshold} ({wording}): accuracy {check['accuracy']} vs reasoned "
+        f"{baseline} - 0.01 = {check['floor']} -> {verdict}; escalated "
+        f"{check['escalation_rate']:.1%}, {check['model_seconds_per_item']:.2f} model-s/item")
+
+
+@pytest.mark.parametrize("model", ["quick", "tuned"])   # tuned: an entry with its own threshold
+def test_a_fitted_run_is_unchanged_with_no_check_and_no_answer(use, monkeypatch, tmp_path,
+                                                                capsys, model):
+    use("reasoner", data=TUNED_REGISTRY)
+    summary, report = _three_units(tmp_path, monkeypatch, model=model)
+    printed = capsys.readouterr().out
+    assert summary["temperature_source"] == "fitted"
+    assert list(summary) == FITTED_SUMMARY_KEYS == list(report["summary"])
+    # The block is still the last thing printed before the report is written.
+    assert _last_lines(printed, 2) == [
+        f"      escalate_below: {{rating: {summary['suggested_escalate_below']}}}",
+        f"wrote {tmp_path / 'out.json'}"]
+    for text in ("at escalate_below", "-> PASS", "-> FAIL", "no verdict", NO_ANSWER_HINT):
+        assert text not in printed
+    # And without a fixed temperature nothing is checked, given the entry's or not.
+    assert "checked_escalate_below" not in _check_summary(_ten_units())
+
+
+def _failing_send(calls: list):
+    async def send(prompt):
+        # Every call fails, quoting its criterion.
+        calls.append(prompt)
+        raise httpx.ConnectError(f"refused while scoring {_criterion_of(prompt)!r}")
+
+    return send
+
+
+@pytest.mark.parametrize("mode", ["fast", "reasoned"])
+def test_no_criterion_text_in_any_printed_or_recorded_error(use, monkeypatch, tmp_path, capsys,
+                                                            mode):
+    """A model error and a load error both quote customer text; the tool
+    prints neither message — only the exception type, the file and the item
+    — and the service's own warnings are printed redacted, the scheduler's
+    unit-failure line with its item."""
+    use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for name in ("b.png", "c.png"):
+        (docs / name).write_bytes(_png())
+    criteria = tmp_path / "criteria.json"
+    criteria.write_text(json.dumps({"b.png": [{"name": SENTINEL, "options": {"hint": "presence"}}],
+                                    "c.png": [SENTINEL]}), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"b.png": {SENTINEL: "PASS"}, "c.png": {SENTINEL: "PASS"}}),
+                      encoding="utf-8")
+    load = analysis.load_document_bytes
+
+    def load_or_fail(raw, name, *args, **kwargs):
+        if name == "c.png":
+            raise ValueError(f"cannot read the page about {SENTINEL}")
+        return load(raw, name, *args, **kwargs)
+
+    monkeypatch.setattr(analysis, "load_document_bytes", load_or_fail)
+    monkeypatch.setattr(llm_client, "_send", _failing_send([]))
+    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    out = tmp_path / "out.json"
+    summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out, mode=mode)))
+    captured = capsys.readouterr()
+
+    printed = captured.out + captured.err
+    assert SENTINEL not in printed
+    assert "c.png: skipped — ValueError" in captured.err.splitlines()
+    # The unit's failure, as the scheduler logged it, redacted and placed —
+    # its item too, though the scheduler logs it after the unit's scope ends.
+    assert "b.png item 0: warning: scheduler: '<str>' (<str>) failed: LLMCallError" in (
+        captured.err.splitlines())
+    assert "b.png item 0: error: " in captured.err and "ConnectError" in captured.err
+    assert all(line.startswith(("b.png item 0: ", "c.png: skipped"))
+               for line in captured.err.splitlines())
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert SENTINEL not in json.dumps(summary) and SENTINEL not in json.dumps(report["summary"])
+    for record in report["records"]:   # the record's key is the criterion; nothing else
+        assert SENTINEL not in json.dumps({k: v for k, v in record.items() if k != "criterion"})
+
+
+TOO_LONG = f"{SENTINEL} " + "x" * 300                   # pydantic quotes it in its error
+
+
+@pytest.mark.parametrize("mode", ["fast", "reasoned"])
+@pytest.mark.parametrize("criteria, lines", [
+    # The bare list: one bad criterion would fail every file — named once, by index.
+    ([HOUSE, TOO_LONG], ["criterion 1 of the list{how}: name string_too_long"]),
+    # An options error by its own path; an unknown key is input, so never named.
+    ({"a.png": [HOUSE, {"name": SENTINEL, "options": {"hint": "not-a-hint"}}],
+      "b.png": [{"name": SENTINEL, "options": {SENTINEL: True}}]},
+     ["criterion 1 of a.png{how}: options.hint literal_error",
+      "criterion 0 of b.png{how}: options.<key> extra_forbidden"]),
+])
+def test_an_invalid_criterion_stops_the_run_before_any_model_call(
+        use, monkeypatch, tmp_path, capsys, mode, criteria, lines):
+    use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    for name in ("a.png", "b.png"):
+        (docs / name).write_bytes(_png())
+    path = tmp_path / "criteria.json"
+    path.write_text(json.dumps(criteria), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"a.png": {HOUSE: "PASS"}}), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(llm_client, "_send", _failing_send(calls))
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(cc.run(_tool_args(tmp_path, docs, path, labels, mode=mode)))
+    message = str(exc.value)
+    captured = capsys.readouterr()
+
+    assert calls == [] and "skipped" not in captured.err
+    assert SENTINEL not in message + captured.out + captured.err
+    count = f"{len(lines)} invalid criteri{'on' if len(lines) == 1 else 'a'}"
+    assert message.startswith(f"criteria.json: {count}, nothing was run")
+    how = " (as the fast readout)" if mode == "fast" else ""
+    assert message.splitlines()[1:] == [f"  {line.format(how=how)}" for line in lines]
+
+
+def test_a_criterion_only_the_fast_pass_refuses_is_named_with_its_pass(use, monkeypatch,
+                                                                       tmp_path):
+    """``options.reference`` is refused on a fast criterion with a message
+    quoting its name: named by position and pass only."""
+    use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "a.png").write_bytes(_png())
+    path = tmp_path / "criteria.json"
+    path.write_text(json.dumps([{"name": SENTINEL, "options": {"reference": {}}}]),
+                    encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"a.png": {SENTINEL: "PASS"}}), encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(llm_client, "_send", _failing_send(calls))
+    with pytest.raises(SystemExit) as exc:
+        asyncio.run(cc.run(_tool_args(tmp_path, docs, path, labels)))
+    assert calls == [] and SENTINEL not in str(exc.value)
+    assert str(exc.value).splitlines()[1:] == [
+        "  criterion 0 of the list (as the fast readout): (criterion) value_error"]
+    # The pass is what refuses it: as the reasoned call sends it, it is valid.
+    assert cc._invalid_criteria([{"name": SENTINEL, "options": {"reference": {}}}], "x",
+                                ((None, lambda items: items),)) == []
+
+
+def test_a_redacted_log_line_keeps_no_argument_but_numbers_and_types():
+    def record(msg, args, exc_info=None):
+        return logging.LogRecord("classifier", logging.WARNING, "scheduler.py", 250, msg, args,
+                                 exc_info)
+
+    assert cc._redacted(record("'%s' failed (item %d, %.2f, %s): %s",
+                               (SENTINEL, 3, 0.5, None, ValueError(SENTINEL)))) == (
+        "'<str>' failed (item 3, 0.50, None): ValueError")
+    try:
+        raise RuntimeError(SENTINEL)
+    except RuntimeError:
+        info = sys.exc_info()
+    assert cc._redacted(record("plain %r", (SENTINEL,), info)) == "plain '<str>' [RuntimeError]"
+    # No arguments, a mapping, or a format the redacted ones break: the call site only.
+    assert cc._redacted(record(SENTINEL, ())) == "scheduler:250"
+    assert cc._redacted(record("%(name)s", ({"name": SENTINEL},))) == "scheduler:250"
+    assert cc._redacted(record("%d", (SENTINEL,))) == "scheduler:250"
+
+
+@pytest.mark.parametrize("data, message", [
+    ({"a.png": [HOUSE, {"nmae": SENTINEL}]},
+     "criteria.json: criterion 1 of a.png is of type dict — a criterion is a name or "
+     "{name, options}"),
+    # A file's value must be a list: a string is not iterated letter by letter,
+    # nor a single criterion object key by key.
+    ({"a.png": SENTINEL}, "criteria.json: the criteria of a.png are of type str, not a list"),
+    ({"a.png": {"name": SENTINEL, "options": {}}},
+     "criteria.json: the criteria of a.png are of type dict, not a list"),
+    ({"a.png": 5}, "criteria.json: the criteria of a.png are of type int, not a list"),
+    ([HOUSE, {"name": SENTINEL, "options": SENTINEL}],
+     "criteria.json: criterion 1 of the list has options of type str — options are an object"),
+    ([{"name": SENTINEL, "options": [["hint", "presence"]]}],
+     "criteria.json: criterion 0 of the list has options of type list — options are an object"),
+])
+def test_a_malformed_criterion_is_named_by_position_not_quoted(tmp_path, data, message):
+    path = tmp_path / "criteria.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        cc._criteria(path, ["a.png"])
+    assert str(exc.value) == message
+
+
+def test_criteria_absent_for_a_file_are_none_not_an_error(tmp_path):
+    path = tmp_path / "criteria.json"
+    path.write_text(json.dumps({"a.png": [HOUSE], "b.png": None}), encoding="utf-8")
+    assert cc._criteria(path, ["a.png", "b.png", "c.png"]) == {
+        "a.png": [{"name": HOUSE, "options": {}}], "b.png": [], "c.png": []}

@@ -37,9 +37,12 @@ script answers it on real documents before anything is flipped:
 production's slots (the harness is its own process with its own limits;
 ``--concurrency`` bounds both passes)::
 
-    docker exec classifier uv run python bin/confidence_calibration.py \\
+    docker exec classifier uv run --no-sync python bin/confidence_calibration.py \\
         --docs /data/calibration/docs --criteria /data/calibration/criteria.json \\
         --model muse-glimmer --concurrency 1 --out /data/calibration.json
+
+(``--no-sync`` is required in the container: a plain ``uv run`` would try to
+sync the image's environment.)
 
 ``--criteria`` is grounding_experiment's shape: a JSON object mapping a file
 name to its criteria, or a bare list applied to every file. A criterion is a
@@ -54,7 +57,9 @@ options (``hint``, ``ocr``, …); ``boxes`` is always off::
 verdict}}}`` per page. ``--export-labels out.csv`` writes file, item, page,
 criterion, the fast verdict / score / reason, the deliberate label and an
 empty ``expected`` column for a person to fill in (then turn it into
-``--labels``).
+``--labels``). Its ``fast_reason`` column (and a record's ``fast.reason`` in
+``--out``) is MODEL OUTPUT — the model's own words, which can quote the page
+or the criterion.
 
 Re-run after a model, prompt or reasoning change: a calibration describes one
 model answering one prompt at one reasoning depth.
@@ -68,7 +73,8 @@ default above (``--mode reasoned``) is unchanged. For every LABELLED
      ``options.mode`` "fast" on ``--model`` (which needs a ``fast:`` block),
      capturing each unit's raw ``common.logprobs.OptionReadout`` (an
      incomplete / capped readout is recorded as such — adaptive would
-     escalate it);
+     escalate it — and keeps its logprobs, coverage and ``unseen_bound``
+     whenever the readout was read at all);
   2. **The reasoned answer**: the same criteria reasoned on the escalation
      model — ``--escalation-model``, else the registry's
      (``CLASSIFIER_ESCALATION_MODEL``, else the default) — what adaptive
@@ -94,15 +100,75 @@ within ``--max-accuracy-loss`` (0.01) of the reasoned ``acc/all`` (else the
 highest), printed with the calibration as a block to merge under the
 entry's ``fast:``::
 
-    docker exec classifier uv run python bin/confidence_calibration.py --mode fast \\
+    docker exec classifier uv run --no-sync python bin/confidence_calibration.py --mode fast \\
         --docs /data/calibration/docs --criteria /data/calibration/criteria.json \\
         --labels /data/calibration/labels.json --model qwen3.8-solo \\
         --concurrency 1 --out /data/calibration-fast.json
 
-Fit on the evaluation set's ``tune`` split; check ``holdout`` once with the
-block pasted (a fitted entry's readouts are reported calibrated, and the
-records carry the raw logprobs either way). ``--samples``, the
-``--deliberate-*`` knobs and ``--export-labels`` belong to the default mode.
+**A fixed temperature — the holdout run.** ``--temperature T`` (a finite
+number in [0.01, 100]) uses T and fits nothing; ``--no-fit`` uses the
+readout model's own ``fast.calibration.rating`` temperature (1.0, the raw
+readout, when it has none). Every calibrated number — the calibrated row,
+the curve, ``suggested_escalate_below`` and the printed block — is then at
+that temperature. The summary's ``temperature_source`` says where it came
+from: ``fitted`` (the default), ``given`` (``--temperature``),
+``configured`` (``--no-fit``, the entry's) or ``identity`` (1.0: ``--no-fit``
+on an entry without one, or nothing to fit). The two flags exclude each
+other. Fit on the evaluation set's ``tune`` split (no flag), then run
+``holdout`` ONCE with ``--temperature T --escalate-below N`` (the tune
+run's T and suggested ``escalate_below``) AND the tune run's
+``--max-unseen-mass X`` if it had one (the cap decides which readouts are
+rated and which escalate, so T and the curve depend on it) — or, with the
+tune block (which carries that cap) pasted and the container restarted,
+``--no-fit``; never refit on holdout. A fixed-temperature run prints its
+block as a holdout CHECK, never one to paste (its ``escalate_below`` was
+picked on holdout), naming the T and the cap it was measured under.
+
+**The holdout answer — ``--escalate-below N``** (an integer in [0, 100];
+only with ``--temperature`` or ``--no-fit``, else an argument error;
+``--no-fit`` without it checks the entry's own
+``fast.escalate_below.rating``). The run reads the curve at N (on the 50..95
+grid or not: ``_curve_point``, the same units and temperature) and records
+``checked_escalate_below``: ``threshold``, ``source`` (``given`` |
+``configured``), ``escalation_rate``, ``accuracy``,
+``model_seconds_per_item``, ``reasoned_accuracy_all``, ``floor`` (that
+minus ``--max-accuracy-loss``) and ``verdict`` — PASS iff ``accuracy`` >=
+``floor``, else FAIL; null with no labelled unit or no reasoned answer (no
+baseline). The summary's last printed line is that answer (``at
+escalate_below 80 (given, from tune): accuracy 0.912 vs reasoned 0.918 -
+0.01 = 0.908 -> PASS; escalated 23.0%, 1.40 model-s/item``), followed only
+by ``wrote <out>`` when ``--out`` is given. A fitted run has neither. With
+no complete labelled readout there is no block in any mode (the answer is
+still printed). The records carry the raw logprobs either way.
+
+**The probability cap.** A capped or incomplete readout's record keeps its
+probabilities as an ``ok`` one's does, so ``fast.max_unseen_mass`` can be
+re-measured from the records' ``unseen_bound`` distribution.
+``--max-unseen-mass X`` runs the readouts under that cap instead of the
+entry's (a copy of the entry for this run, dropped when ``run`` returns;
+``models.yaml`` is never edited); the summary records ``max_unseen_mass``
+and ``max_unseen_mass_source`` (``given`` | ``configured``), and the printed
+block carries the cap the curve was measured under.
+
+``--samples``, the ``--deliberate-*`` knobs and ``--export-labels`` belong to
+the default mode; ``--temperature``, ``--no-fit``, ``--max-unseen-mass`` and
+``--escalate-below`` to ``--mode fast`` (without it they are an argument
+error).
+
+**Errors never quote their message** (either mode). Every criterion is
+validated as each pass sends it BEFORE any model call; an invalid one stops
+the run, named by its position, field path and pydantic error type
+(``criteria.json: 1 invalid criterion, nothing was run …`` over
+``criterion 3 of the list (as the fast readout): name string_too_long``; an
+undeclared key as ``<key>``) — never pydantic's message or input, which
+quote it; a malformed ``--criteria`` shape is named by its position and
+type. A file that fails while running
+prints its basename and the exception TYPE only — a model error can quote a
+criterion name, which is customer text — and the service's own warnings
+during the run are printed with every argument redacted (an exception as
+its type, a number as itself, anything else as ``<type>``), prefixed with
+the file and, inside a unit, its item (the scheduler's unit-failure line
+included).
 
 Process flow position: none — a standalone operator tool. It runs the same
 ``analyze_document`` the worker runs, so what it measures is what production
@@ -113,28 +179,39 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import csv
 import dataclasses
 import datetime as dt
+import functools
 import json
+import logging
 import math
+import numbers
 import pathlib
 import statistics
 import sys
 import time
 import types
 from collections import Counter
-from typing import Any, Optional
+from contextvars import ContextVar
+from typing import Any, Iterator, Optional
 
 # The classifier's modules import each other by bare name (the container's
 # WORKDIR). Running this from `bin/` needs the parent on the path.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
+from pydantic import ValidationError  # noqa: E402
+
 import analysis  # noqa: E402
+from analysis import scheduler as analysis_scheduler  # noqa: E402
+from api.criterion_options import OPTIONS_MODELS  # noqa: E402
 from api.schemas import CriterionInput  # noqa: E402
 from common.logprobs import OptionReadout, softmax_temperature  # noqa: E402
 from config import (  # noqa: E402
     DEFAULT_ANSWER_TYPE,
+    ESCALATE_BELOW_MAX,
+    ESCALATE_BELOW_MIN,
     FAST_DIGITS,
     FAST_SCORE_OFFSET,
 )
@@ -161,6 +238,166 @@ TEMPERATURE_GRID: tuple[float, ...] = tuple(
 LOG_LOSS_FLOOR = 1e-12
 CURVE_THRESHOLDS: tuple[int, ...] = tuple(range(50, 100, 5))
 DEFAULT_MAX_ACCURACY_LOSS = 0.01
+# --temperature's accepted range: the fit grid's [0.25, 8] widened 25-fold and
+# 12.5-fold. Outside it is a typo — and a non-finite or subnormal one would
+# only fail in softmax_temperature, AFTER every model call of the run.
+TEMPERATURE_GIVEN_MIN = 0.01
+TEMPERATURE_GIVEN_MAX = 100.0
+# The flags that belong to --mode fast: (the argparse dest, the flag).
+FAST_ONLY_FLAGS = (("temperature", "--temperature"), ("no_fit", "--no-fit"),
+                   ("max_unseen_mass", "--max-unseen-mass"),
+                   ("escalate_below", "--escalate-below"))
+# The threshold a fixed-temperature (holdout) run checks — the summary's
+# `checked_escalate_below.source` — and its printed wording.
+ESCALATE_BELOW_SOURCES = {
+    "given": "given, from tune",
+    "configured": "configured, the entry's",
+}
+# The floor (the reasoned acc/all, 4 decimals, minus the operator's
+# --max-accuracy-loss) is rounded to this many decimals — for the suggested
+# escalate_below and for checked_escalate_below alike: float noise rounded
+# away, so an accuracy exactly at the floor is within it / a PASS.
+FLOOR_DIGITS = 10
+# Where the temperature in use came from (the summary's `temperature_source`)
+# — the printed wording of each one that was not fitted on this run.
+TEMPERATURE_SOURCES = {
+    "given": "given (--temperature)",
+    "configured": "the entry's fast.calibration.rating (--no-fit)",
+    "identity": "the raw readout (--no-fit: the entry has no fast.calibration.rating)",
+}
+
+
+# ---------------------------------------------------------------------------
+# Error text: never a message, never a criterion
+# ---------------------------------------------------------------------------
+
+# The document file being run, for the redacted log lines' prefix.
+_LOG_FILE: ContextVar[Optional[str]] = ContextVar("confidence_calibration_file", default=None)
+# The item of the unit the scheduler is evaluating, for the same prefix: the
+# scheduler logs a unit's failure (analysis.scheduler._failed) after that
+# unit's llm.usage.unit_scope has ended, so unit_var no longer names it there.
+_LOG_ITEM: ContextVar[Optional[int]] = ContextVar("confidence_calibration_item", default=None)
+
+
+def _redacted_arg(value: Any) -> Any:
+    """A log argument as it may be printed: an exception as its TYPE, a
+    number (or None) as itself, anything else as ``<type>`` — a string can
+    be a criterion name (customer text) or a model's answer."""
+    if isinstance(value, BaseException):
+        return type(value).__name__
+    if value is None or isinstance(value, numbers.Number):
+        return value
+    return f"<{type(value).__name__}>"
+
+
+def _redacted(record: logging.LogRecord) -> str:
+    """A record's message with every argument redacted (its format string is
+    the service's own constant). With no arguments to redact — or a format
+    that refuses the redacted ones — only the call site."""
+    args = record.args
+    if isinstance(record.msg, str) and isinstance(args, tuple) and args:
+        try:
+            text = record.msg % tuple(_redacted_arg(a) for a in args)
+        except Exception:  # noqa: BLE001 — never logging's handleError, which prints the args
+            text = f"{record.module}:{record.lineno}"
+    else:
+        text = f"{record.module}:{record.lineno}"
+    if record.exc_info and record.exc_info[0] is not None:
+        text += f" [{record.exc_info[0].__name__}]"
+    return text
+
+
+class _RedactedLog(logging.Handler):
+    """Prints the service's WARNING-and-above records (what Python's last-
+    resort handler would print to stderr) redacted (``_redacted``), prefixed
+    with the file being run and, inside a unit, its item."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        # No exception may leave: logging.Handler.handleError would print the
+        # record's message and arguments.
+        try:
+            where = []
+            if _LOG_FILE.get():
+                where.append(_LOG_FILE.get())
+            item = (llm_usage.unit_var.get() or {}).get("item")
+            if item is None:
+                item = _LOG_ITEM.get()
+            if item is not None:
+                where.append(f"item {item}")
+            prefix = f"{' '.join(where)}: " if where else ""
+            print(f"{prefix}{record.levelname.lower()}: {_redacted(record)}", file=sys.stderr)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+@contextlib.contextmanager
+def _redacted_logs() -> Iterator[None]:
+    """For the run: every log record reaching the root logger is printed by
+    ``_RedactedLog`` (so never by the last-resort handler, which prints the
+    message); removed afterwards."""
+    handler = _RedactedLog()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+
+
+@contextlib.contextmanager
+def _file_scope(name: str) -> Iterator[None]:
+    token = _LOG_FILE.set(name)
+    try:
+        yield
+    finally:
+        _LOG_FILE.reset(token)
+
+
+def _item_scoped(evaluate):
+    """``analysis.scheduler._evaluate`` with ``_LOG_ITEM`` set to the unit's
+    item for the whole call — its failure line (``_failed``) included."""
+
+    async def evaluate_in_scope(c, ctx):
+        token = _LOG_ITEM.set(ctx.item)
+        try:
+            return await evaluate(c, ctx)
+        finally:
+            _LOG_ITEM.reset(token)
+
+    return evaluate_in_scope
+
+
+@contextlib.contextmanager
+def _service_patched() -> Iterator[None]:
+    """For the run: the scheduler's ``_evaluate`` item-scoped
+    (``_item_scoped``). Afterwards everything a run swaps process-wide is put
+    back — the registry (the run's copy, which holds any
+    ``--max-unseen-mass``), ``llm.client._send`` / ``call_readout``,
+    ``llm.usage.usage_store`` and ``_evaluate`` — so a later run in the same
+    process (a direct caller; the CLI is one run per process) starts from the
+    service's own, never from an earlier run's cap."""
+    registry = use_registry(None)        # read without loading: None stays None
+    use_registry(registry)
+    saved = [(owner, name, getattr(owner, name)) for owner, name in (
+        (llm_client, "_send"), (llm_client, "call_readout"), (llm_usage, "usage_store"),
+        (analysis_scheduler, "_evaluate"),
+    )]
+    analysis_scheduler._evaluate = _item_scoped(analysis_scheduler._evaluate)
+    try:
+        yield
+    finally:
+        for owner, name, value in saved:
+            setattr(owner, name, value)
+        use_registry(registry)
+
+
+def _skipped(path: pathlib.Path, exc: BaseException) -> None:
+    """One file that failed: its basename and the exception TYPE only — a
+    validation error or a model error can quote a criterion name."""
+    print(f"{path.name}: skipped — {type(exc).__name__}", file=sys.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -168,26 +405,123 @@ DEFAULT_MAX_ACCURACY_LOSS = 0.01
 # ---------------------------------------------------------------------------
 
 
-def _criteria(path: pathlib.Path, names: list[str]) -> dict[str, list[dict]]:
-    """file → [{name, options}] from ``--criteria``."""
+def _criteria(path: pathlib.Path, names: list[str], passes=()) -> dict[str, list[dict]]:
+    """file → [{name, options}] from ``--criteria``. A malformed shape is
+    refused by its position and type, never quoted (it can hold a criterion
+    name). ``passes`` — ``(label, items → the items that pass sends)`` — are
+    the run's passes: every criterion is validated as each one sends it
+    BEFORE any model call, and an invalid one stops the run
+    (``_invalid_criteria``)."""
     data = json.loads(path.read_text(encoding="utf-8"))
 
-    def norm(items) -> list[dict]:
+    def norm(items, where: str) -> list[dict]:
+        if items is None:
+            return []
+        if not isinstance(items, list):
+            raise SystemExit(f"{path.name}: the criteria of {where} are of type "
+                             f"{type(items).__name__}, not a list")
         out = []
-        for item in items or []:
+        for index, item in enumerate(items):
             if isinstance(item, str):
                 out.append({"name": item, "options": {}})
             elif isinstance(item, dict) and isinstance(item.get("name"), str):
-                out.append({"name": item["name"], "options": dict(item.get("options") or {})})
+                options = item.get("options")
+                if options is not None and not isinstance(options, dict):
+                    raise SystemExit(
+                        f"{path.name}: criterion {index} of {where} has options of type "
+                        f"{type(options).__name__} — options are an object"
+                    )
+                out.append({"name": item["name"], "options": dict(options or {})})
             else:
-                raise SystemExit(f"{path}: a criterion is a name or {{name, options}}, got {item!r}")
+                # Never the item itself: it can hold a criterion name.
+                raise SystemExit(
+                    f"{path.name}: criterion {index} of {where} is of type "
+                    f"{type(item).__name__} — a criterion is a name or {{name, options}}"
+                )
         return out
 
     if isinstance(data, list):
-        return {name: norm(data) for name in names}
-    if not isinstance(data, dict):
-        raise SystemExit(f"{path}: expected {{file: [criterion, ...]}} or a bare list")
-    return {name: norm(data.get(name)) for name in names}
+        out = {name: norm(data, "the list") for name in names}
+        checked = [("the list", norm(data, "the list"))]
+    elif isinstance(data, dict):
+        out = {name: norm(data.get(name), name) for name in names}
+        checked = [(name, out[name]) for name in names if out[name]]
+    else:
+        raise SystemExit(f"{path.name}: expected {{file: [criterion, ...]}} or a bare list")
+    problems = [p for where, items in checked for p in _invalid_criteria(items, where, passes)]
+    if problems:
+        raise SystemExit(
+            f"{path.name}: {len(problems)} invalid criteri{'on' if len(problems) == 1 else 'a'}, "
+            "nothing was run (field path and pydantic error type only — the message can quote "
+            "the criterion):\n  " + "\n  ".join(problems)
+        )
+    return out
+
+
+@functools.lru_cache(maxsize=1)
+def _schema_keys() -> frozenset[str]:
+    """Every property name the criterion's schemas declare (``CriterionInput``
+    and each type's options model): the field-path segments that are code,
+    not input."""
+    names: set[str] = set()
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            if isinstance(node.get("properties"), dict):
+                names.update(node["properties"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for model in (CriterionInput, *OPTIONS_MODELS.values()):
+        walk(model.model_json_schema())
+    return frozenset(names)
+
+
+def _loc(loc: tuple) -> str:
+    """A pydantic error's field path, each segment the schema does not name
+    (an unknown key — input) as ``<key>``; the criterion itself as
+    ``(criterion)``."""
+    parts = [str(p) if isinstance(p, int) or p in _schema_keys() else "<key>" for p in loc]
+    return ".".join(parts) or "(criterion)"
+
+
+def _validation_errors(raw: dict) -> list[str]:
+    """``raw`` (a criterion as a pass validates it) → ``"<field path> <error
+    type>"`` per pydantic error, or ``[]`` when it is valid — never pydantic's
+    message, input or context, which can quote the criterion. An options
+    error is reported by its own path: ``CriterionInput`` re-raises it as one
+    message (a ``value_error`` on the criterion)."""
+    try:
+        CriterionInput.model_validate(raw)
+        return []
+    except ValidationError as exc:
+        errors = [(tuple(e["loc"]), e["type"]) for e in exc.errors()]
+    except Exception as exc:  # noqa: BLE001 — its type only, never its message
+        return [f"(criterion) {type(exc).__name__}"]
+    try:
+        OPTIONS_MODELS[raw["type"]].model_validate(raw["options"])
+    except ValidationError as exc:
+        errors = [(("options", *e["loc"]), e["type"]) for e in exc.errors()]
+    except Exception:  # noqa: BLE001 — a diagnostic only: keep the criterion's errors
+        pass
+    return [f"{_loc(loc)} {kind}" for loc, kind in errors]
+
+
+def _invalid_criteria(items: list[dict], where: str, passes) -> list[str]:
+    """One line per invalid criterion of ``items``: its position, the pass
+    that refused it (when the run has several) and ``_validation_errors``."""
+    out = []
+    for index, c in enumerate(items):
+        for label, sent in passes:
+            errors = _validation_errors(_criterion_dict(sent([c])[0]))
+            if errors:
+                how = f" ({label})" if label else ""
+                out.append(f"criterion {index} of {where}{how}: {'; '.join(errors)}")
+                break
+    return out
 
 
 def _labels(path: Optional[str]) -> dict:
@@ -195,7 +529,7 @@ def _labels(path: Optional[str]) -> dict:
         return {}
     data = json.loads(pathlib.Path(path).read_text(encoding="utf-8"))
     if not isinstance(data, dict):
-        raise SystemExit(f"{path}: expected {{file: {{criterion: verdict}}}}")
+        raise SystemExit(f"{pathlib.Path(path).name}: expected {{file: {{criterion: verdict}}}}")
     return data
 
 
@@ -208,13 +542,13 @@ def _human_label(labels: dict, file: str, criterion: str, item: int) -> Optional
     return None
 
 
+def _criterion_dict(c: dict) -> dict:
+    """A ``{name, options}`` as the run sends it: an ``llm`` criterion, ``boxes`` off."""
+    return {"name": c["name"], "type": "llm", "options": {**c["options"], "boxes": False}}
+
+
 def _criterion_inputs(items: list[dict]) -> list[CriterionInput]:
-    return [
-        CriterionInput.model_validate({
-            "name": c["name"], "type": "llm", "options": {**c["options"], "boxes": False},
-        })
-        for c in items
-    ]
+    return [CriterionInput.model_validate(_criterion_dict(c)) for c in items]
 
 
 # ---------------------------------------------------------------------------
@@ -545,7 +879,9 @@ def _fast_specs(args) -> tuple[ModelSpec, ModelSpec]:
     """``(readout model, escalation model)`` registered in a COPY of the
     registry, each with this process's own limit (production's slots are the
     container's). The escalation model is ``--escalation-model``, else the
-    registry's (``CLASSIFIER_ESCALATION_MODEL``, else the default)."""
+    registry's (``CLASSIFIER_ESCALATION_MODEL``, else the default).
+    ``--max-unseen-mass`` replaces the readout model's ``fast.max_unseen_mass``
+    in its copy — for this run only; ``models.yaml`` is never edited."""
     registry = get_registry()
     try:
         spec = registry.check_selectable(args.model) if args.model else registry.default
@@ -560,7 +896,12 @@ def _fast_specs(args) -> tuple[ModelSpec, ModelSpec]:
         escalation = registry.check_selectable(args.escalation_model or registry.escalation_id)
     except ValueError as exc:
         raise SystemExit(f"--escalation-model: {exc}")
-    fast = dataclasses.replace(spec, max_concurrent=max(args.concurrency, spec.confidence.slots))
+    readout_block = spec.fast
+    cap = getattr(args, "max_unseen_mass", None)
+    if cap is not None:
+        readout_block = spec.fast.model_copy(update={"max_unseen_mass": float(cap)})
+    fast = dataclasses.replace(spec, max_concurrent=max(args.concurrency, spec.confidence.slots),
+                               fast=readout_block)
     reasoned = fast if escalation.id == spec.id else dataclasses.replace(
         escalation, max_concurrent=max(args.concurrency, escalation.confidence.slots),
     )
@@ -620,10 +961,10 @@ def _all_units(result: dict) -> dict[tuple[str, int], dict]:
     return out
 
 
-def _fast_criteria(items: list[dict], mode: Optional[str]) -> list[CriterionInput]:
-    """The criteria for one pass: their own options without ``model`` /
-    ``mode`` / ``escalate_below`` (each pass sets the model and the mode),
-    ``mode`` set when given, ``boxes`` off."""
+def _fast_items(items: list[dict], mode: Optional[str]) -> list[dict]:
+    """The ``{name, options}`` one pass sends: their own options without
+    ``model`` / ``mode`` / ``escalate_below`` (each pass sets the model and
+    the mode), ``mode`` set when given."""
     out = []
     for c in items:
         options = {k: v for k, v in c["options"].items()
@@ -631,7 +972,19 @@ def _fast_criteria(items: list[dict], mode: Optional[str]) -> list[CriterionInpu
         if mode is not None:
             options["mode"] = mode
         out.append({"name": c["name"], "options": options})
-    return _criterion_inputs(out)
+    return out
+
+
+def _fast_criteria(items: list[dict], mode: Optional[str]) -> list[CriterionInput]:
+    """The criteria for one pass (``_fast_items``), ``boxes`` off."""
+    return _criterion_inputs(_fast_items(items, mode))
+
+
+# --mode fast's two passes, as _criteria validates them before any model call.
+FAST_PASSES = (
+    ("as the fast readout", lambda items: _fast_items(items, "fast")),
+    ("as the escalation's reasoned call", lambda items: _fast_items(items, None)),
+)
 
 
 def _bands(logprobs: dict[str, float], temperature: float) -> dict[str, float]:
@@ -700,6 +1053,9 @@ async def _run_file_fast(path: pathlib.Path, items: list[dict], fast: ModelSpec,
         label = _human_label(labels, path.name, name, item)
         seen = readouts.get((name, item))
         complete = isinstance(seen, OptionReadout)
+        # A refused (incomplete / capped) readout that was read keeps its
+        # probabilities as a complete one does: `unseen_bound`'s distribution
+        # is what fast.max_unseen_mass is set from.
         readout = seen if complete else getattr(seen, "readout", None)
         answer = reasoned_units.get((name, item))
         records.append({
@@ -710,7 +1066,7 @@ async def _run_file_fast(path: pathlib.Path, items: list[dict], fast: ModelSpec,
             "label": label,
             "readout": ("ok" if complete else "cap" if isinstance(seen, llm_client.ReadoutCapped)
                         else "incomplete" if seen is not None else "error"),
-            "logprobs": dict(readout.logprobs) if complete else None,
+            "logprobs": dict(readout.logprobs) if readout is not None else None,
             "coverage": round(float(readout.coverage), 4) if readout is not None else None,
             "unseen_bound": round(float(readout.unseen_bound), 6) if readout is not None else None,
             "fast": ({"verdict": unit["verdict"], "confidence": unit["confidence"]}
@@ -737,33 +1093,35 @@ def _curve(rows: list[dict], temperature: float) -> list[dict]:
     it (``readout`` "error"), is NOT escalated — the unit errors, so it
     counts wrong. Every row is in the denominator, as in the reasoned
     baseline's ``accuracy_all``."""
-    out = []
-    for threshold in CURVE_THRESHOLDS:
-        escalated = correct = 0
-        seconds = 0.0
-        for r in rows:
-            seconds += r["fast_seconds"]
-            if r["readout"] == "error":
-                continue
-            rated = _rate(r, temperature) if r["readout"] == "ok" else None
-            if rated is not None and rated["confidence"] >= threshold:
-                correct += rated["verdict"] == r["label"]
-                continue
-            escalated += 1
-            seconds += r["reasoned_seconds"]
-            if r["reasoned"] is not None:
-                correct += r["reasoned"]["verdict"] == r["label"]
-            elif rated is not None:
-                # A failed escalation keeps a complete readout's answer.
-                correct += rated["verdict"] == r["label"]
-        n = len(rows)
-        out.append({
-            "threshold": threshold,
-            "escalation_rate": round(escalated / n, 4) if n else None,
-            "accuracy": round(correct / n, 4) if n else None,
-            "model_seconds_per_item": round(seconds / n, 4) if n else None,
-        })
-    return out
+    return [_curve_point(rows, temperature, threshold) for threshold in CURVE_THRESHOLDS]
+
+
+def _curve_point(rows: list[dict], temperature: float, threshold: int) -> dict:
+    """One row of ``_curve``, at any threshold."""
+    escalated = correct = 0
+    seconds = 0.0
+    for r in rows:
+        seconds += r["fast_seconds"]
+        if r["readout"] == "error":
+            continue
+        rated = _rate(r, temperature) if r["readout"] == "ok" else None
+        if rated is not None and rated["confidence"] >= threshold:
+            correct += rated["verdict"] == r["label"]
+            continue
+        escalated += 1
+        seconds += r["reasoned_seconds"]
+        if r["reasoned"] is not None:
+            correct += r["reasoned"]["verdict"] == r["label"]
+        elif rated is not None:
+            # A failed escalation keeps a complete readout's answer.
+            correct += rated["verdict"] == r["label"]
+    n = len(rows)
+    return {
+        "threshold": threshold,
+        "escalation_rate": round(escalated / n, 4) if n else None,
+        "accuracy": round(correct / n, 4) if n else None,
+        "model_seconds_per_item": round(seconds / n, 4) if n else None,
+    }
 
 
 def _accuracy_all(right: list[bool], labelled: list[dict]) -> Optional[float]:
@@ -773,16 +1131,95 @@ def _accuracy_all(right: list[bool], labelled: list[dict]) -> Optional[float]:
     return round(sum(right) / len(labelled), 4) if labelled else None
 
 
+def _temperature(args, fast: ModelSpec, complete: list[dict]) -> tuple[float, str, Optional[dict]]:
+    """``(temperature, temperature_source, fit)``: ``--temperature T`` → T,
+    ``given``; ``--no-fit`` → the readout model's ``fast.calibration.rating``
+    (``configured``), else 1.0 (``identity``); neither → the fit on
+    ``complete`` (``fitted``), else 1.0 (``identity``: nothing to fit).
+    ``fit`` is None unless fitted here."""
+    given = getattr(args, "temperature", None)
+    if given is not None:
+        return float(given), "given", None
+    if getattr(args, "no_fit", False):
+        configured = fast.fast.calibration.get(DEFAULT_ANSWER_TYPE)
+        if configured is not None:
+            return float(configured.temperature), "configured", None
+        return 1.0, "identity", None
+    fit = _fit_temperature(complete)
+    return (fit["temperature"], "fitted", fit) if fit else (1.0, "identity", None)
+
+
+def _block_calibration(source: str, temperature: float, fit: Optional[dict], fast: ModelSpec,
+                       args) -> Optional[dict]:
+    """The printed block's ``calibration.rating``: a fit's (with its ``n`` and
+    today), a given temperature alone (its ``n`` / ``fitted_on`` are the run
+    that fitted it), the entry's own as configured — or None: ``identity``,
+    the raw readout (``calibration: {}``)."""
+    if source == "fitted":
+        return {"temperature": temperature, "n": fit["n"],
+                "fitted_on": dt.date.today().isoformat(), "ground_truth": args.ground_truth}
+    if source == "given":
+        return {"temperature": temperature}
+    if source == "configured":
+        return fast.fast.calibration[DEFAULT_ANSWER_TYPE].model_dump(exclude_defaults=True)
+    return None
+
+
+def _checked_threshold(args, fast: ModelSpec) -> tuple[Optional[int], Optional[str]]:
+    """``(threshold, source)`` a fixed-temperature run checks:
+    ``--escalate-below N`` (``given`` — the tune run's suggestion; refused
+    without a fixed temperature by ``_check_fast_args``), else under
+    ``--no-fit`` the readout model's own ``fast.escalate_below.rating``
+    (``configured``); else ``(None, None)`` — nothing checked, no key."""
+    given = getattr(args, "escalate_below", None)
+    if given is not None:
+        return given, "given"
+    if getattr(args, "no_fit", False):
+        configured = fast.fast.escalate_below.get(DEFAULT_ANSWER_TYPE)
+        if configured is not None:
+            return configured, "configured"
+    return None, None
+
+
+def _threshold_check(rows: list[dict], temperature: float, threshold: int, source: str,
+                     baseline: Optional[float], max_accuracy_loss: float) -> dict:
+    """``checked_escalate_below``: the curve's row at ``threshold``
+    (``_curve_point`` over ``rows``, the labelled units, at ``temperature``
+    — on the 50..95 grid or not) and its verdict: PASS iff that accuracy is
+    at least ``floor`` = the reasoned ``acc/all`` (``baseline``) minus
+    ``max_accuracy_loss``. ``baseline`` None (no reasoned answer) or no
+    labelled unit → floor / verdict None: nothing to compare."""
+    point = _curve_point(rows, temperature, threshold)
+    floor = round(baseline - max_accuracy_loss, FLOOR_DIGITS) if baseline is not None else None
+    verdict = None
+    if point["accuracy"] is not None and floor is not None:
+        verdict = "PASS" if point["accuracy"] >= floor else "FAIL"
+    return {
+        "threshold": threshold,
+        "source": source,
+        "escalation_rate": point["escalation_rate"],
+        "accuracy": point["accuracy"],
+        "model_seconds_per_item": point["model_seconds_per_item"],
+        "reasoned_accuracy_all": baseline,
+        "floor": floor,
+        "verdict": verdict,
+    }
+
+
 def _summarise_fast(records: list[dict], fast: ModelSpec, reasoned: ModelSpec, args,
                     meter: _UnitMeter, elapsed: float) -> dict:
     """Each row's metrics are over the units it answered (``n``; AUROC / ECE /
     Brier need its confidence), plus ``accuracy_all`` over every labelled
     unit. The curve's accuracy is over every labelled unit too, so the
-    suggested threshold is compared with the reasoned ``accuracy_all``."""
+    suggested threshold is compared with the reasoned ``accuracy_all``. The
+    calibrated row, the curve and the block are at ``_temperature``'s; there
+    is no block without a complete labelled readout. A fixed-temperature run
+    with a threshold to check (``_checked_threshold``: ``--escalate-below``,
+    else ``--no-fit``'s entry's) adds ``checked_escalate_below``
+    (``_threshold_check``) — a fitted run never has it."""
     labelled = [r for r in records if r["label"]]
     complete = [r for r in labelled if r["readout"] == "ok"]
-    fit = _fit_temperature(complete)
-    temperature = fit["temperature"] if fit else 1.0
+    temperature, source, fit = _temperature(args, fast, complete)
     rows = {}
     for row_name, t in (("fast_raw", 1.0), ("fast_calibrated", temperature)):
         rated = [(_rate(r, t), r) for r in complete]
@@ -807,19 +1244,26 @@ def _summarise_fast(records: list[dict], fast: ModelSpec, reasoned: ModelSpec, a
     baseline = rows["reasoned"]["accuracy_all"]
     suggested = None
     if curve and baseline is not None:
-        floor = baseline - args.max_accuracy_loss
+        # The same floor as checked_escalate_below's (FLOOR_DIGITS), so a
+        # threshold whose check would PASS is never skipped on float noise.
+        floor = round(baseline - args.max_accuracy_loss, FLOOR_DIGITS)
         within = [c for c in curve if c["accuracy"] is not None and c["accuracy"] >= floor]
         suggested = within[0]["threshold"] if within else curve[-1]["threshold"]
+    cap_given = getattr(args, "max_unseen_mass", None) is not None
     block = None
-    if fit is not None:
+    # No block without a complete labelled readout: nothing was rated, so
+    # every curve row is the same and the "suggested" threshold is just the
+    # lowest. (The default mode has nothing fitted then either.)
+    if complete:
+        calibration = _block_calibration(source, temperature, fit, fast, args)
         block = {
-            "calibration": {DEFAULT_ANSWER_TYPE: {
-                "temperature": temperature, "n": fit["n"],
-                "fitted_on": dt.date.today().isoformat(), "ground_truth": args.ground_truth,
-            }},
+            "calibration": {DEFAULT_ANSWER_TYPE: calibration} if calibration else {},
             "escalate_below": {DEFAULT_ANSWER_TYPE: suggested} if suggested is not None else {},
         }
-    return {
+        if cap_given:
+            # The curve was measured under this cap: it goes with the threshold.
+            block["max_unseen_mass"] = fast.fast.max_unseen_mass
+    summary = {
         "mode": "fast",
         "model": fast.id,
         "escalation_model": reasoned.id,
@@ -827,15 +1271,29 @@ def _summarise_fast(records: list[dict], fast: ModelSpec, reasoned: ModelSpec, a
         "labelled": len(labelled),
         "unreadable": dict(Counter(r["readout"] for r in labelled if r["readout"] != "ok")),
         "reasoned_failed": len(labelled) - len(answered),
+        "max_unseen_mass": fast.fast.max_unseen_mass,
+        "max_unseen_mass_source": "given" if cap_given else "configured",
         "temperature_fit": fit,
+        "temperature_source": source,
         "rows": rows,
         "curve": curve,
         "max_accuracy_loss": args.max_accuracy_loss,
         "suggested_escalate_below": suggested,
+    }
+    threshold, threshold_source = _checked_threshold(args, fast)
+    if threshold is not None:
+        # The holdout run's answer: the tune run's threshold (or the entry's)
+        # read on this run's curve, PASS / FAIL against the reasoned acc/all
+        # — no reasoned answer at all is no baseline, not a 0.0 one.
+        summary["checked_escalate_below"] = _threshold_check(
+            labelled, temperature, threshold, threshold_source,
+            baseline if answered else None, args.max_accuracy_loss)
+    summary.update({
         "fast_block": block,
         "calls": meter.summary(),
         "elapsed_seconds": round(elapsed, 1),
-    }
+    })
+    return summary
 
 
 def _print_fast_summary(summary: dict) -> None:
@@ -869,11 +1327,17 @@ def _print_fast_summary(summary: dict) -> None:
           f"readout's request failed — the unit errors), failed reasoned calls "
           f"{summary['reasoned_failed']}, {summary['elapsed_seconds']}s")
     fit = summary["temperature_fit"]
-    if fit is None:
+    block = summary["fast_block"]
+    if block is None:
         print("\nNo calibration: no labelled unit had a complete readout.")
+        _print_threshold_check(summary)
         return
-    print(f"temperature {fit['temperature']}: log loss {fit['log_loss']} "
-          f"(raw {fit['log_loss_raw']}) on {fit['n']} readouts")
+    if fit is not None:
+        print(f"temperature {fit['temperature']}: log loss {fit['log_loss']} "
+              f"(raw {fit['log_loss_raw']}) on {fit['n']} readouts")
+    else:
+        print(f"temperature {summary['rows']['fast_calibrated']['temperature']}: "
+              f"{TEMPERATURE_SOURCES[summary['temperature_source']]}, not fitted on this run")
     print("\nEscalation curve (the calibrated readout's confidence under the threshold — or "
           "an incomplete / capped readout — escalates; accuracy over all labelled units):")
     print(f"  {'below':>5}  {'escalated':>9}  {'accuracy':>8}  {'model-s/item':>12}")
@@ -885,24 +1349,133 @@ def _print_fast_summary(summary: dict) -> None:
     if suggested is not None:
         print(f"\nsuggested escalate_below: {suggested} (the lowest threshold within "
               f"{summary['max_accuracy_loss']} of the reasoned acc/all {baseline})")
-    block = summary["fast_block"]
-    print(f"\nMerge under the {summary['model']} entry's `fast:` block in models.yaml "
-          "(then `docker restart classifier`):\n")
-    cal = block["calibration"][DEFAULT_ANSWER_TYPE]
-    print("      calibration:")
-    print(f"        {DEFAULT_ANSWER_TYPE}: {{temperature: {cal['temperature']}, n: {cal['n']}, "
-          f"fitted_on: \"{cal['fitted_on']}\", ground_truth: {cal['ground_truth']}}}")
+    if summary["temperature_source"] == "fitted":
+        print(f"\nMerge under the {summary['model']} entry's `fast:` block in models.yaml "
+              "(then `docker restart classifier`):\n")
+    else:
+        # A fixed temperature is the holdout run: its threshold was picked on
+        # this run's data, so pasting the block would refit on holdout.
+        cap_source = ("--max-unseen-mass" if summary["max_unseen_mass_source"] == "given"
+                      else "the entry's")
+        print(f"\nHoldout check — compare with the tune run's block; do NOT paste this one (its "
+              f"escalate_below was chosen on this run's data: pasting it refits on holdout). "
+              f"Measured at T={summary['rows']['fast_calibrated']['temperature']} under "
+              f"max_unseen_mass {summary['max_unseen_mass']} ({cap_source}) — the tune run's "
+              "cap must be the same:\n")
+    cal = block["calibration"].get(DEFAULT_ANSWER_TYPE)
+    if cal is None:
+        print("      calibration: {}")
+    else:
+        fields = ", ".join(f'{k}: "{v}"' if k == "fitted_on" else f"{k}: {v}"
+                           for k, v in cal.items())
+        print("      calibration:")
+        print(f"        {DEFAULT_ANSWER_TYPE}: {{{fields}}}")
     if block["escalate_below"]:
         print(f"      escalate_below: {{{DEFAULT_ANSWER_TYPE}: "
               f"{block['escalate_below'][DEFAULT_ANSWER_TYPE]}}}")
+    if "max_unseen_mass" in block:
+        print(f"      max_unseen_mass: {block['max_unseen_mass']}")
+    _print_threshold_check(summary)
+
+
+def _print_threshold_check(summary: dict) -> None:
+    """A fixed-temperature run's summary's last line (``run_fast`` prints
+    only ``wrote <out>`` after it, with ``--out``): PASS / FAIL at the
+    threshold it checks (``checked_escalate_below``), or no verdict and why;
+    a ``--temperature`` run without ``--escalate-below`` says how to get one.
+    A fitted run prints nothing here."""
+    check = summary.get("checked_escalate_below")
+    if check is None:
+        if summary["temperature_source"] == "given":
+            print("\nNo PASS / FAIL: pass --escalate-below <the tune run's suggested "
+                  "escalate_below> to check it.")
+        return
+    where = f"at escalate_below {check['threshold']} ({ESCALATE_BELOW_SOURCES[check['source']]})"
+    if check["verdict"] is not None:
+        result = (f"accuracy {check['accuracy']} vs reasoned {check['reasoned_accuracy_all']} - "
+                  f"{summary['max_accuracy_loss']} = {check['floor']} -> {check['verdict']}")
+    else:
+        why = ("no labelled unit" if check["accuracy"] is None
+               else "no reasoned answer to compare with")
+        result = f"accuracy {_fmt(check['accuracy'], '')} -> no verdict ({why})"
+    print(f"\n{where}: {result}; escalated {_fmt(check['escalation_rate'], '.1%')}, "
+          f"{_fmt(check['model_seconds_per_item'], '.2f')} model-s/item")
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _temperature_problem(value: Any) -> Optional[str]:
+    """Why ``--temperature`` is refused, or None: it must be a finite number
+    in [TEMPERATURE_GIVEN_MIN, TEMPERATURE_GIVEN_MAX] (an infinite or
+    subnormal one would fail ``softmax_temperature`` only after every model
+    call)."""
+    if (_number(value) and math.isfinite(value)
+            and TEMPERATURE_GIVEN_MIN <= value <= TEMPERATURE_GIVEN_MAX):
+        return None
+    return (f"--temperature must be a finite number in [{TEMPERATURE_GIVEN_MIN}, "
+            f"{TEMPERATURE_GIVEN_MAX}], got {value}")
+
+
+def _cap_problem(value: Any) -> Optional[str]:
+    """Why ``--max-unseen-mass`` is refused, or None: in (0, 1], as
+    ``fast.max_unseen_mass`` (NaN and infinity fail the comparison)."""
+    if _number(value) and 0 < value <= 1:
+        return None
+    return f"--max-unseen-mass must be in (0, 1], got {value}"
+
+
+def _escalate_below_problem(value: Any, fixed: bool) -> Optional[str]:
+    """Why ``--escalate-below`` is refused, or None: only on a
+    fixed-temperature run (``fixed``: ``--temperature`` / ``--no-fit``) — it
+    checks the tune run's threshold on holdout, where a fitted run picks its
+    own — and an integer in [ESCALATE_BELOW_MIN, ESCALATE_BELOW_MAX], as
+    ``fast.escalate_below.rating``."""
+    if not fixed:
+        return ("--escalate-below needs a fixed temperature (--temperature or --no-fit): it "
+                "checks the tune run's threshold on a holdout run")
+    if (isinstance(value, int) and not isinstance(value, bool)
+            and ESCALATE_BELOW_MIN <= value <= ESCALATE_BELOW_MAX):
+        return None
+    return (f"--escalate-below must be an integer in [{ESCALATE_BELOW_MIN}, "
+            f"{ESCALATE_BELOW_MAX}], got {value}")
+
+
+def _fast_only_flags(args) -> list[str]:
+    """The ``FAST_ONLY_FLAGS`` set on ``args`` (by identity: a 0 is set —
+    ``--escalate-below 0`` — though ``0 == False``)."""
+    return [flag for dest, flag in FAST_ONLY_FLAGS
+            if getattr(args, dest, None) is not None and getattr(args, dest) is not False]
+
+
+def _check_fast_args(args) -> None:
+    """The fast-only flags, refused before any model call (``main`` makes
+    --temperature / --no-fit exclusive and checks the same; this is for a
+    direct caller)."""
+    temperature = getattr(args, "temperature", None)
+    no_fit = getattr(args, "no_fit", False)
+    if temperature is not None and no_fit:
+        raise SystemExit("--temperature and --no-fit exclude each other")
+    if temperature is not None and (problem := _temperature_problem(temperature)):
+        raise SystemExit(problem)
+    cap = getattr(args, "max_unseen_mass", None)
+    if cap is not None and (problem := _cap_problem(cap)):
+        raise SystemExit(problem)
+    below = getattr(args, "escalate_below", None)
+    if below is not None and (problem := _escalate_below_problem(
+            below, temperature is not None or bool(no_fit))):
+        raise SystemExit(problem)
 
 
 async def run_fast(args) -> dict:
     """``--mode fast`` (the module docstring): the readout and the reasoned
     answer on every labelled unit, the temperature, the curve, the block."""
+    _check_fast_args(args)
     directory = pathlib.Path(args.docs).resolve()
     files = sorted(p for p in directory.rglob("*") if p.is_file())
-    criteria_map = _criteria(pathlib.Path(args.criteria).resolve(), [p.name for p in files])
+    criteria_map = _criteria(pathlib.Path(args.criteria).resolve(), [p.name for p in files],
+                             FAST_PASSES)
     labels = _labels(args.labels)
     if not labels:
         raise SystemExit(
@@ -916,8 +1489,11 @@ async def run_fast(args) -> dict:
     capture = _ReadoutCapture(llm_client.call_readout)
     llm_client.call_readout = capture
 
+    cap = ""
+    if getattr(args, "max_unseen_mass", None) is not None:
+        cap = f", max_unseen_mass {fast.fast.max_unseen_mass} (--max-unseen-mass)"
     print(f"readout    : {fast.id} ({fast.served_name}) at {fast.url}, top_logprobs "
-          f"{fast.fast.top_logprobs}")
+          f"{fast.fast.top_logprobs}{cap}")
     print(f"escalation : {reasoned.id} ({reasoned.served_name}) at {reasoned.url}, "
           f"confidence {reasoned.confidence.method}/{reasoned.confidence.headline}")
     print(f"concurrency: {args.concurrency}; documents under {directory}\n")
@@ -929,9 +1505,11 @@ async def run_fast(args) -> dict:
         if not items:
             continue
         try:
-            records += await _run_file_fast(path, items, fast, reasoned, labels, meter, capture)
+            with _file_scope(path.name):
+                records += await _run_file_fast(path, items, fast, reasoned, labels, meter,
+                                                capture)
         except Exception as exc:  # noqa: BLE001 — one bad file must not end the run
-            print(f"{path.name}: skipped — {exc}", file=sys.stderr)
+            _skipped(path, exc)
 
     summary = _summarise_fast(records, fast, reasoned, args, meter, time.monotonic() - started)
     _print_fast_summary(summary)
@@ -949,11 +1527,24 @@ async def run_fast(args) -> dict:
 
 
 async def run(args) -> dict:
-    if getattr(args, "mode", "reasoned") == "fast":
-        return await run_fast(args)
+    """Either mode, with the service's log lines redacted for the run
+    (``_redacted_logs``: a warning can quote a criterion name) and whatever
+    the run swaps process-wide put back afterwards (``_service_patched``)."""
+    with _redacted_logs(), _service_patched():
+        if getattr(args, "mode", "reasoned") == "fast":
+            return await run_fast(args)
+        return await run_reasoned(args)
+
+
+async def run_reasoned(args) -> dict:
+    """The default mode (the module docstring)."""
+    fast_only = _fast_only_flags(args)
+    if fast_only:
+        raise SystemExit(f"{' / '.join(fast_only)}: --mode fast only")
     directory = pathlib.Path(args.docs).resolve()
     files = sorted(p for p in directory.rglob("*") if p.is_file())
-    criteria_map = _criteria(pathlib.Path(args.criteria).resolve(), [p.name for p in files])
+    criteria_map = _criteria(pathlib.Path(args.criteria).resolve(), [p.name for p in files],
+                             ((None, lambda items: items),))
     labels = _labels(args.labels)
     fast, deliberate = _specs(args)
     llm_usage.usage_store = _NoStore()
@@ -974,10 +1565,11 @@ async def run(args) -> dict:
         if not items:
             continue
         try:
-            records += await _run_file(path, _criterion_inputs(items), fast, deliberate,
-                                       args, labels)
+            with _file_scope(path.name):
+                records += await _run_file(path, _criterion_inputs(items), fast, deliberate,
+                                           args, labels)
         except Exception as exc:  # noqa: BLE001 — one bad file must not end the run
-            print(f"{path.name}: skipped — {exc}", file=sys.stderr)
+            _skipped(path, exc)
 
     summary = _summarise(records, fast, meter, time.monotonic() - started)
     _print_summary(summary)
@@ -1009,7 +1601,9 @@ def main() -> None:
     parser.add_argument("--labels", default=None,
                         help="human labels JSON {file: {criterion: verdict}}; overrides")
     parser.add_argument("--export-labels", default=None,
-                        help="write a CSV of the units for a person to label")
+                        help="write a CSV of the units for a person to label; its fast_reason "
+                             "column is MODEL OUTPUT (the model's own words, which can quote "
+                             "the page or the criterion)")
     parser.add_argument("--deliberate-reasoning", default="xhigh",
                         help="the deliberate pass's reasoning value (default xhigh)")
     parser.add_argument("--deliberate-max-tokens", type=int, default=32768,
@@ -1029,11 +1623,42 @@ def main() -> None:
                              f"(default {DEFAULT_MAX_ACCURACY_LOSS})")
     parser.add_argument("--ground-truth", default="human",
                         help="--mode fast: the calibration's ground_truth (default human)")
+    fixed = parser.add_mutually_exclusive_group()
+    fixed.add_argument("--temperature", type=float, default=None,
+                       help="--mode fast: use this temperature and fit none (a holdout run: "
+                            "the tune run's T, with the tune run's --max-unseen-mass if it had "
+                            f"one; a finite number in [{TEMPERATURE_GIVEN_MIN}, "
+                            f"{TEMPERATURE_GIVEN_MAX}]); summary temperature_source given")
+    fixed.add_argument("--no-fit", action="store_true",
+                       help="--mode fast: use the readout model's fast.calibration.rating "
+                            "temperature, else 1.0, and fit none; temperature_source "
+                            "configured | identity")
+    parser.add_argument("--max-unseen-mass", type=float, default=None,
+                        help="--mode fast: the probability cap for this run instead of the "
+                             "readout model's fast.max_unseen_mass, in (0, 1] (models.yaml is "
+                             "not edited); a holdout run passes the tune run's")
+    parser.add_argument("--escalate-below", type=int, default=None,
+                        help="--mode fast, with --temperature or --no-fit only (a holdout "
+                             "run): the tune run's suggested escalate_below, an integer in "
+                             f"[{ESCALATE_BELOW_MIN}, {ESCALATE_BELOW_MAX}]; the summary ends with "
+                             "PASS or FAIL for it (its accuracy >= the reasoned acc/all - "
+                             "--max-accuracy-loss), summary checked_escalate_below. --no-fit "
+                             "without it checks the entry's fast.escalate_below.rating")
     args = parser.parse_args()
     if args.concurrency < 1 or args.samples < 1:
         parser.error("--concurrency and --samples must be >= 1")
     if args.mode == "fast" and not args.labels:
         parser.error("--mode fast needs --labels")
+    fast_only = _fast_only_flags(args)
+    if args.mode != "fast" and fast_only:
+        parser.error(f"{' / '.join(fast_only)}: --mode fast only")
+    if args.temperature is not None and (problem := _temperature_problem(args.temperature)):
+        parser.error(problem)
+    if args.max_unseen_mass is not None and (problem := _cap_problem(args.max_unseen_mass)):
+        parser.error(problem)
+    if args.escalate_below is not None and (problem := _escalate_below_problem(
+            args.escalate_below, args.temperature is not None or args.no_fit)):
+        parser.error(problem)
     asyncio.run(run(args))
 
 

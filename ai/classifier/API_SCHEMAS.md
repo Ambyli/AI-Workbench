@@ -1316,7 +1316,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_jobs"}
 ```
 
-Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`text_detail`](#def-text_detail), [`detector_detail`](#def-detector_detail), [`cv_detail`](#def-cv_detail), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`detail_llm`](#def-detail_llm), [`aggregate_block`](#def-aggregate_block), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`detail_cv`](#def-detail_cv), [`cv_measurements`](#def-cv_measurements), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`aggregate_block`](#def-aggregate_block), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId`
 
@@ -1328,7 +1328,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_job"}
 ```
 
-Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`text_detail`](#def-text_detail), [`detector_detail`](#def-detector_detail), [`cv_detail`](#def-cv_detail), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`detail_llm`](#def-detail_llm), [`aggregate_block`](#def-aggregate_block), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`detail_cv`](#def-detail_cv), [`cv_measurements`](#def-cv_measurements), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`aggregate_block`](#def-aggregate_block), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId/progress`
 
@@ -2887,7 +2887,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "level": {"enum": ["pages", "documents"]},
     "from": {
       "type": ["string", "null"],
-      "description": "The member whose detail this is (any / worst)"
+      "description": "The member whose detail this is: the chosen one (any / worst / all), or the first under `score: false` (every rule, `mean` and `sum` included); null under a scored `mean` or a scored `sum`"
     },
     "values": {
       "type": "object",
@@ -3390,11 +3390,25 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "items": {
             "items": {
               "properties": {
-                "detail": {"$ref": "#/$defs/llm_detail"}
+                "detail": {
+                  "$ref": "#/$defs/llm_whole_detail",
+                  "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                  "properties": {"aggregate": false}
+                }
               }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {"$ref": "#/$defs/whole_detail_entry"},
+            "then": {
+              "properties": {
+                "detail": {"$ref": "#/$defs/llm_whole_detail"}
+              }
+            }
+          }
+        ]
       }
     },
     {
@@ -3410,11 +3424,25 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "items": {
             "items": {
               "properties": {
-                "detail": {"$ref": "#/$defs/text_detail"}
+                "detail": {
+                  "$ref": "#/$defs/text_whole_detail",
+                  "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                  "properties": {"aggregate": false}
+                }
               }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {"$ref": "#/$defs/whole_detail_entry"},
+            "then": {
+              "properties": {
+                "detail": {"$ref": "#/$defs/text_whole_detail"}
+              }
+            }
+          }
+        ]
       }
     },
     {
@@ -3430,11 +3458,25 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "items": {
             "items": {
               "properties": {
-                "detail": {"$ref": "#/$defs/detector_detail"}
+                "detail": {
+                  "$ref": "#/$defs/detector_whole_detail",
+                  "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                  "properties": {"aggregate": false}
+                }
               }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {"$ref": "#/$defs/whole_detail_entry"},
+            "then": {
+              "properties": {
+                "detail": {"$ref": "#/$defs/detector_whole_detail"}
+              }
+            }
+          }
+        ]
       }
     },
     {
@@ -3450,11 +3492,25 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "items": {
             "items": {
               "properties": {
-                "detail": {"$ref": "#/$defs/cv_detail"}
+                "detail": {
+                  "$ref": "#/$defs/cv_whole_detail",
+                  "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                  "properties": {"aggregate": false}
+                }
               }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {"$ref": "#/$defs/whole_detail_entry"},
+            "then": {
+              "properties": {
+                "detail": {"$ref": "#/$defs/cv_whole_detail"}
+              }
+            }
+          }
+        ]
       }
     },
     {
@@ -3467,6 +3523,22 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "then": {
         "properties": {
           "detail": {"type": "null"}
+        }
+      }
+    },
+    {
+      "if": {"$ref": "#/$defs/scored_mean_entry"},
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "aggregate": {
+                "properties": {
+                  "from": {"type": "null"}
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -3532,31 +3604,26 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "An `cv` detail, or null (skipped, errored)",
-  "anyOf": [
-    {"type": "null"},
-    {
-      "if": {
-        "properties": {
-          "aggregate": {
-            "properties": {
-              "rule": {"const": "mean"}
-            },
-            "required": ["rule"]
-          }
-        },
-        "required": ["aggregate"]
-      },
-      "then": {"$ref": "#/$defs/detail_cv_mean"},
-      "else": {"$ref": "#/$defs/detail_cv"},
-      "properties": {
-        "aggregate": {"$ref": "#/$defs/aggregate_block"}
-      },
-      "allOf": [
-        {"$ref": "#/$defs/cv_measurements"}
+  "$comment": "generated from analysis.result_specs.specs()['cv'] — do not edit",
+  "description": "The `detail` of a criterion answered by `cv`, or null, in the shape its own keys show: with an `aggregate` block and without `measurements` (which only a whole detail carries), the stable-keys shape (`detail_cv_mean`); otherwise the full shape (`cv_whole_detail`, null included)",
+  "if": {
+    "required": ["aggregate"],
+    "not": {
+      "anyOf": [
+        {"required": ["measurements"]}
       ]
     }
-  ]
+  },
+  "then": {
+    "$ref": "#/$defs/detail_cv_mean",
+    "properties": {
+      "aggregate": {"$ref": "#/$defs/mean_detail_aggregate"}
+    },
+    "allOf": [
+      {"$ref": "#/$defs/cv_measurements"}
+    ]
+  },
+  "else": {"$ref": "#/$defs/cv_whole_detail"}
 }
 ```
 
@@ -3675,6 +3742,27 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-cv_whole_detail"></a>`cv_whole_detail`
+
+```json
+{
+  "$comment": "generated from analysis.result_specs.specs()['cv'] — do not edit",
+  "description": "The `detail` of a criterion answered by `cv`, in the full shape (`detail_cv`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
+  "anyOf": [
+    {"type": "null"},
+    {
+      "$ref": "#/$defs/detail_cv",
+      "properties": {
+        "aggregate": {"$ref": "#/$defs/whole_detail_aggregate"}
+      },
+      "allOf": [
+        {"$ref": "#/$defs/cv_measurements"}
+      ]
+    }
+  ]
+}
+```
+
 ### <a id="def-detail_cv"></a>`detail_cv`
 
 ```json
@@ -3730,7 +3818,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['cv'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `cv` criterion aggregated by `mean`: only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `cv` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": ["metric", "value", "detector", "thresholds", "parameters", "image", "aggregate"],
   "properties": {
@@ -3797,7 +3885,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['detector'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `detector` criterion aggregated by `mean`: only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `detector` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": ["metric", "value", "min_score", "aggregate"],
   "properties": {
@@ -3884,7 +3972,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['llm'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `llm` criterion aggregated by `mean`: only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `llm` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": ["metric", "value", "hint", "model", "image_sent", "aggregate"],
   "properties": {
@@ -3996,7 +4084,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['text'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `text` criterion aggregated by `mean`: only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `text` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": [
     "metric",
@@ -4043,25 +4131,39 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "An `detector` detail, or null (skipped, errored)",
+  "$comment": "generated from analysis.result_specs.specs()['detector'] — do not edit",
+  "description": "The `detail` of a criterion answered by `detector`, or null, in the shape its own keys show: with an `aggregate` block and without `detector_matches` or `best_score` (which only a whole detail carries), the stable-keys shape (`detail_detector_mean`); otherwise the full shape (`detector_whole_detail`, null included)",
+  "if": {
+    "required": ["aggregate"],
+    "not": {
+      "anyOf": [
+        {"required": ["detector_matches"]},
+        {"required": ["best_score"]}
+      ]
+    }
+  },
+  "then": {
+    "$ref": "#/$defs/detail_detector_mean",
+    "properties": {
+      "aggregate": {"$ref": "#/$defs/mean_detail_aggregate"}
+    }
+  },
+  "else": {"$ref": "#/$defs/detector_whole_detail"}
+}
+```
+
+### <a id="def-detector_whole_detail"></a>`detector_whole_detail`
+
+```json
+{
+  "$comment": "generated from analysis.result_specs.specs()['detector'] — do not edit",
+  "description": "The `detail` of a criterion answered by `detector`, in the full shape (`detail_detector`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
   "anyOf": [
     {"type": "null"},
     {
-      "if": {
-        "properties": {
-          "aggregate": {
-            "properties": {
-              "rule": {"const": "mean"}
-            },
-            "required": ["rule"]
-          }
-        },
-        "required": ["aggregate"]
-      },
-      "then": {"$ref": "#/$defs/detail_detector_mean"},
-      "else": {"$ref": "#/$defs/detail_detector"},
+      "$ref": "#/$defs/detail_detector",
       "properties": {
-        "aggregate": {"$ref": "#/$defs/aggregate_block"}
+        "aggregate": {"$ref": "#/$defs/whole_detail_aggregate"}
       }
     }
   ]
@@ -4446,25 +4548,39 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "An `llm` detail, or null (skipped, errored)",
+  "$comment": "generated from analysis.result_specs.specs()['llm'] — do not edit",
+  "description": "The `detail` of a criterion answered by `llm`, or null, in the shape its own keys show: with an `aggregate` block and without `text_sent` or `confidence` (which only a whole detail carries), the stable-keys shape (`detail_llm_mean`); otherwise the full shape (`llm_whole_detail`, null included)",
+  "if": {
+    "required": ["aggregate"],
+    "not": {
+      "anyOf": [
+        {"required": ["text_sent"]},
+        {"required": ["confidence"]}
+      ]
+    }
+  },
+  "then": {
+    "$ref": "#/$defs/detail_llm_mean",
+    "properties": {
+      "aggregate": {"$ref": "#/$defs/mean_detail_aggregate"}
+    }
+  },
+  "else": {"$ref": "#/$defs/llm_whole_detail"}
+}
+```
+
+### <a id="def-llm_whole_detail"></a>`llm_whole_detail`
+
+```json
+{
+  "$comment": "generated from analysis.result_specs.specs()['llm'] — do not edit",
+  "description": "The `detail` of a criterion answered by `llm`, in the full shape (`detail_llm`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
   "anyOf": [
     {"type": "null"},
     {
-      "if": {
-        "properties": {
-          "aggregate": {
-            "properties": {
-              "rule": {"const": "mean"}
-            },
-            "required": ["rule"]
-          }
-        },
-        "required": ["aggregate"]
-      },
-      "then": {"$ref": "#/$defs/detail_llm_mean"},
-      "else": {"$ref": "#/$defs/detail_llm"},
+      "$ref": "#/$defs/detail_llm",
       "properties": {
-        "aggregate": {"$ref": "#/$defs/aggregate_block"}
+        "aggregate": {"$ref": "#/$defs/whole_detail_aggregate"}
       }
     }
   ]
@@ -4608,6 +4724,30 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           },
           "description": "What the loop was shown, one entry per unit whose loop ran (only with references and a guide)"
         }
+      }
+    }
+  ]
+}
+```
+
+### <a id="def-mean_detail_aggregate"></a>`mean_detail_aggregate`
+
+```json
+{
+  "$ref": "#/$defs/aggregate_block",
+  "description": "`detail.aggregate` of a detail in the stable-keys shape: a scored `mean`'s (rule `mean`, `from` null), or a documents-level any / worst / all that kept whole the chosen document's own answer, a pages-level `mean`, and names it in `from` (analysis.aggregate.aggregate_level)",
+  "anyOf": [
+    {
+      "properties": {
+        "rule": {"const": "mean"},
+        "from": {"type": "null"}
+      }
+    },
+    {
+      "properties": {
+        "rule": {"enum": ["any", "worst", "all"]},
+        "level": {"const": "documents"},
+        "from": {"type": "string"}
       }
     }
   ]
@@ -5073,32 +5213,54 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-scored_mean_entry"></a>`scored_mean_entry`
+
+```json
+{
+  "description": "Holds for a scored criterion entry whose `detail` was aggregated by `mean`: a scored `mean` averages its members and keeps no one member's detail, so `from` is null -- and `whole_detail_aggregate` then leaves only the stable-keys shape (analysis.aggregate.aggregate_level)",
+  "properties": {
+    "scored": {"const": true},
+    "detail": {
+      "required": ["aggregate"],
+      "properties": {
+        "aggregate": {
+          "required": ["rule"],
+          "properties": {
+            "rule": {"const": "mean"}
+          }
+        }
+      }
+    }
+  }
+}
+```
+
 ### <a id="def-text_detail"></a>`text_detail`
 
 ```json
 {
-  "description": "An `text` detail, or null (skipped, errored)",
-  "anyOf": [
-    {"type": "null"},
-    {
-      "if": {
-        "properties": {
-          "aggregate": {
-            "properties": {
-              "rule": {"const": "mean"}
-            },
-            "required": ["rule"]
-          }
-        },
-        "required": ["aggregate"]
-      },
-      "then": {"$ref": "#/$defs/detail_text_mean"},
-      "else": {"$ref": "#/$defs/detail_text"},
-      "properties": {
-        "aggregate": {"$ref": "#/$defs/aggregate_block"}
-      }
+  "$comment": "generated from analysis.result_specs.specs()['text'] — do not edit",
+  "description": "The `detail` of a criterion answered by `text`, or null, in the shape its own keys show: with an `aggregate` block and without `found` or `count` or `best_ratio` or `snippets` or `searched_chars` or `text_source` (which only a whole detail carries), the stable-keys shape (`detail_text_mean`); otherwise the full shape (`text_whole_detail`, null included)",
+  "if": {
+    "required": ["aggregate"],
+    "not": {
+      "anyOf": [
+        {"required": ["found"]},
+        {"required": ["count"]},
+        {"required": ["best_ratio"]},
+        {"required": ["snippets"]},
+        {"required": ["searched_chars"]},
+        {"required": ["text_source"]}
+      ]
     }
-  ]
+  },
+  "then": {
+    "$ref": "#/$defs/detail_text_mean",
+    "properties": {
+      "aggregate": {"$ref": "#/$defs/mean_detail_aggregate"}
+    }
+  },
+  "else": {"$ref": "#/$defs/text_whole_detail"}
 }
 ```
 
@@ -5118,6 +5280,24 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "source": {"type": "string"},
     "chars": {"type": "integer", "minimum": 0}
   }
+}
+```
+
+### <a id="def-text_whole_detail"></a>`text_whole_detail`
+
+```json
+{
+  "$comment": "generated from analysis.result_specs.specs()['text'] — do not edit",
+  "description": "The `detail` of a criterion answered by `text`, in the full shape (`detail_text`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
+  "anyOf": [
+    {"type": "null"},
+    {
+      "$ref": "#/$defs/detail_text",
+      "properties": {
+        "aggregate": {"$ref": "#/$defs/whole_detail_aggregate"}
+      }
+    }
+  ]
 }
 ```
 
@@ -5199,5 +5379,69 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "reasoning_tokens": {"type": ["integer", "null"]},
     "total_tokens": {"type": ["integer", "null"]}
   }
+}
+```
+
+### <a id="def-whole_detail_aggregate"></a>`whole_detail_aggregate`
+
+```json
+{
+  "$ref": "#/$defs/aggregate_block",
+  "description": "`detail.aggregate` of a detail in the full shape: any rule, but not a scored `mean`'s (rule `mean` with `from` null) -- an unjudged (`score: false`) aggregate keeps its first member's whole detail under every rule, `mean` included, and `from` names it; any / worst / all always name the member kept (analysis.aggregate.aggregate_level)",
+  "if": {
+    "required": ["rule"],
+    "properties": {
+      "rule": {"enum": ["any", "worst", "all"]}
+    }
+  },
+  "then": {
+    "properties": {
+      "from": {"type": "string"}
+    }
+  },
+  "not": {
+    "required": ["rule", "from"],
+    "properties": {
+      "rule": {"const": "mean"},
+      "from": {"type": "null"}
+    }
+  }
+}
+```
+
+### <a id="def-whole_detail_entry"></a>`whole_detail_entry`
+
+```json
+{
+  "description": "Holds for a criterion entry whose `detail` can only be in the full shape (or null), whatever its keys: `score: false` (an unjudged aggregate keeps a member's whole detail under every rule), or a documents-level any / worst / all when the `pages` rule is not `mean` (null under `scope: \"document\"`) -- only a scored pages `mean` hands the documents level a stable-keys answer to keep whole (a document of one page passes its page's full detail through) (analysis.aggregate.aggregate_level)",
+  "anyOf": [
+    {
+      "properties": {
+        "scored": {"const": false}
+      }
+    },
+    {
+      "properties": {
+        "detail": {
+          "required": ["aggregate"],
+          "properties": {
+            "aggregate": {
+              "properties": {
+                "rule": {"enum": ["any", "worst", "all"]},
+                "level": {"const": "documents"}
+              }
+            }
+          }
+        },
+        "aggregate_used": {
+          "properties": {
+            "pages": {
+              "not": {"const": "mean"}
+            }
+          }
+        }
+      }
+    }
+  ]
 }
 ```

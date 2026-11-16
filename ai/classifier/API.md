@@ -188,8 +188,10 @@ reasoning can be turned OFF may carry a `fast` block; `options.mode: "fast"`
 entries that can ([§ Fast mode](#fast-mode--a-one-token-readout) is what a
 caller gets). Muse Glimmer has none — its template's lowest reasoning level
 is `low` — and neither has `qwen2.5-vl`; either can still be the escalation
-model, which answers reasoned. The checked-in blocks (neither sets
-`calibration` or `escalate_below` yet: the raw readout, escalating under 80):
+model, which answers reasoned. The checked-in blocks (`qwen3.8-solo`'s
+`calibration` and `escalate_below` were measured on the ZT-603 evaluation set
+— [§ Adaptive mode](#adaptive-mode--escalate-when-unsure); `qwen3.5-4b` sets
+neither yet: the raw readout, escalating under 80):
 
 ```yaml
   qwen3.5-4b:
@@ -203,6 +205,9 @@ model, which answers reasoned. The checked-in blocks (neither sets
       strip_markers: ["<|think_on|>", "<|think_minimal|>", "<|think_low|>", "<|think_medium|>",
                       "<|think_high|>", "<|think_xhigh|>", "<|think_max|>", "<|think_extreme|>",
                       "<|think_ultracode|>"]
+      calibration:
+        rating: {temperature: 1.834, n: 287, fitted_on: "2026-11-16", ground_truth: mixed}
+      escalate_below: {rating: 50}
 ```
 
 | Field | Default | What it does |
@@ -1666,6 +1671,20 @@ document, its `detail` is still its type's shape, plus one block:
 | `mean` | Only the type's **stable** keys — those that mean the same on every member (a `text` pattern, a `cv` detector's thresholds and parameters, an `llm` hint and `mode`) — plus `metric` and `value` = the mean of the members' values, and the rebuilt keys. For `cv` that is the mean measurement (e.g. mean `mean_intensity`), not the mean score. Per-member keys (`measurements`, `snippets`, `text_sent`, an adaptive unit's `escalation`) are in `items[]`. The stable keys are copied from the FIRST member: under `adaptive`, where one page may escalate and another not, `model`, `mode` and `image_sent` there are that member's — read each unit's in `items[]`, and the count in `escalations` |
 | `sum` (`text`) | The full match record with the counts added; `values` holds each member's count |
 
+**The table is one level's; the shape of the result follows both.** The
+documents level keeps what the pages level made: under `any` / `worst` /
+`all` the chosen document's own answer, whole — in the stable-keys shape when
+that document's pages were combined by a scored `mean` (a one-page document
+passes its page's full detail through). And a `score: false` criterion
+judges nothing, so EVERY rule, `mean` included, keeps its first member's whole
+detail (`from` names it; `values` still holds every member's value). So
+`detail.aggregate.rule` alone does not say which shape a detail is — its keys
+do: the stable-keys shape has the `aggregate` block and none of the
+per-member keys (`text_sent` / `confidence`, `found` / `count` / `snippets` /
+…, `detector_matches` / `best_score`, `measurements`). `classifier.schemas.json`
+tells them apart the same way (`<type>_detail`) and admits each shape only
+where the aggregator emits it ([`API_SCHEMAS.md`](API_SCHEMAS.md)).
+
 A **rebuilt** key (`rebuilt: true` in [`GET /criterion-types`](#get-criterion-types);
 today only an adaptive `llm` criterion's `escalations`) is rebuilt from EVERY
 counted member at every level, under every rule — never copied from the
@@ -2985,6 +3004,11 @@ either. Read it in `classifier_escalations_total{model, why, outcome}`
 unit's `detail.escalation`.
 
 **Tuning `escalate_below`.** The default 80 is a guess until it is measured.
+`qwen3.8-solo`'s is measured (2026-11-16, the ZT-603 evaluation set, escalating
+to `muse-glimmer`): 50, with the readout temperature 1.834. On the 140-pair
+holdout adaptive answered 88.6% right against the reasoned 89.3% (the floor
+88.3%), escalating 9.3% of pages at 1.75 model-seconds a page against 4.53;
+thresholds 50–80 were within one or two pages of each other on both splits.
 `bin/confidence_calibration.py --mode fast`
 ([§ Confidence](#confidence--measured-then-calibrated)) runs the readout and
 the reasoned answer on labelled pages and prints, for each threshold from 50
@@ -4450,8 +4474,8 @@ curl http://localhost:4001/v1/classifier/models -H "Authorization: Bearer sk-123
                   "text_only_scoring": false, "fast": true},
      "reasoning": {"style": "chat_template_kwargs", "key": "reasoning_effort", "value": "low"},
      "max_concurrent": 3, "…": "…",
-     "fast": {"top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02, "calibrated": [],
-              "escalate_below": {"rating": 80}}}
+     "fast": {"top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02, "calibrated": ["rating"],
+              "escalate_below": {"rating": 50}}}
   ]
 }
 ```

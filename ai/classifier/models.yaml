@@ -443,6 +443,14 @@ models:
         - "<|think_max|>"
         - "<|think_extreme|>"
         - "<|think_ultracode|>"
-      # calibration / escalate_below unset: the raw readout, and adaptive
-      # escalates under 80 (the default), until bin/confidence_calibration.py
-      # --mode fast on the ZT-603 evaluation set prints both.
+      # Fitted 2026-11-16 by bin/confidence_calibration.py --mode fast on the
+      # ZT-603 evaluation set (tune 287 scored pairs; muse-glimmer as the
+      # escalation model). The raw readout is overconfident (mean 0.92 at
+      # 0.885 accuracy); T 1.834 cut holdout ECE 0.064 -> 0.049. 50 is the
+      # cheapest threshold within 1 point of muse's accuracy on tune, and
+      # held on the 140-pair holdout (adaptive 88.6% vs muse 89.3%, floor
+      # 88.3%, 9.3% escalated, 1.75 vs 4.53 model-seconds a page). Re-fit
+      # after a model, prompt or template change.
+      calibration:
+        rating: {temperature: 1.834, n: 287, fitted_on: "2026-11-16", ground_truth: mixed}
+      escalate_below: {rating: 50}

@@ -6,8 +6,11 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
     (``api.schemas.AssessRequest``, ``api.reference_schemas.ReferenceRequest``
     / ``ReferencePatch``), ``CriterionInput`` (the result's
     ``request.criteria``), the jobs models (``common.jobs.model``), each
-    criterion type's ``detail`` from its ``ResultSpec`` -- the full shape and
-    the stable-keys shape a ``mean`` aggregate keeps -- and each OpenCV
+    criterion type's ``detail`` from its ``ResultSpec`` -- the full shape, the
+    stable-keys shape a ``mean`` aggregate keeps, and the selector between
+    them, which tells them apart by the keys only a whole detail carries
+    (:func:`detail_selectors`; ``result_shape.whole_only_keys``, which
+    ``test_result_specs.py``'s own check shares) -- and each OpenCV
     detector's ``measurements`` from its ``DetectorSpec`` (with
     ``cv_measurements``, which checks a cv ``detail``'s measurements against
     its own ``detector``). ``API_SCHEMAS_UPDATE=1`` rewrites them and
@@ -29,6 +32,13 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
       (references) run, measured confidence, a fast readout (``options.mode:
       "fast"``, alone and under ``mean``), an adaptive one (stood, escalated,
       under ``mean``), a failed model, a cv criterion on a text document;
+    * every aggregate rule pairing (pages x documents, and a document-scope
+      text criterion's documents rule), scored and ``score: false``, for
+      every type, over two documents of two pages each -- the detail shape
+      depends on both levels' rules and on ``score``, not on the top-level
+      rule alone -- and, per type, real details changed into a shape the
+      producer never emits there (a key added or dropped, the wrong rule,
+      the wrong entry), each of which must fail;
     * the four artifact routes (``api.artifacts.build_artifacts_router`` over
       a registry stub that returns the job): the manifest, scoped and not,
       every file kind, the zip, the DELETE and its 404 / 410 afterwards.
@@ -43,6 +53,7 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import math
 import os
@@ -58,7 +69,7 @@ import pytest
 
 from common.apidocs import generate, postman, render, schemas
 
-from result_shape import ENTRY_KEYS
+from result_shape import ENTRY_KEYS, whole_only_keys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SERVICE_DIR = ROOT / "ai" / "classifier"
@@ -100,6 +111,55 @@ def schema_file():
 # -- (a) the generated schemas ---------------------------------------------------------------
 
 
+# A type whose `detail` carries more than its ResultSpec types: cv's
+# `measurements` are its own detector's (`cv_measurements`, generated below).
+DETAIL_CHECKS = {"cv": [{"$ref": "#/$defs/cv_measurements"}]}
+
+
+def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
+    """``<type>_whole_detail`` (the full shape, or null) and ``<type>_detail``
+    (the selector the criterion entry applies). The shape is told from the
+    detail's OWN keys, not from its rule -- an unjudged (``score: false``)
+    aggregate keeps a member's whole detail under every rule, ``mean``
+    included, and a documents-level any / worst / all keeps the chosen
+    document's answer whole, a pages-level ``mean`` in the stable-keys shape
+    (analysis.aggregate.aggregate_level). Each shape's ``aggregate`` block is
+    checked against the rules that can make it (the hand-written
+    ``whole_detail_aggregate`` / ``mean_detail_aggregate``); what needs the
+    entry's ``scored`` / ``aggregate_used`` is in ``criterion_entry``
+    (``whole_detail_entry``, ``scored_mean_entry``)."""
+    whole_only = whole_only_keys(spec)
+    assert whole_only, (f"{type_}: every required detail key is kept by `mean`, so its two "
+                        "detail shapes cannot be told apart by their keys")
+    checks = {"allOf": DETAIL_CHECKS[type_]} if type_ in DETAIL_CHECKS else {}
+    named = " or ".join(f"`{key}`" for key in whole_only)
+    whole = {
+        "$comment": generate.generated_comment(source),
+        "description": (f"The `detail` of a criterion answered by `{type_}`, in the full shape "
+                        f"(`detail_{type_}`) -- a unit's own, a member's kept whole by an aggregate "
+                        "(any / worst / all; every rule under `score: false`) or a scored text `sum`'s "
+                        "record -- or null (skipped, errored)"),
+        "anyOf": [
+            {"type": "null"},
+            {"$ref": f"#/$defs/detail_{type_}",
+             "properties": {"aggregate": {"$ref": "#/$defs/whole_detail_aggregate"}}, **checks},
+        ],
+    }
+    selector = {
+        "$comment": generate.generated_comment(source),
+        "description": (f"The `detail` of a criterion answered by `{type_}`, or null, in the shape its "
+                        f"own keys show: with an `aggregate` block and without {named} (which only a "
+                        f"whole detail carries), the stable-keys shape (`detail_{type_}_mean`); "
+                        f"otherwise the full shape (`{type_}_whole_detail`, null included)"),
+        "if": {"required": ["aggregate"],
+               "not": {"anyOf": [{"required": [key]} for key in whole_only]}},
+        "then": {"$ref": f"#/$defs/detail_{type_}_mean",
+                 "properties": {"aggregate": {"$ref": "#/$defs/mean_detail_aggregate"}}, **checks},
+        "else": {"$ref": f"#/$defs/{type_}_whole_detail"},
+    }
+    return {("$defs", f"{type_}_detail"): selector, ("$defs", f"{type_}_whole_detail"): whole}
+
+
 def generated_schemas() -> Dict[tuple, Any]:
     from analysis.result_specs import AGGREGATE_FIELD, specs
     from api.reference_schemas import ReferencePatch, ReferenceRequest
@@ -131,9 +191,12 @@ def generated_schemas() -> Dict[tuple, Any]:
         mean = generate.from_result_spec(types.SimpleNamespace(type=spec.type, fields=kept),
                                          source=f"{source}, the stable keys a `mean` keeps")
         rebuilt = ", the rebuilt keys (from every member)" if spec.rebuilt() else ""
-        mean["description"] = (f"`detail` of a `{type_}` criterion aggregated by `mean`: only the stable "
-                               f"keys{rebuilt}, `metric`, `value` (the members' mean) and `aggregate`")
+        mean["description"] = (f"`detail` of a `{type_}` criterion aggregated by a scored `mean` (and kept "
+                               "whole by a documents-level any / worst / all that chose a document whose "
+                               f"pages it aggregated): only the stable keys{rebuilt}, `metric`, `value` "
+                               "(the members' mean) and `aggregate`")
         out[("$defs", f"detail_{type_}_mean")] = mean
+        out.update(detail_selectors(type_, spec, source))
     functions = {fn.__name__: fn for fn in REGISTRY.values()}
     cases = {}
     for name, fn in sorted(functions.items()):
@@ -572,6 +635,214 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
         C(name="q", type="llm", score=False,
           options={"model": fast_model, "mode": "adaptive", "escalate_below": 80})]))
     assert _entries(unjudged)["q"]["detail"]["escalations"]["escalated"] == 1
+
+
+# -- (b) every aggregate rule at both levels -----------------------------------------------------
+#
+# A criterion entry's `detail` shape depends on BOTH levels' rules and on `score`, not on the
+# top-level rule alone: the documents level keeps its chosen member's detail whole under any /
+# worst / all -- a pages-level `mean` detail when the pages rule was `mean` -- and an unscored
+# (`score: false`) aggregate keeps its first member's whole detail under every rule, `mean`
+# included (analysis.aggregate.aggregate_level). So every pairing runs, scored and not, over
+# two documents of two pages each (both levels combine two members), through the real
+# producer, and each completed result is checked against the published schema.
+
+_RULES = ("any", "worst", "all", "mean")
+# type -> (criterion name, its options, the rules it takes). `score: false` needs geometry
+# (CriterionInput.can_locate): the llm loop's boxes, a cv feature detector -- so the scored
+# runs use the same criteria, and only `score` differs.
+_AGGREGATE_TYPES = {
+    "llm": ("has a meter", {"hint": "presence", "boxes": True}, _RULES),
+    "text": ("Net 30", {}, _RULES + ("sum",)),
+    "detector": ("has bicycle", {}, _RULES),
+    "cv": ("has text", {}, _RULES),
+}
+
+
+def _rule_matrix():
+    for type_, (_, _, rules) in _AGGREGATE_TYPES.items():
+        for pages in rules:
+            for documents in rules:
+                for scored in (True, False):
+                    yield pytest.param(
+                        type_, pages, documents, scored,
+                        id=f"{type_}-pages_{pages}-documents_{documents}-{'scored' if scored else 'unscored'}")
+    # A document-scope text criterion: one unit per document, so only the documents level.
+    for documents in _AGGREGATE_TYPES["text"][2]:
+        for scored in (True, False):
+            yield pytest.param("text", None, documents, scored,
+                               id=f"text_document_scope-documents_{documents}-{'scored' if scored else 'unscored'}")
+
+
+def _pairing(type_: str, pages, documents: str, scored: bool) -> dict:
+    """The result of one pairing: the `type_` criterion of _AGGREGATE_TYPES
+    over two copies of a two-page invoice (`pages` None: document scope)."""
+    from api.schemas import CriterionInput as C
+
+    name, options, _ = _AGGREGATE_TYPES[type_]
+    if pages is None:
+        options = {**options, "scope": "document", "aggregate": {"documents": documents}}
+    else:
+        options = {**options, "aggregate": {"pages": pages, "documents": documents}}
+    pdf = (DOCS / "invoice_two_page.pdf").read_bytes()
+    return _run([_doc(pdf, "a.pdf"), _doc(pdf, "b.pdf")],
+                [C(name=name, type=type_, score=scored, options=options)])
+
+
+def _result_errors(schema_file, result) -> list:
+    return schemas.validate(schemas.standalone({"$ref": "#/$defs/assess_result"}, schema_file.defs), result)
+
+
+@pytest.mark.parametrize("type_, pages, documents, scored", list(_rule_matrix()))
+def test_every_aggregate_rule_pairing(schema_file, model, detector, type_, pages, documents, scored):
+    name = _AGGREGATE_TYPES[type_][0]
+    result = _pairing(type_, pages, documents, scored)
+    entry = _entries(result)[name]
+    # Both levels really ran: ok, every unit answered, two documents combined last.
+    assert entry["status"] == "ok", (entry["status"], entry["reason"])
+    assert entry["method"] == type_ and entry["scored"] is scored
+    assert entry["aggregate_used"]["pages"] == pages and entry["aggregate_used"]["documents"] == documents
+    assert len(entry["items"]) == (2 if pages is None else 4)
+    assert all(unit["status"] == "ok" for unit in entry["items"]), [u["reason"] for u in entry["items"]]
+    block = entry["detail"]["aggregate"]
+    assert (block["rule"], block["level"]) == (documents, "documents")
+    assert sorted(block["values"]) == ["document 0", "document 1"]
+    errors = _result_errors(schema_file, result)
+    if errors:
+        # Say which declared shape the detail is (the anyOf's own message names only the null
+        # branch): its errors against the full shape and against the stable-keys `mean` one.
+        shapes = {shape: schemas.validate(schemas.standalone({"$ref": f"#/$defs/{shape}"}, schema_file.defs),
+                                          entry["detail"])
+                  for shape in (f"detail_{type_}", f"detail_{type_}_mean")}
+        pytest.fail(f"{type_} pages={pages} documents={documents} score={scored}: the result fails "
+                    f"{SCHEMAS_PATH.name}; detail.aggregate.rule={block['rule']!r}, detail keys "
+                    f"{sorted(entry['detail'])}; against each shape: {shapes}; whole result: {errors}")
+
+
+def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
+    """Four real pairings of a `type_` criterion, checked valid -- the two
+    shapes under the rule that makes each, and the two the old rule-based
+    choice refused -- then changed into what the producer never emits: why
+    -> the changed result."""
+    from analysis.result_specs import specs
+
+    name = _AGGREGATE_TYPES[type_][0]
+    whole_only = whole_only_keys(specs()[type_])
+    runs = {
+        "mean": _pairing(type_, "any", "mean", True),       # a scored mean: stable keys, `from` null
+        "kept": _pairing(type_, "mean", "any", True),       # a documents `any` of pages means: kept whole
+        "whole": _pairing(type_, "any", "any", True),       # the full shape, `from` the chosen document
+        "unscored": _pairing(type_, "any", "mean", False),  # the full shape under `mean`, `from` set
+    }
+    for label, result in runs.items():
+        assert _result_errors(schema_file, result) == [], label
+    detail = {label: _entries(result)[name]["detail"] for label, result in runs.items()}
+    # The two shapes the old choice (by the top-level rule alone) refused.
+    assert detail["kept"]["aggregate"]["rule"] == "any" and not set(whole_only) & set(detail["kept"])
+    assert detail["unscored"]["aggregate"]["rule"] == "mean" and set(whole_only) <= set(detail["unscored"])
+    assert detail["mean"]["aggregate"]["from"] is None and detail["unscored"]["aggregate"]["from"]
+
+    mean_keys = set(schema_file.defs[f"detail_{type_}_mean"]["properties"])
+    # A key only the full shape declares that does not decide the shape (a
+    # `when` key), else one nothing declares.
+    stray = next((key for key in specs()[type_].fields
+                  if key not in mean_keys and key not in whole_only), "undeclared")
+
+    def changed(label: str, *, item_detail=None, **entry) -> dict:
+        result = copy.deepcopy(runs[label])
+        target = _entries(result)[name]
+        target.update(copy.deepcopy(entry))
+        if item_detail is not None:
+            target["items"][0]["detail"] = item_detail
+        return result
+
+    def block(label: str, **changes) -> dict:
+        return {**detail[label]["aggregate"], **changes}
+
+    first_item = _entries(runs["whole"])[name]["items"][0]["detail"]
+    return {
+        # Its keys.
+        "the full shape without one of its whole-only keys":
+            changed("whole", detail={k: v for k, v in detail["whole"].items() if k != whole_only[0]}),
+        "a whole-only key added to the stable-keys shape":
+            changed("mean", detail={**detail["mean"], whole_only[0]: detail["whole"][whole_only[0]]}),
+        f"`{stray}` added to the stable-keys shape":
+            changed("mean", detail={**detail["mean"], stray: {}}),
+        # Its own aggregate block.
+        "a scored `mean` (`from` null) in the full shape":
+            changed("mean", detail={**detail["whole"], "aggregate": detail["mean"]["aggregate"]}),
+        "the stable-keys shape under `sum`":
+            changed("mean", detail={**detail["mean"], "aggregate": block("mean", rule="sum")}),
+        "the stable-keys shape chosen by any at the pages level":
+            changed("kept", detail={**detail["kept"], "aggregate": block("kept", level="pages")}),
+        # The entry it is in.
+        "the stable-keys shape under `score: false`":
+            changed("unscored", detail=detail["mean"]),
+        "a stable-keys document chosen when the pages rule was not `mean`":
+            changed("whole", detail={**detail["kept"], "aggregate": detail["whole"]["aggregate"]}),
+        "a scored `mean` keeping one member's whole detail (`from` set)":
+            changed("mean", detail={**detail["whole"], "aggregate": block("mean", **{"from": "document 0"})}),
+        "the full shape chosen by any without naming the member (`from` null)":
+            changed("whole", detail={**detail["whole"], "aggregate": block("whole", **{"from": None})}),
+        "a stable-keys document chosen by any without naming it (`from` null)":
+            changed("kept", detail={**detail["kept"], "aggregate": block("kept", **{"from": None})}),
+        "an aggregate block on a unit's own detail":
+            changed("whole", item_detail={**first_item, "aggregate": detail["whole"]["aggregate"]}),
+    }
+
+
+@pytest.mark.parametrize("type_", list(_AGGREGATE_TYPES))
+def test_a_detail_in_the_wrong_shape_still_fails(schema_file, model, detector, type_):
+    """The schema tells a detail's shape from its own keys (the selector,
+    ``detail_selectors``) and still admits each shape only where the producer
+    emits it: each real detail changed into what the producer never emits
+    there fails (``_wrong_details``)."""
+    wrong = _wrong_details(schema_file, type_)
+    accepted = [why for why, result in wrong.items() if not _result_errors(schema_file, result)]
+    assert accepted == [], f"{type_}: {SCHEMAS_PATH.name} accepts {accepted}"
+
+
+def _mixed_pairing(type_: str, documents: str, first: str, second: str) -> dict:
+    """A scored pages `mean` under documents `documents` (any / worst /
+    all) over two documents of different lengths, `first` then `second`."""
+    from api.schemas import CriterionInput as C
+
+    name, options, _ = _AGGREGATE_TYPES[type_]
+    options = {**options, "aggregate": {"pages": "mean", "documents": documents}}
+    return _run([_doc((DOCS / first).read_bytes(), "a.pdf"), _doc((DOCS / second).read_bytes(), "b.pdf")],
+                [C(name=name, type=type_, score=True, options=options)])
+
+
+@pytest.mark.parametrize("type_", list(_AGGREGATE_TYPES))
+def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model, detector, type_):
+    """The one pairing where both shapes are real: under a scored pages
+    `mean`, a documents-level any / worst / all keeps the chosen document's
+    answer whole -- a pages-level `mean` (stable keys) for a two-page
+    document, but its page's own full detail for a one-page document, which
+    `mean` passes straight through. Each rule and order is checked against
+    the schema, and the shape against the document `from` names; which
+    document a rule chooses depends on the scores, so the full shape is
+    required somewhere across the three rules, not under each."""
+    from analysis.result_specs import specs
+
+    name = _AGGREGATE_TYPES[type_][0]
+    whole_only = set(whole_only_keys(specs()[type_]))
+    shapes = set()
+    for documents in ("any", "worst", "all"):
+        for first, second in (("invoice_native.pdf", "invoice_two_page.pdf"),
+                              ("invoice_two_page.pdf", "invoice_native.pdf")):
+            result = _mixed_pairing(type_, documents, first, second)
+            entry = _entries(result)[name]
+            where = (documents, first, second)
+            assert entry["status"] == "ok", (where, entry["status"], entry["reason"])
+            assert _result_errors(schema_file, result) == [], where
+            detail = entry["detail"]
+            one_page = "document 0" if first == "invoice_native.pdf" else "document 1"
+            whole = whole_only <= set(detail)
+            assert whole == (detail["aggregate"]["from"] == one_page), (where, detail["aggregate"])
+            shapes.add("whole" if whole else "mean")
+    # Both shapes really ran: the one-page document was chosen at least once.
+    assert shapes == {"whole", "mean"}, f"{type_}: only {shapes}"
 
 
 # -- (b) the artifact routes ---------------------------------------------------------------------

@@ -1140,7 +1140,7 @@
             "string",
             "null"
           ],
-          "description": "The member whose detail this is (any / worst)"
+          "description": "The member whose detail this is: the chosen one (any / worst / all), or the first under `score: false` (every rule, `mean` and `sum` included); null under a scored `mean` or a scored `sum`"
         },
         "values": {
           "type": "object",
@@ -1154,153 +1154,368 @@
         }
       }
     },
+    "whole_detail_aggregate": {
+      "$ref": "#/$defs/aggregate_block",
+      "description": "`detail.aggregate` of a detail in the full shape: any rule, but not a scored `mean`'s (rule `mean` with `from` null) -- an unjudged (`score: false`) aggregate keeps its first member's whole detail under every rule, `mean` included, and `from` names it; any / worst / all always name the member kept (analysis.aggregate.aggregate_level)",
+      "if": {
+        "required": [
+          "rule"
+        ],
+        "properties": {
+          "rule": {
+            "enum": [
+              "any",
+              "worst",
+              "all"
+            ]
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "from": {
+            "type": "string"
+          }
+        }
+      },
+      "not": {
+        "required": [
+          "rule",
+          "from"
+        ],
+        "properties": {
+          "rule": {
+            "const": "mean"
+          },
+          "from": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    "mean_detail_aggregate": {
+      "$ref": "#/$defs/aggregate_block",
+      "description": "`detail.aggregate` of a detail in the stable-keys shape: a scored `mean`'s (rule `mean`, `from` null), or a documents-level any / worst / all that kept whole the chosen document's own answer, a pages-level `mean`, and names it in `from` (analysis.aggregate.aggregate_level)",
+      "anyOf": [
+        {
+          "properties": {
+            "rule": {
+              "const": "mean"
+            },
+            "from": {
+              "type": "null"
+            }
+          }
+        },
+        {
+          "properties": {
+            "rule": {
+              "enum": [
+                "any",
+                "worst",
+                "all"
+              ]
+            },
+            "level": {
+              "const": "documents"
+            },
+            "from": {
+              "type": "string"
+            }
+          }
+        }
+      ]
+    },
+    "whole_detail_entry": {
+      "description": "Holds for a criterion entry whose `detail` can only be in the full shape (or null), whatever its keys: `score: false` (an unjudged aggregate keeps a member's whole detail under every rule), or a documents-level any / worst / all when the `pages` rule is not `mean` (null under `scope: \"document\"`) -- only a scored pages `mean` hands the documents level a stable-keys answer to keep whole (a document of one page passes its page's full detail through) (analysis.aggregate.aggregate_level)",
+      "anyOf": [
+        {
+          "properties": {
+            "scored": {
+              "const": false
+            }
+          }
+        },
+        {
+          "properties": {
+            "detail": {
+              "required": [
+                "aggregate"
+              ],
+              "properties": {
+                "aggregate": {
+                  "properties": {
+                    "rule": {
+                      "enum": [
+                        "any",
+                        "worst",
+                        "all"
+                      ]
+                    },
+                    "level": {
+                      "const": "documents"
+                    }
+                  }
+                }
+              }
+            },
+            "aggregate_used": {
+              "properties": {
+                "pages": {
+                  "not": {
+                    "const": "mean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "scored_mean_entry": {
+      "description": "Holds for a scored criterion entry whose `detail` was aggregated by `mean`: a scored `mean` averages its members and keeps no one member's detail, so `from` is null -- and `whole_detail_aggregate` then leaves only the stable-keys shape (analysis.aggregate.aggregate_level)",
+      "properties": {
+        "scored": {
+          "const": true
+        },
+        "detail": {
+          "required": [
+            "aggregate"
+          ],
+          "properties": {
+            "aggregate": {
+              "required": [
+                "rule"
+              ],
+              "properties": {
+                "rule": {
+                  "const": "mean"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "llm_detail": {
-      "description": "An `llm` detail, or null (skipped, errored)",
+      "$comment": "generated from analysis.result_specs.specs()['llm'] — do not edit",
+      "description": "The `detail` of a criterion answered by `llm`, or null, in the shape its own keys show: with an `aggregate` block and without `text_sent` or `confidence` (which only a whole detail carries), the stable-keys shape (`detail_llm_mean`); otherwise the full shape (`llm_whole_detail`, null included)",
+      "if": {
+        "required": [
+          "aggregate"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "text_sent"
+              ]
+            },
+            {
+              "required": [
+                "confidence"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/detail_llm_mean",
+        "properties": {
+          "aggregate": {
+            "$ref": "#/$defs/mean_detail_aggregate"
+          }
+        }
+      },
+      "else": {
+        "$ref": "#/$defs/llm_whole_detail"
+      }
+    },
+    "llm_whole_detail": {
+      "$comment": "generated from analysis.result_specs.specs()['llm'] — do not edit",
+      "description": "The `detail` of a criterion answered by `llm`, in the full shape (`detail_llm`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
       "anyOf": [
         {
           "type": "null"
         },
         {
-          "if": {
-            "properties": {
-              "aggregate": {
-                "properties": {
-                  "rule": {
-                    "const": "mean"
-                  }
-                },
-                "required": [
-                  "rule"
-                ]
-              }
-            },
-            "required": [
-              "aggregate"
-            ]
-          },
-          "then": {
-            "$ref": "#/$defs/detail_llm_mean"
-          },
-          "else": {
-            "$ref": "#/$defs/detail_llm"
-          },
+          "$ref": "#/$defs/detail_llm",
           "properties": {
             "aggregate": {
-              "$ref": "#/$defs/aggregate_block"
+              "$ref": "#/$defs/whole_detail_aggregate"
             }
           }
         }
       ]
     },
     "text_detail": {
-      "description": "An `text` detail, or null (skipped, errored)",
+      "$comment": "generated from analysis.result_specs.specs()['text'] — do not edit",
+      "description": "The `detail` of a criterion answered by `text`, or null, in the shape its own keys show: with an `aggregate` block and without `found` or `count` or `best_ratio` or `snippets` or `searched_chars` or `text_source` (which only a whole detail carries), the stable-keys shape (`detail_text_mean`); otherwise the full shape (`text_whole_detail`, null included)",
+      "if": {
+        "required": [
+          "aggregate"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "found"
+              ]
+            },
+            {
+              "required": [
+                "count"
+              ]
+            },
+            {
+              "required": [
+                "best_ratio"
+              ]
+            },
+            {
+              "required": [
+                "snippets"
+              ]
+            },
+            {
+              "required": [
+                "searched_chars"
+              ]
+            },
+            {
+              "required": [
+                "text_source"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/detail_text_mean",
+        "properties": {
+          "aggregate": {
+            "$ref": "#/$defs/mean_detail_aggregate"
+          }
+        }
+      },
+      "else": {
+        "$ref": "#/$defs/text_whole_detail"
+      }
+    },
+    "text_whole_detail": {
+      "$comment": "generated from analysis.result_specs.specs()['text'] — do not edit",
+      "description": "The `detail` of a criterion answered by `text`, in the full shape (`detail_text`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
       "anyOf": [
         {
           "type": "null"
         },
         {
-          "if": {
-            "properties": {
-              "aggregate": {
-                "properties": {
-                  "rule": {
-                    "const": "mean"
-                  }
-                },
-                "required": [
-                  "rule"
-                ]
-              }
-            },
-            "required": [
-              "aggregate"
-            ]
-          },
-          "then": {
-            "$ref": "#/$defs/detail_text_mean"
-          },
-          "else": {
-            "$ref": "#/$defs/detail_text"
-          },
+          "$ref": "#/$defs/detail_text",
           "properties": {
             "aggregate": {
-              "$ref": "#/$defs/aggregate_block"
+              "$ref": "#/$defs/whole_detail_aggregate"
             }
           }
         }
       ]
     },
     "detector_detail": {
-      "description": "An `detector` detail, or null (skipped, errored)",
+      "$comment": "generated from analysis.result_specs.specs()['detector'] — do not edit",
+      "description": "The `detail` of a criterion answered by `detector`, or null, in the shape its own keys show: with an `aggregate` block and without `detector_matches` or `best_score` (which only a whole detail carries), the stable-keys shape (`detail_detector_mean`); otherwise the full shape (`detector_whole_detail`, null included)",
+      "if": {
+        "required": [
+          "aggregate"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "detector_matches"
+              ]
+            },
+            {
+              "required": [
+                "best_score"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/detail_detector_mean",
+        "properties": {
+          "aggregate": {
+            "$ref": "#/$defs/mean_detail_aggregate"
+          }
+        }
+      },
+      "else": {
+        "$ref": "#/$defs/detector_whole_detail"
+      }
+    },
+    "detector_whole_detail": {
+      "$comment": "generated from analysis.result_specs.specs()['detector'] — do not edit",
+      "description": "The `detail` of a criterion answered by `detector`, in the full shape (`detail_detector`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
       "anyOf": [
         {
           "type": "null"
         },
         {
-          "if": {
-            "properties": {
-              "aggregate": {
-                "properties": {
-                  "rule": {
-                    "const": "mean"
-                  }
-                },
-                "required": [
-                  "rule"
-                ]
-              }
-            },
-            "required": [
-              "aggregate"
-            ]
-          },
-          "then": {
-            "$ref": "#/$defs/detail_detector_mean"
-          },
-          "else": {
-            "$ref": "#/$defs/detail_detector"
-          },
+          "$ref": "#/$defs/detail_detector",
           "properties": {
             "aggregate": {
-              "$ref": "#/$defs/aggregate_block"
+              "$ref": "#/$defs/whole_detail_aggregate"
             }
           }
         }
       ]
     },
     "cv_detail": {
-      "description": "An `cv` detail, or null (skipped, errored)",
+      "$comment": "generated from analysis.result_specs.specs()['cv'] — do not edit",
+      "description": "The `detail` of a criterion answered by `cv`, or null, in the shape its own keys show: with an `aggregate` block and without `measurements` (which only a whole detail carries), the stable-keys shape (`detail_cv_mean`); otherwise the full shape (`cv_whole_detail`, null included)",
+      "if": {
+        "required": [
+          "aggregate"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "measurements"
+              ]
+            }
+          ]
+        }
+      },
+      "then": {
+        "$ref": "#/$defs/detail_cv_mean",
+        "properties": {
+          "aggregate": {
+            "$ref": "#/$defs/mean_detail_aggregate"
+          }
+        },
+        "allOf": [
+          {
+            "$ref": "#/$defs/cv_measurements"
+          }
+        ]
+      },
+      "else": {
+        "$ref": "#/$defs/cv_whole_detail"
+      }
+    },
+    "cv_whole_detail": {
+      "$comment": "generated from analysis.result_specs.specs()['cv'] — do not edit",
+      "description": "The `detail` of a criterion answered by `cv`, in the full shape (`detail_cv`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a scored text `sum`'s record -- or null (skipped, errored)",
       "anyOf": [
         {
           "type": "null"
         },
         {
-          "if": {
-            "properties": {
-              "aggregate": {
-                "properties": {
-                  "rule": {
-                    "const": "mean"
-                  }
-                },
-                "required": [
-                  "rule"
-                ]
-              }
-            },
-            "required": [
-              "aggregate"
-            ]
-          },
-          "then": {
-            "$ref": "#/$defs/detail_cv_mean"
-          },
-          "else": {
-            "$ref": "#/$defs/detail_cv"
-          },
+          "$ref": "#/$defs/detail_cv",
           "properties": {
             "aggregate": {
-              "$ref": "#/$defs/aggregate_block"
+              "$ref": "#/$defs/whole_detail_aggregate"
             }
           },
           "allOf": [
@@ -1626,12 +1841,30 @@
                 "items": {
                   "properties": {
                     "detail": {
-                      "$ref": "#/$defs/llm_detail"
+                      "$ref": "#/$defs/llm_whole_detail",
+                      "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                      "properties": {
+                        "aggregate": false
+                      }
                     }
                   }
                 }
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "$ref": "#/$defs/whole_detail_entry"
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "$ref": "#/$defs/llm_whole_detail"
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
         {
@@ -1654,12 +1887,30 @@
                 "items": {
                   "properties": {
                     "detail": {
-                      "$ref": "#/$defs/text_detail"
+                      "$ref": "#/$defs/text_whole_detail",
+                      "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                      "properties": {
+                        "aggregate": false
+                      }
                     }
                   }
                 }
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "$ref": "#/$defs/whole_detail_entry"
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "$ref": "#/$defs/text_whole_detail"
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
         {
@@ -1682,12 +1933,30 @@
                 "items": {
                   "properties": {
                     "detail": {
-                      "$ref": "#/$defs/detector_detail"
+                      "$ref": "#/$defs/detector_whole_detail",
+                      "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                      "properties": {
+                        "aggregate": false
+                      }
                     }
                   }
                 }
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "$ref": "#/$defs/whole_detail_entry"
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "$ref": "#/$defs/detector_whole_detail"
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
         {
@@ -1710,12 +1979,30 @@
                 "items": {
                   "properties": {
                     "detail": {
-                      "$ref": "#/$defs/cv_detail"
+                      "$ref": "#/$defs/cv_whole_detail",
+                      "description": "A unit's own detail: the full shape, never an `aggregate` block",
+                      "properties": {
+                        "aggregate": false
+                      }
                     }
                   }
                 }
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "$ref": "#/$defs/whole_detail_entry"
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "$ref": "#/$defs/cv_whole_detail"
+                    }
+                  }
+                }
+              }
+            ]
           }
         },
         {
@@ -1733,6 +2020,26 @@
             "properties": {
               "detail": {
                 "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "$ref": "#/$defs/scored_mean_entry"
+          },
+          "then": {
+            "properties": {
+              "detail": {
+                "properties": {
+                  "aggregate": {
+                    "properties": {
+                      "from": {
+                        "type": "null"
+                      }
+                    }
+                  }
+                }
               }
             }
           }
@@ -4640,7 +4947,7 @@
     "detail_cv_mean": {
       "$comment": "generated from analysis.result_specs.specs()['cv'], the stable keys a `mean` keeps — do not edit",
       "type": "object",
-      "description": "`detail` of a `cv` criterion aggregated by `mean`: only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
+      "description": "`detail` of a `cv` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
       "additionalProperties": false,
       "required": [
         "metric",
@@ -4729,7 +5036,7 @@
     "detail_detector_mean": {
       "$comment": "generated from analysis.result_specs.specs()['detector'], the stable keys a `mean` keeps — do not edit",
       "type": "object",
-      "description": "`detail` of a `detector` criterion aggregated by `mean`: only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
+      "description": "`detail` of a `detector` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
       "additionalProperties": false,
       "required": [
         "metric",
@@ -4837,7 +5144,7 @@
     "detail_llm_mean": {
       "$comment": "generated from analysis.result_specs.specs()['llm'], the stable keys a `mean` keeps — do not edit",
       "type": "object",
-      "description": "`detail` of a `llm` criterion aggregated by `mean`: only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
+      "description": "`detail` of a `llm` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
       "additionalProperties": false,
       "required": [
         "metric",
@@ -4985,7 +5292,7 @@
     "detail_text_mean": {
       "$comment": "generated from analysis.result_specs.specs()['text'], the stable keys a `mean` keeps — do not edit",
       "type": "object",
-      "description": "`detail` of a `text` criterion aggregated by `mean`: only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
+      "description": "`detail` of a `text` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, `metric`, `value` (the members' mean) and `aggregate`",
       "additionalProperties": false,
       "required": [
         "metric",

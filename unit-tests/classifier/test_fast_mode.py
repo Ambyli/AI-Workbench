@@ -312,7 +312,9 @@ def test_the_checked_in_fast_blocks(checked_in):
     assert solo.fast.chat_template_kwargs == {"enable_thinking": False}
     assert solo.fast.extra_body == {"temperature": 0}
     assert (solo.fast.min_coverage, solo.fast.max_unseen_mass) == (0.5, 0.02)
-    assert solo.fast.calibration == {}
+    # Fitted 2026-11-16 on the ZT-603 evaluation set (models.yaml says how).
+    assert solo.fast.calibration["rating"].temperature == 1.834
+    assert solo.fast.escalate_below == {"rating": 50}
     # Every marker the shared template turns thinking back ON for.
     template = (llm_models.DEFAULT_PATH.parents[2] / "ai" / "jinja"
                 / "qwen_fixed_chat_template.jinja").read_text(encoding="utf-8")
@@ -1170,8 +1172,8 @@ def test_get_models_reports_fast(checked_in):
     by_id = {m["id"]: m for m in payload["models"]}
     assert by_id["qwen3.8-solo"]["supports"]["fast"] is True
     assert by_id["qwen3.8-solo"]["fast"] == {"top_logprobs": 64, "min_coverage": 0.5,
-                                             "max_unseen_mass": 0.02, "calibrated": [],
-                                             "escalate_below": {"rating": 80}}
+                                             "max_unseen_mass": 0.02, "calibrated": ["rating"],
+                                             "escalate_below": {"rating": 50}}
     assert by_id["qwen3.8-solo"]["vision"] is True
     assert by_id["qwen3.8-solo"]["max_images_per_prompt"] == 3
     assert by_id["muse-glimmer"]["supports"]["fast"] is False and by_id["muse-glimmer"]["fast"] is None

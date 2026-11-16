@@ -301,7 +301,7 @@ def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
     assert reg.get("quick").fast.escalate_below == {"rating": config.FAST_DEFAULT_ESCALATE_BELOW}
     assert config.FAST_DEFAULT_ESCALATE_BELOW == 80
     assert reg.get("thresholded").fast.escalate_below_for("rating") == 95
-    assert load_registry().get("qwen3.8-solo").fast.escalate_below == {"rating": 80}
+    assert load_registry().get("qwen3.8-solo").fast.escalate_below == {"rating": 50}
 
 
 @pytest.mark.parametrize("value, needle", [

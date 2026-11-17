@@ -61,6 +61,9 @@ FULL_USAGE = {
     ("verify/has solar panels#3", "verify"),
     ("reference/select#4", "select"),
     ("reference/describe", "describe"),
+    ("answer/what kind of page", "answer"),          # a typed answer's reasoned call
+    ("escalate_answer/what kind of page", "escalate_answer"),
+    ("score/answer/x", "score"),                     # a rating criterion named "answer/x"
     ("", "other"),
     ("has solar panels", "other"),  # a bare criterion name is never a kind
 ])

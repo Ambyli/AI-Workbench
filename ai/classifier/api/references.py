@@ -58,7 +58,11 @@ request, never a creation job that fails a minute later:
                      it). Inherited criteria keep their ``key``s, and two
                      sharing one is a 400 (send ``criteria`` explicitly),
                      and lose ``options.reference``, ``options.mode`` and
-                     ``options.escalate_below``.
+                     ``options.escalate_below``. A job with typed-answer
+                     criteria (``options.answer``) and no explicit
+                     ``criteria`` is a 400 (``config.FROM_JOB_TYPED_ANSWER``:
+                     a reference records reasoned 1-10 answers — the one
+                     seam a later phase changes).
                      Each criterion whose type, ``score`` and resolved
                      options match the job's takes the job's answer on that
                      item and its ACCEPTED regions there as supplied (the key
@@ -127,6 +131,7 @@ import config
 from config import (
     FROM_JOB_RAN_AS,
     FROM_JOB_READOUT_NOT_COPIED,
+    FROM_JOB_TYPED_ANSWER,
     FROM_JOB_THEN_BREAKDOWN,
     FROM_JOB_THEN_RESCORED,
     LLM_BBOX_GRID,
@@ -539,6 +544,15 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
     else:
         job_criteria, warning = _legacy_criteria(job_id, result)
         warnings.append(warning)
+    if model.criteria is None:
+        # A reference records reasoned 1-10 answers, so the job's typed
+        # criteria cannot be inherited — and dropping them would break a
+        # depends_on on them. The ONE seam a later phase (typed answers in
+        # references) changes. With explicit criteria, _same_question keeps a
+        # typed job answer off any criterion that is not the same question.
+        typed = [c.name for c in job_criteria if c.reports_answer()]
+        if typed:
+            raise _bad(FROM_JOB_TYPED_ANSWER.format(job_id=job_id, names=typed))
     # Which of the job's criteria started with a readout, by mode — read from
     # the job's OWN criteria, before the mode is stripped below: an errored
     # fast / adaptive unit (an incomplete or capped readout, and for

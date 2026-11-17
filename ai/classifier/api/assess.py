@@ -31,10 +31,11 @@ request rather than a job that fails in a worker a minute later:
      with a Retry-After, and none of the work below is done;
   1. validate the request (per-type options, caps, text patterns, unique
      names, dependencies, cycles, ``score: false`` only where there is
-     geometry, the static reference rules, the ``model`` / ``options.model``
-     ids and what each criterion's effective model can do — boxes and
-     references need vision, ``options.mode: "fast"`` / ``"adaptive"`` need
-     a ``fast:`` block, adaptive an available escalation model; a
+     geometry or a typed answer, the static reference rules, the ``model``
+     / ``options.model`` ids and what each criterion's effective model can
+     do — boxes and references need vision, ``options.mode: "fast"`` /
+     ``"adaptive"`` need a ``fast:`` block (and a typed answer labels the
+     readout can name), adaptive an available escalation model; a
      request-level ``mode``, JSON or multipart, is a named 400) —
      ``AssessRequest``;
   1b. resolve ``references`` against the store (``references.resolve``):
@@ -52,8 +53,10 @@ request rather than a job that fails in a worker a minute later:
      other kind (an SVG included) is one page. The sum is the job's ITEM
      count, capped at CLASSIFIER_MAX_ITEMS inclusively; over it is a 400
      naming each document's pages. A ``score: false`` criterion is refused
-     when NO document has a page image; a ``detector`` criterion is refused
-     when DETECTOR_URL is unset; a criterion on a text-only model (or an
+     when NO document has a page image, unless it reports a typed answer
+     (``options.answer`` — its label needs no image); a ``detector``
+     criterion is refused when DETECTOR_URL is unset; a criterion on a
+     text-only model (or an
      adaptive one whose escalation model is text-only) is refused when a
      photo would give it no text (OCR off, or ``options.ocr: never``);
   3b. with CLASSIFIER_SVG_FETCH_IMAGES on, fetch each SVG's external
@@ -343,7 +346,9 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
         )
 
     if all(d.kind in ("txt", "docx") for d in submitted):
-        blind = [c.name for c in model.criteria if not c.score]
+        # A typed answer's label is reported without a page image; only
+        # geometry needs one.
+        blind = [c.name for c in model.criteria if not c.score and not c.reports_answer()]
         if blind:
             kinds = sorted({d.kind for d in submitted})
             raise _bad(

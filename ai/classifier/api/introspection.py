@@ -1,6 +1,6 @@
 """The cheap introspection endpoints: what can I send, and what will run?
 
-Six routes that answer questions about the SERVICE rather than about a
+Seven routes that answer questions about the SERVICE rather than about a
 document, so a caller can check before submitting a job:
 
     GET /models          the model registry (models.yaml): every model a
@@ -11,6 +11,12 @@ document, so a caller can check before submitting a job:
                          pydantic models themselves), resolved defaults, and
                          the server caps — the live answer for THIS container.
     GET /hints           every hint value and the LLM rubric it selects.
+    GET /answer-types    every ``options.answer`` type (rating, yesno,
+                         choice, levels): its request schema, defaults, pass
+                         rule, readout, what it allows, its aggregate
+                         defaults, the caps and ``detail.answer``'s fields —
+                         from the ``@answer_spec`` declarations
+                         (``llm.answers``).
     GET /cv-detectors    every registered OpenCV detector name, grouped by the
                          function behind it.
     GET /document-kinds  the upload kinds, the text-match modes, the live OCR
@@ -23,8 +29,8 @@ Nothing here is a per-request setting: the limits come from the container's
 environment.
 
 Process flow position: mounted by ``main``; reads ``config``, ``cv.REGISTRY``,
-``analysis.ocr``, ``api.criterion_options`` and ``detector.client`` and
-touches no job state.
+``analysis.ocr``, ``api.criterion_options``, ``llm.answers`` and
+``detector.client`` and touches no job state.
 """
 
 from fastapi import APIRouter
@@ -74,6 +80,7 @@ from config import (
 from cv import REGISTRY
 from cv.result import spec_of
 from detector import client as detector_client
+from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
 from logger import logger
@@ -129,7 +136,10 @@ def list_criterion_types():
     adaptive's readout) may run on in THIS container — what ``adaptive``
     does, its ``escalation`` model here (``{id, available, env, catalog}``)
     and how ``escalate_below`` resolves (``{minimum, maximum, default,
-    resolution}``).
+    resolution}``). The ``answer`` block points at ``GET /answer-types``
+    (``options.answer``'s types, default, this container's ``max_labels``,
+    how it enters a criterion's identity); ``aggregate.typed_answers`` says
+    how the rules read a typed answer.
 
     Each type also carries ``result``: the shape of the ``detail`` it returns
     (``analysis.result_specs``) — its headline ``metric``, every field with
@@ -162,6 +172,22 @@ def list_hints():
     """
     logger.debug("list_hints: returning %d hint definitions", len(HINT_RUBRICS))
     return JSONResponse(content={"hints": HINT_RUBRICS})
+
+
+@router.get("/answer-types")
+def list_answer_types():
+    """Every ``options.answer`` type an ``llm`` criterion may send — the
+    1-10 ``rating`` (null, the default) and the typed ``yesno`` / ``choice``
+    / ``levels`` — from their ``@answer_spec`` declarations
+    (``llm.answers``): each type's request schema (``answer_schema``, from
+    its pydantic model), the defaults ``resolve()`` fills in, its ``pass``
+    rule, how fast and reasoned modes read it, what it allows (hint, boxes,
+    references, ``score: false``), its default aggregate rules, the adaptive
+    signal's floor and where its answer is in a result. Beside them: THIS
+    container's caps (``max_labels`` is ``CLASSIFIER_ANSWER_MAX_LABELS``),
+    how a typed answer is judged, the readout's letters / digits / number
+    codes, and ``detail.answer``'s fields."""
+    return JSONResponse(content=llm_answers.answer_types_payload())
 
 
 @router.get("/cv-detectors")

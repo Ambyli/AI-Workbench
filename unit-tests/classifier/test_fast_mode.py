@@ -314,7 +314,9 @@ def test_the_checked_in_fast_blocks(checked_in):
     assert (solo.fast.min_coverage, solo.fast.max_unseen_mass) == (0.5, 0.02)
     # Fitted 2026-11-16 on the ZT-603 evaluation set (models.yaml says how).
     assert solo.fast.calibration["rating"].temperature == 1.834
-    assert solo.fast.escalate_below == {"rating": 50}
+    assert solo.fast.escalate_below == {"rating": 50, "yesno": 80, "choice": 80, "levels": 80}
+    # The readout alphabet (the default, 52 letters) and the one-token label cap.
+    assert solo.fast.alphabet == config.FAST_DEFAULT_ALPHABET and solo.fast.label_cap == 52
     # Every marker the shared template turns thinking back ON for.
     template = (llm_models.DEFAULT_PATH.parents[2] / "ai" / "jinja"
                 / "qwen_fixed_chat_template.jinja").read_text(encoding="utf-8")
@@ -324,6 +326,7 @@ def test_the_checked_in_fast_blocks(checked_in):
     small = checked_in.get("qwen3.5-4b")
     assert small.fast.top_logprobs == 20 and not small.vision
     assert small.fast.chat_template_kwargs == {"enable_thinking": False}
+    assert small.fast.label_cap == 19                    # min(52, 20 - 1)
     assert checked_in.get("muse-glimmer").fast is None
     assert checked_in.get("qwen2.5-vl").fast is None
     assert checked_in.fast_ids() == ["qwen3.5-4b", "qwen3.8-solo"]
@@ -356,7 +359,15 @@ def test_qwen38_solo_top_logprobs_equals_its_max_logprobs():
     # 0 would cap every readout, even one listing all ten digits (estimate 0.0).
     ({"max_unseen_mass": 0.0}, "max_unseen_mass"),
     ({"strip_markers": [""]}, "strip_markers"),
-    ({"calibration": {"yesno": {"temperature": 1.0}}}, "calibration"),
+    ({"calibration": {"maybe": {"temperature": 1.0}}}, "calibration"),
+    ({"calibration": {"yesno": {"temperature": 0}}}, "temperature"),
+    ({"alphabet": "A"}, "fast.alphabet needs at least 2 characters"),
+    ({"alphabet": "ABA"}, "fast.alphabet repeats ['A']"),
+    ({"alphabet": "A B"}, "fast.alphabet may not hold [' ']"),
+    ({"alphabet": "AB1"}, "fast.alphabet may not hold ['1']"),
+    ({"alphabet": "AB:"}, "fast.alphabet may not hold [':']"),
+    ({"alphabet": "AB("}, "fast.alphabet may not hold ['(']"),
+    ({"alphabet": 7}, "alphabet"),
     ({"calibration": {"rating": {"temperature": 0}}}, "temperature"),
     ({"colour": "red"}, "Extra inputs"),
 ])
@@ -364,6 +375,43 @@ def test_invalid_fast_blocks_refuse_to_load(fast, needle):
     with pytest.raises(RegistryError) as info:
         parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={})
     assert needle in str(info.value)
+
+
+def test_typed_calibrations_and_thresholds_load():
+    """Phase 3: every answer type may carry a calibration and a threshold;
+    an alphabet sets the label cap."""
+    fast = {**QUICK_FAST, "top_logprobs": 30, "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+            "calibration": {"yesno": {"temperature": 1.2, "bias": -0.3},
+                            "choice": {"temperature": 0.9}},
+            "escalate_below": {"rating": 70, "yesno": 60, "choice": 50, "levels": 40}}
+    block = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={}).default.fast
+    assert block.calibration["yesno"].bias == -0.3 and block.calibration["choice"].temperature == 0.9
+    assert block.escalate_below == {"rating": 70, "yesno": 60, "choice": 50, "levels": 40}
+    assert block.label_cap == 26                         # min(26 letters, 30 - 1)
+    public = block.public()
+    assert public["alphabet"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ" and public["label_cap"] == 26
+    assert public["calibrated"] == ["yesno", "choice"]
+    assert list(public) == ["top_logprobs", "min_coverage", "max_unseen_mass", "alphabet",
+                            "label_cap", "calibrated", "escalate_below"]
+    # A small top_logprobs is the cap: min(52, 11 - 1) = 10.
+    small = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "top_logprobs": 11})),
+                           env={}).default.fast
+    assert small.label_cap == 10
+
+
+def test_a_readout_body_may_write_a_number_code():
+    """fast_body(max_tokens=k): a number code's digits + 1; the default
+    stays the one-token body (pinned below)."""
+    reg = parse_registry(_data(
+        o=_entry("http://o:1/x", "o", token_param="max_completion_tokens", fast={}),
+        q=_entry("http://q:1/x", "q", fast={}),
+    ), env={})
+    assert reg.get("q").fast_body([], max_tokens=3)["max_tokens"] == 3
+    assert reg.get("o").fast_body([], max_tokens=4)["max_completion_tokens"] == 4
+    assert reg.get("q").fast_body([]) == reg.get("q").fast_body([], max_tokens=1)
+    for bad in (0, -1, True):
+        with pytest.raises(ValueError, match="at least one token"):
+            reg.get("q").fast_body([], max_tokens=bad)
 
 
 def test_fast_body_exactly():
@@ -1171,9 +1219,12 @@ def test_get_models_reports_fast(checked_in):
     payload = json.loads(list_models().body.decode("utf-8"))
     by_id = {m["id"]: m for m in payload["models"]}
     assert by_id["qwen3.8-solo"]["supports"]["fast"] is True
-    assert by_id["qwen3.8-solo"]["fast"] == {"top_logprobs": 64, "min_coverage": 0.5,
-                                             "max_unseen_mass": 0.02, "calibrated": ["rating"],
-                                             "escalate_below": {"rating": 50}}
+    assert by_id["qwen3.8-solo"]["fast"] == {
+        "top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
+        "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52, "calibrated": ["rating"],
+        "escalate_below": {"rating": 50, "yesno": 80, "choice": 80, "levels": 80},
+    }
+    assert by_id["qwen3.5-4b"]["fast"]["label_cap"] == 19
     assert by_id["qwen3.8-solo"]["vision"] is True
     assert by_id["qwen3.8-solo"]["max_images_per_prompt"] == 3
     assert by_id["muse-glimmer"]["supports"]["fast"] is False and by_id["muse-glimmer"]["fast"] is None
@@ -1321,11 +1372,14 @@ def test_from_job_never_copies_an_errored_fast_units_observation(client, monkeyp
 
 
 def test_the_literal_types_spell_out_their_config_tuples():
-    """``Mode`` and ``FastAnswerType`` are written out for type checkers (a
-    ``Literal`` cannot take a variable); config.py is still the one source."""
+    """``Mode``, ``FastAnswerType`` and ``AnswerType`` are written out for
+    type checkers (a ``Literal`` cannot take a variable); config.py is still
+    the one source."""
     import typing
 
     from api import criterion_options
+    from llm import answers as llm_answers
 
     assert typing.get_args(criterion_options.Mode) == config.MODES
     assert typing.get_args(llm_models.FastAnswerType) == config.FAST_ANSWER_TYPES
+    assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES

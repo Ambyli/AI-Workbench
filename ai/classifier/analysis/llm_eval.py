@@ -44,6 +44,23 @@ its declaration's ``rebuild`` (``combine_escalations``) sums the members'
 at every aggregate level, so a criterion over five pages reads "escalated on
 2 of 5 pages".
 
+**A typed ``options.answer``** (yesno / choice / levels — ``llm.answers``)
+asks for and reports a LABEL (``detail.answer``) instead of the 1-10
+rating: reasoned, ``build_llm_prompt(answer=…)`` and the typed validator
+(label ``answer/<name>``, call kind ``answer`` — never measured, so no
+``llm.confidence`` block); fast, ``_typed_readout`` — one letter / digit
+per label, or a number code above the model's ``label_cap``
+(``llm.answers.readout_scheme``, the same function the submit check
+calls) — rated by ``llm.answers.rate_typed``; adaptive, that readout and,
+when its signal is under ``fast.escalate_below.<answer type>``, the typed
+reasoned call on the escalation model (label ``escalate_answer/<name>``).
+A judged typed answer scores 10 / 1 (PASS iff P(pass) > 0.5, never
+MARGINAL); its detail carries ``answer``, never ``hint`` or
+``confidence``. It is never guided by references, and its box gate is the
+final answer — a yesno answered yes (``llm.answers.wants_boxes``), never a
+score. ``combine_answers`` rebuilds ``detail.answer`` at every aggregate
+level (``analysis.aggregate._typed_level``).
+
 A TEXT-ONLY model (``vision: false``) is sent the text layer and no image;
 an item with no text at all fails the unit ("no text available for a
 text-only model"), and the box loop never runs for it (the submit refuses
@@ -109,6 +126,8 @@ imports ``analysis``) — left out under the criterion's ``options.ocr:
                        ``reference`` guide passed through).
     _guided()        — the reference-guided scoring calls, combined.
     _readout()       — the one-token readout, rated (fast and adaptive).
+    _typed_readout() — the same for a typed answer (letters / digits /
+                       number codes), rated by ``llm.answers.rate_typed``.
     _fast()          — ``options.mode: "fast"``: the readout or a unit error.
     _adaptive()      — ``options.mode: "adaptive"``: the readout, escalated
                        when unsure (``_escalate``, the reasoned call on the
@@ -146,6 +165,7 @@ from analysis.result_specs import (
     METRIC_FIELD,
     REFERENCE_FIELD,
     FieldSpec,
+    RebuildContext,
     ResultSpec,
     result_spec,
     with_metric,
@@ -171,17 +191,22 @@ from config import (
     FAST_UNIT_ERROR_FIX,
     MAX_LLM_RETRIES,
     READOUT_MODES,
+    READOUT_SCHEME_CHANGED,
+    SCORE_HI,
+    SCORE_LO,
+    TYPED_PASS_ABOVE,
 )
 # Modules, not names: a test scripts the model by replacing
 # `llm.client.call_model` / `call_model_json`, and must reach the one object
 # every caller uses; the registry is looked up at call time (tests swap it).
+from llm import answers as llm_answers
 from llm import boxes as llm_boxes
 from llm import client as llm_client
 from llm import confidence as llm_confidence
 from llm import models as llm_models
 from llm.models import ModelSpec
 from llm.prompts import ReferenceExample, build_llm_prompt
-from llm.validate import answer_validator
+from llm.validate import answer_validator, typed_validator
 from logger import logger
 from metrics import escalations_total, reference_calls_total
 
@@ -263,14 +288,15 @@ def _unit_escalations(
     )
 
 
-def combine_escalations(tallies: list[dict]) -> dict:
+def combine_escalations(tallies: list[dict], context: Optional[RebuildContext] = None) -> dict:
     """``detail.escalations`` of an aggregate — the ``rebuild`` of its
     declaration below (``result_specs.aggregated_detail`` calls it under
     every rule): the counted members' tallies summed. A member is a unit
     (units 1) or a document's aggregate (its pages already summed), so
     ``units`` counts the LEAF units — the pages — never the documents.
     ``models`` keeps each escalation id once, in member order; the summary
-    is rewritten from the sums."""
+    is rewritten from the sums. The level's ``context`` changes nothing (a
+    tally is counts, whatever the rule)."""
     models: list[str] = []
     for tally in tallies:
         for model_id in tally["models"]:
@@ -286,6 +312,36 @@ def combine_escalations(tallies: list[dict]) -> dict:
     )
 
 
+def combine_answers(answers: list[dict], context: Optional[RebuildContext]) -> dict:
+    """``detail.answer`` of an aggregate — the ``rebuild`` of its
+    declaration below: ``llm.answers.combine`` over the counted members'
+    answers, by the level's rule (any / worst pick a member, mean mixes
+    their distributions), the criterion's RESOLVED answer and whether it is
+    judged. Its own output goes back in, so the levels nest.
+
+    Raises:
+        ValueError: No ``context`` — a typed answer is only aggregated by
+            ``analysis.aggregate``'s typed branch, which always passes one.
+    """
+    if context is None:
+        raise ValueError("a typed answer is rebuilt with its level's context (the rule, the "
+                         "resolved answer, whether it is judged)")
+    return llm_answers.combine(answers, rule=context.rule, answer=context.options["answer"],
+                               judged=context.judged)
+
+
+# `detail.answer`'s keys (llm.answers.ANSWER_DETAIL, declared beside its
+# producers) as FieldSpecs — the generated `$defs.answer_detail`
+# (test_api_schemas.py), which LLM_RESULT's `answer` references (`ref`).
+ANSWER_DETAIL_FIELDS: dict[str, FieldSpec] = {
+    key: FieldSpec(f.description, f.kind, nullable=f.nullable)
+    for key, f in llm_answers.ANSWER_DETAIL.items()
+}
+
+# When `hint` and `confidence` are present: a typed answer has neither.
+_RATING_WHEN = "the answer is the 1-10 rating (options.answer unset or rating)"
+
+
 # The detail an `llm` result carries — declared here, beside the code that
 # builds it, and registered by type (analysis.result_specs). Checked against
 # real output by unit-tests/classifier/test_result_specs.py.
@@ -296,10 +352,14 @@ LLM_RESULT = ResultSpec(
     fields={
         "metric": METRIC_FIELD,
         "value": FieldSpec(
-            "The model's score, 1-10 — null for a `score: false` criterion, whose "
-            "judgement is not reported", "number", nullable=True,
+            f"The model's score, {SCORE_LO}-{SCORE_HI} — null for a `score: false` criterion, "
+            "whose judgement is not reported; a typed answer (options.answer) judged: "
+            f"{SCORE_HI} PASS / {SCORE_LO} FAIL — under a `mean` aggregate too, where it is the "
+            f"aggregate's score (never a mean of the members' {SCORE_HI}s and {SCORE_LO}s)",
+            "number", nullable=True,
         ),
-        "hint": FieldSpec("The rubric the model was asked to use", "string", stable=True),
+        "hint": FieldSpec("The rubric the model was asked to use", "string", stable=True,
+                          when=_RATING_WHEN),
         "model": FieldSpec(
             "The registry id of the model that answered (GET /models): options.model, "
             "else the request's model, else the registry default — under options.mode "
@@ -333,7 +393,22 @@ LLM_RESULT = ResultSpec(
             "it is the readout's block when the readout stood and the escalation model's "
             "measured block when it escalated; the whole block is null for a "
             "`score: false` criterion",
-            "object", nullable=True,
+            "object", nullable=True, when=_RATING_WHEN,
+        ),
+        "answer": FieldSpec(
+            "A typed answer (options.answer yesno / choice / levels) — what the model "
+            "answered, in place of `hint` and `confidence`: `{type, label, index, "
+            "confidence, pass_probability, source, calibrated, probabilities, coverage, "
+            "unseen_bound, readout, tokens, stated_defaulted}` (`$defs.answer_detail`; "
+            "GET /answer-types `result.fields`). A readout's (fast, or adaptive when it "
+            "stood) or a stated answer's (reasoned, or adaptive when it escalated — "
+            "`source` says which). Rebuilt at every aggregate level from all its "
+            "members: any / worst / all take the picked member's, mean mixes the members' "
+            "probabilities (a stated member voting one-hot) and recomputes the label and "
+            "P(pass); kept under `mean` and under `score: false` (where "
+            "`pass_probability` is null — a label, not a judgement)",
+            "object", when="options.answer is yesno, choice or levels",
+            rebuild=combine_answers, ref="answer_detail",
         ),
         "mode": FieldSpec(
             "How the model answered: `reasoned` | `fast` — the criterion's options.mode "
@@ -347,15 +422,18 @@ LLM_RESULT = ResultSpec(
             "What the adaptive mode did: `{escalated, model, threshold, signal, why, "
             "error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), "
             "`threshold` the 0-100 confidence it escalates under (options.escalate_below, "
-            "else the model's fast.escalate_below.rating), `signal` the readout's "
+            "else the model's fast.escalate_below.<answer type>), `signal` the readout's "
             "confidence (null when the readout was incomplete / capped, and under "
-            "`score: false`), `why` null | 'confidence 62 < 80' | the readout's "
+            "`score: false` for the 1-10 rating; a typed answer keeps it — unjudged it is "
+            "the label's probability), `why` null | 'confidence 62 < 80' | the readout's "
             "'readout incomplete: …' / 'probability cap reached: …', `error` null or why "
             "the escalation failed (the readout's answer then stands, escalated false; "
             "under `score: false` an unparseable answer is not quoted), "
             "`fast` null or — only when it escalated — the readout it replaced: "
-            "`{model, score, verdict, confidence, coverage}` (score / verdict / confidence "
-            "null when the readout was incomplete, and under `score: false`)",
+            "`{model, score, verdict, confidence, label, coverage}` (score / verdict / "
+            "confidence null when the readout was incomplete, and score / verdict under "
+            "`score: false` — confidence too for the rating; `label` the typed answer's "
+            "label, null for the rating)",
             "object", when="options.mode was 'adaptive'",
         ),
         "escalations": FieldSpec(
@@ -397,6 +475,12 @@ LLM_RESULT = ResultSpec(
         "readout was incomplete too. detail.escalations counts what happened over every "
         "page the result covers ('escalated on 2 of 5 pages'); each page's "
         "detail.escalation is in items[].",
+        "A typed answer (options.answer yesno / choice / levels) reports `answer` instead of "
+        "`hint` and `confidence`: judged, PASS iff its P(pass) — rounded, the stored "
+        f"`answer.pass_probability` — is over {TYPED_PASS_ABOVE} (score {SCORE_HI}, else FAIL "
+        f"and {SCORE_LO}; never MARGINAL), the top-level confidence the answer's; under "
+        "`score: false` the label "
+        "is reported without a verdict. Its box loop runs on a yesno answered yes.",
         "Box-loop results are in `localization`, not `detail`.",
         "A cv criterion answered by the llm fallback has this shape, `reference` included.",
     ),
@@ -408,7 +492,9 @@ LLM_RESULT = ResultSpec(
 ESCALATION_KEYS: tuple[str, ...] = (
     "escalated", "model", "threshold", "signal", "why", "error", "fast",
 )
-ESCALATION_FAST_KEYS: tuple[str, ...] = ("model", "score", "verdict", "confidence", "coverage")
+ESCALATION_FAST_KEYS: tuple[str, ...] = (
+    "model", "score", "verdict", "confidence", "label", "coverage",
+)
 
 
 @result_spec(LLM_RESULT)
@@ -439,7 +525,17 @@ async def evaluate_with(
     escalation decision still reads the readout's confidence (the scheduler
     then clears ``detail.escalation``'s judgement too); an adaptive readout
     that stood is unjudged ``FAST_REASON_UNJUDGED`` as well, an escalated one
-    keeps the escalation model's reason.
+    keeps the escalation model's reason. A typed answer's readout reason
+    names its labels' probabilities (``config.FAST_TYPED_REASON_UNJUDGED``
+    under ``score: false`` — no P(pass)), not a judgement, so it is kept.
+
+    A typed ``opts["answer"]`` (yesno / choice / levels) answers a label:
+    reasoned by its typed prompt and validator (call kind ``answer``), fast
+    by :func:`_typed_readout`, adaptive by both (the escalation's kind
+    ``escalate_answer``); never measured (no ``detail.confidence``, no
+    ``detail.hint`` — ``detail.answer`` instead), never guided (its
+    ``detail.reference`` is ``applied: false``), and it locates only as a
+    yesno answered yes.
 
     Raises:
         llm.client.LLMCallError: The scoring call failed (HTTP error, or no
@@ -449,7 +545,8 @@ async def evaluate_with(
         EvaluationError: A guiding reference was deleted after submit, the
             model is text-only and the item has no text at all, a fast
             readout was incomplete / capped, or an adaptive one was AND its
-            escalation failed.
+            escalation failed, or a typed answer's readout can no longer
+            name its labels on the model (the registry changed).
     """
     spec = model_for(opts, ctx)
     _, layer = await ctx.text_document(opts["ocr"])
@@ -478,6 +575,10 @@ async def evaluate_with(
         )
 
     mode = opts.get("mode")
+    # A typed options.answer (yesno / choice / levels) — the RESOLVED one;
+    # None or {"type": "rating"} is the 1-10 rating, every path as it was.
+    typed_answer = opts.get("answer") if llm_answers.is_typed(opts.get("answer")) else None
+    typed = typed_answer is not None
     reference_detail: Optional[dict] = None
     # What the reported answer's call was: its model and what it was sent —
     # the criterion's own unless an adaptive readout escalated.
@@ -485,16 +586,28 @@ async def evaluate_with(
     detail_mode = mode
     escalation_detail: Optional[dict] = None
     escalations_detail: Optional[dict] = None
+    # detail.answer of a typed answer: the readout's, the stated one's, or —
+    # adaptive — the escalation's when it escalated (the box gate reads it).
+    answer_detail: Optional[dict] = None
+    confidence_block: Optional[dict] = None
     if mode == "fast":
         # The one-token readout: never guided (a fast criterion's guide is
         # an empty one whose note says so), posted once, no retry.
-        answer, confidence_block, headline = await _fast(
-            name, opts, spec, page_b64, text, document_kind=ctx.doc.kind,
-            text_truncated=truncated,
-        )
-        if not judged:
-            # The band line IS the judgement `score: false` withholds.
-            answer["reason"] = FAST_REASON_UNJUDGED
+        if typed:
+            answer, answer_detail = await _fast_typed(
+                name, opts, spec, page_b64, text, document_kind=ctx.doc.kind,
+                text_truncated=truncated, answer=typed_answer, judged=judged,
+            )
+            headline = answer["confidence"]
+        else:
+            answer, confidence_block, headline = await _fast(
+                name, opts, spec, page_b64, text, document_kind=ctx.doc.kind,
+                text_truncated=truncated,
+            )
+            if not judged:
+                # The band line IS the judgement `score: false` withholds (a
+                # typed reason names labels, not a judgement: it stays).
+                answer["reason"] = FAST_REASON_UNJUDGED
         if reference is not None:
             reference_detail = reference.unapplied_detail()
     elif mode == "adaptive":
@@ -503,17 +616,33 @@ async def evaluate_with(
         # note says so), as fast.
         result = await _adaptive(
             name, opts, spec, ctx, page_b64, text, layer, text_truncated=truncated,
-            judged=judged,
+            judged=judged, answer=typed_answer,
         )
         answer, confidence_block, headline = result.answer, result.block, result.headline
+        answer_detail = result.answer_detail
         escalation_detail = result.escalation
         escalations_detail = result.escalations
         detail_mode = result.mode
         if result.sent is not None:
             answered = result.sent
-        elif not judged:
+        elif not judged and not typed:
             # The readout stood: its band line is the withheld judgement.
             answer["reason"] = FAST_REASON_UNJUDGED
+        if reference is not None:
+            reference_detail = reference.unapplied_detail()
+    elif typed:
+        # A reasoned typed answer: the label asked for and parsed as text
+        # (call kind `answer`, never measured); never guided by references.
+        answer = await llm_client.call_model(
+            build_llm_prompt(
+                page_b64, name, opts["hint"], text, document_kind=ctx.doc.kind,
+                text_truncated=truncated, model=spec, answer=typed_answer,
+            ),
+            label=f"answer/{name}", validator=typed_validator(name, typed_answer, judged),
+            model=spec,
+        )
+        answer_detail = llm_answers.stated_detail(answer, typed_answer, judged)
+        headline = answer["confidence"]
         if reference is not None:
             reference_detail = reference.unapplied_detail()
     elif reference is not None and reference.applied:
@@ -530,11 +659,12 @@ async def evaluate_with(
     # fallback) the cap makes this a label update only.
     progress.checkpoint(f"{name}: scored", logger=logger)
 
-    if mode not in READOUT_MODES:
+    if mode not in READOUT_MODES and not typed:
         # What the model's own sampling says about this answer (models.yaml
         # `confidence`), and which number is the headline: the stated one,
         # until the entry is flipped to `headline: calibrated` with a fitted
-        # curve.
+        # curve. (A typed call is never measured: its headline is the
+        # answer's own.)
         confidence_block, headline = llm_confidence.assess(answer, spec.confidence)
 
     outcome = Outcome(
@@ -547,11 +677,13 @@ async def evaluate_with(
         # `value` for a `score: false` criterion (result_specs.clear_judgement).
         detail=with_metric(
             {
-                "hint": opts["hint"],
+                # The rating's rubric and measured confidence, or a typed
+                # answer's detail.answer in their place.
+                **({} if typed else {"hint": opts["hint"]}),
                 "model": answered.spec.id,
                 "image_sent": answered.image_sent,
                 "text_sent": answered.text_sent,
-                "confidence": confidence_block,
+                **({"answer": answer_detail} if typed else {"confidence": confidence_block}),
                 # Only when the criterion sent options.mode, so a result
                 # without it is exactly what it always was.
                 **({"mode": detail_mode} if detail_mode is not None else {}),
@@ -578,7 +710,17 @@ async def evaluate_with(
     if image_b64 is None or ctx.geometry is None:
         logger.info("llm_eval: '%s' asked for boxes but there is no page image", name)
         return outcome
-    if not llm_boxes.wants_boxes(opts["hint"], answer):
+    if typed:
+        # A typed answer's gate is its FINAL answer — a yesno answered yes,
+        # judged or not, whatever `pass` says — never a score (a `pass:
+        # ["no"]` yesno scores 10 on a "no").
+        if not llm_answers.wants_boxes(answer_detail):
+            logger.info(
+                "llm_eval: '%s' not located — typed answer %r (the loop runs on a yesno "
+                "answered yes)", name, (answer_detail or {}).get("label"),
+            )
+            return outcome
+    elif not llm_boxes.wants_boxes(opts["hint"], answer):
         logger.info(
             "llm_eval: '%s' not located — hint=%s score=%s (the loop needs "
             "presence/auto and a score >= %d)",
@@ -714,10 +856,108 @@ async def _readout(
     return rated, readout
 
 
+async def _typed_readout(
+    name: str,
+    opts: dict,
+    spec: ModelSpec,
+    page_b64: Optional[str],
+    text: str,
+    *,
+    document_kind: str,
+    text_truncated: bool,
+    answer: dict,
+    judged: bool,
+) -> tuple[dict, Any]:
+    """A typed answer's one-token (or number-code) readout for one unit,
+    rated: ``(rated, readout)`` — beside :func:`_readout`, which stays the
+    1-10 rating's.
+
+    The scheme (``llm.answers.readout_scheme`` — letters, digits when a label
+    is a readout letter, number codes above the entry's ``label_cap``) is
+    computed on the RUN-TIME spec by the same function the submit check
+    called; ONE ``llm.client.call_readout`` (label ``fast/<name>``, kind
+    ``fast``) of ``build_llm_prompt(style="fast", answer=…, scheme=…)``,
+    then ``llm.answers.rate_typed`` — after the entry's
+    ``fast.calibration.<answer type>`` when one is fitted (never on codes).
+    ``rated`` is ``{score, verdict, confidence, reason, label, index,
+    signal, detail}`` (``detail`` = ``detail.answer``).
+
+    Raises:
+        EvaluationError: The model has no ``fast:`` block any more, or the
+            scheme cannot name the labels on it now
+            (``config.READOUT_SCHEME_CHANGED`` — the registry changed after
+            submit).
+        llm.client.ReadoutIncomplete / ReadoutCapped: The readout could not
+            be believed — the caller decides.
+        llm.client.LLMCallError: The request failed.
+    """
+    if spec.fast is None:
+        raise _no_fast_block(spec)
+    try:
+        scheme = llm_answers.readout_scheme(answer, spec.fast)
+    except llm_answers.AnswerSchemeError as exc:
+        raise EvaluationError(
+            READOUT_SCHEME_CHANGED.format(model=spec.id, why=exc.message(name, spec.id))
+            + FAST_UNIT_ERROR_FIX
+        ) from exc
+    prompt = build_llm_prompt(
+        page_b64, name, opts["hint"], text,
+        document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
+        answer=answer, scheme=scheme,
+    )
+    readout = await llm_client.call_readout(
+        prompt, labels=scheme.symbols, label=f"fast/{name}", model=spec,
+        codes=(scheme.code_lo, scheme.code_hi) if scheme.code_lo is not None else None,
+    )
+    rated = llm_answers.rate_typed(
+        readout, scheme, answer, judged=judged,
+        calibration=spec.fast.calibration.get(llm_answers.type_of(answer)),
+    )
+    # Its own line: the rating's prints a score with %d, which a typed
+    # unjudged answer does not have.
+    logger.info(
+        "llm_eval: '%s' typed fast readout (%s) on %s → %r (%s, confidence %d, coverage %.3f)",
+        name, scheme.kind, spec.id, rated["label"], rated["verdict"], rated["confidence"],
+        readout.coverage,
+    )
+    return rated, readout
+
+
 def _answer(rated: dict) -> dict:
     """A rated readout as a scoring answer (score, verdict, confidence,
     reason) — what the box loop's gate reads, as it reads a reasoned one."""
     return {k: rated[k] for k in ("score", "verdict", "confidence", "reason")}
+
+
+async def _fast_typed(
+    name: str,
+    opts: dict,
+    spec: ModelSpec,
+    page_b64: Optional[str],
+    text: str,
+    *,
+    document_kind: str,
+    text_truncated: bool,
+    answer: dict,
+    judged: bool,
+) -> tuple[dict, dict]:
+    """The fast readout of a typed answer for one unit: ``(answer,
+    detail.answer)`` — :func:`_typed_readout`, whose refusal fails the unit
+    as :func:`_fast`'s does.
+
+    Raises:
+        EvaluationError: As :func:`_typed_readout`, or the readout was
+            incomplete or capped (``config.FAST_UNIT_ERROR_FIX`` appended).
+        llm.client.LLMCallError: The request failed.
+    """
+    try:
+        rated, _ = await _typed_readout(
+            name, opts, spec, page_b64, text, document_kind=document_kind,
+            text_truncated=text_truncated, answer=answer, judged=judged,
+        )
+    except llm_client.ReadoutIncomplete as exc:
+        raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
+    return _answer(rated), rated["detail"]
 
 
 async def _fast(
@@ -756,12 +996,15 @@ class _Adaptive:
     """What :func:`_adaptive` reports for one unit."""
 
     answer: dict                # score, verdict, confidence, reason
-    block: dict                 # detail.confidence
+    block: Optional[dict]       # detail.confidence (None for a typed answer)
     headline: int               # the top-level confidence
     mode: str                   # detail.mode: "fast" (the readout stood) | "reasoned"
     escalation: dict            # detail.escalation (ESCALATION_KEYS)
     escalations: dict           # detail.escalations: this unit's tally (ESCALATIONS_KEYS)
     sent: Optional[_Sent]       # the escalation call, when it answered; None = the readout's
+    # A typed answer's detail.answer: the readout's, or the escalation's when
+    # it escalated — the one the box gate reads. None for the rating.
+    answer_detail: Optional[dict] = None
 
 
 class _EscalationFailed(Exception):
@@ -781,33 +1024,41 @@ async def _adaptive(
     *,
     text_truncated: bool,
     judged: bool,
+    answer: Optional[dict] = None,
 ) -> _Adaptive:
     """``options.mode: "adaptive"`` for one unit: the readout on the
     criterion's model (``spec``), then — only when it is unsure — today's
-    REASONED scoring call on the escalation model.
+    REASONED scoring call on the escalation model. ``answer`` is a typed
+    answer (resolved), or None for the 1-10 rating.
 
     **When it escalates.** The readout raised ``ReadoutIncomplete`` (``why``
     its summary, "readout incomplete: …") or ``ReadoutCapped`` ("probability
     cap reached: …"), or its SIGNAL — the readout's headline confidence,
-    after the entry's ``fast.calibration.rating`` when fitted, computed even
-    for a ``score: false`` criterion — is under the THRESHOLD:
-    ``options.escalate_below``, else the criterion's model's
-    ``fast.escalate_below.rating`` (``why`` "confidence 62 < 80",
-    ``config.ESCALATION_WHY_CONFIDENCE``; without the number under ``score:
-    false``, whose judgement it is). At or over the threshold the readout is
-    the answer (``detail.mode`` ``fast``).
+    after the entry's ``fast.calibration.<answer type>`` when fitted,
+    computed even for a ``score: false`` criterion — is under the
+    THRESHOLD: ``options.escalate_below``, else the criterion's model's
+    ``fast.escalate_below.<answer type>`` (``why`` "confidence 62 < 80",
+    ``config.ESCALATION_WHY_CONFIDENCE``; for the rating without the number
+    under ``score: false``, whose judgement it is — a typed answer's
+    unjudged signal is its label's probability, so the number stays). At or
+    over the threshold the readout is the answer (``detail.mode``
+    ``fast``). A typed answer reads :func:`_typed_readout` (its signal: the
+    verdict side's probability judged, the label's unjudged).
 
     **The escalation** (:func:`_escalate`): ``build_llm_prompt`` reasoned —
     the same hint, the same text layer and OCR rule, truncated to the
     ESCALATION model's ``text_char_budget``, the page image only when it has
     ``vision``, its reasoning and budgets — never reference-guided; label
     ``escalate/<name>`` (call kind ``escalate``), measured per ITS
-    ``confidence.method``. Its answer is the unit's (``detail.mode``
-    ``reasoned``, ``detail.model`` the escalation id, its own
-    ``detail.confidence``), with ``escalation.fast`` the readout it
-    replaced. Counted in ``classifier_escalations_total{model, why,
-    outcome}``, and in the unit's ``detail.escalations`` (``_unit_escalations``:
-    the same ``why``; escalated or failed).
+    ``confidence.method`` — a typed answer's typed prompt and validator,
+    label ``escalate_answer/<name>`` (kind ``escalate_answer``, never
+    measured; its ``detail.answer`` the stated one). Its answer is the
+    unit's (``detail.mode`` ``reasoned``, ``detail.model`` the escalation
+    id, its own ``detail.confidence`` / ``detail.answer``), with
+    ``escalation.fast`` the readout it replaced (``label`` a typed answer's,
+    else null). Counted in ``classifier_escalations_total{model, why,
+    outcome}``, and in the unit's ``detail.escalations``
+    (``_unit_escalations``: the same ``why``; escalated or failed).
 
     **A failed escalation** (an HTTP error, a timeout, an unparseable
     answer, the entry unavailable at run time, a text-only escalation model
@@ -820,25 +1071,35 @@ async def _adaptive(
     ``config.ESCALATION_UNPARSED_UNJUDGED`` instead; the log line keeps it.
 
     Raises:
-        EvaluationError: The model has no ``fast:`` block any more, or the
-            readout and the escalation both failed.
+        EvaluationError: The model has no ``fast:`` block any more, a typed
+            answer's scheme no longer fits it, or the readout and the
+            escalation both failed.
         llm.client.LLMCallError: The readout's own request failed (a
             transport error is not "unsure": the unit errors as in fast).
     """
     if spec.fast is None:
         raise _no_fast_block(spec)
+    typed = llm_answers.is_typed(answer)
     threshold = opts.get("escalate_below")
     if threshold is None:
-        threshold = spec.fast.escalate_below_for(DEFAULT_ANSWER_TYPE)
+        threshold = spec.fast.escalate_below_for(llm_answers.type_of(answer))
     escalation = llm_models.get_registry().escalation
     refused: Optional[llm_client.ReadoutIncomplete] = None
     rated: Optional[dict] = None
     readout = None
     try:
-        rated, readout = await _readout(
-            name, opts, spec, page_b64, text,
-            document_kind=ctx.doc.kind, text_truncated=text_truncated,
-        )
+        if typed:
+            rated, readout = await _typed_readout(
+                name, opts, spec, page_b64, text, document_kind=ctx.doc.kind,
+                text_truncated=text_truncated, answer=answer, judged=judged,
+            )
+        else:
+            rated, readout = await _readout(
+                name, opts, spec, page_b64, text,
+                document_kind=ctx.doc.kind, text_truncated=text_truncated,
+            )
+            # The rating's signal is its headline confidence; it has no label.
+            rated = {**rated, "signal": rated["confidence"], "label": None}
     except llm_client.ReadoutIncomplete as exc:
         refused = exc
         readout = exc.readout
@@ -846,28 +1107,33 @@ async def _adaptive(
         "escalated": False,
         "model": escalation.id,
         "threshold": int(threshold),
-        "signal": rated["confidence"] if rated is not None else None,
+        "signal": rated["signal"] if rated is not None else None,
         "why": None,
         "error": None,
         "fast": None,
     }
-    if rated is not None and rated["confidence"] >= threshold:
+    if rated is not None and rated["signal"] >= threshold:
         logger.info(
             "llm_eval: '%s' adaptive: the readout stands (confidence %d >= %d)",
-            name, rated["confidence"], threshold,
+            name, rated["signal"], threshold,
         )
-        return _Adaptive(_answer(rated), rated["block"], rated["confidence"], "fast", detail,
-                         _unit_escalations(), None)
+        return _Adaptive(_answer(rated), rated.get("block"), rated["confidence"], "fast", detail,
+                         _unit_escalations(), None, rated["detail"] if typed else None)
 
     if refused is not None:
         detail["why"] = refused.summary
         metric_why = "cap" if refused.reason == "cap" else "incomplete"
     else:
-        wording = ESCALATION_WHY_CONFIDENCE if judged else ESCALATION_WHY_CONFIDENCE_UNJUDGED
-        detail["why"] = wording.format(signal=rated["confidence"], threshold=threshold)
+        # A typed answer's unjudged signal is its label's probability, not a
+        # judgement: the number is kept.
+        wording = (ESCALATION_WHY_CONFIDENCE if judged or typed
+                   else ESCALATION_WHY_CONFIDENCE_UNJUDGED)
+        detail["why"] = wording.format(signal=rated["signal"], threshold=threshold)
         metric_why = "confidence"
     try:
-        answer, sent = await _escalate(name, opts, escalation, ctx, page_b64, layer)
+        escalated, sent = await _escalate(
+            name, opts, escalation, ctx, page_b64, layer, answer=answer, judged=judged,
+        )
     except (llm_client.LLMCallError, _EscalationFailed) as exc:
         escalations_total.labels(model=escalation.id, why=metric_why, outcome="failed").inc()
         logger.warning(
@@ -886,8 +1152,9 @@ async def _adaptive(
                 readout=refused.summary, model=escalation.id, error=error,
             )) from exc
         detail["error"] = error
-        return _Adaptive(_answer(rated), rated["block"], rated["confidence"], "fast", detail,
-                         _unit_escalations(why=metric_why), None)
+        return _Adaptive(_answer(rated), rated.get("block"), rated["confidence"], "fast", detail,
+                         _unit_escalations(why=metric_why), None,
+                         rated["detail"] if typed else None)
 
     escalations_total.labels(model=escalation.id, why=metric_why, outcome="ok").inc()
     detail["escalated"] = True
@@ -896,21 +1163,32 @@ async def _adaptive(
         "score": rated["score"] if rated is not None else None,
         "verdict": rated["verdict"] if rated is not None else None,
         "confidence": rated["confidence"] if rated is not None else None,
+        "label": rated.get("label") if rated is not None else None,
         "coverage": (
             round(float(readout.coverage), DETAIL_FLOAT_DECIMALS) if readout is not None else None
         ),
     }
-    # The escalation model's own measurement and headline (models.yaml
-    # `confidence`), as for any reasoned answer on it.
-    block, headline = llm_confidence.assess(answer, escalation.confidence)
-    logger.info(
-        "llm_eval: '%s' adaptive: escalated to %s (%s) → %s (%s)",
-        name, escalation.id, detail["why"], answer["score"], answer["verdict"],
-    )
+    if typed:
+        # A stated typed answer: never measured; its headline is its own.
+        block, headline = None, escalated["confidence"]
+        answer_detail = llm_answers.stated_detail(escalated, answer, judged)
+        logger.info(
+            "llm_eval: '%s' adaptive: escalated to %s (%s) → %r (%s)",
+            name, escalation.id, detail["why"], escalated["label"], escalated["verdict"],
+        )
+    else:
+        # The escalation model's own measurement and headline (models.yaml
+        # `confidence`), as for any reasoned answer on it.
+        block, headline = llm_confidence.assess(escalated, escalation.confidence)
+        answer_detail = None
+        logger.info(
+            "llm_eval: '%s' adaptive: escalated to %s (%s) → %s (%s)",
+            name, escalation.id, detail["why"], escalated["score"], escalated["verdict"],
+        )
     tally = _unit_escalations(
         why=metric_why, answered_by=escalation.id, readout_failed=refused is not None,
     )
-    return _Adaptive(answer, block, headline, "reasoned", detail, tally, sent)
+    return _Adaptive(escalated, block, headline, "reasoned", detail, tally, sent, answer_detail)
 
 
 async def _escalate(
@@ -920,6 +1198,9 @@ async def _escalate(
     ctx: DocumentContext,
     page_b64: Optional[str],
     layer: Any,
+    *,
+    answer: Optional[dict] = None,
+    judged: bool = True,
 ) -> tuple[dict, _Sent]:
     """The escalation call: today's REASONED scoring call for the criterion,
     on the ESCALATION model — ``build_llm_prompt`` with the same hint and
@@ -927,6 +1208,12 @@ async def _escalate(
     image only when it has ``vision`` (``build_llm_prompt`` drops it for a
     text-only entry), its reasoning, budgets and ``confidence`` request.
     Never reference-guided. ``(answer, what was sent)``.
+
+    A typed ``answer`` (resolved) asks the reasoned TYPED prompt instead,
+    label ``escalate_answer/<name>`` (call kind ``escalate_answer`` — never
+    measured, so ``llm.client`` neither asks for logprobs / samples nor looks
+    for a ``score``), parsed by ``llm.validate.typed_validator`` (``judged``
+    the criterion's ``score``).
 
     Raises:
         _EscalationFailed: The entry is unavailable now (its key unset since
@@ -943,15 +1230,25 @@ async def _escalate(
         raise _EscalationFailed(ESCALATION_NO_TEXT.format(
             model=escalation.id, source=layer.source,
         ))
-    prompt = build_llm_prompt(
-        page_b64, name, opts["hint"], text,
-        document_kind=ctx.doc.kind, text_truncated=truncated, model=escalation,
-    )
-    answer = await llm_client.call_model(
-        prompt, label=f"escalate/{name}", validator=answer_validator(name), model=escalation,
-    )
+    if llm_answers.is_typed(answer):
+        prompt = build_llm_prompt(
+            page_b64, name, opts["hint"], text,
+            document_kind=ctx.doc.kind, text_truncated=truncated, model=escalation, answer=answer,
+        )
+        result = await llm_client.call_model(
+            prompt, label=f"escalate_answer/{name}",
+            validator=typed_validator(name, answer, judged), model=escalation,
+        )
+    else:
+        prompt = build_llm_prompt(
+            page_b64, name, opts["hint"], text,
+            document_kind=ctx.doc.kind, text_truncated=truncated, model=escalation,
+        )
+        result = await llm_client.call_model(
+            prompt, label=f"escalate/{name}", validator=answer_validator(name), model=escalation,
+        )
     image_sent = bool(page_b64) and escalation.vision
-    return answer, _Sent(escalation, image_sent, _text_sent(text, truncated, escalation, layer))
+    return result, _Sent(escalation, image_sent, _text_sent(text, truncated, escalation, layer))
 
 
 def _box_reference_entry(

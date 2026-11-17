@@ -18,11 +18,15 @@ the prompt with; ``None`` means the registry's default.
                                model there — and written as one ``llm_calls``
                                row linked to its job (``llm.usage``), with the
                                registry id and the URL actually posted to.
-    call_kind()              — label -> fast | escalate | score | ask |
-                               refine | verify | select | describe | other
-                               (the metric label; ``escalate`` is an adaptive
-                               criterion's scoring call on the escalation
-                               model, measured like ``score``).
+    call_kind()              — label -> fast | escalate | escalate_answer |
+                               score | answer | ask | refine | verify |
+                               select | describe | other (the metric label;
+                               ``escalate`` is an adaptive criterion's
+                               scoring call on the escalation model,
+                               measured like ``score``; ``answer`` /
+                               ``escalate_answer`` are a typed answer's
+                               reasoned call and its escalation — never
+                               measured).
     usage_counts()           — a response's prompt / cached / completion /
                                reasoning token counts, None where absent.
     call_model()              — the SCORING call. Retries a parse failure up to
@@ -43,7 +47,9 @@ the prompt with; ``None`` means the registry's default.
                                same prompt gets the same logits), its answer
                                read from the first generated position's
                                probabilities (``common.logprobs
-                               .option_distribution``). Raises
+                               .option_distribution``) — or, for a typed
+                               answer's number codes (``codes=(lo, hi)``),
+                               digit by digit (``code_distribution``). Raises
                                ``ReadoutIncomplete`` (coverage under
                                ``fast.min_coverage``; not a ``ValueError``)
                                or its subclass ``ReadoutCapped`` (labels
@@ -74,8 +80,9 @@ replaces ``call_model`` returns plain answers and gets the fallback.
 because both calls produce them and nothing else reads them — and so do the
 per-request ``classifier_llm_call_seconds`` histogram and the four
 ``classifier_llm_*_tokens_total`` counters ``_post`` records from each
-response's ``usage``. Those are labelled by call KIND — fast, escalate, score,
-ask, refine, verify, select, describe, other — derived from the ``label`` every caller
+response's ``usage``. Those are labelled by call KIND — fast, escalate,
+escalate_answer, score, answer, ask, refine, verify, select, describe, other —
+derived from the ``label`` every caller
 already passes (:func:`call_kind`), and by ``model`` — the REGISTRY id, a
 fixed set from ``models.yaml`` — so they say where time goes without a
 criterion name or a free-form string ever becoming a label value.
@@ -117,14 +124,24 @@ import httpx
 from prometheus_client import Counter, Histogram
 
 from common.logprobs import (
+    CodeReadout,
     OptionReadout,
+    code_distribution,
     from_samples,
     int_field_distribution,
     option_distribution,
     resolve_path,
 )
 
-from config import HTTP_CONNECT_TIMEOUT, MAX_LLM_RETRIES, SCORE_HI, SCORE_LO
+from config import (
+    CODES_CAP_KNOBS,
+    CODES_CAP_SUMMARY,
+    DETAIL_FLOAT_DECIMALS,
+    HTTP_CONNECT_TIMEOUT,
+    MAX_LLM_RETRIES,
+    SCORE_HI,
+    SCORE_LO,
+)
 from llm import confidence as llm_confidence
 from llm import usage as llm_usage
 from llm.models import ModelSpec, get_registry
@@ -231,9 +248,13 @@ readout_incomplete = Counter(
 )
 
 # label prefix -> call kind. The callers' labels are "score/<name>",
-# "score/<name>/ref<k>", "fast/<name>" (a one-token readout, call_readout),
-# "escalate/<name>" (an adaptive criterion's reasoned scoring call on the
-# escalation model), "bbox/<name>#<n>", "refine/<name>#<n>",
+# "score/<name>/ref<k>", "fast/<name>" (a one-token readout, call_readout —
+# a typed answer's included), "escalate/<name>" (an adaptive criterion's
+# reasoned scoring call on the escalation model), "answer/<name>" (a typed
+# answer's reasoned call, llm/answers.py), "escalate_answer/<name>" (an
+# adaptive typed answer's reasoned call on the escalation model — its own
+# prefix, so a rating criterion named "answer/x" never reads as one),
+# "bbox/<name>#<n>", "refine/<name>#<n>",
 # "verify/<name>#<n>", "reference/select#<item>" and "reference/describe"; a
 # label that matches none of them is "other". A new call site picks one of
 # these prefixes (or adds a row here, AHEAD of any more generic prefix it
@@ -241,7 +262,9 @@ readout_incomplete = Counter(
 _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
     ("fast/", "fast"),
     ("escalate/", "escalate"),
+    ("escalate_answer/", "escalate_answer"),
     ("score/", "score"),
+    ("answer/", "answer"),
     ("bbox/", "ask"),
     ("refine/", "refine"),
     ("verify/", "verify"),
@@ -251,7 +274,9 @@ _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
 CALL_KINDS: tuple[str, ...] = tuple(kind for _, kind in _KIND_PREFIXES) + ("other",)
 # The kinds that are SCORING calls (a ModelSpec.body(..., "score") body), so
 # call_model measures their confidence per the entry's confidence.method: the
-# plain / guided scoring call and an adaptive criterion's escalation.
+# plain / guided scoring call and an adaptive criterion's escalation. A typed
+# answer's calls (answer, escalate_answer) are not: no logprobs or n ride on
+# their body, they hold one slot and nothing is measured.
 _SCORING_KINDS: frozenset[str] = frozenset({"score", "escalate"})
 
 
@@ -758,9 +783,19 @@ def _refused_top_logprobs(exc: httpx.HTTPError) -> bool:
 
 async def call_readout(
     prompt: dict, *, labels: tuple[str, ...], label: str = "", model: Optional[ModelSpec] = None,
-) -> OptionReadout:
+    codes: Optional[tuple[int, int]] = None,
+) -> OptionReadout | CodeReadout:
     """A ONE-TOKEN readout: post ``prompt`` (built by ``ModelSpec.fast_body``)
     ONCE and read the answer position's distribution over ``labels``.
+
+    With ``codes=(lo, hi)`` (a typed answer over more labels than the
+    entry's label_cap — ``llm.answers.ReadoutScheme``) the answer is a
+    number code written over a few tokens, read with
+    ``common.logprobs.code_distribution`` (``labels`` must be the codes
+    ``lo..hi`` as strings); the same coverage check applies, and the cap's
+    message is ``config.CODES_CAP_SUMMARY`` (unresolved groups + unlisted
+    numbers) with ``CODES_CAP_KNOBS`` — more alternatives do not settle a
+    number torn between groups.
 
     Posted exactly once: it never enters :func:`call_model`'s parse-retry
     loop — the same prompt gets the same logits, so a retry could only cost
@@ -796,6 +831,8 @@ async def call_readout(
     spec = _spec(model)
     if spec.fast is None:
         raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
+    if codes is not None and tuple(labels) != tuple(str(c) for c in range(codes[0], codes[1] + 1)):
+        raise ValueError(f"a codes readout's labels are the codes {codes[0]}-{codes[1]} as strings")
     fast = spec.fast
     kind = call_kind(label)
     cfg = spec.confidence.logprobs
@@ -826,7 +863,10 @@ async def call_readout(
         raise LLMCallError(f"unexpected response from model {spec.id!r}: no choices")
     try:
         entries = resolve_path(data, cfg.entries_path)
-        readout = option_distribution(entries, labels, top_key=cfg.top_key)
+        if codes is not None:
+            readout = code_distribution(entries, codes[0], codes[1], top_key=cfg.top_key)
+        else:
+            readout = option_distribution(entries, labels, top_key=cfg.top_key)
     except Exception as exc:  # noqa: BLE001 — a garbled stream is an incomplete readout
         logger.warning("call_readout(%s): could not read the entries: %s", label, exc)
         readout = None
@@ -849,6 +889,16 @@ async def call_readout(
             f"(models.yaml fast.min_coverage; the model wrote {readout.first_token!r})"
         )
         raise ReadoutIncomplete(summary, summary=summary, readout=readout)
+    if readout.unseen_bound >= fast.max_unseen_mass and codes is not None:
+        readout_incomplete.labels(model=spec.id, kind=kind, reason="cap").inc()
+        summary = CODES_CAP_SUMMARY.format(
+            n=len(labels), label_cap=fast.label_cap,
+            unresolved=round(readout.unresolved_mass, DETAIL_FLOAT_DECIMALS),
+            unseen=round(readout.unlisted_bound, DETAIL_FLOAT_DECIMALS),
+            cap=fast.max_unseen_mass,
+        )
+        raise ReadoutCapped(f"{summary}; {CODES_CAP_KNOBS}", summary=f"{summary}; {CODES_CAP_KNOBS}",
+                            readout=readout)
     if readout.unseen_bound >= fast.max_unseen_mass:
         readout_incomplete.labels(model=spec.id, kind=kind, reason="cap").inc()
         bound = _beside(readout.unseen_bound, fast.max_unseen_mass, below=False)

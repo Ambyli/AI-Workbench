@@ -431,7 +431,11 @@ def test_criterion_types_describes_every_type(client):
                                "refine": "grid", "verify_partial": False, "verify_min_span": 0.0,
                                "ocr": "auto",
                                "aggregate": {"pages": "worst", "documents": "worst"}}
-    assert llm["caps"] == {"max_attempts": 3}
+    # answer_labels: CLASSIFIER_ANSWER_MAX_LABELS (typed options.answer).
+    import config
+
+    assert llm["caps"] == {"max_attempts": 3, "answer_labels": config.ANSWER_MAX_LABELS}
+    assert body["answer"]["catalog"] == "GET /answer-types"
     for key in ("boxes", "refine", "verify_partial", "verify_min_span"):
         assert key in llm["options_schema"]["properties"]
     assert set(body["box_loop"]["options"]) == {

@@ -116,6 +116,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from common.jobs.limits import ConcurrencyLimit
+from common.logprobs import TRIM_CHARS
 
 from config import (
     CONFIDENCE_DEFAULT_HEADLINE,
@@ -134,11 +135,13 @@ from config import (
     ESCALATE_BELOW_MIN,
     ESCALATION_MODEL_ENV,
     FAST_ANSWER_TYPES,
+    FAST_DEFAULT_ALPHABET,
     FAST_DEFAULT_ESCALATE_BELOW,
     FAST_DEFAULT_EXTRA_BODY,
     FAST_DEFAULT_MAX_UNSEEN_MASS,
     FAST_DEFAULT_MIN_COVERAGE,
     FAST_DEFAULT_TOP_LOGPROBS,
+    FAST_MIN_ALPHABET,
     FAST_MIN_TOP_LOGPROBS,
 )
 from logger import logger
@@ -167,6 +170,12 @@ REMOVED_ENV: tuple[str, ...] = (
 # The call kinds a budget is set per. "box" covers all three box-loop calls
 # (ask, refine, verify) — they answer ~60 tokens of JSON each.
 TOKEN_KINDS: tuple[str, ...] = ("score", "box", "select", "describe")
+# A body kind that spends another kind's budget: a reasoned typed answer
+# (call kind "answer", llm/answers.py) is a scoring call's size — reasoning
+# plus a short JSON answer — so it uses max_tokens.score. It is NOT a score
+# body: no confidence request (logprobs / n) rides on it. MaxTokens,
+# models.yaml and GET /models max_tokens do not change.
+BODY_BUDGET_KIND: dict[str, str] = {"answer": "score"}
 
 # Body keys the prompt builders own. extra_body may not set them: a silent
 # override of the model name or the token budget is exactly the kind of drift
@@ -393,21 +402,24 @@ class ConfidenceConfig(_Strict):
 #
 # An entry with a `fast:` block can answer a criterion with reasoning OFF and
 # ONE generated token, read from that token's probabilities
-# (common.logprobs.option_distribution) instead of from what it wrote. No
+# (common.logprobs.option_distribution — or, for a typed answer over more
+# labels than the entry's label_cap, common.logprobs.code_distribution over
+# 2-3 tokens of number code) instead of from what it wrote. No
 # block = fast is a 400 on this entry (a model that cannot turn reasoning
 # off — Muse Glimmer's lowest level is `low` — simply has none). How the body
 # is built is `ModelSpec.fast_body`; what the readout must look like before
 # it is believed is `min_coverage` / `max_unseen_mass` (llm.client.call_readout).
-# The defaults, the top_logprobs floor and the calibratable answer types are
-# config.py § Fast mode (FAST_DEFAULT_*, FAST_MIN_TOP_LOGPROBS,
-# FAST_ANSWER_TYPES); an entry's own value wins.
+# The defaults, the top_logprobs floor, the alphabet and the calibratable
+# answer types are config.py § Fast mode (FAST_DEFAULT_*,
+# FAST_MIN_TOP_LOGPROBS, FAST_MIN_ALPHABET, FAST_ANSWER_TYPES); an entry's
+# own value wins.
 
 # A fast.calibration / fast.escalate_below key: one of config.FAST_ANSWER_TYPES
-# (the 1-10 rating only today; typed answers — yes / no, choice, levels — join
-# when they exist). Written out for type checkers (a Literal cannot take a
-# variable); a test pins typing.get_args(FastAnswerType) ==
+# — every answer type: the 1-10 rating and the typed answers (yesno, choice,
+# levels — llm/answers.py). Written out for type checkers (a Literal cannot
+# take a variable); a test pins typing.get_args(FastAnswerType) ==
 # config.FAST_ANSWER_TYPES.
-FastAnswerType = Literal["rating"]
+FastAnswerType = Literal["rating", "yesno", "choice", "levels"]
 
 # One fast.escalate_below value: the 0-100 readout confidence under which an
 # adaptive criterion escalates (config.ESCALATE_BELOW_MIN / _MAX).
@@ -427,8 +439,8 @@ class FastCalibration(_Strict):
 
     temperature: float = Field(gt=0.0, description="p ∝ exp(logprob / temperature)")
     bias: float = Field(
-        default=0.0, description="Platt offset — two-way (yes / no) answers only; unused "
-                                 "for rating",
+        default=0.0, description="Platt offset — yesno only (p_yes = sigmoid(logit(p) / "
+                                 "temperature + bias)); unused by every other type",
     )
     n: Optional[int] = Field(default=None, ge=0)
     fitted_on: Optional[str] = None
@@ -477,6 +489,14 @@ class FastConfig(_Strict):
                     "criterion name and the text layer): chat-template markers that would "
                     "turn reasoning back on.",
     )
+    alphabet: str = Field(
+        default=FAST_DEFAULT_ALPHABET,
+        description="The readout letters a typed answer's labels are listed with, in order "
+                    "(each must be one token on this model). label_cap = min(len(alphabet), "
+                    "top_logprobs - 1); a typed answer with more labels writes number codes. "
+                    "At least config.FAST_MIN_ALPHABET characters, each once, none a digit, "
+                    "whitespace or a bracket / punctuation the matcher trims.",
+    )
     calibration: dict[FastAnswerType, FastCalibration] = Field(
         default_factory=dict,
         description="Per answer type: {temperature, bias, n, fitted_on, ground_truth}. "
@@ -498,13 +518,37 @@ class FastConfig(_Strict):
             raise ValueError("fast.strip_markers are non-empty strings")
         return value
 
+    @field_validator("alphabet")
+    @classmethod
+    def _alphabet(cls, value: str) -> str:
+        """One token per label: at least FAST_MIN_ALPHABET characters, each
+        once (exact case — the matcher reads A and a apart), none a digit
+        (digits are the fallback readout and the codes), whitespace or a
+        character common.logprobs trims off a candidate."""
+        if len(value) < FAST_MIN_ALPHABET:
+            raise ValueError(
+                f"fast.alphabet needs at least {FAST_MIN_ALPHABET} characters, got {len(value)}"
+            )
+        repeated = sorted({c for c in value if value.count(c) > 1})
+        if repeated:
+            raise ValueError(f"fast.alphabet repeats {repeated}; each readout letter names one label")
+        bad = sorted({c for c in value if c.isspace() or c in TRIM_CHARS or c.isdigit()})
+        if bad:
+            raise ValueError(
+                f"fast.alphabet may not hold {bad}: whitespace and {TRIM_CHARS.strip()!r} are "
+                "trimmed off a readout token, and digits are the fallback readout and the "
+                "number codes"
+            )
+        return value
+
     @model_validator(mode="after")
     def _body(self) -> "FastConfig":
         reserved = sorted(_FAST_RESERVED & set(self.extra_body))
         if reserved:
             raise ValueError(
                 f"fast.extra_body may not set {reserved} — the readout builder owns model / "
-                "messages / the token field (1) / logprobs / top_logprobs, the client reads "
+                "messages / the token field (1, or a number code's digits + 1) / logprobs / "
+                "top_logprobs, the client reads "
                 "one non-streamed body, response_format and n are dropped, and "
                 "chat_template_kwargs is fast.chat_template_kwargs"
             )
@@ -520,6 +564,14 @@ class FastConfig(_Strict):
         }
         return self
 
+    @property
+    def label_cap(self) -> int:
+        """The most labels a typed answer's readout names with one letter each:
+        min(len(alphabet), top_logprobs - 1) — every label must be able to
+        show in the top-k with one alternative to spare. Above it the
+        readout writes number codes (llm/answers.readout_scheme)."""
+        return min(len(self.alphabet), int(self.top_logprobs) - 1)
+
     def escalate_below_for(self, answer_type: str) -> int:
         """The threshold an adaptive criterion of ``answer_type`` escalates
         under on this entry (its ``options.escalate_below`` wins)."""
@@ -531,6 +583,8 @@ class FastConfig(_Strict):
             "top_logprobs": self.top_logprobs,
             "min_coverage": self.min_coverage,
             "max_unseen_mass": self.max_unseen_mass,
+            "alphabet": self.alphabet,
+            "label_cap": self.label_cap,
             "calibrated": [t for t in FAST_ANSWER_TYPES if t in self.calibration],
             "escalate_below": dict(self.escalate_below),
         }
@@ -716,12 +770,14 @@ class ModelSpec:
         asks for (``ConfidenceConfig.score_body``: the logprobs request, or
         ``n`` plus the sampling extras), after ``extra_body`` so a sampling
         override wins for the score call alone. Box, select and describe
-        bodies never change.
+        bodies never change. An ``answer`` call (a reasoned typed answer)
+        spends the ``score`` budget (``BODY_BUDGET_KIND``) and carries no
+        confidence request — it is never measured.
         """
         out: dict[str, Any] = {
             "model": self.served_name,
             "messages": messages,
-            self.token_param: int(self.max_tokens[kind]),
+            self.token_param: int(self.max_tokens[BODY_BUDGET_KIND.get(kind, kind)]),
         }
         if self.json_mode:
             out["response_format"] = {"type": "json_object"}
@@ -736,13 +792,16 @@ class ModelSpec:
             out["chat_template_kwargs"] = kwargs
         return out
 
-    def fast_body(self, messages: list[dict]) -> dict[str, Any]:
-        """A one-token READOUT request body (``options.mode: "fast"``).
+    def fast_body(self, messages: list[dict], *, max_tokens: int = 1) -> dict[str, Any]:
+        """A READOUT request body (``options.mode: "fast"``): one token, or
+        — a typed answer's number code — ``max_tokens`` (the code's width +
+        ``config.FAST_CODES_EXTRA_TOKENS``, ``llm.answers.ReadoutScheme``).
 
         Beside :meth:`body`, from the entry's ``fast:`` block:
 
-          * the token field is set to 1 directly (``MaxTokens`` refuses
-            budgets under 16 — this is not a budget, it is the answer);
+          * the token field is set to ``max_tokens`` directly (default 1;
+            ``MaxTokens`` refuses budgets under 16 — this is not a budget, it
+            is the answer);
           * no ``response_format`` (the answer is one bare token, not JSON),
             no sampling ``n`` (an ``n`` in ``extra_body`` is dropped) and none
             of the ``confidence`` request keys;
@@ -758,14 +817,17 @@ class ModelSpec:
         top_logprobs, the fast extras, chat_template_kwargs.
 
         Raises:
-            ValueError: The entry has no ``fast:`` block.
+            ValueError: The entry has no ``fast:`` block, or ``max_tokens``
+                is under 1.
         """
         if self.fast is None:
             raise ValueError(f"model {self.id!r} has no fast block in models.yaml")
+        if isinstance(max_tokens, bool) or int(max_tokens) < 1:
+            raise ValueError(f"a readout writes at least one token, got max_tokens {max_tokens!r}")
         out: dict[str, Any] = {
             "model": self.served_name,
             "messages": messages,
-            self.token_param: 1,
+            self.token_param: int(max_tokens),
         }
         out.update({
             k: v for k, v in self.extra_body.items() if k not in ("chat_template_kwargs", "n")

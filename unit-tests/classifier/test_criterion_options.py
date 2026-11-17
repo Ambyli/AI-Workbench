@@ -15,6 +15,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+import config
 from api import criterion_options
 from api.criterion_options import (
     CVOptions,
@@ -355,7 +356,9 @@ def test_criterion_types_payload():
     assert payload["types"]["text"]["caps"] == {
         "pattern_max_chars": 500, "min_count": TEXT_MIN_COUNT_CAP
     }
-    assert payload["types"]["llm"]["caps"] == {"max_attempts": LLM_BBOX_MAX_ATTEMPTS}
+    # answer_labels: CLASSIFIER_ANSWER_MAX_LABELS (typed options.answer, phase 3).
+    assert payload["types"]["llm"]["caps"] == {"max_attempts": LLM_BBOX_MAX_ATTEMPTS,
+                                               "answer_labels": config.ANSWER_MAX_LABELS}
     assert payload["types"]["text"]["defaults"]["aggregate"] == {"pages": "sum", "documents": "sum"}
     assert payload["types"]["text"]["defaults"]["scope"] == "page"
     assert payload["aggregate"]["rules"]["all"] == "alias of worst"

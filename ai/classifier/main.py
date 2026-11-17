@@ -16,8 +16,8 @@ Every endpoint handler lives in ``api/``:
 
     api.assess         POST /assess — the one analysis endpoint (JSON or
                        multipart, parsed into one AssessRequest)
-    api.introspection  GET /models, /criterion-types, /hints, /cv-detectors,
-                       /document-kinds, /health
+    api.introspection  GET /models, /criterion-types, /hints, /answer-types,
+                       /cv-detectors, /document-kinds, /health
     api.artifacts      the four /jobs/{job_id}/artifacts routes
     api.references     POST/GET/PATCH/DELETE /references — saved worked
                        examples, each built by a "reference" job

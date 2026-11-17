@@ -18,7 +18,15 @@
                  (one row per request, linked to its job, criterion and
                  item through context vars), written by ``client._post``.
     validate.py  believing the answer only so far: find the criterion's answer,
-                 clamp it, recompute the verdict from the clamped score.
+                 clamp it, recompute the verdict from the clamped score (a
+                 typed answer: match its label, ``typed_validator``).
+    answers.py   typed answers (``options.answer`` yesno / choice / levels):
+                 the request models and their checks, the canonical
+                 resolved form, the readout scheme (letters / digits /
+                 number codes), the judging math, aggregation and the
+                 ``@answer_spec`` declarations ``GET /answer-types`` serves —
+                 pure, imported by ``prompts``, ``validate``, ``api`` and
+                 ``analysis``.
     boxes.py     not believing it at all: ask -> validate -> refine (on a
                  grid, or by numbered OCR-line marks) -> verify by crop ->
                  retry, the bounding-box enforcement loop.

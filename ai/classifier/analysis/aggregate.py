@@ -43,10 +43,27 @@ The rules around the rules:
     aggregates geometry and never a judgement.
   * **Rebuilt keys are rebuilt, whatever the rule.** A ``detail`` key
     declared with ``rebuild=`` (``result_specs.FieldSpec`` — today an
-    adaptive llm criterion's ``escalations`` tally) is rebuilt from every
-    counted member by ``result_specs.aggregated_detail`` at both levels,
-    never copied from the chosen or first member; the excluded (skipped /
-    errored) members are not counted, as in ``values``.
+    adaptive llm criterion's ``escalations`` tally and a typed ``answer``)
+    is rebuilt from every counted member by
+    ``result_specs.aggregated_detail`` at both levels, never copied from the
+    chosen or first member; the excluded (skipped / errored) members are not
+    counted, as in ``values``.
+  * **A typed answer has its own branch** (``_typed_level``; an ``llm``
+    criterion with ``options.answer`` yesno / choice / levels — judged or
+    not, so it runs before the ``score: false`` geometry-only branch). Its
+    members' ``detail.answer`` decide, by ``llm.answers.pick`` /
+    ``combine``: judged any / worst take the first member whose STORED
+    ``pass_probability`` passes / fails (today's max / min by score, the
+    first on a tie); unjudged levels any / worst the highest / lowest
+    level, unjudged yesno yes / no; ``mean`` MIXES the members' answer
+    probabilities (a stated answer votes one-hot) and judges the mixture —
+    PASS iff its rounded P(pass) > 0.5, score 10 / 1, never MARGINAL, never
+    the mean of 10s and 1s. Its detail takes the shapes every type's does:
+    any / worst the chosen member's whole detail; a judged ``mean`` the
+    stable keys with ``value`` the aggregate's score; an unjudged ``mean``
+    the first member's whole detail (``from`` names it), as every
+    ``score: false`` aggregate — in each, ``answer`` rebuilt from all the
+    members (``llm_eval.combine_answers``).
   * **The LLM loop's record merges.** One member: its ``localization`` as-is.
     Several: every attempt, tagged with its ``item``, the total ``calls``,
     and ``accepted`` listing ``{"item", "attempt"}`` per accepted box
@@ -62,6 +79,7 @@ The rules around the rules:
     one.
 
     aggregate_level()     — one level, over labelled members.
+    _typed_level()        — the same for a typed answer (options.answer).
     pages_outcome()       — one document's pages, for per-item gating of a
                             document-scope dependant (``analysis.scheduler``).
     aggregate_criterion() — both levels; the per-document answers, the final
@@ -77,10 +95,16 @@ from dataclasses import dataclass, replace
 from typing import Any, Optional
 
 from analysis.outcome import Outcome
-from analysis.result_specs import aggregated_detail, member_value, with_metric
+from analysis.result_specs import RebuildContext, aggregated_detail, member_value, with_metric
 from analysis.text_eval import score_text
 from api.schemas import CriterionInput
-from config import DETAIL_FLOAT_DECIMALS, SCORE_HI, SCORE_LO
+from config import (
+    DETAIL_FLOAT_DECIMALS,
+    SCORE_HI,
+    SCORE_LO,
+    TYPED_AGGREGATE_MEAN_REASON,
+)
+from llm import answers as llm_answers
 from utils import verdict_from_score
 
 
@@ -170,6 +194,11 @@ def aggregate_level(
     )
     level = "pages" if noun == "item" else "documents"
     method = ok[0].outcome.method
+    # A typed answer (judged or not) aggregates its answers, never its
+    # scores — before `if not scored`, which would take an unjudged one
+    # (its scores are None) as geometry only.
+    if c.reports_answer():
+        return _typed_level(c, rule, ok, noun, level, regions, localization, complete, tail)
     if not scored:
         # score: false — geometry only, never a judgement. The detail keeps
         # its shape (the first located member's) with the members' values.
@@ -238,6 +267,92 @@ def aggregate_level(
 
     # sum — text only (refused at submit on every other type).
     return _sum(c, scored, noun, level, rule, regions, localization, complete, tail)
+
+
+def _typed_level(c, rule, ok, noun, level, regions, localization, complete, tail) -> Outcome:
+    """One level of a typed answer (``options.answer`` yesno / choice /
+    levels), judged or not — its own branch, never the score rules: the
+    members' ``detail.answer`` decide (``llm.answers.pick`` / ``combine``,
+    by the RESOLVED answer and the criterion's ``score``).
+
+      * any / worst / all: the picked member's outcome and whole detail —
+        judged, the first whose stored ``pass_probability`` passes / fails
+        (the same member a max / min by score takes); unjudged, the highest
+        / lowest level, or yes / no. ``answer`` is rebuilt (the same pick).
+      * mean, judged: the members' answer probabilities MIXED, then judged
+        once — PASS iff the mixture's rounded P(pass) > 0.5 (score 10, else
+        FAIL and 1; never MARGINAL), confidence the mixture's; the detail
+        the stable keys, ``value`` that score and ``answer`` the mixture.
+      * mean, unjudged: the mixture's label, no judgement; the detail the
+        FIRST member's whole (``from`` names it, as every ``score: false``
+        aggregate's) with ``answer`` the mixture.
+
+    ``sum`` is refused at submit for every llm criterion."""
+    method = ok[0].outcome.method
+    resolved = c.resolved_options()
+    answer = resolved["answer"]
+    context = RebuildContext(_rule(rule), level, resolved, c.score)
+    members = [(m.label, m.outcome.detail) for m in ok]
+    answers = [(m.outcome.detail or {}).get("answer") for m in ok]
+    if context.rule in ("any", "worst"):
+        chosen = ok[llm_answers.pick(answers, rule=context.rule, answer=answer,
+                                     judged=context.judged)]
+        rep = chosen.outcome
+        return replace(
+            rep,
+            reason=f"{rule} of {len(ok)} {noun}(s) → {chosen.label}{tail}: {rep.reason or ''}",
+            # The picked member's detail, whole; `answer` rebuilt (the same
+            # pick) beside the other rebuilt keys.
+            detail=aggregated_detail(
+                method=method, rule=rule, level=level, members=members,
+                chosen=(chosen.label, rep.detail), context=context,
+            ),
+            regions=regions,
+            localization=localization,
+            text_layer=None,
+            complete=complete,
+        )
+    # mean: the members' answers mixed, judged once (never their 10s and 1s).
+    mixed = llm_answers.combine(answers, rule="mean", answer=answer, judged=context.judged)
+    reason = TYPED_AGGREGATE_MEAN_REASON.format(
+        n=len(ok), noun=noun, tail=tail, label=mixed["label"],
+        p=mixed["probabilities"][mixed["label"]], decimals=DETAIL_FLOAT_DECIMALS,
+    )
+    if not context.judged:
+        # Unjudged: the first member's whole detail, as every score: false
+        # aggregate keeps — its `answer` the mixture.
+        rep = ok[0].outcome
+        return replace(
+            rep,
+            score=None, verdict=None, confidence=None,
+            reason=reason,
+            detail=aggregated_detail(
+                method=method, rule=rule, level=level, members=members,
+                chosen=(ok[0].label, rep.detail), context=context,
+            ),
+            regions=regions,
+            localization=localization,
+            text_layer=None,
+            complete=complete,
+        )
+    score, verdict = llm_answers.judgement_of(mixed)
+    return Outcome(
+        status="ok",
+        method=method,
+        score=score,
+        verdict=verdict,
+        confidence=mixed["confidence"],
+        reason=reason,
+        # The stable keys, `value` the aggregate's score, `answer` the
+        # mixture (rebuilt — the same combine) and any other rebuilt key.
+        detail=aggregated_detail(
+            method=method, rule=rule, level=level, members=members, value=score,
+            context=context,
+        ),
+        regions=regions,
+        localization=localization,
+        complete=complete,
+    )
 
 
 def _sum(c, scored, noun, level, rule, regions, localization, complete, tail) -> Outcome:

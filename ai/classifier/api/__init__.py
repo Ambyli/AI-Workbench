@@ -4,8 +4,8 @@
                          (AssessRequest, CriterionInput, DocumentInput).
     criterion_options.py the per-type options models, their defaults and caps.
     assess.py            POST /assess — JSON or multipart, one model.
-    introspection.py     GET /criterion-types, /hints, /cv-detectors,
-                         /document-kinds, /health.
+    introspection.py     GET /models, /criterion-types, /hints, /answer-types,
+                         /cv-detectors, /document-kinds, /health.
     artifacts.py         the four /jobs/{id}/artifacts routes, and the lazy
                          layer renderer behind them.
     reference_schemas.py ReferenceRequest / ReferencePatch — POST and PATCH

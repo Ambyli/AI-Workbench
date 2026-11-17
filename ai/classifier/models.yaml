@@ -162,11 +162,18 @@
 #   fast                   OPTIONAL — this entry can answer an llm criterion
 #                          with options.mode "fast": reasoning OFF, ONE
 #                          generated token (a digit 0-9 for the 1-10 rating,
-#                          score = digit + 1), the answer read from that
+#                          score = digit + 1; a letter per label for a typed
+#                          answer, options.answer), the answer read from that
 #                          token's probabilities (common.logprobs
 #                          .option_distribution) instead of from what it
 #                          wrote — prefill plus one token, no reason written
-#                          — and the readout of options.mode "adaptive".
+#                          — and the readout of options.mode "adaptive". A
+#                          typed answer with more labels than the entry's
+#                          label_cap (= min(len(alphabet), top_logprobs - 1))
+#                          scales up by itself: the model writes a number
+#                          code (10-99 up to 90 labels, 100-999 up to 900)
+#                          over 2-3 tokens, read digit by digit
+#                          (common.logprobs.code_distribution).
 #                          No block = mode "fast" / "adaptive" on this entry
 #                          is a 400 that names the entries that have one.
 #                          Only for a model whose reasoning can be turned OFF
@@ -192,7 +199,8 @@
 #                          (the field above), stream, n, logprobs or
 #                          top_logprobs. A fast body never carries
 #                          response_format, the sampling n or the confidence
-#                          request keys, and its token field is 1
+#                          request keys, and its token field is 1 (a number
+#                          code's digits + 1)
 #     top_logprobs         alternatives asked for at the answer position
 #                          (default 20, at least 11 so all ten digits fit).
 #                          NEVER above the server's own ceiling: vLLM's
@@ -226,19 +234,35 @@
 #                          back on (ai/jinja/qwen_fixed_chat_template.jinja
 #                          reads <|think_on|>, <|think_low|>, … in any user
 #                          or system text). Default []
+#     alphabet             the readout letters a typed answer's labels are
+#                          listed with (default A-Z then a-z, 52; each must
+#                          be ONE token on the model — probed 2026-11-13 on
+#                          both qwen entries). At least 2 characters, each
+#                          once, no digit, whitespace or [ ] ( ) . : (an
+#                          invalid one stops the container). label_cap =
+#                          min(len(alphabet), top_logprobs - 1); above it a
+#                          typed answer reads number codes. A label that IS
+#                          a readout letter (energy ratings A-G) makes that
+#                          criterion read digits 0-9 instead (at most 10
+#                          labels). Set it per entry only when a model splits
+#                          a letter or puts mass on a letter's other-case
+#                          twin (e.g. the 26 capitals: label_cap 26)
 #     calibration          {} (default: the raw readout is reported) | per
-#                          answer type ({rating: ...} today): {temperature,
-#                          bias, n, fitted_on, ground_truth} — p ∝
-#                          exp(logprob / temperature) before the verdict
-#                          band is chosen (bias: a Platt offset for two-way
-#                          answers, unused by rating). Fitted and printed by
-#                          bin/confidence_calibration.py --mode fast (a
-#                          log-loss temperature on labelled pages). Re-fit
-#                          after a model, prompt or template change
-#     escalate_below       per answer type ({rating: 80} today), 0-100: an
-#                          options.mode "adaptive" criterion on this entry
-#                          escalates to the escalation model (above) when
-#                          the readout's confidence — after `calibration` —
+#                          answer type (rating, yesno, choice, levels):
+#                          {temperature, bias, n, fitted_on, ground_truth} —
+#                          p ∝ exp(logprob / temperature) before the verdict
+#                          is read (yesno: Platt, sigmoid(logit(p) /
+#                          temperature + bias); never applied to a number-
+#                          code readout). Fitted and printed by
+#                          bin/confidence_calibration.py --mode fast for
+#                          rating (a log-loss temperature on labelled pages;
+#                          the typed types are fitted in a later phase).
+#                          Re-fit after a model, prompt or template change
+#     escalate_below       per answer type (rating, yesno, choice, levels),
+#                          0-100: an options.mode "adaptive" criterion on
+#                          this entry escalates to the escalation model
+#                          (above) when the readout's confidence — after
+#                          `calibration`, for its own answer type —
 #                          is under it (a criterion's options.escalate_below
 #                          wins). A type left out is 80 (the default; GET
 #                          /models shows the value in force). Set it from
@@ -368,7 +392,10 @@ models:
     # single tokens; a yes / no split A 0.86 + [A 0.12 (the matcher sums the
     # bracket variant). top_logprobs 20 = what was probed (llama.cpp's
     # n_probs); thinking is already off in extra_body, said again here so the
-    # fast body never depends on it.
+    # fast body never depends on it. label_cap = min(52, 20 - 1) = 19: a
+    # typed answer with 20+ labels reads number codes (probed 2026-11-13:
+    # 60 and 120 labels written cleanly; the 52 letters are one token each,
+    # but 0.025 sits on a letter's other-case twin — moot at a cap of 19).
     fast:
       chat_template_kwargs: {enable_thinking: false}
       top_logprobs: 20
@@ -428,7 +455,9 @@ models:
       # reasoning_effort (above) is dropped from a fast body.
       chat_template_kwargs: {enable_thinking: false}
       # = qwen3.8-solo's --max-logprobs 64 (ai/vllm/docker-compose.vllm.yml);
-      # never above it. Raise both together (the server first).
+      # never above it. Raise both together (the server first). label_cap =
+      # min(52, 64 - 1) = 52 (the 52 letters are one token each, 0.0028 on a
+      # letter's other-case twin — probed 2026-11-13); 53+ labels read codes.
       top_logprobs: 64
       # The shared template (ai/jinja/qwen_fixed_chat_template.jinja) turns
       # thinking back ON when a user or system text contains any of these,

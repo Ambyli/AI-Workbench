@@ -43,9 +43,13 @@ which is why a ``score: false`` llm criterion has ``value: null``
     sum          (text) the full match record, counts added
 
 Under EVERY rule a REBUILT key (a field declared with ``rebuild=``, today the
-llm ``escalations`` tally) is then rebuilt from all the counted members'
-values by its declared combiner — never one member's value — and is kept
-under ``mean`` too. A single member passes through with no aggregate block.
+llm ``escalations`` tally and a typed ``answer``) is then rebuilt from all the
+counted members' values by its declared combiner — never one member's value
+— and is kept under ``mean`` too. The combiner is handed a
+``RebuildContext`` (the normalised rule, the level, the criterion's resolved
+options and whether it is judged) when the aggregator has one: a typed
+answer's combination depends on all four. A single member passes through
+with no aggregate block.
 
 Process flow position: imported by the evaluators (to declare), by
 ``analysis.aggregate`` and ``analysis.scheduler`` (to look up), and by
@@ -69,6 +73,17 @@ KINDS = frozenset({"number", "integer", "string", "boolean", "array", "object"})
 
 
 @dataclass(frozen=True)
+class RebuildContext:
+    """What a rebuilt key's combiner may need beside the values: how the
+    level combined its members, and the criterion they belong to."""
+
+    rule: str          # normalised: any | worst | mean | sum ("all" → "worst")
+    level: str         # pages | documents
+    options: dict      # the criterion's resolved options
+    judged: bool       # the criterion's `score`
+
+
+@dataclass(frozen=True)
 class FieldSpec:
     """One ``detail`` key."""
 
@@ -81,12 +96,18 @@ class FieldSpec:
     when: Optional[str] = None      # present only in this case; None = always present
     nullable: bool = False          # the value may be null (the description says when)
     # A key every aggregate REBUILDS from all its counted members' values, under
-    # every rule (any / worst / all / mean / sum): `rebuild(values)` is the
-    # aggregate's value, so it is never one member's (`aggregated_detail`),
-    # and it is kept under `mean`. Served as `rebuilt: true`. A unit's value
-    # is its own; it must be one the combiner can take back in, so the levels
-    # nest (the documents level combines the per-document values).
-    rebuild: Optional[Callable[[list[Any]], Any]] = None
+    # every rule (any / worst / all / mean / sum): `rebuild(values, context)`
+    # is the aggregate's value, so it is never one member's
+    # (`aggregated_detail`), and it is kept under `mean`. Served as
+    # `rebuilt: true`. `context` is the level's RebuildContext, or None where
+    # the caller has none (a combiner that needs it refuses None). A unit's
+    # value is its own; it must be one the combiner can take back in, so the
+    # levels nest (the documents level combines the per-document values).
+    rebuild: Optional[Callable[[list[Any], Optional[RebuildContext]], Any]] = None
+    # A `$defs` name the generated schema references for this key's value
+    # (common.apidocs.generate.field_schema) instead of an open object — a
+    # nested shape declared on its own. Not served by as_dict().
+    ref: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.kind not in KINDS:
@@ -173,8 +194,9 @@ REFERENCE_DETAIL_KEYS: tuple[str, ...] = (
 AGGREGATE_BLOCK: dict[str, str] = {
     "rule": "any | worst | all | mean | sum — the rule that combined the members",
     "level": "pages (one document's items) | documents (the request's documents)",
-    "from": "the member whose detail this is: the chosen one (any / worst / all), or the "
-            "first under `score: false` (every rule); null under a scored mean or sum",
+    "from": "the member whose detail this is: the chosen one (any / worst / all — a typed "
+            "answer's picked member, under `score: false` too), or the first under "
+            "`score: false` (every other rule); null under a scored mean or sum",
     "values": "each member's value, by member label (`item n` / `document n`)",
 }
 
@@ -260,19 +282,28 @@ def clear_judgement(detail: Any, method: Optional[str]) -> Any:
     too), and, under ``options.mode: "adaptive"``, ``escalation.signal`` and
     the readout's ``escalation.fast`` score / verdict / confidence (the
     judgement that escalated; the rest of the block — whether, why, to which
-    model — stays)."""
+    model — stays).
+
+    A TYPED answer (``detail.answer``, a dict) reports its label, not a
+    judgement: its ``value`` is nulled as above, ``escalation.fast``'s
+    score / verdict too (already null), but ``escalation.signal`` and
+    ``escalation.fast.confidence`` / ``label`` stay — unjudged they are the
+    label's probability — and ``detail.answer`` is kept whole (its
+    ``pass_probability`` is already null)."""
     spec = spec_for(method)
     if isinstance(detail, dict) and spec is not None and spec.metric_from == "score":
+        typed = isinstance(detail.get("answer"), dict)
         cleared = {**detail, "value": None}
         if "confidence" in cleared:
             cleared["confidence"] = None
         escalation = cleared.get("escalation")
         if isinstance(escalation, dict):
-            escalation = {**escalation, "signal": None}
+            escalation = {**escalation} if typed else {**escalation, "signal": None}
             if isinstance(escalation.get("fast"), dict):
-                escalation["fast"] = {
-                    **escalation["fast"], "score": None, "verdict": None, "confidence": None,
-                }
+                cleared_fast = {"score": None, "verdict": None}
+                if not typed:
+                    cleared_fast["confidence"] = None
+                escalation["fast"] = {**escalation["fast"], **cleared_fast}
             cleared["escalation"] = escalation
         return cleared
     return detail
@@ -282,10 +313,14 @@ def member_value(detail: Any) -> Any:
     return detail.get("value") if isinstance(detail, dict) else None
 
 
-def rebuilt_keys(spec: Optional[ResultSpec], members: list[tuple[str, Any]]) -> dict:
+def rebuilt_keys(
+    spec: Optional[ResultSpec], members: list[tuple[str, Any]],
+    context: Optional[RebuildContext] = None,
+) -> dict:
     """Each rebuilt key (``FieldSpec.rebuild``) that some counted member
-    carries, rebuilt from ALL their values; ``{}`` for a type without one,
-    and for a key no member carries (its ``when`` did not hold)."""
+    carries, rebuilt from ALL their values (``rebuild(values, context)``);
+    ``{}`` for a type without one, and for a key no member carries (its
+    ``when`` did not hold)."""
     if spec is None:
         return {}
     out: dict[str, Any] = {}
@@ -294,7 +329,7 @@ def rebuilt_keys(spec: Optional[ResultSpec], members: list[tuple[str, Any]]) -> 
             continue
         values = [d[key] for _, d in members if isinstance(d, dict) and key in d]
         if values:
-            out[key] = f.rebuild(values)
+            out[key] = f.rebuild(values, context)
     return out
 
 
@@ -307,6 +342,7 @@ def aggregated_detail(
     chosen: Optional[tuple[str, Any]] = None,
     base: Optional[dict] = None,
     value: Any = None,
+    context: Optional[RebuildContext] = None,
 ) -> Optional[dict]:
     """The ``detail`` of an aggregate.
 
@@ -319,6 +355,8 @@ def aggregated_detail(
                  its rebuilt keys excepted.
         base:    A complete detail to use instead (sum builds its own record).
         value:   The aggregated value, for mean and sum.
+        context: The level's :class:`RebuildContext`, handed to each rebuilt
+                 key's combiner (a typed ``answer`` needs it).
 
     Whatever the rule, the type's rebuilt keys (:func:`rebuilt_keys`) are
     rebuilt from every member and replace the chosen / base / first
@@ -332,7 +370,7 @@ def aggregated_detail(
         "values": values,
     }
     spec = spec_for(method)
-    rebuilt = rebuilt_keys(spec, members)
+    rebuilt = rebuilt_keys(spec, members, context)
     if chosen is not None:
         source = chosen[1]
         if not isinstance(source, dict):

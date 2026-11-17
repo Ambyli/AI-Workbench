@@ -59,6 +59,30 @@ token's probabilities instead of from what was written):
     platt(p, t=1.0, bias=0.0)
                      → sigmoid(logit(p) / t + bias) — Platt scaling of one
                        probability (a yes / no readout).
+    TRIM_CHARS       " \\t\\r\\n[]().:" — what a candidate token is trimmed of
+                     before it is compared with a label (a caller that
+                     normalises label text the same way imports it).
+
+And for a NUMBER-CODE answer (more labels than one token can name: the
+model writes ``10``-``99`` or ``100``-``999`` greedily over a few positions):
+
+    code_distribution(entries, lo, hi, *, top_key="top_logprobs")
+                     → CodeReadout | None — the distribution over the codes
+                       ``lo..hi`` (``codes`` explains how): the first answer
+                       position past whitespace / brackets, then the WRITTEN
+                       path digit by digit; a non-written candidate short of
+                       the width is ``Unresolved`` over the codes it starts
+                       (one code: resolved), never guessed; out of range,
+                       ended short (``2]``) or too long is not a code — never
+                       clamped. None when the stream has no usable position.
+    CodeReadout      OptionReadout's fields (``labels``, ``probs`` over the
+                     RESOLVED mass, ``logprobs`` raw joint, ``coverage`` =
+                     resolved + unresolved, ``first_token``, ``n_unseen``,
+                     ``p_min_listed``, ``listed``, ``unseen_bound``,
+                     ``best()``) plus ``unresolved`` / ``unresolved_mass``,
+                     ``unlisted_bound`` (``unseen_bound`` = unresolved +
+                     unlisted, at most 1), ``sampled`` (the code written),
+                     ``width`` and ``tokens`` (positions consumed).
 
 Measured on the box (2026-10-22): vLLM (muse-glimmer — ``10`` is ONE token;
 qwen3.8-solo — digits split, and its stream includes the reasoning tokens)
@@ -76,9 +100,12 @@ write the answer token in ``content``, every digit and capital letter is one
 token, and ``[B``-style variants carry 0.5-12% of the mass.
 
 Used by: ``classifier`` (``ai/classifier/llm/client.py`` → ``llm/confidence.py``;
-``call_readout`` → ``option_distribution``).
+``call_readout`` → ``option_distribution``, or ``code_distribution`` for a
+typed answer over more labels than its model's one-token label cap;
+``llm/answers.py`` trims label text with ``TRIM_CHARS``).
 """
 
+from common.logprobs.codes import CodeReadout, code_distribution
 from common.logprobs.extract import (
     NUMBER_TOKEN_MODES,
     Distribution,
@@ -88,6 +115,7 @@ from common.logprobs.extract import (
     resolve_path,
 )
 from common.logprobs.options import (
+    TRIM_CHARS,
     OptionReadout,
     option_distribution,
     platt,
@@ -96,9 +124,12 @@ from common.logprobs.options import (
 
 __all__ = [
     "NUMBER_TOKEN_MODES",
+    "TRIM_CHARS",
+    "CodeReadout",
     "Distribution",
     "OptionReadout",
     "Unresolved",
+    "code_distribution",
     "from_samples",
     "int_field_distribution",
     "option_distribution",

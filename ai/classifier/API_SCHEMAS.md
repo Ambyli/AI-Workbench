@@ -163,6 +163,8 @@ Response `200` (`application/json`):
               "top_logprobs",
               "min_coverage",
               "max_unseen_mass",
+              "alphabet",
+              "label_cap",
               "calibrated",
               "escalate_below"
             ],
@@ -184,18 +186,31 @@ Response `200` (`application/json`):
                 "maximum": 1,
                 "description": "The probability cap: at or above it, the readout's estimate of what labels missing from the top-k hold (unseen_bound, a heuristic), the readout is refused (the unit errors in mode fast; mode adaptive escalates)"
               },
+              "alphabet": {
+                "type": "string",
+                "minLength": 2,
+                "description": "The readout letters a typed answer's labels are listed with, in order (fast.alphabet; default A-Z then a-z)"
+              },
+              "label_cap": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "The most labels a typed answer's fast readout names with one letter each: min(len(alphabet), top_logprobs - 1); above it the readout writes number codes (GET /answer-types readout)"
+              },
               "calibrated": {
                 "type": "array",
-                "items": {"enum": ["rating"]},
+                "items": {"enum": ["rating", "yesno", "choice", "levels"]},
                 "description": "The answer types with a fitted fast.calibration"
               },
               "escalate_below": {
                 "type": "object",
                 "description": "Per answer type, the 0-100 readout confidence under which an options.mode \"adaptive\" criterion on this entry escalates (its options.escalate_below wins); every type is filled in at load (a type the entry leaves out is the service default, 80)",
                 "additionalProperties": false,
-                "required": ["rating"],
+                "required": ["rating", "yesno", "choice", "levels"],
                 "properties": {
-                  "rating": {"type": "integer", "minimum": 0, "maximum": 100}
+                  "rating": {"type": "integer", "minimum": 0, "maximum": 100},
+                  "yesno": {"type": "integer", "minimum": 0, "maximum": 100},
+                  "choice": {"type": "integer", "minimum": 0, "maximum": 100},
+                  "levels": {"type": "integer", "minimum": 0, "maximum": 100}
                 }
               }
             }
@@ -225,6 +240,7 @@ Response `200` (`application/json`):
     "box_loop",
     "model",
     "mode",
+    "answer",
     "detector_configured",
     "aggregate_detail"
   ],
@@ -236,7 +252,14 @@ Response `200` (`application/json`):
     "aggregate": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["levels", "rules", "defaults", "excluded", "text_scope_document"],
+      "required": [
+        "levels",
+        "rules",
+        "defaults",
+        "excluded",
+        "text_scope_document",
+        "typed_answers"
+      ],
       "properties": {
         "levels": {
           "type": "object",
@@ -259,7 +282,11 @@ Response `200` (`application/json`):
           }
         },
         "excluded": {"type": "string"},
-        "text_scope_document": {"type": "string"}
+        "text_scope_document": {"type": "string"},
+        "typed_answers": {
+          "type": "string",
+          "description": "How the rules read a typed answer (options.answer yesno / choice / levels): any / worst pick a member, mean mixes the members' answer probabilities — GET /answer-types"
+        }
       }
     },
     "types": {
@@ -669,6 +696,33 @@ Response `200` (`application/json`):
         "identity": {"type": "string"}
       }
     },
+    "answer": {
+      "type": "object",
+      "description": "options.answer on llm criteria — a pointer to GET /answer-types",
+      "additionalProperties": false,
+      "required": ["applies_to", "default", "types", "catalog", "max_labels", "identity"],
+      "properties": {
+        "applies_to": {"type": "string"},
+        "default": {"const": "rating", "description": "What options.answer null means"},
+        "types": {
+          "type": "array",
+          "items": {"enum": ["rating", "yesno", "choice", "levels"]}
+        },
+        "catalog": {
+          "type": "string",
+          "description": "Where each type is described (GET /answer-types)"
+        },
+        "max_labels": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "CLASSIFIER_ANSWER_MAX_LABELS on THIS container"
+        },
+        "identity": {
+          "type": "string",
+          "description": "How options.answer enters a criterion's identity"
+        }
+      }
+    },
     "detector_configured": {"type": "boolean", "description": "DETECTOR_URL is set"},
     "aggregate_detail": {
       "type": "object",
@@ -701,6 +755,363 @@ Response `200` (`application/json`):
         }
       },
       "description": "Each hint value and the LLM rubric it selects"
+    }
+  }
+}
+```
+
+## `GET /v1/classifier/answer-types`
+
+Response `200` (`application/json`):
+
+```json
+{
+  "type": "object",
+  "description": "Every options.answer type (llm criteria) — from its @answer_spec declaration (llm.answers) — with THIS container's caps, how a typed answer is judged and read out, and detail.answer's fields",
+  "additionalProperties": false,
+  "required": ["default", "applies_to", "caps", "judging", "readout", "result", "types"],
+  "properties": {
+    "default": {"const": "rating", "description": "What options.answer null means"},
+    "applies_to": {"type": "string"},
+    "caps": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_labels",
+        "max_labels",
+        "fast_max_labels",
+        "label_chars",
+        "means_chars",
+        "list_chars"
+      ],
+      "properties": {
+        "min_labels": {"type": "integer", "minimum": 2},
+        "max_labels": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "CLASSIFIER_ANSWER_MAX_LABELS on THIS container"
+        },
+        "fast_max_labels": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The most labels a fast / adaptive readout can number (the last code tier)"
+        },
+        "label_chars": {"type": "integer", "minimum": 1},
+        "means_chars": {"type": "integer", "minimum": 1},
+        "list_chars": {"type": "integer", "minimum": 1}
+      }
+    },
+    "judging": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass", "verdict", "score", "confidence", "score_false"],
+      "properties": {
+        "pass": {"type": "string"},
+        "verdict": {"type": "string"},
+        "score": {"type": "string"},
+        "confidence": {"type": "string"},
+        "score_false": {"type": "string"}
+      }
+    },
+    "readout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["letters", "digits", "codes", "label_cap"],
+      "properties": {
+        "letters": {"type": "string"},
+        "digits": {"type": "string"},
+        "codes": {"type": "string"},
+        "label_cap": {"type": "string"}
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "fields"],
+      "properties": {
+        "key": {"const": "answer", "description": "The `detail` key a typed answer is in"},
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.ANSWER_DETAIL`)",
+            "additionalProperties": false,
+            "required": ["kind", "description"],
+            "properties": {
+              "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
+              "description": {"type": "string"},
+              "nullable": {"const": true}
+            }
+          }
+        }
+      }
+    },
+    "types": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rating", "yesno", "choice", "levels"],
+      "properties": {
+        "rating": {
+          "type": "object",
+          "description": "One answer type's declaration (`llm.answers.AnswerSpec.as_dict`)",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "answer_schema",
+            "judged_when",
+            "defaults",
+            "pass_rule",
+            "readout",
+            "allows",
+            "aggregate",
+            "signal_floor",
+            "result"
+          ],
+          "properties": {
+            "description": {"type": "string"},
+            "answer_schema": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "A JSON Schema: the type's options.answer model (pydantic)"
+            },
+            "judged_when": {
+              "type": "string",
+              "description": "When the answer is judged (a verdict) rather than reported"
+            },
+            "defaults": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "What resolve() fills in when judged (yesno: pass [\"yes\"])"
+            },
+            "pass_rule": {"type": "string"},
+            "readout": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fast", "reasoned"],
+              "properties": {
+                "fast": {
+                  "type": "string",
+                  "description": "How a fast / adaptive readout names the answer"
+                },
+                "reasoned": {
+                  "type": "string",
+                  "description": "How a reasoned call writes the answer"
+                }
+              }
+            },
+            "allows": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "hint, boxes, references, score_false — what the type takes"
+            },
+            "aggregate": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The default aggregate rules: a typed answer's {judged, unjudged}, the rating's {by_hint}"
+            },
+            "signal_floor": {
+              "type": "string",
+              "description": "The lowest adaptive signal the answer can have"
+            },
+            "result": {"type": "string", "description": "Where the answer is in a unit's detail"}
+          }
+        },
+        "yesno": {
+          "type": "object",
+          "description": "One answer type's declaration (`llm.answers.AnswerSpec.as_dict`)",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "answer_schema",
+            "judged_when",
+            "defaults",
+            "pass_rule",
+            "readout",
+            "allows",
+            "aggregate",
+            "signal_floor",
+            "result"
+          ],
+          "properties": {
+            "description": {"type": "string"},
+            "answer_schema": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "A JSON Schema: the type's options.answer model (pydantic)"
+            },
+            "judged_when": {
+              "type": "string",
+              "description": "When the answer is judged (a verdict) rather than reported"
+            },
+            "defaults": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "What resolve() fills in when judged (yesno: pass [\"yes\"])"
+            },
+            "pass_rule": {"type": "string"},
+            "readout": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fast", "reasoned"],
+              "properties": {
+                "fast": {
+                  "type": "string",
+                  "description": "How a fast / adaptive readout names the answer"
+                },
+                "reasoned": {
+                  "type": "string",
+                  "description": "How a reasoned call writes the answer"
+                }
+              }
+            },
+            "allows": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "hint, boxes, references, score_false — what the type takes"
+            },
+            "aggregate": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The default aggregate rules: a typed answer's {judged, unjudged}, the rating's {by_hint}"
+            },
+            "signal_floor": {
+              "type": "string",
+              "description": "The lowest adaptive signal the answer can have"
+            },
+            "result": {"type": "string", "description": "Where the answer is in a unit's detail"}
+          }
+        },
+        "choice": {
+          "type": "object",
+          "description": "One answer type's declaration (`llm.answers.AnswerSpec.as_dict`)",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "answer_schema",
+            "judged_when",
+            "defaults",
+            "pass_rule",
+            "readout",
+            "allows",
+            "aggregate",
+            "signal_floor",
+            "result"
+          ],
+          "properties": {
+            "description": {"type": "string"},
+            "answer_schema": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "A JSON Schema: the type's options.answer model (pydantic)"
+            },
+            "judged_when": {
+              "type": "string",
+              "description": "When the answer is judged (a verdict) rather than reported"
+            },
+            "defaults": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "What resolve() fills in when judged (yesno: pass [\"yes\"])"
+            },
+            "pass_rule": {"type": "string"},
+            "readout": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fast", "reasoned"],
+              "properties": {
+                "fast": {
+                  "type": "string",
+                  "description": "How a fast / adaptive readout names the answer"
+                },
+                "reasoned": {
+                  "type": "string",
+                  "description": "How a reasoned call writes the answer"
+                }
+              }
+            },
+            "allows": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "hint, boxes, references, score_false — what the type takes"
+            },
+            "aggregate": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The default aggregate rules: a typed answer's {judged, unjudged}, the rating's {by_hint}"
+            },
+            "signal_floor": {
+              "type": "string",
+              "description": "The lowest adaptive signal the answer can have"
+            },
+            "result": {"type": "string", "description": "Where the answer is in a unit's detail"}
+          }
+        },
+        "levels": {
+          "type": "object",
+          "description": "One answer type's declaration (`llm.answers.AnswerSpec.as_dict`)",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "answer_schema",
+            "judged_when",
+            "defaults",
+            "pass_rule",
+            "readout",
+            "allows",
+            "aggregate",
+            "signal_floor",
+            "result"
+          ],
+          "properties": {
+            "description": {"type": "string"},
+            "answer_schema": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "A JSON Schema: the type's options.answer model (pydantic)"
+            },
+            "judged_when": {
+              "type": "string",
+              "description": "When the answer is judged (a verdict) rather than reported"
+            },
+            "defaults": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "What resolve() fills in when judged (yesno: pass [\"yes\"])"
+            },
+            "pass_rule": {"type": "string"},
+            "readout": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fast", "reasoned"],
+              "properties": {
+                "fast": {
+                  "type": "string",
+                  "description": "How a fast / adaptive readout names the answer"
+                },
+                "reasoned": {
+                  "type": "string",
+                  "description": "How a reasoned call writes the answer"
+                }
+              }
+            },
+            "allows": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "hint, boxes, references, score_false — what the type takes"
+            },
+            "aggregate": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The default aggregate rules: a typed answer's {judged, unjudged}, the rating's {by_hint}"
+            },
+            "signal_floor": {
+              "type": "string",
+              "description": "The lowest adaptive signal the answer can have"
+            },
+            "result": {"type": "string", "description": "Where the answer is in a unit's detail"}
+          }
+        }
+      }
     }
   }
 }
@@ -1176,7 +1587,7 @@ Request body (`application/json`):
           },
           "score": {
             "default": true,
-            "description": "false = locate without judging: the criterion still produces regions but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that cannot produce geometry.",
+            "description": "false = report without judging: the criterion still produces regions — and a typed options.answer still reports its label (detail.answer) — but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that can produce neither geometry nor a typed answer.",
             "type": "boolean"
           },
           "options": {
@@ -1316,7 +1727,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_jobs"}
 ```
 
-Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`aggregate_block`](#def-aggregate_block), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`typed_llm_detail_keys`](#def-typed_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId`
 
@@ -1328,7 +1739,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_job"}
 ```
 
-Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`aggregate_block`](#def-aggregate_block), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`typed_llm_detail_keys`](#def-typed_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`detail_text`](#def-detail_text), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId/progress`
 
@@ -1607,7 +2018,7 @@ Request body (`application/json`):
               },
               "score": {
                 "default": true,
-                "description": "false = locate without judging: the criterion still produces regions but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that cannot produce geometry.",
+                "description": "false = report without judging: the criterion still produces regions — and a typed options.answer still reports its label (detail.answer) — but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that can produce neither geometry nor a typed answer.",
                 "type": "boolean"
               },
               "options": {
@@ -2887,13 +3298,105 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "level": {"enum": ["pages", "documents"]},
     "from": {
       "type": ["string", "null"],
-      "description": "The member whose detail this is: the chosen one (any / worst / all), or the first under `score: false` (every rule, `mean` and `sum` included); null under a scored `mean` or a scored `sum`"
+      "description": "The member whose detail this is: the chosen one (any / worst / all — a typed answer's picked member, under `score: false` too), or the first under `score: false` (every other rule, `mean` and `sum` included); null under a scored `mean` or a scored `sum`"
     },
     "values": {
       "type": "object",
       "additionalProperties": {"type": ["number", "null"]},
       "description": "Each member's value, by member label (`item n` / `document n`)"
     }
+  }
+}
+```
+
+### <a id="def-answer_detail"></a>`answer_detail`
+
+```json
+{
+  "$comment": "generated from analysis.llm_eval.ANSWER_DETAIL_FIELDS — do not edit",
+  "type": "object",
+  "description": "`detail.answer` -- a typed answer (options.answer yesno / choice / levels): the label, its probabilities and how it was read (a readout) or stated (a reasoned call); an aggregate's is rebuilt from all its members",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "label",
+    "index",
+    "confidence",
+    "pass_probability",
+    "source",
+    "calibrated",
+    "probabilities",
+    "coverage",
+    "unseen_bound",
+    "readout",
+    "tokens",
+    "stated_defaulted"
+  ],
+  "properties": {
+    "type": {"type": "string", "description": "The answer type: yesno, choice or levels."},
+    "label": {
+      "type": "string",
+      "description": "The answer: its label's text as resolved (options_used)."
+    },
+    "index": {
+      "type": "integer",
+      "description": "The label's position in the labels (yesno: 0 = yes; levels: 0 = the lowest)."
+    },
+    "confidence": {
+      "type": "integer",
+      "description": "0-100. A readout, judged: 100 × the probability on the verdict's side; score: false: 100 × the label's probability; a stated answer: the stated number; under mean: the mixture's, the same way."
+    },
+    "pass_probability": {
+      "type": ["number", "null"],
+      "description": "P(pass), rounded — the number the verdict is read from (PASS iff > 0.5); a stated answer 1.0 / 0.0; null when unjudged (score: false)."
+    },
+    "source": {
+      "type": "string",
+      "description": "readout | stated; an aggregate under mean: the members' common source, else mixed."
+    },
+    "calibrated": {
+      "type": "boolean",
+      "description": "The type's fast.calibration was applied (never on a number-code readout); under mean: every member's was."
+    },
+    "probabilities": {
+      "type": ["object", "null"],
+      "description": "{label: p} for every label, in order; null for one stated answer; under mean the members' mixture, a stated member voting one-hot (so a mean of stated members holds vote shares).",
+      "additionalProperties": true
+    },
+    "coverage": {
+      "type": ["number", "null"],
+      "description": "The readout's coverage (the probability on the labels / on valid codes); null for a stated answer; under mean the lowest."
+    },
+    "unseen_bound": {
+      "type": ["number", "null"],
+      "description": "The readout's estimate of what it could not place (codes: unresolved + unlisted); null for a stated answer; under mean the highest."
+    },
+    "readout": {
+      "type": ["string", "null"],
+      "description": "letters | digits | codes — how the readout named the labels; null for a stated answer (or members that differ)."
+    },
+    "tokens": {
+      "type": ["integer", "null"],
+      "description": "The generated positions read (1 for letters / digits; a code's digits, plus any lead); null for a stated answer and under mean."
+    },
+    "stated_defaulted": {
+      "type": ["boolean", "null"],
+      "description": "A stated answer's confidence was missing and made up (50); null for a readout."
+    }
+  }
+}
+```
+
+### <a id="def-answer_detail_values"></a>`answer_detail_values`
+
+```json
+{
+  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py ANSWER_DETAIL; rate_typed, stated_detail, combine): `type` a typed answer type, `source` readout | stated (mixed: a mean over both), `readout` letters | digits | codes (null for a stated answer or members that differ), `confidence` 0-100",
+  "properties": {
+    "type": {"enum": ["yesno", "choice", "levels"]},
+    "confidence": {"minimum": 0, "maximum": 100},
+    "source": {"enum": ["readout", "stated", "mixed"]},
+    "readout": {"enum": ["letters", "digits", "codes", null]}
   }
 }
 ```
@@ -3407,7 +3910,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 "detail": {"$ref": "#/$defs/llm_whole_detail"}
               }
             }
-          }
+          },
+          {"$ref": "#/$defs/llm_answer_entry"}
         ]
       }
     },
@@ -3590,7 +4094,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "score": {
       "default": true,
-      "description": "false = locate without judging: the criterion still produces regions but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that cannot produce geometry.",
+      "description": "false = report without judging: the criterion still produces regions — and a typed options.answer still reports its label (detail.answer) — but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that can produce neither geometry nor a typed answer.",
       "type": "boolean"
     },
     "options": {"default": null, "description": "Type-specific options; see GET /criterion-types."}
@@ -3912,14 +4416,17 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
   "type": "object",
   "description": "`detail` of a `llm` criterion",
   "additionalProperties": false,
-  "required": ["metric", "value", "hint", "model", "image_sent", "text_sent", "confidence"],
+  "required": ["metric", "value", "model", "image_sent", "text_sent"],
   "properties": {
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": ["number", "null"],
-      "description": "The model's score, 1-10 — null for a `score: false` criterion, whose judgement is not reported"
+      "description": "The model's score, 1-10 — null for a `score: false` criterion, whose judgement is not reported; a typed answer (options.answer) judged: 10 PASS / 1 FAIL — under a `mean` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s)"
     },
-    "hint": {"type": "string", "description": "The rubric the model was asked to use"},
+    "hint": {
+      "type": "string",
+      "description": "The rubric the model was asked to use (present only when the answer is the 1-10 rating (options.answer unset or rating))"
+    },
     "model": {
       "type": "string",
       "description": "The registry id of the model that answered (GET /models): options.model, else the request's model, else the registry default — under options.mode 'adaptive', the escalation model's id when it escalated (detail.escalation); under a `mean` aggregate, the first member's (adaptive members may differ — each unit's is in items[])"
@@ -3935,8 +4442,12 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "confidence": {
       "type": ["object", "null"],
-      "description": "How sure the model was, measured per models.yaml `confidence.method` (llm.confidence): `{method, source: logprobs | sampling | stated | readout, headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: {\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, unresolved: [{values, mass}], samples: null | {asked, answered, agreement, stated_mean}, note}` — the distribution keys are null when source is `stated`; under options.mode 'fast' method and source are `readout` (the one-token readout's digit probabilities, score = digit + 1), `stated` is null, headline is `readout` (or `calibrated` after the entry's fast.calibration.rating), and the block adds `unseen_bound` (an estimate of what the digits missing from the top-k hold); under options.mode 'adaptive' it is the readout's block when the readout stood and the escalation model's measured block when it escalated; the whole block is null for a `score: false` criterion",
+      "description": "How sure the model was, measured per models.yaml `confidence.method` (llm.confidence): `{method, source: logprobs | sampling | stated | readout, headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: {\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, unresolved: [{values, mass}], samples: null | {asked, answered, agreement, stated_mean}, note}` — the distribution keys are null when source is `stated`; under options.mode 'fast' method and source are `readout` (the one-token readout's digit probabilities, score = digit + 1), `stated` is null, headline is `readout` (or `calibrated` after the entry's fast.calibration.rating), and the block adds `unseen_bound` (an estimate of what the digits missing from the top-k hold); under options.mode 'adaptive' it is the readout's block when the readout stood and the escalation model's measured block when it escalated; the whole block is null for a `score: false` criterion (present only when the answer is the 1-10 rating (options.answer unset or rating))",
       "additionalProperties": true
+    },
+    "answer": {
+      "$ref": "#/$defs/answer_detail",
+      "description": "A typed answer (options.answer yesno / choice / levels) — what the model answered, in place of `hint` and `confidence`: `{type, label, index, confidence, pass_probability, source, calibrated, probabilities, coverage, unseen_bound, readout, tokens, stated_defaulted}` (`$defs.answer_detail`; GET /answer-types `result.fields`). A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level from all its members: any / worst / all take the picked member's, mean mixes the members' probabilities (a stated member voting one-hot) and recomputes the label and P(pass); kept under `mean` and under `score: false` (where `pass_probability` is null — a label, not a judgement) (present only when options.answer is yesno, choice or levels)"
     },
     "mode": {
       "type": "string",
@@ -3944,7 +4455,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "escalation": {
       "type": "object",
-      "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.rating), `signal` the readout's confidence (null when the readout was incomplete / capped, and under `score: false`), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false; under `score: false` an unparseable answer is not quoted), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, coverage}` (score / verdict / confidence null when the readout was incomplete, and under `score: false`) (present only when options.mode was 'adaptive')",
+      "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>), `signal` the readout's confidence (null when the readout was incomplete / capped, and under `score: false` for the 1-10 rating; a typed answer keeps it — unjudged it is the label's probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false; under `score: false` an unparseable answer is not quoted), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict under `score: false` — confidence too for the rating; `label` the typed answer's label, null for the rating) (present only when options.mode was 'adaptive')",
       "additionalProperties": true
     },
     "escalations": {
@@ -3974,14 +4485,17 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
   "type": "object",
   "description": "`detail` of a `llm` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
-  "required": ["metric", "value", "hint", "model", "image_sent", "aggregate"],
+  "required": ["metric", "value", "model", "image_sent", "aggregate"],
   "properties": {
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": ["number", "null"],
-      "description": "The model's score, 1-10 — null for a `score: false` criterion, whose judgement is not reported"
+      "description": "The model's score, 1-10 — null for a `score: false` criterion, whose judgement is not reported; a typed answer (options.answer) judged: 10 PASS / 1 FAIL — under a `mean` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s)"
     },
-    "hint": {"type": "string", "description": "The rubric the model was asked to use"},
+    "hint": {
+      "type": "string",
+      "description": "The rubric the model was asked to use (present only when the answer is the 1-10 rating (options.answer unset or rating))"
+    },
     "model": {
       "type": "string",
       "description": "The registry id of the model that answered (GET /models): options.model, else the request's model, else the registry default — under options.mode 'adaptive', the escalation model's id when it escalated (detail.escalation); under a `mean` aggregate, the first member's (adaptive members may differ — each unit's is in items[])"
@@ -3989,6 +4503,10 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "image_sent": {
       "type": "boolean",
       "description": "Whether the page image was attached to the call that answered (never, for a text-only model); under a `mean` aggregate, the first member's (each unit's is in items[])"
+    },
+    "answer": {
+      "$ref": "#/$defs/answer_detail",
+      "description": "A typed answer (options.answer yesno / choice / levels) — what the model answered, in place of `hint` and `confidence`: `{type, label, index, confidence, pass_probability, source, calibrated, probabilities, coverage, unseen_bound, readout, tokens, stated_defaulted}` (`$defs.answer_detail`; GET /answer-types `result.fields`). A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level from all its members: any / worst / all take the picked member's, mean mixes the members' probabilities (a stated member voting one-hot) and recomputes the label and P(pass); kept under `mean` and under `score: false` (where `pass_probability` is null — a label, not a judgement) (present only when options.answer is yesno, choice or levels)"
     },
     "mode": {
       "type": "string",
@@ -4544,18 +5062,205 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-llm_answer_entry"></a>`llm_answer_entry`
+
+```json
+{
+  "description": "Holds for an llm criterion entry: its `options_used.answer` decides which keys its detail and every unit's carry — a typed answer's (`typed_llm_detail_keys`) or the rating's (`rating_llm_detail_keys`); and a typed `detail.answer.type` (the criterion's and every unit's) is `options_used.answer.type`",
+  "if": {
+    "required": ["options_used"],
+    "properties": {
+      "options_used": {
+        "required": ["answer"],
+        "properties": {
+          "answer": {
+            "required": ["type"],
+            "properties": {
+              "type": {"enum": ["yesno", "choice", "levels"]}
+            }
+          }
+        }
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "detail": {"$ref": "#/$defs/typed_llm_detail_keys"},
+      "items": {
+        "items": {
+          "properties": {
+            "detail": {"$ref": "#/$defs/typed_llm_detail_keys"}
+          }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "detail": {"$ref": "#/$defs/rating_llm_detail_keys"},
+      "items": {
+        "items": {
+          "properties": {
+            "detail": {"$ref": "#/$defs/rating_llm_detail_keys"}
+          }
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["type"],
+                "properties": {
+                  "type": {"const": "yesno"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "type": {"const": "yesno"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "type": {"const": "yesno"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["type"],
+                "properties": {
+                  "type": {"const": "choice"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "type": {"const": "choice"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "type": {"const": "choice"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["type"],
+                "properties": {
+                  "type": {"const": "levels"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "type": {"const": "levels"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "type": {"const": "levels"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
 ### <a id="def-llm_detail"></a>`llm_detail`
 
 ```json
 {
   "$comment": "generated from analysis.result_specs.specs()['llm'] — do not edit",
-  "description": "The `detail` of a criterion answered by `llm`, or null, in the shape its own keys show: with an `aggregate` block and without `text_sent` or `confidence` (which only a whole detail carries), the stable-keys shape (`detail_llm_mean`); otherwise the full shape (`llm_whole_detail`, null included)",
+  "description": "The `detail` of a criterion answered by `llm`, or null, in the shape its own keys show: with an `aggregate` block and without `text_sent` (which only a whole detail carries), the stable-keys shape (`detail_llm_mean`); otherwise the full shape (`llm_whole_detail`, null included)",
   "if": {
     "required": ["aggregate"],
     "not": {
       "anyOf": [
-        {"required": ["text_sent"]},
-        {"required": ["confidence"]}
+        {"required": ["text_sent"]}
       ]
     }
   },
@@ -5016,6 +5721,21 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-rating_llm_detail_keys"></a>`rating_llm_detail_keys`
+
+```json
+{
+  "description": "An llm detail (or null) of the 1-10 rating (options.answer unset or rating, and a cv criterion's llm fallback): never `answer`; always `hint` (stable, so a `mean` keeps it); `confidence` wherever the detail is whole (`text_sent` present) (analysis.llm_eval.evaluate_with)",
+  "if": {"type": "null"},
+  "else": {
+    "required": ["hint"],
+    "not": {"required": ["answer"]},
+    "if": {"required": ["text_sent"]},
+    "then": {"required": ["confidence"]}
+  }
+}
+```
+
 ### <a id="def-reference_id"></a>`reference_id`
 
 ```json
@@ -5298,6 +6018,27 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       }
     }
   ]
+}
+```
+
+### <a id="def-typed_llm_detail_keys"></a>`typed_llm_detail_keys`
+
+```json
+{
+  "description": "An llm detail (or null) of a typed answer (options.answer yesno / choice / levels): `answer` in place of the rating's `hint` and `confidence` — in both shapes (`answer` is rebuilt, so a `mean` keeps it), its values within `answer_detail_values` (analysis.llm_eval.evaluate_with)",
+  "if": {"type": "null"},
+  "else": {
+    "required": ["answer"],
+    "not": {
+      "anyOf": [
+        {"required": ["hint"]},
+        {"required": ["confidence"]}
+      ]
+    },
+    "properties": {
+      "answer": {"$ref": "#/$defs/answer_detail_values"}
+    }
+  }
 }
 ```
 

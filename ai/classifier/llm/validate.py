@@ -18,6 +18,16 @@ that agrees with the score.
                      whether the confidence was defaulted
                      (``stated_defaulted``), and carry the client's measured
                      confidence keys through (``llm.confidence``).
+    clamp_confidence() — the stated 0-100 confidence alone, and whether it
+                     was made up (``clamp_answer`` and the typed validator
+                     share it).
+    typed_validator() — a typed answer's (``options.answer`` yesno / choice /
+                     levels) reasoned answer: ``{"answer": <label text>,
+                     "confidence", "reason"}`` (``llm.prompts
+                     .ANSWER_SCAFFOLD``), the text matched to a label by
+                     ``llm.answers.label_key`` (a JSON number or — yesno —
+                     a boolean is read as its text first); no match is a
+                     ``ValueError``, which ``call_model`` retries.
     description_validator() — a reference description call's answer: one
                      non-empty ``description`` string, whitespace collapsed,
                      cut to the length cap.
@@ -33,9 +43,19 @@ Process flow position: passed to ``llm.client.call_model`` as its
 """
 
 import difflib
-from typing import Any
+import math
+from typing import Any, Mapping, Optional
 
-from config import SCORE_HI, SCORE_LO
+from config import (
+    CONFIDENCE_MAX,
+    CONFIDENCE_MIN,
+    SCORE_HI,
+    SCORE_LO,
+    STATED_CONFIDENCE_DEFAULT,
+    STATED_SCORE_DEFAULT,
+    YESNO_LABELS,
+)
+from llm import answers as llm_answers
 from logger import logger
 from utils import verdict_from_score as _verdict_from_score
 
@@ -78,26 +98,19 @@ _PASS_THROUGH = ("_score_dist", "_samples", "_confidence_note")
 def clamp_answer(entry: dict) -> dict:
     """Clamp one answer to valid ranges and derive the verdict from the score.
 
-    A missing or non-numeric score becomes 5 and a missing confidence 50 —
+    A missing or non-numeric score becomes ``config.STATED_SCORE_DEFAULT``
+    (5) and a missing confidence ``config.STATED_CONFIDENCE_DEFAULT`` (50) —
     logged, because either means the model half-answered. ``stated_defaulted``
     says the confidence was made up here (missing or unreadable), so a
     consumer of ``detail.confidence`` can tell a model's 50 from ours.
     """
     try:
-        score = max(SCORE_LO, min(SCORE_HI, int(round(float(entry.get("score", 5))))))
+        score = max(SCORE_LO, min(SCORE_HI, int(round(float(entry.get("score", STATED_SCORE_DEFAULT))))))
     except (TypeError, ValueError):
-        logger.warning("clamp_answer: invalid score %r, defaulting to 5", entry.get("score"))
-        score = 5
-    stated_defaulted = False
-    raw_confidence = entry.get("confidence")
-    try:
-        if raw_confidence is None or isinstance(raw_confidence, bool):
-            raise TypeError("missing")
-        confidence = max(0, min(100, int(round(float(raw_confidence)))))
-    except (TypeError, ValueError, OverflowError):
-        logger.warning("clamp_answer: invalid confidence %r, defaulting to 50", raw_confidence)
-        confidence = 50
-        stated_defaulted = True
+        logger.warning("clamp_answer: invalid score %r, defaulting to %d", entry.get("score"),
+                       STATED_SCORE_DEFAULT)
+        score = STATED_SCORE_DEFAULT
+    confidence, stated_defaulted = clamp_confidence(entry)
     reason = entry.get("reason")
     out = {
         "score": score,
@@ -112,11 +125,119 @@ def clamp_answer(entry: dict) -> dict:
     return out
 
 
+def clamp_confidence(entry: Mapping[str, Any]) -> tuple[int, bool]:
+    """An answer's stated ``confidence`` clamped to ``config.CONFIDENCE_MIN``
+    .. ``CONFIDENCE_MAX`` (0-100), and whether it was made up: a missing,
+    boolean or unreadable value is ``config.STATED_CONFIDENCE_DEFAULT`` (50,
+    logged), ``True`` — what ``clamp_answer`` always did, shared with the
+    typed validator."""
+    raw_confidence = entry.get("confidence")
+    try:
+        if raw_confidence is None or isinstance(raw_confidence, bool):
+            raise TypeError("missing")
+        return max(CONFIDENCE_MIN, min(CONFIDENCE_MAX, int(round(float(raw_confidence))))), False
+    except (TypeError, ValueError, OverflowError):
+        logger.warning("clamp_answer: invalid confidence %r, defaulting to %d", raw_confidence,
+                       STATED_CONFIDENCE_DEFAULT)
+        return STATED_CONFIDENCE_DEFAULT, True
+
+
 def answer_validator(name: str):
     """A ``call_model`` validator that extracts and clamps ``name``'s answer."""
 
     def _validate(raw: Any) -> dict:
         return clamp_answer(find_answer(raw, name))
+
+    return _validate
+
+
+def _answer_texts(value: Any, type_: str) -> tuple[str, ...]:
+    """A typed answer's ``answer`` value as the text(s) it may spell, tried
+    in order: a string as it is; a JSON integer (not a bool) as its digits,
+    then with ``.0``; a finite float as its digits when integral, then as
+    written (3.0 -> "3", "3.0" — JSON cannot tell a label "3.0" from 3),
+    else ``str`` (2.5 -> "2.5"); a boolean on yesno as yes / no — so a model
+    writing a scalar for a numeric label (or for yes / no) is matched rather
+    than retried into an unparsed answer.
+
+    Raises:
+        ValueError: Anything else (null, a list, an object, NaN, a boolean
+            on choice / levels) — a retry.
+    """
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, bool):
+        if type_ == "yesno":
+            return (YESNO_LABELS[0] if value else YESNO_LABELS[1],)
+        raise ValueError(f"'answer' is {str(value).lower()}, not one of the labels")
+    if isinstance(value, int):
+        return (str(value), f"{value}.0")
+    if isinstance(value, float) and math.isfinite(value):
+        return (str(int(value)), str(value)) if value.is_integer() else (str(value),)
+    raise ValueError(f"'answer' must be one of the labels as text, got {str(value)[:60]}")
+
+
+def _match(texts: tuple[str, ...], answer: Mapping[str, Any]) -> int:
+    """The first of ``texts`` that names a label (``llm.answers.match_label``).
+
+    Raises:
+        ValueError: None does — the first spelling's error.
+    """
+    first: Optional[ValueError] = None
+    for text in texts:
+        try:
+            return llm_answers.match_label(text, answer)
+        except ValueError as exc:
+            first = first or exc
+    raise first
+
+
+def typed_validator(name: str, answer: Mapping[str, Any], judged: bool):
+    """A ``call_model`` validator for a typed answer's reasoned call
+    (label ``answer/<name>`` or ``escalate_answer/<name>``): ``answer`` is
+    the RESOLVED ``options.answer`` and ``judged`` the criterion's
+    ``score``.
+
+    The model's ``answer`` (``_answer_texts``, each spelling in turn) is
+    matched to a label by ``llm.answers.match_label`` (``label_key``
+    equality — case, spaces, compatibility forms, quotes, brackets, '.' and
+    ':' at the ends ignored; no fuzzy matching);
+    the confidence is :func:`clamp_confidence`'s. Judged: score
+    ``SCORE_HI`` when the label is in ``pass``, else ``SCORE_LO``, and the
+    verdict from it (PASS / FAIL); unjudged: both None.
+
+    Returns ``{score, verdict, confidence, reason, stated_defaulted, label,
+    index}`` (``label`` the canonical text).
+
+    Raises:
+        ValueError: Not an object with an ``answer``, or no label matches
+            (``call_model`` retries, then ``AnswerUnparsed``).
+    """
+    type_ = llm_answers.type_of(answer)
+    labels = [item["label"] for item in llm_answers.labels_of(answer)]
+    passes = llm_answers.pass_of(answer) if judged else None
+    pass_keys = {llm_answers.label_key(x) for x in passes or ()}
+
+    def _validate(raw: Any) -> dict:
+        if not isinstance(raw, dict) or "answer" not in raw:
+            raise ValueError(f"no 'answer' for {name!r} in the answer: {str(raw)[:200]}")
+        index = _match(_answer_texts(raw["answer"], type_), answer)
+        label = labels[index]
+        confidence, stated_defaulted = clamp_confidence(raw)
+        reason = raw.get("reason")
+        score = verdict = None
+        if passes:
+            score = SCORE_HI if llm_answers.label_key(label) in pass_keys else SCORE_LO
+            verdict = _verdict_from_score(score)
+        return {
+            "score": score,
+            "verdict": verdict,
+            "confidence": confidence,
+            "reason": str(reason) if reason is not None else "",
+            "stated_defaulted": stated_defaulted,
+            "label": label,
+            "index": index,
+        }
 
     return _validate
 

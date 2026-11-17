@@ -26,7 +26,8 @@ a breakdown verdict that disagrees with its score
 (``utils.verdict_from_score``); a breakdown for a ``score: false`` criterion;
 a request-level ``mode`` and a criterion with ``options.mode: "fast"`` or
 ``"adaptive"`` (a reference records reasoned 1-10 answers —
-``config.REFERENCE_REFUSES_READOUT_MODE``);
+``config.REFERENCE_REFUSES_READOUT_MODE``), or with a typed
+``options.answer`` (``config.REFERENCE_REFUSES_TYPED_ANSWER``);
 breakdown / regions keys that name no criterion; a malformed box or polygon;
 grid coordinates outside 0–1000; a blank ``criteria_keys`` value. What needs
 the bytes (the page exists, a pixel region lies inside it) or the store
@@ -60,6 +61,7 @@ from config import (
     REFERENCE_MAX_TAGS,
     REFERENCE_REASON_MAX_CHARS,
     REFERENCE_REFUSES_READOUT_MODE,
+    REFERENCE_REFUSES_TYPED_ANSWER,
     REFERENCE_TAG_MAX_CHARS,
     REFERENCE_TITLE_MAX_CHARS,
     SCORE_HI,
@@ -277,6 +279,11 @@ class ReferenceRequest(_Meta):
                 ]
                 if names:
                     raise ValueError(REFERENCE_REFUSES_READOUT_MODE.format(mode=mode, names=names))
+            # Typed answers: a reference records reasoned 1-10 answers (its
+            # expected answer becomes a later prompt's caption).
+            typed = [c.name for c in self.criteria if c.reports_answer()]
+            if typed:
+                raise ValueError(REFERENCE_REFUSES_TYPED_ANSWER.format(names=typed))
             self.check_keys([c.name for c in self.criteria], {c.name: c for c in self.criteria})
         # Every model the creation job uses must see images: the job model,
         # and each criterion's own options.model. (A from_job reference's

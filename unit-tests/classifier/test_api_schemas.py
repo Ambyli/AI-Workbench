@@ -22,8 +22,8 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
 (b) **Real output validates**, with no Postgres, no model and no detector:
 
     * the introspection routes (``main.app``, its lifespan -- the database --
-      never run): /health, /models, /criterion-types, /hints, /cv-detectors,
-      /document-kinds;
+      never run): /health, /models, /criterion-types, /hints, /answer-types,
+      /cv-detectors, /document-kinds;
     * ``analysis.analyze_document`` with a job id (so the artifact
       directory is written, as every API job's is) and a scripted model,
       against ``assess_result`` -- every type, scored / unscored, an
@@ -197,6 +197,19 @@ def generated_schemas() -> Dict[tuple, Any]:
                                "(the members' mean) and `aggregate`")
         out[("$defs", f"detail_{type_}_mean")] = mean
         out.update(detail_selectors(type_, spec, source))
+    # detail.answer (a typed options.answer), which the llm detail's `answer`
+    # references (FieldSpec.ref): declared field by field beside its producers
+    # (llm.answers.ANSWER_DETAIL), wrapped as FieldSpecs in analysis.llm_eval.
+    from analysis.llm_eval import ANSWER_DETAIL_FIELDS
+    out[("$defs", "answer_detail")] = {
+        "$comment": generate.generated_comment("analysis.llm_eval.ANSWER_DETAIL_FIELDS"),
+        **generate.fields_object(
+            ANSWER_DETAIL_FIELDS,
+            description=("`detail.answer` -- a typed answer (options.answer yesno / choice / levels): "
+                         "the label, its probabilities and how it was read (a readout) or stated "
+                         "(a reasoned call); an aggregate's is rebuilt from all its members"),
+        ),
+    }
     functions = {fn.__name__: fn for fn in REGISTRY.values()}
     cases = {}
     for name, fn in sorted(functions.items()):
@@ -285,6 +298,13 @@ def test_introspection(schema_file, app_client, monkeypatch):
     types_ = check(schema_file, "GET", "/criterion-types", app_client.get("/criterion-types"))
     assert types_["types"]["llm"]["result"]["fields"]["value"]["nullable"] is True
     check(schema_file, "GET", "/hints", app_client.get("/hints"))
+    # GET /answer-types: every @answer_spec, and detail.answer's declared keys.
+    from llm.answers import ANSWER_DETAIL, answer_specs
+    answer_types = check(schema_file, "GET", "/answer-types", app_client.get("/answer-types"))
+    assert answer_types["types"] == {t: json.loads(json.dumps(s.as_dict()))
+                                     for t, s in answer_specs().items()}
+    assert answer_types["result"]["fields"] == {k: f.as_dict() for k, f in ANSWER_DETAIL.items()}
+    assert types_["answer"]["catalog"] == "GET /answer-types"
     check(schema_file, "GET", "/cv-detectors", app_client.get("/cv-detectors"))
     check(schema_file, "GET", "/document-kinds", app_client.get("/document-kinds"))
     monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://detector:8000")   # the configured answers
@@ -321,13 +341,41 @@ def _entries(result) -> dict:
     return result["assessment"]["per_criterion_scores"]
 
 
+def _prompt_text(prompt: dict) -> str:
+    """Every text part of a chat prompt, joined."""
+    parts = []
+    for message in prompt.get("messages", []):
+        content = message.get("content")
+        if isinstance(content, str):
+            parts.append(content)
+        else:
+            parts.extend(p.get("text", "") for p in content or [] if isinstance(p, dict))
+    return "\n".join(parts)
+
+
+def _first_label(prompt: dict):
+    """A reasoned typed prompt's first listed label (`  - "label"` lines,
+    config.TYPED_LABEL_LINE), or None for any other prompt."""
+    import re
+
+    import config
+
+    text = _prompt_text(prompt)
+    if config.TYPED_INSTRUCTION not in text:
+        return None
+    return json.loads(re.search(r'^  - (".*?")(?: — .*)?$', text, re.M).group(1))
+
+
 @pytest.fixture
 def model(monkeypatch):
+    """A model that answers 8 / PASS — and a typed answer's first label."""
     from llm import client as llm_client
 
     async def send(prompt):
-        return {"choices": [{"message": {"content": json.dumps(
-            {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."})}}]}
+        label = _first_label(prompt)
+        body = ({"answer": label, "confidence": 80, "reason": "I see it."} if label is not None
+                else {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."})
+        return {"choices": [{"message": {"content": json.dumps(body)}}]}
 
     monkeypatch.setattr(llm_client, "_send", send)
 
@@ -648,24 +696,54 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
 # producer, and each completed result is checked against the published schema.
 
 _RULES = ("any", "worst", "all", "mean")
-# type -> (criterion name, its options, the rules it takes). `score: false` needs geometry
+# key -> (criterion name, its options, the rules it takes). `score: false` needs geometry
 # (CriterionInput.can_locate): the llm loop's boxes, a cv feature detector -- so the scored
-# runs use the same criteria, and only `score` differs.
+# runs use the same criteria, and only `score` differs. A typed llm answer (options.answer,
+# `llm-<answer type>`: its own aggregate branch, analysis.aggregate._typed_level) reports
+# its label under `score: false` (it needs no geometry; the yesno locates where the answer
+# is yes); unjudged it sends no `pass` (_options), and an unjudged choice takes `mean` only.
 _AGGREGATE_TYPES = {
     "llm": ("has a meter", {"hint": "presence", "boxes": True}, _RULES),
     "text": ("Net 30", {}, _RULES + ("sum",)),
     "detector": ("has bicycle", {}, _RULES),
     "cv": ("has text", {}, _RULES),
+    "llm-yesno": ("has a meter", {"boxes": True, "answer": {"type": "yesno"}}, _RULES),
+    "llm-choice": ("which document", {"answer": {
+        "type": "choice", "labels": ["utility bill", "permit", {"label": "other", "means": "anything else"}],
+        "pass": ["utility bill"]}}, _RULES),
+    "llm-levels": ("how legible", {"answer": {
+        "type": "levels", "levels": ["unreadable", "readable", "crisp"], "pass": ["readable", "crisp"]}},
+        _RULES),
 }
+_UNJUDGED_MEAN_ONLY = {"llm-choice"}       # config.ANSWER_UNJUDGED_CHOICE_MEAN_ONLY
+
+
+def _ctype(key: str) -> str:
+    """The criterion type (and result method) of an _AGGREGATE_TYPES key."""
+    return key.split("-")[0]
+
+
+def _options(key: str, scored: bool) -> dict:
+    """The key's options, a typed answer's `pass` dropped when unjudged
+    (exactly one of `pass` and `score: false`)."""
+    options = _AGGREGATE_TYPES[key][1]
+    if not scored and "answer" in options:
+        options = {**options, "answer": {k: v for k, v in options["answer"].items() if k != "pass"}}
+    return options
+
+
+def _rules(key: str, scored: bool) -> tuple:
+    return ("mean",) if not scored and key in _UNJUDGED_MEAN_ONLY else _AGGREGATE_TYPES[key][2]
 
 
 def _rule_matrix():
-    for type_, (_, _, rules) in _AGGREGATE_TYPES.items():
-        for pages in rules:
-            for documents in rules:
-                if type_ == "text" and (pages, documents) == ("mean", "sum"):
-                    continue  # refused at submit (config.AGGREGATE_MEAN_THEN_SUM)
-                for scored in (True, False):
+    for type_ in _AGGREGATE_TYPES:
+        for scored in (True, False):
+            rules = _rules(type_, scored)
+            for pages in rules:
+                for documents in rules:
+                    if type_ == "text" and (pages, documents) == ("mean", "sum"):
+                        continue  # refused at submit (config.AGGREGATE_MEAN_THEN_SUM)
                     yield pytest.param(
                         type_, pages, documents, scored,
                         id=f"{type_}-pages_{pages}-documents_{documents}-{'scored' if scored else 'unscored'}")
@@ -681,14 +759,15 @@ def _pairing(type_: str, pages, documents: str, scored: bool) -> dict:
     over two copies of a two-page invoice (`pages` None: document scope)."""
     from api.schemas import CriterionInput as C
 
-    name, options, _ = _AGGREGATE_TYPES[type_]
+    name = _AGGREGATE_TYPES[type_][0]
+    options = _options(type_, scored)
     if pages is None:
         options = {**options, "scope": "document", "aggregate": {"documents": documents}}
     else:
         options = {**options, "aggregate": {"pages": pages, "documents": documents}}
     pdf = (DOCS / "invoice_two_page.pdf").read_bytes()
     return _run([_doc(pdf, "a.pdf"), _doc(pdf, "b.pdf")],
-                [C(name=name, type=type_, score=scored, options=options)])
+                [C(name=name, type=_ctype(type_), score=scored, options=options)])
 
 
 def _result_errors(schema_file, result) -> list:
@@ -702,7 +781,12 @@ def test_every_aggregate_rule_pairing(schema_file, model, detector, type_, pages
     entry = _entries(result)[name]
     # Both levels really ran: ok, every unit answered, two documents combined last.
     assert entry["status"] == "ok", (entry["status"], entry["reason"])
-    assert entry["method"] == type_ and entry["scored"] is scored
+    assert entry["method"] == _ctype(type_) and entry["scored"] is scored
+    if "answer" in _AGGREGATE_TYPES[type_][1]:
+        # A typed answer kept its own shape: `answer`, rebuilt at both levels, no rating keys.
+        assert "answer" in entry["detail"] and "confidence" not in entry["detail"], sorted(entry["detail"])
+        assert (entry["score"] in (1, 10)) if scored else entry["score"] is None
+        assert entry["verdict"] != "MARGINAL"
     assert entry["aggregate_used"]["pages"] == pages and entry["aggregate_used"]["documents"] == documents
     assert len(entry["items"]) == (2 if pages is None else 4)
     assert all(unit["status"] == "ok" for unit in entry["items"]), [u["reason"] for u in entry["items"]]
@@ -715,7 +799,7 @@ def test_every_aggregate_rule_pairing(schema_file, model, detector, type_, pages
         # branch): its errors against the full shape and against the stable-keys `mean` one.
         shapes = {shape: schemas.validate(schemas.standalone({"$ref": f"#/$defs/{shape}"}, schema_file.defs),
                                           entry["detail"])
-                  for shape in (f"detail_{type_}", f"detail_{type_}_mean")}
+                  for shape in (f"detail_{_ctype(type_)}", f"detail_{_ctype(type_)}_mean")}
         pytest.fail(f"{type_} pages={pages} documents={documents} score={scored}: the result fails "
                     f"{SCHEMAS_PATH.name}; detail.aggregate.rule={block['rule']!r}, detail keys "
                     f"{sorted(entry['detail'])}; against each shape: {shapes}; whole result: {errors}")
@@ -729,12 +813,15 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
     from analysis.result_specs import specs
 
     name = _AGGREGATE_TYPES[type_][0]
-    whole_only = whole_only_keys(specs()[type_])
+    ctype = _ctype(type_)
+    whole_only = whole_only_keys(specs()[ctype])
+    # An unjudged choice takes `mean` only: its unscored run is mean / mean.
+    unscored_pages = _rules(type_, False)[0]
     runs = {
         "mean": _pairing(type_, "any", "mean", True),       # a scored mean: stable keys, `from` null
         "kept": _pairing(type_, "mean", "any", True),       # a documents `any` of pages means: kept whole
         "whole": _pairing(type_, "any", "any", True),       # the full shape, `from` the chosen document
-        "unscored": _pairing(type_, "any", "mean", False),  # the full shape under `mean`, `from` set
+        "unscored": _pairing(type_, unscored_pages, "mean", False),  # the full shape under `mean`, `from` set
     }
     for label, result in runs.items():
         assert _result_errors(schema_file, result) == [], label
@@ -744,11 +831,14 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
     assert detail["unscored"]["aggregate"]["rule"] == "mean" and set(whole_only) <= set(detail["unscored"])
     assert detail["mean"]["aggregate"]["from"] is None and detail["unscored"]["aggregate"]["from"]
 
-    mean_keys = set(schema_file.defs[f"detail_{type_}_mean"]["properties"])
+    mean_keys = set(schema_file.defs[f"detail_{ctype}_mean"]["properties"])
+    typed = "answer" in _AGGREGATE_TYPES[type_][1]
     # A key only the full shape declares that does not decide the shape (a
-    # `when` key), else one nothing declares.
-    stray = next((key for key in specs()[type_].fields
-                  if key not in mean_keys and key not in whole_only), "undeclared")
+    # `when` key) -- and that this criterion may carry -- else one nothing declares.
+    foreign = {"hint", "confidence"} if typed else {"answer"}
+    stray = next((key for key in specs()[ctype].fields
+                  if key not in mean_keys and key not in whole_only and key not in foreign),
+                 "undeclared")
 
     def changed(label: str, *, item_detail=None, **entry) -> dict:
         result = copy.deepcopy(runs[label])
@@ -762,7 +852,50 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
         return {**detail[label]["aggregate"], **changes}
 
     first_item = _entries(runs["whole"])[name]["items"][0]["detail"]
+    # A typed answer's keys against the rating's (llm_answer_entry): each shape
+    # carries one or the other, decided by options_used.answer, never both.
+    if typed:
+        rating_block = {"method": "stated", "source": "stated", "headline": "stated"}
+        answer_keys = {
+            "a typed detail carrying the rating's `confidence`":
+                changed("whole", detail={**detail["whole"], "confidence": None}),
+            "a typed detail carrying the rating's `hint`":
+                changed("whole", detail={**detail["whole"], "hint": "auto"}),
+            "a typed detail without its `answer`":
+                changed("whole", detail={k: v for k, v in detail["whole"].items() if k != "answer"}),
+            "a typed stable-keys detail without its `answer`":
+                changed("mean", detail={k: v for k, v in detail["mean"].items() if k != "answer"}),
+            "a typed unit's detail in the rating's shape":
+                changed("whole", item_detail={**{k: v for k, v in first_item.items() if k != "answer"},
+                                              "hint": "auto", "confidence": rating_block}),
+        }
+        # Its `answer`'s values (answer_detail_values) and type (llm_answer_entry).
+        whole_answer = detail["whole"]["answer"]
+        other = next(t for t in ("yesno", "choice", "levels") if t != whole_answer["type"])
+        for why, change in {
+            "a typed `answer` of another answer type": {"type": other},
+            "a typed `answer` from an unknown source": {"source": "guess"},
+            "a typed `answer` read out some other way": {"readout": "hex"},
+            "a typed `answer` confidence over 100": {"confidence": 250},
+        }.items():
+            answer_keys[why] = changed("whole", detail={**detail["whole"], "answer": {**whole_answer, **change}})
+        answer_keys["a typed unit's `answer` of another answer type"] = changed(
+            "whole", item_detail={**first_item, "answer": {**first_item["answer"], "type": other}})
+    elif ctype == "llm":
+        answer_keys = {
+            "a rating detail carrying an `answer`":
+                changed("whole", detail={**detail["whole"], "answer": {}}),
+            "a rating detail without its `hint`":
+                changed("mean", detail={k: v for k, v in detail["mean"].items() if k != "hint"}),
+            "a whole rating detail without its `confidence`":
+                changed("whole", detail={k: v for k, v in detail["whole"].items() if k != "confidence"}),
+            "a rating unit's detail without its `confidence`":
+                changed("whole", item_detail={k: v for k, v in first_item.items() if k != "confidence"}),
+        }
+    else:
+        answer_keys = {}
     return {
+        **answer_keys,
         # Its keys.
         "the full shape without one of its whole-only keys":
             changed("whole", detail={k: v for k, v in detail["whole"].items() if k != whole_only[0]}),
@@ -809,10 +942,10 @@ def _mixed_pairing(type_: str, documents: str, first: str, second: str) -> dict:
     all) over two documents of different lengths, `first` then `second`."""
     from api.schemas import CriterionInput as C
 
-    name, options, _ = _AGGREGATE_TYPES[type_]
-    options = {**options, "aggregate": {"pages": "mean", "documents": documents}}
+    name = _AGGREGATE_TYPES[type_][0]
+    options = {**_options(type_, True), "aggregate": {"pages": "mean", "documents": documents}}
     return _run([_doc((DOCS / first).read_bytes(), "a.pdf"), _doc((DOCS / second).read_bytes(), "b.pdf")],
-                [C(name=name, type=type_, score=True, options=options)])
+                [C(name=name, type=_ctype(type_), score=True, options=options)])
 
 
 @pytest.mark.parametrize("type_", list(_AGGREGATE_TYPES))
@@ -828,7 +961,7 @@ def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model
     from analysis.result_specs import specs
 
     name = _AGGREGATE_TYPES[type_][0]
-    whole_only = set(whole_only_keys(specs()[type_]))
+    whole_only = set(whole_only_keys(specs()[_ctype(type_)]))
     shapes = set()
     for documents in ("any", "worst", "all"):
         for first, second in (("invoice_native.pdf", "invoice_two_page.pdf"),

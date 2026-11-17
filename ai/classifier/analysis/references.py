@@ -122,6 +122,7 @@ from analysis.outcome import EvaluationError, Outcome
 from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_NOT_GUIDED_NOTE,
+    ANSWER_NOT_GUIDED_NOTE,
     FAST_NOT_GUIDED_NOTE,
     REFERENCE_AUTO_MIN_CONFIDENCE,
     REFERENCE_BOX_TEXT,
@@ -435,9 +436,14 @@ class JobReferences:
         (``options.mode: "fast"`` / ``"adaptive"``) is answered but never
         guided: an empty guide whose note says so
         (``config.FAST_NOT_GUIDED_NOTE`` / ``ADAPTIVE_NOT_GUIDED_NOTE``), so
-        its ``detail.reference`` reads ``applied: false`` with the reason."""
+        its ``detail.reference`` reads ``applied: false`` with the reason. So
+        is a typed answer (``options.answer``; a reference records reasoned
+        1-10 answers — ``config.ANSWER_NOT_GUIDED_NOTE``), reasoned too."""
         if c.answered_by_model() and c.reads_out():
             note = ADAPTIVE_NOT_GUIDED_NOTE if c.is_adaptive() else FAST_NOT_GUIDED_NOTE
+            return CriterionGuide(c.name, self.mode, self._options(c), [], note=note)
+        if c.answered_by_model() and c.reports_answer():
+            note = ANSWER_NOT_GUIDED_NOTE.format(type=c.resolved_options()["answer"]["type"])
             return CriterionGuide(c.name, self.mode, self._options(c), [], note=note)
         if not c.guided_by_llm():
             return None

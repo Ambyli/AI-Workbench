@@ -83,6 +83,17 @@ SCORE_HI: int = 10
 SCORE_PASS_MIN: int = 7
 # The lowest MARGINAL score; below it is FAIL, from SCORE_LO.
 SCORE_MARGINAL_MIN: int = 4
+#
+# A model's STATED answer (llm/validate.py clamp_answer / clamp_confidence,
+# which the typed validator shares): its confidence is clamped to
+# CONFIDENCE_MIN..CONFIDENCE_MAX — a typed readout's confidence too
+# (llm/answers.py) — and a missing or unreadable one is
+# STATED_CONFIDENCE_DEFAULT (logged; `stated_defaulted` says it was made
+# up); a missing or unreadable score is STATED_SCORE_DEFAULT (logged).
+CONFIDENCE_MIN: int = 0
+CONFIDENCE_MAX: int = 100
+STATED_CONFIDENCE_DEFAULT: int = 50
+STATED_SCORE_DEFAULT: int = 5
 
 # ---------------------------------------------------------------------------
 # OpenCV pre-check thresholds
@@ -128,6 +139,41 @@ CRITERION_NAME_MAX_CHARS: int = max(
     1, int(os.environ.get("CLASSIFIER_CRITERION_NAME_MAX_CHARS", "200"))
 )
 TEXT_MIN_COUNT_CAP: int = max(1, int(os.environ.get("CLASSIFIER_TEXT_MIN_COUNT_CAP", "1000")))
+
+# The ANSWER_* caps bound a typed llm answer (options.answer yesno / choice /
+# levels — llm/answers.py check_shape, api/criterion_options.py, api/schemas.py;
+# GET /answer-types `caps` and GET /criterion-types report them).
+#
+# ANSWER_MIN_LABELS: the fewest labels a choice / levels lists.
+ANSWER_MIN_LABELS: int = 2
+# The number-code tiers a fast readout scales up to when a criterion has more
+# labels than its model's one-token label_cap (llm/answers.readout_scheme):
+# (labels up to, first code). The width is the first code's digit count, and
+# no code starts with 0 — 10-99 for up to 90 labels, 100-999 for up to 900.
+# Defined here because the fast labels ceiling below depends on it.
+ANSWER_CODE_TIERS: tuple[tuple[int, int], ...] = ((90, 10), (900, 100))
+# A fast / adaptive criterion's ceiling: past it no code tier fits, a named
+# 400 at submit (config ANSWER_READOUT_TOO_MANY). Not a cap on the request —
+# it only bites when the operator raises CLASSIFIER_ANSWER_MAX_LABELS past it;
+# reasoned is unaffected.
+ANSWER_CODES_MAX_LABELS: int = ANSWER_CODE_TIERS[-1][0]
+# THE labels maximum of one typed answer, in every mode (a larger list is a
+# 400): every label is written into the prompt. No ceiling — only the floor
+# its neighbours have.
+ANSWER_MAX_LABELS_ENV: str = "CLASSIFIER_ANSWER_MAX_LABELS"
+ANSWER_MAX_LABELS: int = max(ANSWER_MIN_LABELS, int(os.environ.get(ANSWER_MAX_LABELS_ENV, "200")))
+# One label's text, one meaning (yes_means / no_means / a label's means), and
+# every label and meaning of one answer together — what keeps the prompt
+# inside qwen3.5-4b's 16,384-token llama-server slot (ZT-603 phase 3, D10:
+# 12,000 characters of numeric page text + a 12,000-character list fit).
+ANSWER_LABEL_MAX_CHARS: int = 100
+ANSWER_MEANS_MAX_CHARS: int = 500
+ANSWER_LIST_MAX_CHARS: int = 12000
+# What a label's key (llm/answers.label_key) trims at either end besides
+# common.logprobs.TRIM_CHARS (config imports only the stdlib and common.net,
+# so llm/answers.py joins the two): the quotes a caller or a model writes
+# around a label.
+ANSWER_LABEL_QUOTE_CHARS: str = "\"'`"
 
 # ---------------------------------------------------------------------------
 # Document loading + OCR
@@ -643,6 +689,70 @@ FAST_INSTRUCTION: str = (
 FAST_DIGITS: tuple[str, ...] = tuple("0123456789")
 FAST_SCORE_OFFSET: int = SCORE_LO
 
+# ── Typed answers (options.answer yesno / choice / levels;
+#    build_llm_prompt(answer=…)) ─────────────────────────────────────────
+# A typed answer keeps the scoring prompt's prefix — system prompt, page
+# image, context line, DOCUMENT TEXT block — so a page's typed and rating
+# criteria share the cached prefix wherever the system prompt is the same;
+# only what follows the text block differs: the CRITERION line FIRST, then
+# the answer list (TYPED_HEADINGS + one line per label), then the
+# instruction — the list sits right before the answer position. The system
+# prompt is the rating one UNCHANGED (reasoned: SCORING_ROLE_SENTENCE + the
+# source sentence + SCORING_CONFIDENCE_SENTENCE + JSON_ONLY_SENTENCE; fast:
+# SCORING_ROLE_SENTENCE + the source sentence + FAST_SYSTEM_LINE), except on a
+# text-only page (the two *_TYPED_TEXT_ONLY_SENTENCEs below: the rating ones
+# say "score it 5" / "answer 4") and in a number-code readout
+# (FAST_CODES_SYSTEM_LINE). SCORING_IMAGE_ONLY_SENTENCE ("…score it against
+# the criterion.") is kept on purpose: it keeps the image prefix cached, and
+# the user turn's instruction defines the answer. Pinned by hash
+# (unit-tests/classifier TYPED_GOLDEN, FAST_GOLDEN): change on purpose.
+#
+# A text-only model on a page that has an image (reasoned typed).
+SCORING_TYPED_TEXT_ONLY_SENTENCE: str = (
+    "You are given one page of a document as extracted text only — you cannot see the "
+    "page. Answer from that text; a question about how the page LOOKS cannot be answered "
+    "from it, so say so, pick the answer that fits best and give a low confidence. The text "
+    "may be OCR output and can contain recognition errors — judge meaning, not exact "
+    "spelling. "
+)
+# Its fast twin (a readout states no confidence and no reason).
+FAST_TYPED_TEXT_ONLY_SENTENCE: str = (
+    "You are given one page of a document as extracted text only — you cannot see the "
+    "page. Answer from that text; a question about how the page LOOKS cannot be answered "
+    "from it, so pick the answer that fits best. The text may be OCR output and can contain "
+    "recognition errors — judge meaning, not exact spelling. "
+)
+# A number-code readout's last system line (in place of FAST_SYSTEM_LINE: the
+# answer is a 2-3 digit number, not one character).
+FAST_CODES_SYSTEM_LINE: str = "Answer with one number, nothing else."
+# The heading over the answer list, per answer type.
+TYPED_HEADINGS: dict[str, str] = {
+    "yesno": "Answer yes or no:",
+    "choice": "Choose exactly one of these answers:",
+    "levels": "Choose exactly one of these levels (listed lowest first):",
+}
+# One label line of a reasoned typed prompt: {label} is the label as a JSON
+# string (json.dumps, ensure_ascii=False), {means} its meaning when given.
+TYPED_LABEL_LINE: str = "  - {label}"
+TYPED_LABEL_MEANS_LINE: str = "  - {label} — {means}"
+# One label line of a fast typed prompt: {symbol} is the readout letter,
+# digit or number code (llm/answers.readout_scheme), {label} plain text.
+FAST_TYPED_LABEL_LINE: str = "  {symbol} = {label}"
+FAST_TYPED_LABEL_MEANS_LINE: str = "  {symbol} = {label} — {means}"
+# After the list: the reasoned instruction (ANSWER_SCAFFOLD — answer first —
+# follows it, spelled out by llm/prompts.py) …
+TYPED_INSTRUCTION: str = (
+    "Answer this one criterion. Return ONLY this JSON object, filled in — 'answer' is one "
+    "of the answers above, copied exactly, 'confidence' is 0-100, and 'reason' is one or "
+    "two sentences of evidence:"
+)
+# … and the fast one, by readout kind (llm/answers.ReadoutScheme.kind).
+FAST_TYPED_INSTRUCTION: dict[str, str] = {
+    "letters": "Answer with the one letter of your answer.",
+    "digits": "Answer with the one digit of your answer.",
+    "codes": "Answer with the number of your answer, nothing else.",
+}
+
 # ---------------------------------------------------------------------------
 # LLM call behaviour (llm/client.py, llm/usage.py; the document fetch,
 # analysis/loading.py)
@@ -748,14 +858,73 @@ READOUT_MODES: tuple[str, ...] = ("fast", "adaptive")
 # and its escalation the reasoned one.
 PROMPT_STYLES: tuple[str, ...] = ("reasoned", "fast")
 
+# ── The answer types (an llm criterion's options.answer — llm/answers.py,
+#    whose AnswerType Literal a test pins to ANSWER_TYPES; GET /answer-types)
+# rating   the 1-10 rating, as every criterion always answered (null = this);
+# yesno    yes or no (A = yes, B = no in a readout);
+# choice   one of a list of labels;
+# levels   one of a list of levels, lowest first.
+ANSWER_TYPES: tuple[str, ...] = ("rating", "yesno", "choice", "levels")
+# The typed ones: judged by a `pass` list (or reported unjudged under
+# `score: false`), never by a 1-10 rubric.
+TYPED_ANSWER_TYPES: tuple[str, ...] = ("yesno", "choice", "levels")
+# The criterion types that take options.answer — the ONE place the code asks
+# which types do (api/schemas.py refuses the key on the rest, by
+# ANSWER_REFUSED_BY_TYPE; api/criterion_options.py reports_answer /
+# default_aggregate, CriterionInput.resolved_options and ANSWER_APPLIES_TO
+# read it). A later phase may add text — with that type's evaluator, its
+# options' `answer` field and its ANSWER_REFUSED_BY_TYPE entry removed.
+ANSWER_CRITERION_TYPES: tuple[str, ...] = ("llm",)
+# What options.answer null means — the 1-10 rating; also the type whose
+# calibration and threshold a rating readout reads (analysis/llm_eval.py,
+# bin/confidence_calibration.py, which stays rating-only until phase 5).
+DEFAULT_ANSWER_TYPE: str = "rating"
+# yesno's two labels, in readout order (A = yes, B = no), and its `pass`
+# when judged and none is sent.
+YESNO_LABELS: tuple[str, ...] = ("yes", "no")
+YESNO_DEFAULT_PASS: tuple[str, ...] = ("yes",)
+# What a typed answer's aggregate defaults to (api/criterion_options.py
+# default_aggregate and the AnswerSpecs GET /answer-types serves both read
+# this — llm/ never imports api/): judged = worst / worst (every page must
+# pass), unjudged (score: false) = mean / mean (the label mixture).
+TYPED_ANSWER_AGGREGATE: dict[str, dict[str, str]] = {
+    "judged": {"pages": "worst", "documents": "worst"},
+    "unjudged": {"pages": "mean", "documents": "mean"},
+}
+# A judged typed answer PASSES iff its P(pass) — rounded with
+# DETAIL_FLOAT_DECIMALS first, the stored `detail.answer.pass_probability` —
+# is OVER this (a tie FAILS; never MARGINAL). llm/answers.py judges, picks and
+# reads a stored answer back by it, and the wording that states the line
+# (ANSWER_JUDGING, TYPED_AGGREGATE_NOTE, the AnswerSpecs, detail.answer's
+# declaration, LLM_RESULT's note) is composed from it.
+TYPED_PASS_ABOVE: float = 0.5
+
 # ── A `fast:` block's defaults and bounds (llm/models.py FastConfig) ──────
 # The answer types fast.calibration may be fitted for and fast.escalate_below
-# set per (the 1-10 rating only).
-FAST_ANSWER_TYPES: tuple[str, ...] = ("rating",)
-# The answer type of every criterion today — the 1-10 rating (typed answers
-# are ZT-603 phase 3): whose calibration and threshold a readout reads
-# (analysis/llm_eval.py, bin/confidence_calibration.py).
-DEFAULT_ANSWER_TYPE: str = "rating"
+# set per — every answer type (a typed calibration is applied at run time;
+# fitting one is phase 5).
+FAST_ANSWER_TYPES: tuple[str, ...] = ANSWER_TYPES
+# The readout letters a typed answer is listed with (fast.alphabet's
+# default): the 26 capitals, then the 26 small letters — one token each on
+# both fast models (box probe 2026-11-13). A model's one-token label_cap is
+# min(len(alphabet), fast.top_logprobs - 1); above it the readout writes
+# number codes (ANSWER_CODE_TIERS).
+FAST_DEFAULT_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+# The fewest characters a fast.alphabet may have (yes / no needs two).
+FAST_MIN_ALPHABET: int = 2
+# A number-code readout's token field = the code's width + this (a lead
+# token, or the end of the answer, has room).
+FAST_CODES_EXTRA_TOKENS: int = 1
+# The lowest headline a readout can report — the adaptive signal's floor, by
+# answer kind (GET /answer-types signal_floor; an escalate_below at or under
+# it never escalates on confidence).
+ANSWER_SIGNAL_FLOORS: dict[str, str] = {
+    "rating": "34 (three bands: the winning band holds at least a third)",
+    "judged": "50 (two sides: the verdict's side holds at least half)",
+    "unjudged": "100 / the number of labels (the top label holds at least an even share)",
+}
+# A typed AnswerSpec's signal_floor, from the two typed floors above.
+ANSWER_SIGNAL_FLOOR_TYPED: str = "judged: {judged}; score: false: {unjudged}"
 # The load-time floor on fast.top_logprobs: every digit, plus one more token.
 FAST_MIN_TOP_LOGPROBS: int = len(FAST_DIGITS) + 1
 # Alternatives asked for — vLLM's --max-logprobs default; never above the server's.
@@ -965,7 +1134,8 @@ MODE_APPLIES_TO: str = (
 ESCALATION_CATALOG: str = "GET /models escalation"
 MODE_FAST_SUMMARY: str = (
     "reasoning off, one token: a digit 0-9 read from its probabilities (score = digit + 1); "
-    "no model-written reason; never guided by references; the box loop still runs reasoned"
+    "a typed answer: one letter (or digit / number code) per label; no model-written "
+    "reason; never guided by references; the box loop still runs reasoned"
 )
 MODE_ADAPTIVE_SUMMARY: str = (
     "the fast readout first; when its confidence is under the threshold, or it could not be "
@@ -977,12 +1147,322 @@ MODE_ADAPTIVE_SUMMARY: str = (
 )
 ESCALATE_BELOW_RESOLUTION: str = (
     "options.escalate_below (adaptive only), else the criterion's model's models.yaml "
-    "fast.escalate_below.rating (GET /models fast.escalate_below), else the service default"
+    "fast.escalate_below.<answer type> (GET /models fast.escalate_below), else the service "
+    "default"
 )
 MODE_IDENTITY_NOTE: str = (
     "options.mode and options.escalate_below are not part of a criterion's identity "
     "('reasoned' equals unset)"
 )
+
+# ── Typed answers (options.answer yesno / choice / levels — llm/answers.py,
+#    api/criterion_options.py LLMOptions.answer, api/schemas.py,
+#    api/reference_schemas.py, api/references.py, analysis/llm_eval.py,
+#    analysis/aggregate.py) ──────────────────────────────────────────────
+# The prompt wording is § Prompt wording, "Typed answers"; the caps are
+# § Criterion input caps. Every named 400 a typed answer can get, then the
+# run-time wording. Where a 400 READS "options.answer: …" the location is
+# added by pydantic (_format_errors writes the field path: the LLMOptions
+# `answer` field validators' text starts at "answer…", the LLMOptions model
+# validator's at the option name) or by the CriterionInput raise site — the
+# constant holds only the text after it; the check_model_rules, _shape and
+# from_job ones are whole. Placeholders are filled at the raise site.
+#
+# 400s from LLMOptions' `answer` field validator, mode "before"
+# (llm/answers.check_shape): the shape, before pydantic's union errors.
+ANSWER_SHAPE: str = (
+    "answer must be null (the 1-10 rating) or an object whose type is " + ", ".join(ANSWER_TYPES[:-1]) + " or " + ANSWER_TYPES[-1]
+    + " (GET /answer-types); got {got}"
+)
+ANSWER_TYPE_UNKNOWN: str = (
+    "answer.type must be one of " + ", ".join(ANSWER_TYPES) + " (GET /answer-types); got {got!r}"
+)
+# A list key on the wrong type ({key}: labels / levels), with the hint for it.
+ANSWER_LIST_KEY: str = "answer.{key} is not a {type} field: {hint}"
+ANSWER_LIST_KEY_HINTS: dict[str, str] = {
+    "yesno": "yesno's labels are fixed (yes, no) — describe them with yes_means / no_means",
+    "choice": "a choice lists its answers in labels",
+    "levels": "levels lists its answers in levels, lowest first",
+}
+# A key the type does not take (other than labels / levels above) — `pass_`
+# included: the field is `pass` — and a field of the wrong JSON type, so no
+# 400 reaches the caller as pydantic's union-branch error
+# ("options.answer.choice.labels: …"). {fields}: the type's keys.
+ANSWER_UNKNOWN_KEY: str = "answer.{key} is not a {type} field; a {type} answer takes {fields}"
+ANSWER_FIELD_TYPE: str = "answer.{key} must be {expected}; got {got}"
+ANSWER_FIELD_EXPECTED: dict[str, str] = {
+    "labels": "a list of labels",
+    "levels": "a list of levels, lowest first",
+    "pass": "a list of label strings, or null",
+    "yes_means": "a string or null",
+    "no_means": "a string or null",
+}
+ANSWER_LABEL_SHAPE: str = (
+    "answer.{key}[{i}] must be a string or {{\"label\": string, \"means\": string or null}}; "
+    "got {got}"
+)
+# The {got} of ANSWER_SHAPE / ANSWER_FIELD_TYPE / ANSWER_LABEL_SHAPE
+# (llm/answers.py _describe), JSON-flavoured: null / true / false as JSON
+# writes them, a number as written, a string quoted and cut after
+# ANSWER_GOT_MAX_CHARS characters (then "cut"), an object by its keys, a
+# list by its length.
+ANSWER_GOT: dict[str, str] = {
+    "null": "null",
+    "true": "true",
+    "false": "false",
+    "cut": "…",
+    "object": "an object with keys {keys}",
+    "no_type": "an object with no type",
+    "list": "a list of {n}",
+}
+ANSWER_GOT_MAX_CHARS: int = 40
+ANSWER_LABEL_BLANK: str = (
+    "answer.{key}[{i}] is blank once spaces, brackets, quotes, '.' and ':' are trimmed; a "
+    "label needs 1-{max} characters"
+)
+ANSWER_LABEL_TOO_LONG: str = (
+    "answer.{key}[{i}] is {n} characters; a label may have at most {max} (say more in its "
+    "means)"
+)
+# {where}: labels[2].label, labels[0].means, yes_means, no_means, … — a
+# control character (Unicode category Cc: \n, \r, \t included) would fake a
+# line of the readout list, and an invisible format character (Cf: a
+# zero-width space, a bidi override, a soft hyphen) would make two labels
+# that display alike pass as different.
+ANSWER_TEXT_CONTROL: str = (
+    "answer.{where} contains a control or invisible format character (U+{code:04X}); a "
+    "label or a meaning is one line of plain text"
+)
+ANSWER_MEANS_TOO_LONG: str = "answer.{where} is {n} characters; at most {max}"
+ANSWER_TOO_FEW_LABELS: str = "answer.{key} needs at least {min} labels; got {n}"
+ANSWER_LIST_TOO_LONG: str = (
+    "answer lists {n} characters of labels and meanings; at most {max} — every label is "
+    "written into the prompt"
+)
+# 400s from LLMOptions' `answer` field validator, mode "after"
+# (llm/answers.check_answer): labels and `pass` against each other, by
+# llm/answers.label_key.
+ANSWER_LABELS_DUPLICATE: str = (
+    "answer.{key} repeats a label: {a!r} and {b!r} are the same ignoring case, repeated "
+    "spaces, Unicode compatibility forms (a fullwidth 'Ａ' is 'A'), and spaces, brackets, "
+    "quotes, '.' and ':' at either end"
+)
+ANSWER_PASS_UNKNOWN: str = "answer.pass names {name!r}, which is not one of the labels"
+ANSWER_PASS_DUPLICATE: str = "answer.pass names one label twice: {a!r} and {b!r}"
+ANSWER_PASS_ALL: str = (
+    "answer.pass names every label, so nothing could FAIL; leave at least one out"
+)
+# 400s from the LLMOptions model validator ("options: …").
+ANSWER_HINT_REFUSED: str = (
+    "hint {hint!r} picks a 1-10 rubric, and a {type} answer (options.answer) has none; drop "
+    "hint (auto, the default, is accepted and ignored)"
+)
+ANSWER_BOXES_REFUSED: str = (
+    "boxes locates the feature a criterion asks about, and a {type} answer names no single "
+    "feature; only a yesno answer locates (where the answer is yes)"
+)
+# 400s at CriterionInput (api/schemas.py; the raise site adds the location).
+# options.answer on a type that has none, by type (every criterion type not
+# in ANSWER_CRITERION_TYPES; ANSWER_APPLIES_TO lists them in this order):
+ANSWER_REFUSED_BY_TYPE: dict[str, str] = {
+    "cv": "only an llm criterion has a typed answer; a cv criterion is answered by an OpenCV "
+          "detector, the detector service or its llm fallback, which always rates 1-10 — use "
+          "an llm criterion for a typed answer",
+    "text": "only an llm criterion has a typed answer; a text criterion counts matches in "
+            "the text layer",
+    "detector": "only an llm criterion has a typed answer; a detector criterion is answered "
+                "by the open-vocabulary detector — no model picks a label",
+}
+# "options.reference: …" on a typed criterion.
+ANSWER_NOT_GUIDED: str = (
+    "references guide the 1-10 scoring call, and options.answer {type!r} is a typed answer "
+    "(a reference records reasoned 1-10 answers); drop options.reference or the typed answer "
+    "('{name}')"
+)
+ANSWER_TOO_MANY_LABELS: str = (
+    "criterion {name!r} has {n} labels; this server allows at most {max} ("
+    + ANSWER_MAX_LABELS_ENV + ") — merge rare labels into 'other' or raise it"
+)
+ANSWER_PASS_REQUIRED: str = (
+    "criterion {name!r}: {type} needs pass (the labels that PASS), or set score: false to "
+    "classify without judging"
+)
+ANSWER_PASS_WITH_SCORE_FALSE: str = (
+    "criterion {name!r}: score: false reports without judging; drop pass"
+)
+ANSWER_PASS_EMPTY: str = (
+    "criterion {name!r}: pass is empty, so nothing could PASS; name the labels that PASS, or "
+    "set score: false to report without judging"
+)
+# "options.aggregate: …"
+ANSWER_UNJUDGED_CHOICE_MEAN_ONLY: str = (
+    "criterion {name!r}: an unjudged choice (score: false) has no best or worst label to "
+    "pick; aggregate it by mean (the default) — levels and yesno can take any / worst"
+)
+# 400s from api/schemas.py check_model_rules (whole): the fast readout's
+# scheme on the criterion's model (llm/answers.readout_scheme raises
+# AnswerSchemeError; its reason picks one).
+ANSWER_READOUT_LETTER_COLLIDES: str = (
+    "criterion {name!r}: label {label!r} is itself a readout letter on model {model!r}, so "
+    "its fast readout reads digits " + FAST_DIGITS[0] + "-" + FAST_DIGITS[-1] + ", which "
+    "fit " + str(len(FAST_DIGITS)) + " labels; it has {n} — rename the single-letter labels "
+    "(e.g. 'grade A'), or use mode 'reasoned'"
+)
+ANSWER_READOUT_DIGIT_COLLIDES: str = (
+    "criterion {name!r}: its fast readout reads digits (a label is a readout letter), and "
+    "label {label!r} is itself a digit or a number starting with a readout digit — rename "
+    "it, or use mode 'reasoned'"
+)
+ANSWER_READOUT_CODE_COLLIDES: str = (
+    "criterion {name!r}: its {n} labels are over model {model!r}'s one-token label_cap "
+    "{cap}, so the fast readout writes the numbers {lo}-{hi}, and label {label!r} is a "
+    "number the readout could take for one of them (equal to one, the start of some, or one "
+    "followed by more digits) — rename it, or use mode 'reasoned'"
+)
+ANSWER_READOUT_TOO_MANY: str = (
+    "criterion {name!r}: its {n} labels are more than a fast readout can number (at most "
+    "{max}, the codes " + str(ANSWER_CODE_TIERS[-1][1]) + "-" + str(ANSWER_CODE_TIERS[-1][1] + ANSWER_CODE_TIERS[-1][0] - 1) + ") — use mode 'reasoned', or merge rare "
+    "labels into 'other'"
+)
+# The fast prompt shows each label without the model's fast.strip_markers
+# (llm/prompts.py), so the readout's rules read the labels as SHOWN: one that
+# is blank, or the same as another, once the markers are gone is refused.
+ANSWER_READOUT_MARKER_BLANK: str = (
+    "criterion {name!r}: model {model!r}'s fast prompt removes its chat-template markers "
+    "(fast.strip_markers) from the labels, and label {label!r} is blank without them — "
+    "rename it, or use mode 'reasoned'"
+)
+ANSWER_READOUT_MARKER_SAME: str = (
+    "criterion {name!r}: model {model!r}'s fast prompt removes its chat-template markers "
+    "(fast.strip_markers) from the labels, and labels {a!r} and {b!r} are the same without "
+    "them — rename one, or use mode 'reasoned'"
+)
+# 400: POST /references with an explicit typed criterion
+# (api/reference_schemas.py _shape); {names} filled in.
+REFERENCE_REFUSES_TYPED_ANSWER: str = (
+    "options.answer on {names}: a reference records reasoned 1-10 answers (its expected "
+    "answer becomes a later prompt's caption); drop options.answer"
+)
+# 400: POST /references from_job (no explicit criteria) on a job with typed
+# criteria (api/references.py _resolve_from_job — the one seam a later phase
+# that lets references record typed answers changes).
+FROM_JOB_TYPED_ANSWER: str = (
+    "job {job_id!r} has typed-answer criteria {names} (options.answer), and a reference "
+    "records reasoned 1-10 answers; send criteria explicitly, without them"
+)
+# A unit error at run time (analysis/llm_eval.py _typed_readout): the scheme
+# computed on the run-time registry no longer fits (a models.yaml change
+# since submit); {why} is the scheme's own 400 wording. FAST_UNIT_ERROR_FIX
+# is appended.
+READOUT_SCHEME_CHANGED: str = (
+    "model {model!r} can no longer read this criterion's answer in one readout ({why}; the "
+    "registry changed after this job was submitted)"
+)
+# A number-code readout's probability cap (llm/client.py call_readout): the
+# summary, then (after "; ") the knobs. The two together are the
+# ReadoutCapped summary, read both as a fast unit's error (FAST_UNIT_ERROR_FIX
+# appended) and as an adaptive escalation's `why` — worded for both.
+CODES_CAP_SUMMARY: str = (
+    "probability cap reached: the number answer ({n} labels, over this model's one-token "
+    "label_cap {label_cap}) was not settled — {unresolved} went to number groups the model "
+    "did not write and up to {unseen} to numbers not listed (fast.max_unseen_mass {cap})"
+)
+CODES_CAP_KNOBS: str = (
+    "raising fast.top_logprobs does not help a number answer; a reasoned answer settles it "
+    "(mode 'adaptive' escalates to one)"
+)
+# A typed readout's `reason` (llm/answers.rate_typed): the top labels by
+# probability (FAST_TYPED_REASON_TOP_N, ties in list order) and, judged,
+# P(pass). Every number is printed with {decimals} places — the raise site
+# passes DETAIL_FLOAT_DECIMALS — so the P(pass) shown is the stored, rounded
+# one the verdict was read from (two PASS / FAIL sides never print alike).
+FAST_TYPED_REASON: str = "Fast readout (no reasoning): {top}; P(pass) {p:.{decimals}f}."
+FAST_TYPED_REASON_UNJUDGED: str = "Fast readout (no reasoning): {top}."
+FAST_TYPED_REASON_LABEL: str = "'{label}' {p:.{decimals}f}"
+FAST_TYPED_REASON_SEP: str = ", "
+FAST_TYPED_REASON_TOP_N: int = 3
+# A typed aggregate's `reason` under mean (analysis/aggregate.py): {p} is the
+# label's mixed probability ({decimals}: DETAIL_FLOAT_DECIMALS, as above);
+# any / worst reuse the rating line.
+TYPED_AGGREGATE_MEAN_REASON: str = (
+    "mean of {n} {noun} answer(s){tail}: '{label}' {p:.{decimals}f}."
+)
+# detail.reference.note on a typed criterion in a request with references
+# (analysis/references.py JobReferences.guide).
+ANSWER_NOT_GUIDED_NOTE: str = (
+    "a typed answer (options.answer {type!r}) is not guided by references: a reference "
+    "records reasoned 1-10 answers"
+)
+# GET /criterion-types `answer` block and GET /answer-types (llm/answers.py
+# answer_types_payload): where options.answer applies, the catalogue, how it
+# enters a criterion's identity, and LLMOptions.answer's description.
+ANSWER_APPLIES_TO: str = (
+    " / ".join(ANSWER_CRITERION_TYPES) + " criteria (a 400 on "
+    + " / ".join(ANSWER_REFUSED_BY_TYPE) + "); null = the 1-10 rating"
+)
+ANSWER_CATALOG: str = "GET /answer-types"
+ANSWER_IDENTITY_NOTE: str = (
+    "options.answer is part of a criterion's identity in its resolved form (labels and "
+    "meanings trimmed with inner spaces collapsed, a string label = {label, means: null}, "
+    "pass in label order, yesno's default pass filled in); {\"type\": \"rating\"} equals unset"
+)
+ANSWER_FIELD_DESCRIPTION: str = (
+    "The answer's type: null = the 1-10 rating (options.hint picks its rubric). "
+    "{type: yesno, yes_means?, no_means?, pass?} — yes or no, pass [\"yes\"] by default; "
+    "{type: choice, labels, pass} — one of 2+ labels (a string or {label, means}); "
+    "{type: levels, levels, pass} — one of 2+ levels, LOWEST FIRST. A judged typed answer "
+    "PASSES when the labels in pass hold more than half the probability (verdict PASS / "
+    "FAIL, score 10 / 1, never MARGINAL); score: false reports the label without judging "
+    "(then send no pass). detail.answer carries the label and its probabilities — "
+    "GET /answer-types"
+)
+# GET /answer-types `judging` and `readout` (llm/answers.py
+# answer_types_payload).
+ANSWER_JUDGING: dict[str, str] = {
+    "pass": "the labels that PASS (answer.pass; yesno defaults to [\"yes\"] when judged); "
+            "P(pass) = the probability on them — a readout's, or 1 / 0 for a stated answer",
+    "verdict": "PASS iff P(pass) > " + str(TYPED_PASS_ABOVE) + ", else FAIL — never MARGINAL "
+               "(P(pass) is rounded first, and the rounded number decides)",
+    "score": str(SCORE_HI) + " / " + str(SCORE_LO) + " (PASS / FAIL), so weighting, "
+             "depends_on and any / worst work unchanged",
+    "confidence": "a readout: 100 × the probability on the verdict's side (judged) or on "
+                  "the label (score: false); reasoned: the stated number",
+    "score_false": "score: false reports the label without judging: no pass (a 400 with "
+                   "one), score / verdict / confidence null, detail.answer kept",
+}
+ANSWER_READOUT_SUMMARY: dict[str, str] = {
+    "letters": "up to the model's label_cap labels: one letter each (fast.alphabet, A-Z "
+               "then a-z by default), read from one token's probabilities",
+    "digits": (
+        "when a label is itself a readout letter (energy ratings A-G): digits "
+        + FAST_DIGITS[0] + "-" + FAST_DIGITS[-1] + ", so at most " + str(len(FAST_DIGITS))
+        + " labels (a 400 above that)"
+    ),
+    "codes": (
+        "above label_cap: number codes that never start with 0 — "
+        + ", ".join(f"{lo}-{lo + cap - 1} up to {cap} labels" for cap, lo in ANSWER_CODE_TIERS)
+        + " — written greedily over a few tokens; a readout torn between groups is the "
+        "probability cap (an error in fast, an escalation in adaptive)"
+    ),
+    "label_cap": "min(len(fast.alphabet), fast.top_logprobs - 1) — GET /models "
+                 "fast.label_cap",
+}
+# GET /criterion-types aggregate.rules.mean (api/criterion_options.py; was an
+# inline literal) and aggregate.typed_answers.
+AGGREGATE_RULE_MEAN: str = (
+    "mean of the scores; the verdict comes from the rounded mean (a typed answer mixes its "
+    "members' answer probabilities instead — see typed_answers)"
+)
+TYPED_AGGREGATE_NOTE: str = (
+    "a typed answer (options.answer yesno / choice / levels): judged any / worst take the "
+    "first member that passes / fails; mean mixes the members' answer probabilities (a "
+    "stated answer votes one-hot), and its verdict is P(pass) > " + str(TYPED_PASS_ABOVE)
+    + " — never MARGINAL; "
+    "unjudged levels any / worst take the highest / lowest level, unjudged yesno any / "
+    "worst take yes / no, and an unjudged choice takes mean only — GET /answer-types"
+)
+# The rating AnswerSpec's `aggregate` (GET /answer-types): by its hint.
+RATING_AGGREGATE_POINTER: str = "by options.hint, as today — GET /criterion-types aggregate.defaults"
 
 # ---------------------------------------------------------------------------
 # State: the classifier-db Postgres, and the files beside it on /data

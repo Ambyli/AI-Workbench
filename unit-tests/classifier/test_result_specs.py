@@ -397,12 +397,14 @@ def test_a_rebuilt_field_is_rebuilt_from_every_member_under_every_rule():
 
     with pytest.raises(ValueError, match="not both"):
         FieldSpec("x", "object", stable=True, rebuild=lambda values: values)
-    # Today the one rebuilt key is the adaptive llm tally.
+    # Today the rebuilt keys are the adaptive llm tally and a typed answer.
     assert {t: s.rebuilt() for t, s in specs().items()} == {
-        "llm": {"escalations"}, "text": set(), "detector": set(), "cv": set()}
+        "llm": {"escalations", "answer"}, "text": set(), "detector": set(), "cv": set()}
     served = specs()["llm"].as_dict()["fields"]
-    assert served["escalations"]["rebuilt"] is True
-    assert all("rebuilt" not in f for k, f in served.items() if k != "escalations")
+    assert served["escalations"]["rebuilt"] is True and served["answer"]["rebuilt"] is True
+    assert all("rebuilt" not in f for k, f in served.items() if k not in ("escalations", "answer"))
+    # The `$ref` of a nested declaration is the generated schema's, not served.
+    assert "ref" not in served["answer"] and specs()["llm"].fields["answer"].ref == "answer_detail"
 
     def unit(value, escalated):
         from analysis.llm_eval import _unit_escalations
@@ -534,8 +536,11 @@ def _check_confidence(block, *, source):
 
 
 def test_llm_confidence_is_declared_and_not_stable():
+    # Present for the 1-10 rating only: a typed options.answer reports
+    # detail.answer instead (and no hint).
     field = specs()["llm"].fields["confidence"]
-    assert field.kind == "object" and not field.stable and field.when is None
+    assert field.kind == "object" and not field.stable and "rating" in field.when
+    assert specs()["llm"].fields["hint"].when == field.when
 
 
 def test_llm_confidence_from_logprobs_matches_its_declaration(logprob_model):

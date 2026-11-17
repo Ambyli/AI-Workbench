@@ -298,16 +298,26 @@ def test_adaptive_is_a_400_while_the_escalation_model_is_unavailable(use):
 
 def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
     reg = _registry()
-    assert reg.get("quick").fast.escalate_below == {"rating": config.FAST_DEFAULT_ESCALATE_BELOW}
+    default = config.FAST_DEFAULT_ESCALATE_BELOW
+    # Every answer type (phase 3: the typed answers join the rating).
+    assert reg.get("quick").fast.escalate_below == {t: default for t in config.FAST_ANSWER_TYPES}
+    assert list(reg.get("quick").fast.escalate_below) == list(config.ANSWER_TYPES)
     assert config.FAST_DEFAULT_ESCALATE_BELOW == 80
     assert reg.get("thresholded").fast.escalate_below_for("rating") == 95
-    assert load_registry().get("qwen3.8-solo").fast.escalate_below == {"rating": 50}
+    assert reg.get("thresholded").fast.escalate_below_for("yesno") == default
+    assert load_registry().get("qwen3.8-solo").fast.escalate_below == {
+        "rating": 50, "yesno": default, "choice": default, "levels": default}
+    # A typed type loads with its own threshold.
+    typed = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={
+        **QUICK_FAST, "escalate_below": {"yesno": 60, "levels": 70}})), env={})
+    assert typed.default.fast.escalate_below == {"rating": default, "yesno": 60, "choice": default,
+                                                "levels": 70}
 
 
 @pytest.mark.parametrize("value, needle", [
     ({"rating": 101}, "less than or equal to 100"),
     ({"rating": -1}, "greater than or equal to 0"),
-    ({"yesno": 50}, "escalate_below"),
+    ({"maybe": 50}, "escalate_below"),
     ({"rating": "high"}, "escalate_below"),
 ])
 def test_invalid_escalate_below_refuses_to_load(value, needle):
@@ -321,7 +331,10 @@ def test_escalate_below_bounds_are_accepted():
     for value in (config.ESCALATE_BELOW_MIN, config.ESCALATE_BELOW_MAX):
         fast = {**QUICK_FAST, "escalate_below": {"rating": value}}
         reg = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={})
-        assert reg.default.fast.escalate_below == {"rating": value}
+        assert reg.default.fast.escalate_below == {
+            t: (value if t == "rating" else config.FAST_DEFAULT_ESCALATE_BELOW)
+            for t in config.FAST_ANSWER_TYPES
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -337,8 +350,9 @@ def test_get_models_reports_the_escalation_model(registry):
     assert payload["escalation"] == {"id": "reasoner", "host": "reasoner.example.com",
                                      "authenticated": False, "available": True}
     by_id = {m["id"]: m for m in payload["models"]}
-    assert by_id["quick"]["fast"]["escalate_below"] == {"rating": 80}
-    assert by_id["thresholded"]["fast"]["escalate_below"] == {"rating": 95}
+    assert by_id["quick"]["fast"]["escalate_below"] == {t: 80 for t in config.FAST_ANSWER_TYPES}
+    assert by_id["thresholded"]["fast"]["escalate_below"] == {
+        "rating": 95, "yesno": 80, "choice": 80, "levels": 80}
 
 
 def test_get_models_reports_an_unavailable_external_escalation_model(use):
@@ -520,6 +534,10 @@ def test_the_escalate_label_is_its_own_scoring_call_kind():
     assert llm_client.call_kind("escalate/has a house") == "escalate"
     assert "escalate" in llm_client.CALL_KINDS
     assert llm_client.call_kind("score/escalate/x") == "score"
+    # A rating criterion named "answer/x" escalates as a rating; a typed
+    # answer escalates under its own prefix (never measured).
+    assert llm_client.call_kind("escalate/answer/x") == "escalate"
+    assert llm_client.call_kind("escalate_answer/x") == "escalate_answer"
     labels = [p for p, _ in llm_client._KIND_PREFIXES]
     assert labels.index("escalate/") < labels.index("score/")
 
@@ -582,8 +600,9 @@ def test_low_confidence_escalates_to_the_reasoned_call(registry, monkeypatch):
     assert detail["escalation"] == {
         "escalated": True, "model": "reasoner", "threshold": 80, "signal": 60,
         "why": "confidence 60 < 80", "error": None,
+        # `label` is a typed answer's (phase 3); null for the 1-10 rating.
         "fast": {"model": "quick", "score": 10, "verdict": "PASS", "confidence": 60,
-                 "coverage": 1.0},
+                 "label": None, "coverage": 1.0},
     }
     assert [m for m, _ in model.calls] == ["quick", "reasoner"]
     assert [(r["kind"], r["label"], r["model_id"]) for r in rows] == [
@@ -773,7 +792,7 @@ def test_score_false_clears_the_escalations_judgement(registry, monkeypatch):
     assert escalation["escalated"] is True and escalation["signal"] is None
     assert escalation["why"] == "confidence < 80"              # the number is the judgement
     assert escalation["fast"] == {"model": "quick", "score": None, "verdict": None,
-                                  "confidence": None, "coverage": 1.0}
+                                  "confidence": None, "label": None, "coverage": 1.0}
     assert entry["reason"] == "the escalation saw it"           # a model-written reason stays
     # The box loop ran on the criterion's OWN model, reasoned, gated on the
     # escalated answer.
@@ -870,7 +889,8 @@ def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
     tally = spec.fields["escalations"]
     assert tally.kind == "object" and tally.when == field.when and not tally.stable
     assert tally.rebuild is llm_eval.combine_escalations
-    assert spec.rebuilt() == {"escalations"}
+    # ... beside a typed answer's detail.answer (llm_eval.combine_answers).
+    assert spec.rebuilt() == {"escalations", "answer"}
     assert spec.as_dict()["fields"]["escalations"]["rebuilt"] is True
     for key in llm_eval.ESCALATIONS_KEYS + llm_eval.ESCALATIONS_WHY_KEYS:
         assert key in tally.description, key
@@ -1373,7 +1393,12 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     loaded = yaml.safe_load(textwrap.dedent(snippet))
     fast = llm_models.FastConfig.model_validate({**QUICK_FAST, **loaded})
     assert fast.calibration["rating"].temperature == fit["temperature"]
-    assert fast.escalate_below == {"rating": suggested}
+    # The tool prints the rating's threshold only; the typed types load with
+    # the default (FastConfig fills every answer type).
+    assert fast.escalate_below == {
+        t: (suggested if t == "rating" else config.FAST_DEFAULT_ESCALATE_BELOW)
+        for t in config.FAST_ANSWER_TYPES
+    }
 
     report = json.loads(out.read_text(encoding="utf-8"))
     by_name = {r["criterion"]: r for r in report["records"]}
@@ -1624,7 +1649,12 @@ def test_a_fixed_temperature_is_used_everywhere_and_nothing_is_fitted(
         assert fast.calibration == {}
     else:
         assert fast.calibration["rating"].temperature == temperature
-    assert fast.escalate_below == {"rating": summary["suggested_escalate_below"]}
+    # The tool prints the rating's threshold only; the typed types load with
+    # the default (FastConfig fills every answer type).
+    assert fast.escalate_below == {
+        t: (summary["suggested_escalate_below"] if t == "rating" else config.FAST_DEFAULT_ESCALATE_BELOW)
+        for t in config.FAST_ANSWER_TYPES
+    }
 
 
 def test_temperature_and_no_fit_exclude_each_other(monkeypatch, capsys):

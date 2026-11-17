@@ -18,7 +18,8 @@ over the model, the spec or the tools.
   type's vote ``detail``. :func:`from_result_spec` -- the classifier's
   ``ResultSpec`` (a criterion type's ``detail``). Both read ``fields``:
   ``kind`` -> JSON type, ``nullable`` -> ``"null"`` allowed, ``when`` None ->
-  required, ``description`` kept. Closed objects.
+  required, ``description`` kept, an optional ``ref`` -> a ``$ref`` to a
+  ``$defs`` entry the caller generates (:func:`field_schema`). Closed objects.
 * :func:`from_detector_spec` -- the classifier's ``DetectorSpec``: a
   detector's ``measurements`` object.
 * :func:`by_discriminator` -- one schema per value of a field (each vote's
@@ -86,19 +87,34 @@ def from_pydantic(model: Any, *, mode: str = "validation", source: Optional[str]
 
 
 def field_schema(spec: Any) -> Dict[str, Any]:
-    """One declared field (``kind``, ``description``, optional ``nullable``
-    and ``when``) as a schema."""
+    """One declared field (``kind``, ``description``, optional ``nullable``,
+    ``when`` and ``ref``) as a schema.
+
+    ``ref`` names a definition the caller generates beside it (a nested
+    object declared field by field): the field is then ``{"$ref":
+    "#/$defs/<ref>"}`` -- ``{"anyOf": [<that>, {"type": "null"}]}`` when
+    nullable -- instead of an open object; the caller puts ``<ref>`` in the
+    same document's ``$defs``. A spec without the attribute (route-policy's
+    ``FieldSpec``) has none."""
     kind = getattr(spec, "kind", None)
     if kind not in KIND_TYPES:
         raise ValueError(f"unknown kind {kind!r}; expected one of {sorted(KIND_TYPES)}")
-    json_type: Any = KIND_TYPES[kind]
-    if getattr(spec, "nullable", False):
-        json_type = [json_type, "null"]
-    out: Dict[str, Any] = {"type": json_type}
+    nullable = bool(getattr(spec, "nullable", False))
     description = str(getattr(spec, "description", "") or "")
     when = getattr(spec, "when", None)
     if when:
         description = f"{description} (present only when {when})" if description else f"present only when {when}"
+    ref = getattr(spec, "ref", None)
+    if ref:
+        target = {"$ref": f"#/$defs/{ref}"}
+        out: Dict[str, Any] = {"anyOf": [target, {"type": "null"}]} if nullable else dict(target)
+        if description:
+            out["description"] = description
+        return out
+    json_type: Any = KIND_TYPES[kind]
+    if nullable:
+        json_type = [json_type, "null"]
+    out = {"type": json_type}
     if description:
         out["description"] = description
     if kind == "object":

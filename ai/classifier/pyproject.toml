@@ -10,7 +10,10 @@ dependencies = [
     # <5: OpenCV 5.0 removed cv2.CascadeClassifier, which detect_faces needs.
     "opencv-python-headless>=4.10,<5",
     "numpy",
-    "pydantic",
+    # >=2.11: ConfigDict(serialize_by_alias=True) — a typed answer's `pass`
+    # field (llm/answers.py) dumps under its alias. The image installs from
+    # this file without the lock, so the floor is stated here.
+    "pydantic>=2.11",
     "python-multipart",
     # 11.3 is the first Pillow whose wheels decode AVIF; pillow-heif adds
     # HEIC/HEIF (common.documents registers its opener on first use).

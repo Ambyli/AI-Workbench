@@ -575,7 +575,7 @@ requires-dist = [
     { name = "pillow-heif", specifier = ">=1.8.1,<2" },
     { name = "prometheus-client" },
     { name = "prometheus-fastapi-instrumentator" },
-    { name = "pydantic" },
+    { name = "pydantic", specifier = ">=2.11" },
     { name = "pymupdf", specifier = ">=1.28.2" },
     { name = "python-docx", specifier = ">=1.2.0" },
     { name = "python-multipart" },

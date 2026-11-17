@@ -24,16 +24,23 @@ included: a ``mode`` on the request or at a criterion's top level, and
 ``options.mode`` / ``options.escalate_below`` on a cv / text / detector
 criterion, are each a named 400, and ``options.mode: "fast"`` /
 ``"adaptive"`` on a model without a ``fast:`` block (and adaptive with an
-unavailable escalation model) is ``check_model_rules``'. Four questions are
-kept apart: ``answered_by_model()`` (the model rules apply), ``is_fast()``
-/ ``is_adaptive()`` (the one-token readout alone / with escalation;
-``reads_out()`` either), and ``guided_by_llm()`` (references can guide it —
-a fast or adaptive criterion cannot). The optional
+unavailable escalation model) is ``check_model_rules``'. So is
+``options.answer`` on a cv / text / detector criterion (a named 400); a
+typed answer's rules that need the criterion (never guided, the labels
+maximum, exactly one of ``pass`` and ``score: false``, an unjudged choice
+by ``mean`` only) are ``CriterionInput``'s, its readout's scheme on the
+effective model ``check_model_rules``'. Five questions are kept apart:
+``answered_by_model()`` (the model rules apply), ``is_fast()`` /
+``is_adaptive()`` (the one-token readout alone / with escalation;
+``reads_out()`` either), ``reports_answer()`` (a typed answer — reported
+even under ``score: false``), and ``guided_by_llm()`` (references can guide
+it — a fast or adaptive criterion, or a typed answer, cannot). The optional
 ``key`` is a caller's label used ONLY to match reference examples
 (``references.resolve``): never shown to the model, never a file name, and
 results, ``depends_on`` and prompts stay on ``name``. The
 cross-criterion rules (unique names, dependencies that exist and are scored,
-no cycles, ``score: false`` only where there is geometry to return) are
+no cycles, ``score: false`` only where there is geometry or a typed answer
+to return) are
 checked here, on the request, so every one of them is a 400 at submit. Keys
 may repeat on /assess; ``check_unique_keys`` is the reference-only rule.
 
@@ -75,10 +82,22 @@ from api.criterion_options import (
     is_adaptive,
     is_fast,
     reads_out,
+    reports_answer,
 )
 from config import (
     ADAPTIVE_ESCALATION_UNAVAILABLE,
     ADAPTIVE_NOT_GUIDED,
+    # The labels maximum, a module-level name read at CALL time
+    # (CriterionInput._typed_options) so a test can patch it here.
+    ANSWER_MAX_LABELS,
+    ANSWER_CRITERION_TYPES,
+    ANSWER_NOT_GUIDED,
+    ANSWER_PASS_EMPTY,
+    ANSWER_PASS_REQUIRED,
+    ANSWER_PASS_WITH_SCORE_FALSE,
+    ANSWER_REFUSED_BY_TYPE,
+    ANSWER_TOO_MANY_LABELS,
+    ANSWER_UNJUDGED_CHOICE_MEAN_ONLY,
     DEFAULT_CRITERIA,
     ESCALATE_BELOW_NOT_LLM,
     FAST_NOT_GUIDED,
@@ -94,6 +113,7 @@ from config import (
     REFERENCE_TAG_MAX_CHARS,
 )
 from cv import get_detector
+from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
 
@@ -211,10 +231,11 @@ class CriterionInput(BaseModel):
     score: bool = Field(
         default=True,
         description=(
-            "false = locate without judging: the criterion still produces "
-            "regions but is excluded from the weighted score and the verdict, "
-            "and its score / verdict / confidence are null. Refused for a "
-            "criterion that cannot produce geometry."
+            "false = report without judging: the criterion still produces "
+            "regions — and a typed options.answer still reports its label "
+            "(detail.answer) — but is excluded from the weighted score and the "
+            "verdict, and its score / verdict / confidence are null. Refused for "
+            "a criterion that can produce neither geometry nor a typed answer."
         ),
     )
     options: Any = Field(
@@ -264,6 +285,9 @@ class CriterionInput(BaseModel):
             raise ValueError(f"options.mode: {MODE_REFUSED_BY_TYPE[self.type]}")
         if "escalate_below" in raw and self.type != "llm":
             raise ValueError(f"options.escalate_below: {ESCALATE_BELOW_NOT_LLM}")
+        if "answer" in raw and self.type not in ANSWER_CRITERION_TYPES:
+            # Named per type (config.ANSWER_REFUSED_BY_TYPE), not "extra inputs".
+            raise ValueError(f"options.answer: {ANSWER_REFUSED_BY_TYPE[self.type]}")
         try:
             self.options = model.model_validate(raw)
         except ValidationError as exc:
@@ -273,6 +297,8 @@ class CriterionInput(BaseModel):
                 raise ValueError(f"options.reference: {FAST_NOT_GUIDED} ('{self.name}')")
             if self.options.mode == "adaptive":
                 raise ValueError(f"options.reference: {ADAPTIVE_NOT_GUIDED} ('{self.name}')")
+        if self.type in ANSWER_CRITERION_TYPES:
+            self._check_typed_answer()
         if self.type == "text":
             _check_pattern(self.name, self.options)
         if self.type == "cv" and not self.answered_by_model():
@@ -291,9 +317,53 @@ class CriterionInput(BaseModel):
                 )
         return self
 
+    def _check_typed_answer(self) -> None:
+        """A typed ``options.answer``'s rules that need the CRITERION — its
+        name, ``score`` and the other options — on the VALUE (criteria are
+        dumped and validated again). In order: never guided by references;
+        at most ``ANSWER_MAX_LABELS`` labels; then exactly one of ``pass``
+        and ``score: false`` (a type with no default ``pass`` needs one when
+        judged; ``pass`` — even an empty one — with ``score: false`` is
+        "drop pass", never the empty-``pass`` advice); an empty ``pass``
+        judged; and an unjudged choice aggregates by ``mean`` only (it has no
+        best or worst label). The raise site adds the location (pydantic
+        does not prefix a ``CriterionInput``-level error)."""
+        answer = self.options.answer
+        if not llm_answers.is_typed(answer):
+            return
+        type_ = llm_answers.type_of(answer)
+        if getattr(self.options, "reference", None) is not None:
+            raise ValueError(
+                f"options.reference: {ANSWER_NOT_GUIDED.format(type=type_, name=self.name)}")
+        n = len(llm_answers.labels_of(llm_answers.resolve(answer, self.score)))
+        if n > ANSWER_MAX_LABELS:
+            raise ValueError("options.answer: " + ANSWER_TOO_MANY_LABELS.format(
+                name=self.name, n=n, max=ANSWER_MAX_LABELS))
+        sent = answer.pass_
+        has_default = "pass" in llm_answers.answer_specs()[type_].defaults
+        if sent is None and self.score and not has_default:
+            raise ValueError("options.answer: " + ANSWER_PASS_REQUIRED.format(
+                name=self.name, type=type_))
+        if sent is not None and not self.score:
+            raise ValueError("options.answer: " + ANSWER_PASS_WITH_SCORE_FALSE.format(
+                name=self.name))
+        if sent is not None and not sent:
+            raise ValueError("options.answer: " + ANSWER_PASS_EMPTY.format(name=self.name))
+        if not self.score and type_ == "choice":
+            given = self.options._given_rules()
+            if any(rule != "mean" for rule in given.values()):
+                raise ValueError("options.aggregate: " + ANSWER_UNJUDGED_CHOICE_MEAN_ONLY.format(
+                    name=self.name))
+
     # ── Resolved values ───────────────────────────────────────────────────
     def resolved_options(self) -> dict[str, Any]:
-        """Options after defaults and caps — echoed as ``options_used``."""
+        """Options after defaults and caps — echoed as ``options_used``. The
+        resolve of a type that takes ``options.answer``
+        (``config.ANSWER_CRITERION_TYPES``) is told whether it is judged (its
+        ``score``): a typed answer's default ``pass`` and aggregate depend on
+        it."""
+        if self.type in ANSWER_CRITERION_TYPES:
+            return self.options.resolve(self.name, judged=self.score)
         return self.options.resolve(self.name)
 
     def can_locate(self) -> bool:
@@ -321,11 +391,18 @@ class CriterionInput(BaseModel):
         its model needs a ``fast:`` block, and references never guide it."""
         return reads_out(self.type, self.resolved_options())
 
+    def reports_answer(self) -> bool:
+        """Whether it answers with a TYPED answer (``options.answer`` yesno /
+        choice / levels — ``detail.answer``), which it reports even under
+        ``score: false``; never guided by references."""
+        return reports_answer(self.type, self.resolved_options())
+
     def guided_by_llm(self) -> bool:
         """Whether references can guide it: the model answers it
-        (:meth:`answered_by_model`) by its REASONED scoring call. A fast or
-        adaptive criterion is not guided — explicit and ``auto`` references
-        skip it with a note, and it is never a reference's example."""
+        (:meth:`answered_by_model`) by its REASONED 1-10 scoring call. A fast
+        or adaptive criterion, or a typed answer, is not guided — explicit and
+        ``auto`` references skip it with a note, and it is never a
+        reference's example."""
         return guided_by_references(self.type, self.name, self.resolved_options())
 
     def reference_options(self) -> Optional[dict[str, Any]]:
@@ -552,8 +629,9 @@ class AssessRequest(BaseModel):
 def check_criteria_rules(criteria: list[CriterionInput]) -> None:
     """The cross-criterion rules, for any request that carries a criteria list.
 
-    Unique names, ``score: false`` only where there is geometry to return,
-    dependencies that exist, are scored and are acyclic. Raises
+    Unique names, ``score: false`` only where there is something to report —
+    geometry, or a typed answer's label — dependencies that exist, are
+    scored and are acyclic. Raises
     ``ValueError`` (a 400 through the request model that calls it) — shared
     by ``AssessRequest`` and POST /references' request model so the two can
     never accept different lists. Keys are not checked here: they may repeat
@@ -566,7 +644,7 @@ def check_criteria_rules(criteria: list[CriterionInput]) -> None:
         by_name[c.name] = c
 
     for c in criteria:
-        if not c.score and not c.can_locate():
+        if not c.score and not (c.can_locate() or c.reports_answer()):
             raise ValueError(
                 f"criterion {c.name!r} has score: false but cannot produce "
                 "any geometry, so it would return nothing — "
@@ -659,6 +737,12 @@ def check_model_rules(
         ``models.yaml`` — named with where the model came from
         (``options.model``, the request's ``model``, the registry default)
         and the fast-capable ids;
+      * a typed ``options.answer`` read out (fast / adaptive) whose labels
+        the readout cannot name on the effective model
+        (``llm.answers.readout_scheme``: a label that is a readout letter
+        with over ten labels, a digit label under the digits fallback, a
+        label that is a number a code could be taken for, more labels than
+        the codes number) — ``config.ANSWER_READOUT_*``;
       * ``options.mode: "adaptive"`` while the escalation model
         (``CLASSIFIER_ESCALATION_MODEL``, ``Registry.escalation``) is
         unavailable — ``config.ADAPTIVE_ESCALATION_UNAVAILABLE``. Its other
@@ -667,8 +751,8 @@ def check_model_rules(
         box loop stays on the criterion's own model and references never
         guide an adaptive criterion, so no other rule applies to it.
 
-    A fast or adaptive criterion is never guided, so the references rule
-    skips it.
+    A fast or adaptive criterion, or a typed answer, is never guided, so the
+    references rule skips it.
 
     The one rule that needs the uploaded documents (a text-only model on an
     image-only document with no OCR) is ``api.assess._check_documents``'s.
@@ -701,6 +785,14 @@ def check_model_rules(
                 starts=READOUT_ADAPTIVE_STARTS if c.is_adaptive() else "",
                 capable=registry.fast_ids() or READOUT_NONE_CAPABLE,
             ))
+        if c.reads_out() and c.reports_answer():
+            # How the readout names the labels on THIS model — letters,
+            # digits or number codes; the run calls the same function on the
+            # run-time registry (analysis.llm_eval._typed_readout).
+            try:
+                llm_answers.readout_scheme(opts["answer"], spec.fast)
+            except llm_answers.AnswerSchemeError as exc:
+                raise ValueError(exc.message(c.name, spec.id)) from None
         if c.is_adaptive() and not registry.escalation.available:
             escalation = registry.escalation
             raise ValueError(ADAPTIVE_ESCALATION_UNAVAILABLE.format(
@@ -762,7 +854,8 @@ def _locate_hint(c: CriterionInput) -> str:
     if c.type == "llm":
         return (
             'set options.boxes: true with options.hint "presence" or "auto" '
-            "(a quality criterion has no location)"
+            "(a quality criterion has no location), or give it a typed "
+            "options.answer (yesno / choice / levels), which reports an answer"
         )
     if c.type == "cv":
         return (

@@ -68,6 +68,27 @@ def test_matching_is_exact_case_and_never_partial():
     assert r.probs["A"] == 0.0 and r.probs["1"] == 0.0
 
 
+def test_fifty_two_mixed_case_letters_are_distinct_labels():
+    """The classifier's default readout alphabet (A-Z then a-z): a lower-case
+    twin is its own label, never folded onto the capital."""
+    letters = tuple("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+    top = [("C", 0.90), ("c", 0.05), ("[c", 0.02), ("Z", 0.02), ("z", 0.01)]
+    r = option_distribution([_e("C", top)], letters)
+    assert list(r.probs) == list(letters)
+    assert r.probs["C"] == pytest.approx(0.90) and r.probs["c"] == pytest.approx(0.07)
+    assert r.probs["Z"] == pytest.approx(0.02) and r.probs["z"] == pytest.approx(0.01)
+    assert r.n_unseen == 48 and r.best() == "C"
+
+
+def test_trim_chars_is_exported_and_is_what_a_label_is_trimmed_of():
+    from common.logprobs import TRIM_CHARS
+    from common.logprobs.options import TRIM_CHARS as INNER
+
+    assert TRIM_CHARS is INNER and TRIM_CHARS == " \t\r\n[]().:"
+    r = option_distribution([_e("A", [("A", 0.5), (TRIM_CHARS + "B" + TRIM_CHARS, 0.5)])], ("A", "B"))
+    assert r.probs["B"] == pytest.approx(0.5)
+
+
 def test_the_first_non_whitespace_position_is_read():
     entries = [_e(" ", [(" ", 0.6), ("7", 0.4)]), _e("\n", [("\n", 1.0)]),
                _e("3", [("3", 0.7), ("4", 0.3)])]

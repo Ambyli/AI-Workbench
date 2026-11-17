@@ -173,7 +173,8 @@ REFERENCE_DETAIL_KEYS: tuple[str, ...] = (
 AGGREGATE_BLOCK: dict[str, str] = {
     "rule": "any | worst | all | mean | sum — the rule that combined the members",
     "level": "pages (one document's items) | documents (the request's documents)",
-    "from": "the member whose detail this is (any / worst), else null",
+    "from": "the member whose detail this is: the chosen one (any / worst / all), or the "
+            "first under `score: false` (every rule); null under a scored mean or sum",
     "values": "each member's value, by member label (`item n` / `document n`)",
 }
 

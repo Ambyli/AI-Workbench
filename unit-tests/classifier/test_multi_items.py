@@ -493,6 +493,19 @@ def test_text_defaults_sum_at_both_levels():
     assert agg.final.detail["count"] == 2 and agg.final.verdict == "PASS"  # 2 across the request
 
 
+def test_a_text_pages_mean_averages_the_documents_too():
+    """`{"pages": "mean"}` on a text criterion: the documents average their
+    means (the documents level defaults to `mean` after a pages `mean`) -- not
+    a `sum` that found no hit count in the means (count 0, FAIL)."""
+    c = CriterionInput(name="Net 30", type="text", options={"aggregate": {"pages": "mean"}})
+    pages = [_ok(10, count=1), _ok(1, count=0), _ok(1, count=0), _ok(10, count=1)]
+    agg = aggregate_criterion(c, _units(c, pages), _groups(2, 2))
+    assert [o.score for o in agg.per_document] == [6, 6]  # 5.5 -> 6
+    assert agg.final.score == 6 and agg.final.verdict == "MARGINAL"
+    assert agg.final.detail["aggregate"]["rule"] == "mean"
+    assert agg.used == {"pages": "mean", "documents": "mean"}
+
+
 def test_an_error_on_one_page_makes_the_criterion_incomplete_at_every_level():
     c = CriterionInput(name="x", type="llm", options={"aggregate": "any"})
     agg = aggregate_criterion(c, _units(c, [_ok(9), _err(), _ok(4)]), _groups(2, 1))

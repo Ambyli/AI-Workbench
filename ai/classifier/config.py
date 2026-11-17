@@ -1659,6 +1659,17 @@ REFERENCE_TAG_MAX_CHARS: int = 40
 REFERENCE_REASON_MAX_CHARS: int = 1000
 REFERENCE_JPEG_QUALITY: int = 90
 
+# ── Text aggregation (api/criterion_options.py TextOptions) ───────────────
+# 400: a text criterion's pages `mean` (an average score) under documents `sum`
+# (hit counts added) — the documents would have no hits to add. An omitted
+# documents level after a pages `mean` defaults to `mean` instead.
+AGGREGATE_MEAN_THEN_SUM: str = (
+    "aggregate: pages 'mean' averages the pages' scores and documents 'sum' adds hit "
+    "counts, so the documents would have no hits to add; use documents 'mean' (or leave "
+    "documents unset), or pages 'sum', 'any' or 'worst'. For both answers, send two text "
+    "criteria, one per rule"
+)
+
 # ── Text-hit regions (analysis/text_eval.py) ───────────────────────────────
 # Cap on regions derived from one text criterion's matches, per page. A regex
 # like `\d` on a dense scan would otherwise localise every digit.

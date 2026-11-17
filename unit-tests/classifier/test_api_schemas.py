@@ -663,6 +663,8 @@ def _rule_matrix():
     for type_, (_, _, rules) in _AGGREGATE_TYPES.items():
         for pages in rules:
             for documents in rules:
+                if type_ == "text" and (pages, documents) == ("mean", "sum"):
+                    continue  # refused at submit (config.AGGREGATE_MEAN_THEN_SUM)
                 for scored in (True, False):
                     yield pytest.param(
                         type_, pages, documents, scored,

@@ -1195,7 +1195,7 @@ per document**, then **documents → per request**:
 | `worst` | The lowest member — every member must pass |
 | `all` | **Alias of `worst`** — the same rule, for a caller who thinks "all pages must pass". Echoed as sent |
 | `mean` | The mean of the members' scores; the criterion's score is the mean rounded to the nearest integer and clamped to 1–10 (the same rounding as the weighted score — Python's `round`, half to even), and the verdict comes from that score (`utils.verdict_from_score`) |
-| `sum` | **`text` only** (a 400 on any other type): the members' hit counts added, then scored against `min_count` with the text rubric — so `min_count: 3` can be met by one hit on each of three pages |
+| `sum` | **`text` only** (a 400 on any other type): the members' hit counts added, then scored against `min_count` with the text rubric — so `min_count: 3` can be met by one hit on each of three pages. **Not after a pages `mean`** (a 400): a mean hands each document an average score and no hit count, so a documents `sum` would add nothing. For both answers send two text criteria, one per rule (e.g. one `sum` / `sum`, one `mean`) |
 
 Omitted levels default from the type (and an `llm` criterion's hint):
 
@@ -1203,7 +1203,7 @@ Omitted levels default from the type (and an `llm` criterion's hint):
 |---|---|---|
 | `llm` hint `presence`, `detector` | `any` | `all` |
 | `llm` hint `quality` / `auto`, `cv` | `worst` | `worst` |
-| `text` | `sum` | `sum` |
+| `text` | `sum` | `sum` (`mean` when `pages` is given as `mean`) |
 
 A presence question asks "is it on SOME page of each document", then wants
 every document to have it; a quality question wants every page good.

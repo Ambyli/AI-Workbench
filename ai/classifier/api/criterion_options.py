@@ -127,6 +127,7 @@ from common.documents import MAX_PATTERN_CHARS
 # are module-level names read at RESOLVE time, so a test sets the service
 # default by patching them here.
 from config import (
+    AGGREGATE_MEAN_THEN_SUM,
     CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS,
     DEFAULT_MODE,
     DETECTOR_MIN_SCORE,
@@ -712,6 +713,25 @@ class TextOptions(_Options):
 
     _ALLOWS_SUM: ClassVar[bool] = True
 
+    @model_validator(mode="after")
+    def _no_sum_after_a_pages_mean(self) -> "TextOptions":
+        """A pages `mean` hands each document an average score and no hit
+        count, so a documents `sum` would add nothing. Not under scope
+        "document", which has no pages level (its pages rule is ignored)."""
+        given = self._given_rules()
+        if self.scope != "document" and given.get("pages") == "mean" and given.get("documents") == "sum":
+            raise ValueError(AGGREGATE_MEAN_THEN_SUM)
+        return self
+
+    def _aggregate_defaults(self) -> dict[str, str]:
+        """Text's defaults (sum / sum), except that an omitted documents
+        level after a given pages `mean` averages too: a mean keeps no hit
+        count for a `sum` to add."""
+        defaults = default_aggregate("text")
+        if self.scope != "document" and self._given_rules().get("pages") == "mean":
+            defaults = {**defaults, "documents": "mean"}
+        return defaults
+
     def resolve(self, name: str) -> dict[str, Any]:
         return {
             "pattern": self.pattern or name,
@@ -721,7 +741,7 @@ class TextOptions(_Options):
             "min_count": self.min_count,
             "ocr": self.ocr,
             "scope": self.scope,
-            "aggregate": self.resolved_aggregate(default_aggregate("text")),
+            "aggregate": self.resolved_aggregate(self._aggregate_defaults()),
         }
 
     @classmethod
@@ -1039,7 +1059,8 @@ def criterion_types() -> dict[str, Any]:
                 "worst": "the lowest item — every item must pass",
                 "all": "alias of worst",
                 "mean": "mean of the scores; the verdict comes from the rounded mean",
-                "sum": "text only: hit counts added, then scored against min_count",
+                "sum": "text only: hit counts added, then scored against min_count; not "
+                       "after a pages 'mean' (a mean keeps no hit count)",
             },
             "defaults": {
                 "llm (hint presence)": default_aggregate("llm", "presence"),
@@ -1047,6 +1068,7 @@ def criterion_types() -> dict[str, Any]:
                 "cv": default_aggregate("cv"),
                 "detector": default_aggregate("detector"),
                 "text": default_aggregate("text"),
+                "text (pages 'mean' given)": {"pages": "mean", "documents": "mean"},
             },
             "excluded": "skipped and errored items are left out of an aggregate; any "
                         "errored item makes the criterion incomplete",

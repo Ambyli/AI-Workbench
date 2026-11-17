@@ -289,6 +289,37 @@ def test_sum_is_fine_on_text():
     assert c.aggregate_rules() == {"pages": "any", "documents": "sum"}
 
 
+def test_a_text_documents_sum_after_a_pages_mean_is_refused():
+    """A pages `mean` hands each document an average score and no hit count,
+    so a documents `sum` would add nothing (it read 0: count 0, FAIL)."""
+    from config import AGGREGATE_MEAN_THEN_SUM
+
+    message = _error({"name": "Net 30", "type": "text",
+                      "options": {"aggregate": {"pages": "mean", "documents": "sum"}}})
+    assert AGGREGATE_MEAN_THEN_SUM in message
+    # scope "document" has no pages level (its pages rule is ignored), so it stays accepted.
+    c = CriterionInput(name="Net 30", type="text", options={
+        "scope": "document", "aggregate": {"pages": "mean", "documents": "sum"}})
+    assert c.aggregate_rules() == {"pages": "mean", "documents": "sum"}
+    # The other way round adds hits per document, then averages the documents' scores.
+    c = CriterionInput(name="Net 30", type="text", options={"aggregate": {"pages": "sum", "documents": "mean"}})
+    assert c.aggregate_rules() == {"pages": "sum", "documents": "mean"}
+
+
+def test_an_omitted_text_documents_level_follows_a_pages_mean():
+    c = CriterionInput(name="Net 30", type="text", options={"aggregate": {"pages": "mean"}})
+    assert c.aggregate_rules() == {"pages": "mean", "documents": "mean"}
+    assert c.resolved_options()["aggregate"] == c.aggregate_rules()
+    # Every other text default is unchanged ...
+    for given, expected in (({"pages": "any"}, ("any", "sum")), ({"documents": "mean"}, ("sum", "mean")),
+                            ("mean", ("mean", "mean")), ("worst", ("worst", "worst"))):
+        rules = CriterionInput(name="x", type="text", options={"aggregate": given}).aggregate_rules()
+        assert (rules["pages"], rules["documents"]) == expected, given
+    # ... and scope "document" keeps sum: its pages rule is ignored.
+    c = CriterionInput(name="x", type="text", options={"scope": "document", "aggregate": {"pages": "mean"}})
+    assert c.aggregate_rules()["documents"] == "sum"
+
+
 @pytest.mark.parametrize(
     "agg, fragment",
     [

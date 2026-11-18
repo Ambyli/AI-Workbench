@@ -427,10 +427,12 @@ def test_criterion_types_describes_every_type(client):
     llm = body["types"]["llm"]
     # The box loop's per-criterion settings resolve to the service defaults
     # (all off here) — the one change unset options show.
+    # options.answer is always resolved (ZT-603 phase 3b): unset is the rating's default bands.
     assert llm["defaults"] == {"hint": "auto", "boxes": False, "max_attempts": 3,
                                "refine": "grid", "verify_partial": False, "verify_min_span": 0.0,
                                "ocr": "auto",
-                               "aggregate": {"pages": "worst", "documents": "worst"}}
+                               "aggregate": {"pages": "worst", "documents": "worst"},
+                               "answer": {"type": "rating", "pass": {"min": 7, "marginal_min": 4}}}
     # answer_labels: CLASSIFIER_ANSWER_MAX_LABELS (typed options.answer).
     import config
 

@@ -26,10 +26,14 @@ from api.criterion_options import (
 )
 from api.schemas import AssessRequest, CriterionInput, check_unique_keys, validation_message
 from config import (
+    ANSWER_ACCEPTS,
+    ANSWER_FIXED_RATING,
     CRITERION_NAME_MAX_CHARS,
+    DEFAULT_RATING_PASS,
     DETECTOR_MIN_SCORE,
+    HITS_CAP,
     LLM_BBOX_MAX_ATTEMPTS,
-    TEXT_MIN_COUNT_CAP,
+    TEXT_MIN_COUNT_MOVED,
 )
 
 DOC = {"type": "text", "data": "hello"}
@@ -65,6 +69,8 @@ def test_type_defaults_to_llm_and_options_resolve():
         # The box loop's settings, resolved to the (off) service defaults.
         "refine": "grid", "verify_partial": False, "verify_min_span": 0.0,
         "ocr": "auto", "aggregate": {"pages": "worst", "documents": "worst"},
+        # Always, last (ZT-603 phase 3b): the resolved answer, the default bands.
+        "answer": {"type": "rating", "pass": dict(DEFAULT_RATING_PASS)},
     }
 
 
@@ -118,8 +124,10 @@ def test_options_round_trip_through_a_payload():
         ({"name": "x", "options": {"max_attempts": "2"}}, "valid integer"),
         ({"name": "x", "options": "boxes"}, "options must be an object"),
         ({"name": "x", "type": "text", "options": {"fuzzy_threshold": 1.5}}, "options.fuzzy_threshold"),
-        ({"name": "x", "type": "text", "options": {"min_count": 0}}, "options.min_count"),
-        ({"name": "x", "type": "text", "options": {"min_count": 5000}}, "options.min_count"),
+        ({"name": "x", "type": "text", "options": {"answer": {"type": "hits", "pass": {"min": 0}}}},
+         "options.answer: answer.pass.min 0 is out of range"),
+        ({"name": "x", "type": "text", "options": {"answer": {"type": "hits", "pass": {"min": HITS_CAP + 1}}}},
+         f"answer.pass.min {HITS_CAP + 1} is out of range"),
         ({"name": "x", "type": "text", "options": {"pattern": "a" * 501}}, "options.pattern"),
         ({"name": "x", "type": "text", "options": {"match": "regex", "pattern": "(unclosed"}},
          "Invalid regular expression"),
@@ -259,6 +267,15 @@ def test_document_list_refusals(body, fragment):
         ({"name": "sharpness", "type": "cv"}, ("worst", "worst")),
         ({"name": "x", "type": "detector"}, ("any", "all")),
         ({"name": "x", "type": "text"}, ("sum", "sum")),
+        # by the answer type
+        ({"name": "x", "type": "text", "options": {"answer": {"type": "rating"}}}, ("any", "any")),
+        ({"name": "x", "type": "llm", "options": {"answer": {"type": "hits"}}}, ("sum", "sum")),
+        ({"name": "x", "type": "llm", "score": False,
+          "options": {"answer": {"type": "hits", "up_to": 5}}}, ("sum", "sum")),
+        ({"name": "x", "type": "llm", "options": {"answer": {"type": "label", "kind": "yesno"}}},
+         ("worst", "worst")),
+        ({"name": "x", "type": "llm", "score": False,
+          "options": {"answer": {"type": "label", "kind": "yesno"}}}, ("mean", "mean")),
     ],
 )
 def test_aggregate_defaults_follow_the_table(criterion, expected):
@@ -276,47 +293,65 @@ def test_aggregate_a_string_sets_both_levels_and_an_object_sets_either():
     assert c.resolved_options()["aggregate"] == c.aggregate_rules()
 
 
-@pytest.mark.parametrize("type_", ["llm", "cv", "detector"])
-def test_sum_is_refused_off_text(type_):
+@pytest.mark.parametrize("type_, accepts", [
+    ("llm", ANSWER_ACCEPTS["rating"]),
+    ("cv", ANSWER_FIXED_RATING["cv"]),           # takes no answer: its fixed rating, never the
+    ("detector", ANSWER_FIXED_RATING["detector"]),  # rating sentence (it advertises a pass block)
+])
+def test_sum_is_refused_off_text(type_, accepts):
+    """`sum` is a hits rule: a rating's refusal is AGGREGATE_RULE_REFUSED, naming why and
+    ending with the type's accepted schema."""
     for agg in ("sum", {"pages": "sum"}, {"documents": "sum"}):
         message = _error({"name": "has sky", "type": type_, "options": {"aggregate": agg}})
-        assert "aggregate 'sum' adds text hit counts and is only for text criteria" in message
+        assert "options: aggregate 'sum' is not a rating rule (scores do not add): " in message
+        assert accepts in message
+        if type_ != "llm":
+            assert ANSWER_ACCEPTS["rating"] not in message
 
 
-def test_sum_is_fine_on_text():
+@pytest.mark.parametrize("criterion, type_, why", [
+    ({"name": "x", "type": "text", "options": {"answer": {"type": "rating"}, "aggregate": "sum"}},
+     "rating", "scores do not add"),
+    ({"name": "x", "options": {"answer": {"type": "label", "kind": "yesno"},
+                               "aggregate": {"documents": "sum"}}}, "label", "labels do not add"),
+])
+def test_sum_is_refused_on_a_rating_or_a_label(criterion, type_, why):
+    message = _error(criterion)
+    assert f"aggregate 'sum' is not a {type_} rule ({why})" in message
+    assert (ANSWER_ACCEPTS["rating"] if type_ == "rating" else config.ANSWER_ACCEPTS_KIND["yesno"]) in message
+
+
+def test_sum_is_fine_on_hits():
     c = CriterionInput(
         name="x", type="text", options={"aggregate": {"documents": "sum", "pages": "any"}}
     )
     assert c.aggregate_rules() == {"pages": "any", "documents": "sum"}
-
-
-def test_a_text_documents_sum_after_a_pages_mean_is_refused():
-    """A pages `mean` hands each document an average score and no hit count,
-    so a documents `sum` would add nothing (it read 0: count 0, FAIL)."""
-    from config import AGGREGATE_MEAN_THEN_SUM
-
-    message = _error({"name": "Net 30", "type": "text",
-                      "options": {"aggregate": {"pages": "mean", "documents": "sum"}}})
-    assert AGGREGATE_MEAN_THEN_SUM in message
-    # scope "document" has no pages level (its pages rule is ignored), so it stays accepted.
-    c = CriterionInput(name="Net 30", type="text", options={
-        "scope": "document", "aggregate": {"pages": "mean", "documents": "sum"}})
+    c = CriterionInput(name="x", options={"answer": {"type": "hits", "pass": {"min": 2}},
+                                          "aggregate": {"pages": "mean", "documents": "sum"}})
     assert c.aggregate_rules() == {"pages": "mean", "documents": "sum"}
-    # The other way round adds hits per document, then averages the documents' scores.
+
+
+def test_a_text_documents_sum_after_a_pages_mean_is_accepted():
+    """ZT-603 phase 3b: a pages `mean` hands each document its MEAN COUNT, which a documents
+    `sum` adds — the stop-gap's 400 (`AGGREGATE_MEAN_THEN_SUM`) is gone."""
+    assert not hasattr(config, "AGGREGATE_MEAN_THEN_SUM")
+    c = CriterionInput(name="Net 30", type="text",
+                       options={"aggregate": {"pages": "mean", "documents": "sum"}})
+    assert c.aggregate_rules() == {"pages": "mean", "documents": "sum"}
     c = CriterionInput(name="Net 30", type="text", options={"aggregate": {"pages": "sum", "documents": "mean"}})
     assert c.aggregate_rules() == {"pages": "sum", "documents": "mean"}
 
 
-def test_an_omitted_text_documents_level_follows_a_pages_mean():
+def test_an_omitted_text_documents_level_defaults_to_sum():
+    """An omitted level is the type's default — after a given pages `mean` too (the stop-gap's
+    `mean` default is gone)."""
     c = CriterionInput(name="Net 30", type="text", options={"aggregate": {"pages": "mean"}})
-    assert c.aggregate_rules() == {"pages": "mean", "documents": "mean"}
+    assert c.aggregate_rules() == {"pages": "mean", "documents": "sum"}
     assert c.resolved_options()["aggregate"] == c.aggregate_rules()
-    # Every other text default is unchanged ...
     for given, expected in (({"pages": "any"}, ("any", "sum")), ({"documents": "mean"}, ("sum", "mean")),
                             ("mean", ("mean", "mean")), ("worst", ("worst", "worst"))):
         rules = CriterionInput(name="x", type="text", options={"aggregate": given}).aggregate_rules()
         assert (rules["pages"], rules["documents"]) == expected, given
-    # ... and scope "document" keeps sum: its pages rule is ignored.
     c = CriterionInput(name="x", type="text", options={"scope": "document", "aggregate": {"pages": "mean"}})
     assert c.aggregate_rules()["documents"] == "sum"
 
@@ -353,9 +388,18 @@ def test_criterion_types_payload():
         assert entry["options_schema"]["additionalProperties"] is False, type_
         assert set(entry["defaults"]) <= set(entry["options_schema"]["properties"]), type_
     assert payload["types"]["text"]["defaults"]["pattern"] == "<name>"
-    assert payload["types"]["text"]["caps"] == {
-        "pattern_max_chars": 500, "min_count": TEXT_MIN_COUNT_CAP
-    }
+    assert payload["types"]["text"]["caps"] == {"pattern_max_chars": 500, "hits_max": HITS_CAP}
+    # options.answer: text takes it (hits / rating), min_count is gone; the defaults carry it.
+    assert "answer" in payload["types"]["text"]["options_schema"]["properties"]
+    assert "min_count" not in payload["types"]["text"]["options_schema"]["properties"]
+    assert payload["types"]["text"]["defaults"]["answer"] == {"type": "hits", "pass": {"min": 1},
+                                                              "up_to": None}
+    assert payload["types"]["llm"]["defaults"]["answer"] == {"type": "rating",
+                                                             "pass": dict(DEFAULT_RATING_PASS)}
+    assert payload["aggregate"]["defaults"]["text (rating)"] == {"pages": "any", "documents": "any"}
+    assert "text (pages 'mean' given)" not in payload["aggregate"]["defaults"]
+    assert payload["aggregate"]["rules"]["sum"] == config.AGGREGATE_RULE_SUM
+    assert payload["answer"]["types"]["text"] == ["hits", "rating"]
     # answer_labels: CLASSIFIER_ANSWER_MAX_LABELS (typed options.answer, phase 3).
     assert payload["types"]["llm"]["caps"] == {"max_attempts": LLM_BBOX_MAX_ATTEMPTS,
                                                "answer_labels": config.ANSWER_MAX_LABELS}
@@ -384,11 +428,137 @@ def test_criterion_name_cap_is_the_config_knob():
     assert f"1-{CRITERION_NAME_MAX_CHARS} characters" in criterion_types()["shared_fields"]["name"]
 
 
-def test_text_min_count_cap_is_the_config_knob():
-    ok = {"min_count": TEXT_MIN_COUNT_CAP}
-    CriterionInput(name="total", type="text", options=ok)
+def test_the_hits_cap_bounds_pass_min():
+    """CLASSIFIER_HITS_CAP (config.HITS_CAP) bounds a text hits answer's pass.min."""
+    CriterionInput(name="total", type="text", options={"answer": {"type": "hits", "pass": {"min": HITS_CAP}}})
     with pytest.raises(ValidationError):
-        CriterionInput(name="total", type="text", options={"min_count": TEXT_MIN_COUNT_CAP + 1})
+        CriterionInput(name="total", type="text",
+                       options={"answer": {"type": "hits", "pass": {"min": HITS_CAP + 1}}})
+
+
+# ── options.answer on text, cv, detector; min_count moved (ZT-603 phase 3b) ─────────────
+
+
+@pytest.mark.parametrize("criterion", [
+    {"name": "x", "type": "text", "options": {"min_count": 2}},
+    {"name": "x", "type": "text", "min_count": 2},                 # the old top-level spelling
+    {"name": "x", "min_count": 2},
+])
+def test_min_count_moved_to_answer_pass_min(criterion):
+    """A named 400 pointing at answer.pass.min — never "extra inputs", never the old
+    "options.min_count on a text criterion" legacy wording."""
+    message = _error(criterion)
+    assert TEXT_MIN_COUNT_MOVED.format(accepts=ANSWER_ACCEPTS["hits"]) in message
+    assert "options.min_count on a text criterion" not in message
+    assert "Extra inputs" not in message
+
+
+@pytest.mark.parametrize("type_", ["cv", "detector"])
+def test_answer_on_cv_and_detector_states_their_fixed_rating(type_):
+    message = _error({"name": "sharpness", "type": type_, "options": {"answer": {"type": "rating"}}})
+    assert ANSWER_FIXED_RATING[type_] in message and ANSWER_ACCEPTS["rating"] not in message
+    assert "options.answer: " + ANSWER_FIXED_RATING[type_] in message
+    # The aggregate rule's refusal names its own location only (never a second options.answer:).
+    rule = _error({"name": "sharpness", "type": type_, "options": {"aggregate": {"pages": "sum"}}})
+    assert ANSWER_FIXED_RATING[type_] in rule and "options.answer: " not in rule
+
+
+def test_text_takes_hits_and_rating_and_refuses_a_label():
+    hits = CriterionInput(name="Net 30", type="text", options={"answer": {"type": "hits", "pass": {"min": 2}}})
+    assert hits.answer_type() == "hits"
+    assert hits.resolved_options()["answer"] == {"type": "hits", "pass": {"min": 2}, "up_to": None}
+    rating = CriterionInput(name="Net 30", type="text", options={"answer": {"type": "rating", "pass": {"min": 8}}})
+    assert rating.answer_type() == "rating"
+    assert rating.resolved_options()["answer"] == {"type": "rating", "pass": {"min": 8, "marginal_min": 4}}
+    message = _error({"name": "x", "type": "text", "options": {"answer": {"type": "label", "kind": "yesno"}}})
+    assert config.TEXT_ANSWER_TYPE_REFUSED.format(
+        criterion_accepts=config.CRITERION_ACCEPTS["text"], accepts_hits=ANSWER_ACCEPTS["hits"],
+        accepts_rating=ANSWER_ACCEPTS["rating"]) in message
+    message = _error({"name": "x", "type": "text", "options": {"answer": {"type": "hits", "up_to": 5}}})
+    assert config.HITS_UP_TO_TEXT.format(accepts=ANSWER_ACCEPTS["hits"]) in message
+
+
+@pytest.mark.parametrize("type_, answer, resolved", [
+    ("llm", {"type": "rating", "pass": {}}, {"type": "rating", "pass": dict(DEFAULT_RATING_PASS)}),
+    ("llm", {"type": "hits", "pass": {}}, {"type": "hits", "pass": {"min": 1}, "up_to": None}),
+    ("text", {"type": "hits", "pass": {}}, {"type": "hits", "pass": {"min": 1}, "up_to": None}),
+    ("llm", {"type": "label", "kind": "yesno", "pass": {}},
+     {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]}}),
+])
+def test_an_empty_pass_block_is_the_types_defaults(type_, answer, resolved):
+    c = CriterionInput(name="x", type=type_, options={"answer": answer})
+    assert c.resolved_options()["answer"] == resolved
+    # ... and equals unset in the criterion's identity.
+    unset = CriterionInput(name="x", type=type_, options={"answer": {k: v for k, v in answer.items() if k != "pass"}})
+    assert criterion_options.identity(c.resolved_options(), type_) == \
+        criterion_options.identity(unset.resolved_options(), type_)
+
+
+def test_identity_drops_the_null_answer_and_keeps_a_custom_pass_block():
+    for type_ in ("llm", "text"):
+        plain = CriterionInput(name="x", type=type_)
+        assert "answer" not in criterion_options.identity(plain.resolved_options(), type_)
+    custom = CriterionInput(name="x", options={"answer": {"type": "rating", "pass": {"min": 9}}})
+    assert criterion_options.identity(custom.resolved_options(), "llm")["answer"] == {
+        "type": "rating", "pass": {"min": 9, "marginal_min": 4}}
+    custom = CriterionInput(name="x", type="text", options={"answer": {"type": "hits", "pass": {"min": 3}}})
+    assert criterion_options.identity(custom.resolved_options(), "text")["answer"]["pass"] == {"min": 3}
+
+
+@pytest.mark.parametrize("criterion", [
+    {"name": "x"},
+    {"name": "x", "options": {"answer": {"type": "rating", "pass": {"min": 8.5, "marginal_min": 5}}}},
+    {"name": "x", "score": False, "options": {"boxes": True, "answer": {"type": "rating"}}},
+    {"name": "x", "options": {"answer": {"type": "hits", "pass": {"min": 3}}}},
+    {"name": "x", "score": False, "options": {"answer": {"type": "hits"}}},
+    {"name": "x", "score": False, "options": {"answer": {"type": "hits", "up_to": 20}}},
+    {"name": "x", "type": "text"},
+    {"name": "x", "type": "text", "score": False},
+    {"name": "x", "type": "text", "options": {"answer": {"type": "rating", "pass": {"min": 7.4}}}},
+    {"name": "x", "options": {"answer": {"type": "label", "kind": "levels", "levels": ["a", "b", "c"],
+                                         "pass": {"labels": ["c", "b"]}}}},
+])
+def test_every_resolved_form_round_trips(criterion):
+    """The round trip: the resolved form is a VALID input — the runner's
+    ``model_validate(model_dump())``, from_job's ``model_dump(mode="json")`` and the resolved
+    answer itself all validate back to the same resolution (the dump key is ``pass``)."""
+    c = CriterionInput.model_validate(criterion)
+    resolved = c.resolved_options()
+    again = CriterionInput.model_validate(c.model_dump())
+    assert again.resolved_options() == resolved
+    as_json = CriterionInput.model_validate(c.model_dump(mode="json"))
+    assert as_json.resolved_options() == resolved
+    dumped = c.model_dump()["options"]["answer"]
+    assert dumped is None or "pass" in dumped and "pass_" not in dumped
+    fed_back = CriterionInput.model_validate({**criterion, "options": {
+        **(criterion.get("options") or {}), "answer": resolved["answer"]}})
+    assert fed_back.resolved_options()["answer"] == resolved["answer"]
+
+
+def test_adaptive_on_a_custom_rating_block_needs_its_own_threshold():
+    """Every fitted escalate_below.rating is fitted on the default bands — so adaptive on a
+    non-default rating pass block must send options.escalate_below."""
+    with pytest.raises(ValidationError) as exc:
+        CriterionInput.model_validate({"name": "has a roof", "options": {
+            "mode": "adaptive", "answer": {"type": "rating", "pass": {"min": 9}}}})
+    message = validation_message(exc.value)
+    assert "criterion 'has a roof': mode 'adaptive' escalates" in message
+    assert '{"min": 9, "marginal_min": 4}' in message and ANSWER_ACCEPTS["rating"] in message
+    # Its own threshold, or the default block, is fine.
+    CriterionInput.model_validate({"name": "x", "options": {
+        "mode": "adaptive", "escalate_below": 60, "answer": {"type": "rating", "pass": {"min": 9}}}})
+    CriterionInput.model_validate({"name": "x", "options": {
+        "mode": "adaptive", "answer": {"type": "rating", "pass": {"min": 7, "marginal_min": 4.0}}}})
+
+
+def test_a_rating_pass_block_may_be_guided_by_references():
+    """A rating with its own pass block takes options.reference (its examples are
+    re-judged under its block); a hits or label answer does not."""
+    c = CriterionInput.model_validate({"name": "x", "options": {
+        "answer": {"type": "rating", "pass": {"min": 8}}, "reference": {}}})
+    assert c.guided_by_llm()
+    message = _error({"name": "x", "options": {"answer": {"type": "hits"}, "reference": {}}})
+    assert "options.reference" in message and ANSWER_ACCEPTS["hits"] in message
 
 
 # ── key: reference matching only ───────────────────────────────────────────

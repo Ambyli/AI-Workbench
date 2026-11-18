@@ -57,7 +57,7 @@ from config import (
     LLM_BBOX_MAX_AREA,
     LLM_BBOX_MAX_ATTEMPTS,
     LLM_BBOX_MIN_AREA,
-    LLM_BBOX_PRESENCE_MIN,
+    LLM_BBOX_PRESENCE_GATE,
     LLM_BBOX_VERIFY_PASS,
     MAX_CONCURRENT,
     MAX_ITEMS,
@@ -138,8 +138,8 @@ def list_criterion_types():
     and how ``escalate_below`` resolves (``{minimum, maximum, default,
     resolution}``). The ``answer`` block points at ``GET /answer-types``
     (``options.answer``'s types, default, this container's ``max_labels``,
-    how it enters a criterion's identity); ``aggregate.typed_answers`` says
-    how the rules read a typed answer.
+    how it enters a criterion's identity); ``aggregate.label_answers`` says
+    how the rules read a label answer.
 
     Each type also carries ``result``: the shape of the ``detail`` it returns
     (``analysis.result_specs``) — its headline ``metric``, every field with
@@ -177,16 +177,18 @@ def list_hints():
 @router.get("/answer-types")
 def list_answer_types():
     """Every ``options.answer`` type an ``llm`` criterion may send — the
-    1-10 ``rating`` (null, the default) and the typed ``yesno`` / ``choice``
-    / ``levels`` — from their ``@answer_spec`` declarations
+    1-10 ``rating`` (the llm default), the ``hits`` count (the text default)
+    and the ``label`` (kinds ``yesno`` / ``choice`` / ``levels``) — from their
+    ``@answer_spec`` declarations
     (``llm.answers``): each type's request schema (``answer_schema``, from
     its pydantic model), the defaults ``resolve()`` fills in, its ``pass``
     rule, how fast and reasoned modes read it, what it allows (hint, boxes,
     references, ``score: false``), its default aggregate rules, the adaptive
     signal's floor and where its answer is in a result. Beside them: THIS
     container's caps (``max_labels`` is ``CLASSIFIER_ANSWER_MAX_LABELS``),
-    how a typed answer is judged, the readout's letters / digits / number
-    codes, and ``detail.answer``'s fields."""
+    how each type is judged, the readouts (a rating's digits, a hits count's
+    digit / number path, a label's letters / digits / number codes),
+    ``detail.unit``'s and ``detail.answer``'s fields."""
     return JSONResponse(content=llm_answers.answer_types_payload())
 
 
@@ -412,7 +414,7 @@ def list_document_kinds():
                     "verify_pass": LLM_BBOX_VERIFY_PASS,
                     "min_area": LLM_BBOX_MIN_AREA,
                     "max_area": LLM_BBOX_MAX_AREA,
-                    "presence_min_score": LLM_BBOX_PRESENCE_MIN,
+                    "presence_gate": LLM_BBOX_PRESENCE_GATE,
                     "grid": LLM_BBOX_GRID,
                 },
                 # The live answer, not the compiled-in one: `detector` is a

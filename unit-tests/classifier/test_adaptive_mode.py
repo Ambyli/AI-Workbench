@@ -296,22 +296,32 @@ def test_adaptive_is_a_400_while_the_escalation_model_is_unavailable(use):
 # ---------------------------------------------------------------------------
 
 
+def _thresholds(rating=None, hits=None, **label):
+    """A fast.escalate_below as GET /models serves it: every leaf, the default where unset."""
+    d = config.FAST_DEFAULT_ESCALATE_BELOW
+    return {"rating": d if rating is None else rating, "hits": d if hits is None else hits,
+            "label": {k: label.get(k, d) for k in config.LABEL_KINDS}}
+
+
 def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
+    """Keyed by answer type, then a label's kind; every leaf filled at load."""
     reg = _registry()
     default = config.FAST_DEFAULT_ESCALATE_BELOW
-    # Every answer type (phase 3: the typed answers join the rating).
-    assert reg.get("quick").fast.escalate_below == {t: default for t in config.FAST_ANSWER_TYPES}
-    assert list(reg.get("quick").fast.escalate_below) == list(config.ANSWER_TYPES)
+    assert reg.get("quick").fast.escalate_below.model_dump() == _thresholds()
     assert config.FAST_DEFAULT_ESCALATE_BELOW == 80
     assert reg.get("thresholded").fast.escalate_below_for("rating") == 95
-    assert reg.get("thresholded").fast.escalate_below_for("yesno") == default
-    assert load_registry().get("qwen3.8-solo").fast.escalate_below == {
-        "rating": 50, "yesno": default, "choice": default, "levels": default}
-    # A typed type loads with its own threshold.
+    assert reg.get("thresholded").fast.escalate_below_for("label", "yesno") == default
+    assert reg.get("thresholded").fast.escalate_below_for("hits") == default
+    assert load_registry().get("qwen3.8-solo").fast.escalate_below.model_dump() == _thresholds(rating=50)
+    # A label kind (and hits) loads with its own threshold.
     typed = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={
-        **QUICK_FAST, "escalate_below": {"yesno": 60, "levels": 70}})), env={})
-    assert typed.default.fast.escalate_below == {"rating": default, "yesno": 60, "choice": default,
-                                                "levels": 70}
+        **QUICK_FAST, "escalate_below": {"hits": 65, "label": {"yesno": 60, "levels": 70}}})), env={})
+    assert typed.default.fast.escalate_below.model_dump() == _thresholds(hits=65, yesno=60, levels=70)
+    assert typed.default.fast.escalate_below_for("label", "levels") == 70
+    with pytest.raises(ValueError):
+        typed.default.fast.escalate_below_for("label")
+    with pytest.raises(ValueError):
+        typed.default.fast.escalate_below_for("yesno")
 
 
 @pytest.mark.parametrize("value, needle", [
@@ -319,6 +329,9 @@ def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
     ({"rating": -1}, "greater than or equal to 0"),
     ({"maybe": 50}, "escalate_below"),
     ({"rating": "high"}, "escalate_below"),
+    ({"yesno": 50}, "escalate_below"),                      # phase 3's flat key: a label kind nests
+    ({"label": {"maybe": 50}}, "escalate_below"),
+    ({"label": {"yesno": 101}}, "less than or equal to 100"),
 ])
 def test_invalid_escalate_below_refuses_to_load(value, needle):
     with pytest.raises(RegistryError) as info:
@@ -331,10 +344,7 @@ def test_escalate_below_bounds_are_accepted():
     for value in (config.ESCALATE_BELOW_MIN, config.ESCALATE_BELOW_MAX):
         fast = {**QUICK_FAST, "escalate_below": {"rating": value}}
         reg = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={})
-        assert reg.default.fast.escalate_below == {
-            t: (value if t == "rating" else config.FAST_DEFAULT_ESCALATE_BELOW)
-            for t in config.FAST_ANSWER_TYPES
-        }
+        assert reg.default.fast.escalate_below.model_dump() == _thresholds(rating=value)
 
 
 # ---------------------------------------------------------------------------
@@ -350,9 +360,9 @@ def test_get_models_reports_the_escalation_model(registry):
     assert payload["escalation"] == {"id": "reasoner", "host": "reasoner.example.com",
                                      "authenticated": False, "available": True}
     by_id = {m["id"]: m for m in payload["models"]}
-    assert by_id["quick"]["fast"]["escalate_below"] == {t: 80 for t in config.FAST_ANSWER_TYPES}
-    assert by_id["thresholded"]["fast"]["escalate_below"] == {
-        "rating": 95, "yesno": 80, "choice": 80, "levels": 80}
+    assert by_id["quick"]["fast"]["escalate_below"] == _thresholds()
+    assert by_id["thresholded"]["fast"]["escalate_below"] == _thresholds(rating=95)
+    assert by_id["quick"]["fast"]["prefill"] is None
 
 
 def test_get_models_reports_an_unavailable_external_escalation_model(use):
@@ -462,7 +472,8 @@ def test_adaptive_is_accepted_and_echoed_only_when_sent(registry):
     assert a.answered_by_model()
     ra, rb, rc = (x.resolved_options() for x in (a, b, c))
     assert (ra["mode"], ra["escalate_below"]) == ("adaptive", 65)
-    assert list(ra)[-2:] == ["mode", "escalate_below"]
+    # `answer` is always last (ZT-603 phase 3b: the resolved rating).
+    assert list(ra)[-3:] == ["mode", "escalate_below", "answer"]
     assert rb["mode"] == "adaptive" and "escalate_below" not in rb
     assert "mode" not in rc and "escalate_below" not in rc
 
@@ -526,7 +537,7 @@ def test_identity_drops_mode_and_escalate_below(registry):
     for other in ({"mode": "adaptive", "model": "quick"},
                   {"mode": "adaptive", "model": "quick", "escalate_below": 55}):
         c = CriterionInput.model_validate({"name": "x", "options": {"hint": "presence", **other}})
-        assert identity(c.resolved_options()) == identity(unset.resolved_options())
+        assert identity(c.resolved_options(), c.type) == identity(unset.resolved_options(), unset.type)
         assert _same(c, unset) and _same_question(c, unset)
 
 
@@ -600,9 +611,9 @@ def test_low_confidence_escalates_to_the_reasoned_call(registry, monkeypatch):
     assert detail["escalation"] == {
         "escalated": True, "model": "reasoner", "threshold": 80, "signal": 60,
         "why": "confidence 60 < 80", "error": None,
-        # `label` is a typed answer's (phase 3); null for the 1-10 rating.
+        # `label` is a label answer's, `count` a hits answer's (phase 3b); null for the rating.
         "fast": {"model": "quick", "score": 10, "verdict": "PASS", "confidence": 60,
-                 "label": None, "coverage": 1.0},
+                 "label": None, "count": None, "coverage": 1.0},
     }
     assert [m for m, _ in model.calls] == ["quick", "reasoner"]
     assert [(r["kind"], r["label"], r["model_id"]) for r in rows] == [
@@ -792,7 +803,8 @@ def test_score_false_clears_the_escalations_judgement(registry, monkeypatch):
     assert escalation["escalated"] is True and escalation["signal"] is None
     assert escalation["why"] == "confidence < 80"              # the number is the judgement
     assert escalation["fast"] == {"model": "quick", "score": None, "verdict": None,
-                                  "confidence": None, "label": None, "coverage": 1.0}
+                                  "confidence": None, "label": None, "count": None,
+                                  "coverage": 1.0}
     assert entry["reason"] == "the escalation saw it"           # a model-written reason stays
     # The box loop ran on the criterion's OWN model, reasoned, gated on the
     # escalated answer.
@@ -889,8 +901,9 @@ def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
     tally = spec.fields["escalations"]
     assert tally.kind == "object" and tally.when == field.when and not tally.stable
     assert tally.rebuild is llm_eval.combine_escalations
-    # ... beside a typed answer's detail.answer (llm_eval.combine_answers).
-    assert spec.rebuilt() == {"escalations", "answer"}
+    # ... beside a hits / label answer's detail.answer (llm_eval.combine_answers) and every
+    # type's detail.unit (result_specs.combine_unit).
+    assert spec.rebuilt() == {"escalations", "answer", "unit"}
     assert spec.as_dict()["fields"]["escalations"]["rebuilt"] is True
     for key in llm_eval.ESCALATIONS_KEYS + llm_eval.ESCALATIONS_WHY_KEYS:
         assert key in tally.description, key
@@ -910,8 +923,9 @@ def test_a_criterion_without_adaptive_carries_no_new_key(registry, monkeypatch):
         assert "escalations" not in entry["detail"]
     plain = _entries(result)["plain"]
     assert "mode" not in plain["detail"] and "mode" not in plain["options_used"]
+    # Every result's detail gains `unit` (ZT-603 phase 3b) — the one new key.
     assert list(plain["detail"]) == ["metric", "value", "hint", "model", "image_sent",
-                                     "text_sent", "confidence"]
+                                     "text_sent", "confidence", "unit"]
 
 
 @pytest.mark.parametrize("key, digest", sorted(REASONED_BODY_PINS.items()))
@@ -1123,10 +1137,18 @@ def test_the_summary_is_configs_wording_and_the_levels_nest():
 # The detail a reasoned criterion over two documents of 3 and 2 pages
 # (pages mean, documents any; every page answering 9) had before
 # detail.escalations existed — no rebuilt key may appear or move a byte.
+# Every level's detail.unit (ZT-603 phase 3b): the documents any's result (the kept pages
+# mean of 9s), and every page's own unit handed up, nested under its document's mean.
+_UNIT_9 = {"type": "rating", "point": 9, "distribution": [{"lo": 9, "hi": 9, "p": 1.0}],
+           "bands": {"PASS": 1.0, "MARGINAL": 0.0, "FAIL": 0.0, "unsettled": 0.0}}
+_MEAN_9 = {"type": "rating", "point": 9, "rule": "mean"}
 REASONED_TWO_DOCUMENTS = {
     "metric": "score", "hint": "auto", "model": "quick", "image_sent": True, "value": 9.0,
+    "unit": {"type": "rating", "point": 9, "rule": "any"},
     "aggregate": {"rule": "any", "level": "documents", "from": "document 0",
-                  "values": {"document 0": 9.0, "document 1": 9.0}},
+                  "values": {"document 0": 9.0, "document 1": 9.0},
+                  "units": {"document 0": {**_MEAN_9, "units": {f"item {i}": _UNIT_9 for i in (0, 1, 2)}},
+                            "document 1": {**_MEAN_9, "units": {f"item {i}": _UNIT_9 for i in (3, 4)}}}},
 }
 
 
@@ -1146,7 +1168,7 @@ def test_a_criterion_without_adaptive_has_no_tally_across_pages(registry, monkey
         assert json.dumps(entry["detail"]) == json.dumps(REASONED_TWO_DOCUMENTS)
     else:
         assert list(entry["detail"]) == ["metric", "hint", "model", "image_sent", "mode", "value",
-                                         "aggregate"]
+                                         "unit", "aggregate"]
         assert entry["detail"]["mode"] == mode
 
 
@@ -1392,13 +1414,10 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     snippet = "\n".join(line for line in tail[:tail.index("")] if line.startswith("      "))
     loaded = yaml.safe_load(textwrap.dedent(snippet))
     fast = llm_models.FastConfig.model_validate({**QUICK_FAST, **loaded})
-    assert fast.calibration["rating"].temperature == fit["temperature"]
-    # The tool prints the rating's threshold only; the typed types load with
-    # the default (FastConfig fills every answer type).
-    assert fast.escalate_below == {
-        t: (suggested if t == "rating" else config.FAST_DEFAULT_ESCALATE_BELOW)
-        for t in config.FAST_ANSWER_TYPES
-    }
+    assert fast.calibration_for("rating").temperature == fit["temperature"]
+    # The tool prints the rating's threshold only; hits and the label kinds load
+    # with the default (FastConfig fills every leaf).
+    assert fast.escalate_below.model_dump() == _thresholds(rating=suggested)
 
     report = json.loads(out.read_text(encoding="utf-8"))
     by_name = {r["criterion"]: r for r in report["records"]}
@@ -1492,8 +1511,7 @@ def test_the_calibration_curve_and_baseline_count_the_same_units():
 
     args = types.SimpleNamespace(max_accuracy_loss=0.01, ground_truth="human")
     meter = types.SimpleNamespace(summary=lambda: {})
-    spec = types.SimpleNamespace(id="quick", fast=types.SimpleNamespace(
-        max_unseen_mass=0.02, calibration={}))
+    spec = types.SimpleNamespace(id="quick", fast=llm_models.FastConfig.model_validate(dict(QUICK_FAST)))
     summary = cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
                                  meter, 0.0)
     rows = summary["rows"]
@@ -1646,15 +1664,12 @@ def test_a_fixed_temperature_is_used_everywhere_and_nothing_is_fitted(
     loaded = _printed_block(printed)
     fast = llm_models.FastConfig.model_validate({**QUICK_FAST, **loaded})
     if want is None:
-        assert fast.calibration == {}
+        assert fast.calibration.model_dump() == llm_models.FastCalibrations().model_dump()
     else:
-        assert fast.calibration["rating"].temperature == temperature
-    # The tool prints the rating's threshold only; the typed types load with
-    # the default (FastConfig fills every answer type).
-    assert fast.escalate_below == {
-        t: (summary["suggested_escalate_below"] if t == "rating" else config.FAST_DEFAULT_ESCALATE_BELOW)
-        for t in config.FAST_ANSWER_TYPES
-    }
+        assert fast.calibration_for("rating").temperature == temperature
+    # The tool prints the rating's threshold only; hits and the label kinds load
+    # with the default (FastConfig fills every leaf).
+    assert fast.escalate_below.model_dump() == _thresholds(rating=summary["suggested_escalate_below"])
 
 
 def test_temperature_and_no_fit_exclude_each_other(monkeypatch, capsys):
@@ -1837,8 +1852,8 @@ def test_a_fixed_temperature_with_no_complete_readout_prints_no_block(capsys):
     as in the default mode."""
     records = [_record("incomplete", "PASS", None, {"verdict": "PASS", "confidence": 90}),
                _record("cap", "FAIL", None, {"verdict": "FAIL", "confidence": 80})]
-    spec = types.SimpleNamespace(id="quick", fast=types.SimpleNamespace(
-        max_unseen_mass=0.02, calibration={}, escalate_below={"rating": 80}))
+    spec = types.SimpleNamespace(id="quick", fast=llm_models.FastConfig.model_validate(
+        {**QUICK_FAST, "escalate_below": {"rating": 80}}))
     meter = types.SimpleNamespace(summary=lambda: {})
     for fixed in ({"temperature": 2.0}, {"no_fit": True}, {}):
         args = types.SimpleNamespace(max_accuracy_loss=0.01, ground_truth="human", **fixed)
@@ -1883,8 +1898,8 @@ def _check_summary(records: list[dict], loss: float = 0.01, configured: int = 95
                    **fixed) -> dict:
     """``_summarise_fast`` on ``records``: a readout entry whose own
     ``fast.escalate_below.rating`` is ``configured``; ``fixed`` the flags."""
-    spec = types.SimpleNamespace(id="quick", fast=types.SimpleNamespace(
-        max_unseen_mass=0.02, calibration={}, escalate_below={"rating": configured}))
+    spec = types.SimpleNamespace(id="quick", fast=llm_models.FastConfig.model_validate(
+        {**QUICK_FAST, "escalate_below": {"rating": configured}}))
     args = types.SimpleNamespace(max_accuracy_loss=loss, ground_truth="human", **fixed)
     return cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
                               types.SimpleNamespace(summary=lambda: {}), 0.0)

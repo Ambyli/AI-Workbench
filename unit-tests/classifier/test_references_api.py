@@ -230,6 +230,9 @@ def test_lifecycle_pending_then_ready_with_record_and_files(client, model):
     sharp = record["criteria"][SHARP]
     assert sharp["guides_llm"] is False and sharp["composite"] is None
     assert sharp["observed"]["method"] == "cv"
+    # The observed answer keeps its unit (detail.unit), so a corrected formula can be applied later.
+    assert house["observed"]["unit"]["type"] == "rating" and house["observed"]["unit"]["point"] == 9
+    assert sharp["observed"]["unit"]["type"] == "rating" and "distribution" in sharp["observed"]["unit"]
     assert record["page"]["kind"] == "image" and record["page"]["geometry"]["width"] == 400
 
     names = {f["name"] for f in ref["files"]}
@@ -451,6 +454,9 @@ def test_from_job_saves_a_reviewed_job_item(client, model):
     house = ref["record"]["criteria"][HOUSE]
     assert house["expected"]["source"] == "pipeline" and house["expected"]["score"] == 9
     assert house["observed"]["job_id"] == job["job_id"]
+    # The job's unit (its page's detail.unit) is kept beside the copied answer.
+    assert house["observed"]["unit"] == job["result"]["assessment"]["per_criterion_scores"][HOUSE]["items"][0][
+        "detail"]["unit"]
     assert house["region_source"] == "pipeline"
     assert house["regions"][0]["points"] == [[40.0, 60.0], [120.0, 120.0]]
     # The job's answer and its accepted box were enough: no model call at all.

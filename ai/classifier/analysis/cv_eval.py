@@ -43,12 +43,14 @@ from analysis.context import DocumentContext
 from analysis.outcome import Outcome, skipped
 from analysis.result_specs import (
     AGGREGATE_FIELD,
+    UNIT_FIELD,
     METRIC_FIELD,
     VALUE_FIELD,
     FieldSpec,
     ResultSpec,
     result_spec,
 )
+import units
 from api.criterion_options import LLMOptions
 from api.schemas import CriterionInput
 from config import DETECTOR_MIN_SCORE
@@ -81,6 +83,7 @@ CV_RESULT = ResultSpec(
         "image": FieldSpec(
             "The working-image frame the *_px measurements are in", "object", stable=True,
         ),
+        "unit": UNIT_FIELD,
         "aggregate": AGGREGATE_FIELD,
     },
     notes=(
@@ -142,6 +145,9 @@ async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
         reason=result.get("reason"),
         detail=detail,
         regions=regions,
+        # A cv criterion is judged in a fixed rating (default bands): its unit is the
+        # detector's score, a point.
+        unit=units.rating_unit(result["score"]) if result.get("score") is not None else None,
     )
 
 

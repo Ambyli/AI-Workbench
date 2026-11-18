@@ -1,0 +1,370 @@
+{
+ "assessment": {
+  "overall_score": null,
+  "overall_verdict": null,
+  "complete": true,
+  "weighted_score_breakdown": null,
+  "per_criterion_scores": {
+   "which document mean mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "mean of 2 document answer(s): 'utility bill' 0.4500.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "choice",
+      "label": "utility bill",
+      "index": 0,
+      "confidence": 45,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "utility bill": 0.45,
+       "permit": 0.27,
+       "other": 0.28
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "mean"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "choice",
+      "labels": [
+       {
+        "label": "utility bill",
+        "means": null
+       },
+       {
+        "label": "permit",
+        "means": null
+       },
+       {
+        "label": "other",
+        "means": "anything else"
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'utility bill' 0.9000, 'permit' 0.0800, 'other' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "choice",
+        "label": "utility bill",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "utility bill": 0.9,
+         "permit": 0.08,
+         "other": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'permit' 0.6000, 'utility bill' 0.3000, 'other' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "choice",
+        "label": "permit",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "utility bill": 0.3,
+         "permit": 0.6,
+         "other": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'utility bill' 0.5500, 'other' 0.3000, 'permit' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "choice",
+        "label": "utility bill",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "utility bill": 0.55,
+         "permit": 0.15,
+         "other": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'other' 0.7000, 'permit' 0.2500, 'utility bill' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "choice",
+        "label": "other",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "utility bill": 0.05,
+         "permit": 0.25,
+         "other": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  }
+ ],
+ "verdict": null
+}

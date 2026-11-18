@@ -43,7 +43,7 @@ import analysis
 from analysis.result_specs import AGGREGATE_BLOCK, specs
 from api.schemas import CriterionInput
 from llm import client as llm_client
-from result_shape import whole_only_keys  # shared with test_api_schemas.py's selector
+from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py
 
 
 def _png(value=128, w=400, h=300) -> bytes:
@@ -141,6 +141,13 @@ def _check_shape_choice(entry):
     detail = entry["detail"]
     block = detail["aggregate"]
     stable = _stable_shape(detail, entry["method"])
+    if entry["method"] == "text" and answer_type_of_entry(entry) == "hits":
+        # A text hits criterion (ZT-603 phase 3b): never the stable-keys shape — mean / sum
+        # build ONE full match record (`from` null), any / worst keep a member whole, judged
+        # or not.
+        assert not stable, (block, sorted(detail))
+        assert (block["from"] is None) is (block["rule"] in ("mean", "sum")), block
+        return
     if not entry["scored"]:
         # Unjudged: the first member's whole detail, under every rule (`mean` too).
         assert not stable and block["from"] is not None, (block, sorted(detail))
@@ -250,8 +257,11 @@ def test_text_aggregates_keep_the_shape(rule):
     elif rule in ("worst", "all"):
         assert block["from"] == "document 1" and entry["detail"]["value"] == 0
     elif rule == "mean":
+        # A hits mean (ZT-603 phase 3b): the full match record, the count averaged — 0.5
+        # against pass.min 1 is a FAIL.
         assert block["from"] is None and entry["detail"]["value"] == 0.5
-        assert "snippets" not in entry["detail"]  # per-member: see items[]
+        assert entry["detail"]["count"] == 0.5 and entry["verdict"] == "FAIL"
+        assert entry["detail"]["snippets"][0]["from"] == "document 0"
     else:  # sum
         assert entry["detail"]["value"] == 1 and entry["detail"]["count"] == 1
 
@@ -307,7 +317,10 @@ def test_mixed_rules_keep_the_declared_shape(model, detector, type_, pages, docu
     _check_criterion(entry, scored=scored, aggregated=True)
     block = entry["detail"]["aggregate"]
     assert (block["rule"], block["level"]) == (documents, "documents")
-    assert _stable_shape(entry["detail"], type_) is (shape == "stable")
+    # A text hits mean is a whole match record (ZT-603 phase 3b), so a documents any keeps
+    # a whole one.
+    expected = "whole" if type_ == "text" else shape
+    assert _stable_shape(entry["detail"], type_) is (expected == "stable")
 
 
 # ---------------------------------------------------------------------------
@@ -329,7 +342,7 @@ def test_criterion_types_serves_each_result_shape():
             assert {"kind", "description"} <= set(f)
     assert body["types"]["text"]["result"]["fields"]["pattern"]["stable"] is True
     assert body["types"]["text"]["result"]["fields"]["scope"]["when"]
-    assert set(body["aggregate_detail"]) == {"rule", "level", "from", "values"}
+    assert set(body["aggregate_detail"]) == {"rule", "level", "from", "values", "units"}
 
 
 # ---------------------------------------------------------------------------
@@ -355,12 +368,12 @@ def test_each_type_is_declared_by_its_own_evaluator():
 
 
 def test_a_second_different_spec_for_a_type_is_refused():
-    from analysis.result_specs import (AGGREGATE_FIELD, METRIC_FIELD, VALUE_FIELD,
+    from analysis.result_specs import (AGGREGATE_FIELD, METRIC_FIELD, UNIT_FIELD, VALUE_FIELD,
                                        ResultSpec, register)
 
     impostor = ResultSpec(type="text", metric="value", metric_from="detail",
                           fields={"metric": METRIC_FIELD, "value": VALUE_FIELD,
-                                  "aggregate": AGGREGATE_FIELD})
+                                  "unit": UNIT_FIELD, "aggregate": AGGREGATE_FIELD})
     with pytest.raises(ValueError, match="already registered"):
         register(impostor)
     register(specs()["text"])  # the same object again is fine
@@ -397,14 +410,19 @@ def test_a_rebuilt_field_is_rebuilt_from_every_member_under_every_rule():
 
     with pytest.raises(ValueError, match="not both"):
         FieldSpec("x", "object", stable=True, rebuild=lambda values: values)
-    # Today the rebuilt keys are the adaptive llm tally and a typed answer.
+    # Today the rebuilt keys are every type's unit (ZT-603 phase 3b: the level's combined
+    # unit), the adaptive llm tally and an llm hits / label answer.
     assert {t: s.rebuilt() for t, s in specs().items()} == {
-        "llm": {"escalations", "answer"}, "text": set(), "detector": set(), "cv": set()}
+        "llm": {"escalations", "answer", "unit"}, "text": {"unit"}, "detector": {"unit"},
+        "cv": {"unit"}}
     served = specs()["llm"].as_dict()["fields"]
     assert served["escalations"]["rebuilt"] is True and served["answer"]["rebuilt"] is True
-    assert all("rebuilt" not in f for k, f in served.items() if k not in ("escalations", "answer"))
+    assert served["unit"]["rebuilt"] is True
+    assert all("rebuilt" not in f for k, f in served.items()
+               if k not in ("escalations", "answer", "unit"))
     # The `$ref` of a nested declaration is the generated schema's, not served.
     assert "ref" not in served["answer"] and specs()["llm"].fields["answer"].ref == "answer_detail"
+    assert specs()["text"].fields["unit"].ref == "unit_detail"
 
     def unit(value, escalated):
         from analysis.llm_eval import _unit_escalations

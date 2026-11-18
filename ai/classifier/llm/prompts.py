@@ -18,7 +18,7 @@ other:
                             probabilities (``ModelSpec.fast_body``,
                             ``llm.client.call_readout``) — wording in
                             config.py § Prompt wording (``FAST_*``).
-                            With ``answer=`` (a RESOLVED typed
+                            With ``answer=`` (a RESOLVED label
                             ``options.answer`` — yesno / choice / levels)
                             the same prefix lists the labels instead of a
                             rubric: reasoned asks for ``ANSWER_SCAFFOLD``
@@ -26,7 +26,9 @@ other:
                             digit / number code per label
                             (``scheme=``, ``llm.answers.readout_scheme``)
                             — wording ``config.py`` § Prompt wording,
-                            "Typed answers" (``TYPED_*``).
+                            "Label answers" (``LABEL_*``); a hits answer
+                            (``_hits_prompt`` / ``_fast_hits_prompt``)
+                            "Hits answers" (``HITS_*``).
     strip_markers()       — a fast prompt's caller text minus the entry's
                             ``fast.strip_markers`` (template markers that
                             would turn reasoning back on); defined in
@@ -145,8 +147,9 @@ readout is the fast prompt, its escalation the reasoned one). This module
 imports those names, so ``from llm.prompts import BOX_CANDIDATE_HEADING``
 still works.
 ``SCORING_SCAFFOLD`` stays here: it is the answer contract ``llm.validate``
-parses, not wording — as do ``ANSWER_SCAFFOLD`` (a typed answer's, which
-``llm.validate.typed_validator`` parses) and ``MARKS_SCAFFOLD``, the one
+parses, not wording — as do ``ANSWER_SCAFFOLD`` (a label answer's, which
+``llm.validate.label_validator`` parses), ``HITS_SCAFFOLD`` (a hits answer's,
+``llm.validate.hits_validator``) and ``MARKS_SCAFFOLD``, the one
 ``llm.boxes`` parses. So does the wording built around per-call values: the scoring
 call's user turn (its context line, the truncation note, the "Score this
 one criterion…" instruction) and the small calls' own sentences.
@@ -159,7 +162,7 @@ example's caption); the result goes to ``llm.client``.
 
 import json
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Union
 
 from config import (
     BOX_CANDIDATE_HEADING,
@@ -175,10 +178,13 @@ from config import (
     FAST_RUBRICS,
     FAST_SYSTEM_LINE,
     FAST_TEXT_ONLY_SENTENCE,
-    FAST_TYPED_INSTRUCTION,
-    FAST_TYPED_LABEL_LINE,
-    FAST_TYPED_LABEL_MEANS_LINE,
-    FAST_TYPED_TEXT_ONLY_SENTENCE,
+    FAST_LABEL_INSTRUCTION,
+    FAST_LABEL_LINE,
+    FAST_LABEL_MEANS_LINE,
+    FAST_ANSWER_TEXT_ONLY_SENTENCE,
+    FAST_HITS_INSTRUCTION,
+    HITS_HEADING,
+    HITS_INSTRUCTION,
     HINT_RUBRICS,
     JSON_ONLY_SENTENCE,
     LLM_BBOX_GRID,
@@ -197,11 +203,11 @@ from config import (
     SCORING_NO_IMAGE_SENTENCE,
     SCORING_ROLE_SENTENCE,
     SCORING_TEXT_ONLY_SENTENCE,
-    SCORING_TYPED_TEXT_ONLY_SENTENCE,
-    TYPED_HEADINGS,
-    TYPED_INSTRUCTION,
-    TYPED_LABEL_LINE,
-    TYPED_LABEL_MEANS_LINE,
+    SCORING_ANSWER_TEXT_ONLY_SENTENCE,
+    LABEL_HEADINGS,
+    LABEL_INSTRUCTION,
+    LABEL_LINE,
+    LABEL_MEANS_LINE,
     VERIFY_CANDIDATE_HEADING,
     VERIFY_PARTIAL_QUESTION,
     VERIFY_PARTIAL_SCAFFOLD,
@@ -214,6 +220,7 @@ from logger import logger
 # Defined in utils (llm.answers.readout_scheme reads the labels as the fast
 # prompt shows them, and llm.answers cannot import this module); re-exported
 # here as llm.prompts.strip_markers.
+import units
 from utils import strip_markers
 
 # The answer the scoring call is asked for, verbatim in the prompt. NOT
@@ -225,12 +232,19 @@ from utils import strip_markers
 # unit-tests/classifier/test_reference_prompts.py.
 SCORING_SCAFFOLD: dict = {"score": 0, "verdict": "...", "confidence": 0, "reason": "..."}
 
-# A typed answer's (options.answer yesno / choice / levels) reasoned answer,
-# verbatim in the prompt — the contract llm.validate.typed_validator reads
-# ("answer": one of the listed labels' text; confidence / reason as above).
-# The answer comes FIRST, before any reasoning about it. A change is a code
-# change on both sides and changes the TYPED_GOLDEN hashes.
+# A label answer's (options.answer {type: label}) reasoned answer, verbatim in
+# the prompt — the contract llm.validate.label_validator reads ("answer": one
+# of the listed labels' text; confidence / reason as above). The answer comes
+# FIRST, before any reasoning about it. A change is a code change on both
+# sides and changes the LABEL_GOLDEN hashes.
 ANSWER_SCAFFOLD: dict = {"answer": "...", "confidence": 0, "reason": "..."}
+
+# A hits answer's (options.answer {type: hits}) reasoned answer, verbatim in
+# the prompt — the contract llm.validate.hits_validator reads ("count": a
+# whole number; confidence / reason as above; ZT-603 phase 3b: the JSON
+# key is `count`, the TYPE is hits). A change is a code change on both sides
+# and changes the HITS_GOLDEN hashes.
+HITS_SCAFFOLD: dict = {"count": 0, "confidence": 0, "reason": "..."}
 
 # The marks ask's answer, verbatim in the prompt — the contract
 # llm.boxes.parse_marks reads ("marks": the chosen numbers, null or [] for
@@ -250,7 +264,9 @@ class ReferenceExample:
     Attributes:
         criterion:  The reference criterion's name (the example's question).
         verdict:    Its expected verdict — PASS, MARGINAL or FAIL.
-        score:      Its expected 1-10 score.
+        score:      Its expected 1-10 score, as stored (an integer, or a decimal a guided
+                    ``combine: mean`` or a text rating stored); the caption prints
+                    ``units.score_text``, so an integer prints as it always did.
         reason:     The expected answer's reason ("" when none was given).
         image_b64:  The composite: the reference's working image with the
                     criterion's regions drawn on it.
@@ -260,7 +276,7 @@ class ReferenceExample:
 
     criterion: str
     verdict: str
-    score: int
+    score: Union[int, float]
     reason: str
     image_b64: str
     whole_page: bool = False
@@ -272,20 +288,21 @@ class ReferenceExample:
             else "the coloured box outlines it"
         )
         why = f": {self.reason}" if self.reason else ""
+        score = units.score_text(self.score)
         if self.verdict == "FAIL":
             return (
                 f"REFERENCE EXAMPLE — in this reference '{self.criterion}' was FAIL "
-                f"({self.score}) — an example of what does NOT satisfy the criterion"
+                f"({score}) — an example of what does NOT satisfy the criterion"
                 f"{why}; {where}."
             )
         if self.verdict == "MARGINAL":
             return (
                 f"REFERENCE EXAMPLE — in this reference '{self.criterion}' was MARGINAL "
-                f"({self.score}) — a borderline case{why}; {where}."
+                f"({score}) — a borderline case{why}; {where}."
             )
         return (
             f"REFERENCE EXAMPLE — in this reference '{self.criterion}' was PASS "
-            f"({self.score}){why}; {where}."
+            f"({score}){why}; {where}."
         )
 
 
@@ -372,7 +389,7 @@ def build_llm_prompt(
     model: Optional[ModelSpec] = None,
     style: str = DEFAULT_MODE,
     answer: Optional[dict] = None,
-    scheme: Optional["llm_answers.ReadoutScheme"] = None,
+    scheme: Optional[Union["llm_answers.ReadoutScheme", "llm_answers.HitsScheme"]] = None,
 ) -> dict:
     """Assemble the chat completion request for ONE criterion.
 
@@ -391,22 +408,31 @@ def build_llm_prompt(
     never guided) and needs a model with a ``fast:`` block.
 
     ``answer`` is the RESOLVED ``options.answer`` (``llm.answers.resolve``).
-    None or ``{"type": "rating"}`` is everything above, byte for byte. A
-    TYPED answer (yesno / choice / levels) keeps the prefix — system prompt,
-    image, context line, DOCUMENT TEXT block — and replaces what follows:
-    ``CRITERION:`` first, then the answer list (``TYPED_HEADINGS`` and a line
+    None or a rating (whatever its pass block — the rubric defines the scale,
+    the pass block is the caller's judgement on top) is everything above,
+    byte for byte. A HITS answer keeps the prefix and replaces what follows
+    with ``CRITERION:``, ``HITS_HEADING`` and — reasoned —
+    ``HITS_INSTRUCTION`` + ``HITS_SCAFFOLD`` (body kind ``answer``; no cap
+    stated: a stated count is exact), or — fast — the readout's instruction
+    by path (``FAST_HITS_INSTRUCTION[scheme.kind]``, ``scheme`` an
+    ``llm.answers.HitsScheme``; ``FAST_SYSTEM_LINE`` for one digit,
+    ``FAST_CODES_SYSTEM_LINE`` for the number; ``fast_body(max_tokens=
+    scheme.max_tokens)``). A LABEL answer (yesno / choice / levels) keeps the
+    prefix — system prompt, image, context line, DOCUMENT TEXT block — and
+    replaces what follows:
+    ``CRITERION:`` first, then the answer list (``LABEL_HEADINGS`` and a line
     per label), then the instruction. Reasoned: the labels as JSON strings
-    with their meanings, ``TYPED_INSTRUCTION`` and ``ANSWER_SCAFFOLD``, the
-    rating's system prompt (``SCORING_TYPED_TEXT_ONLY_SENTENCE`` on a
+    with their meanings, ``LABEL_INSTRUCTION`` and ``ANSWER_SCAFFOLD``, the
+    rating's system prompt (``SCORING_ANSWER_TEXT_ONLY_SENTENCE`` on a
     text-only page), body kind ``answer`` (the score budget, no confidence
     request). Fast: ``scheme`` (``llm.answers.readout_scheme``) names each
     label — ``A = PG&E``, ``0 = A`` or ``10 = PG&E`` — with
-    ``FAST_TYPED_INSTRUCTION[scheme.kind]``; the fast system prompt
-    (``FAST_TYPED_TEXT_ONLY_SENTENCE`` on a text-only page,
+    ``FAST_LABEL_INSTRUCTION[scheme.kind]``; the fast system prompt
+    (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` on a text-only page,
     ``FAST_CODES_SYSTEM_LINE`` for number codes); ``fast.strip_markers``
     removed from every label and meaning too; ``fast_body(max_tokens=
-    scheme.max_tokens)``. A typed answer is never reference-guided, and the
-    hint's rubric is not used.
+    scheme.max_tokens)``. A hits or label answer is never reference-guided,
+    and the hint's rubric is not used.
 
     The user text is laid out context line → DOCUMENT TEXT block → rubric →
     ``CRITERION:`` → instructions + answer scaffold, so system prompt, image,
@@ -443,25 +469,28 @@ def build_llm_prompt(
         model:          The registry entry the request is for (None: default).
         style:          "reasoned" (default) | "fast".
         answer:         The resolved options.answer (None = the rating).
-        scheme:         A fast typed answer's readout scheme.
+        scheme:         A fast hits / label answer's readout scheme.
 
     Returns:
         A dict ready to POST to the model's chat-completions endpoint.
 
     Raises:
         ValueError: ``style`` is unknown, or "fast" with references or on a
-            model without a ``fast:`` block; a typed ``answer`` with
+            model without a ``fast:`` block; a hits / label ``answer`` with
             references, or fast without its ``scheme``.
     """
     spec = _model(model)
     if style not in PROMPT_STYLES:
         raise ValueError(f"style must be 'reasoned' or 'fast', got {style!r}")
     fast = style == "fast"
-    typed = llm_answers.is_typed(answer)
-    if typed and references:
-        raise ValueError("a typed answer is never reference-guided")
-    if typed and fast and scheme is None:
-        raise ValueError("a fast typed answer needs its readout scheme (llm.answers.readout_scheme)")
+    label = llm_answers.is_label(answer)
+    hits = llm_answers.is_hits(answer)
+    if (label or hits) and references:
+        raise ValueError("a hits or label answer is never reference-guided")
+    if label and fast and not isinstance(scheme, llm_answers.ReadoutScheme):
+        raise ValueError("a fast label answer needs its readout scheme (llm.answers.readout_scheme)")
+    if hits and fast and not isinstance(scheme, llm_answers.HitsScheme):
+        raise ValueError("a fast hits answer needs its readout scheme (llm.answers.hits_scheme)")
     if fast:
         if spec.fast is None:
             raise ValueError(f"model {spec.id!r} has no fast block in models.yaml")
@@ -524,8 +553,11 @@ def build_llm_prompt(
             "---\n"
         )
 
-    if typed:
-        build = _fast_typed_prompt if fast else _typed_prompt
+    if label or hits:
+        if hits:
+            build = _fast_hits_prompt if fast else _hits_prompt
+        else:
+            build = _fast_label_prompt if fast else _label_prompt
         return build(
             spec, image_b64, name, document_text, answer, scheme,
             context_line=context_line, text_block=text_block, text_only_page=text_only_page,
@@ -684,7 +716,7 @@ def _image_and_text(image_b64: str | None, user_text: str) -> list[dict]:
     return content
 
 
-def _typed_prompt(
+def _label_prompt(
     spec: ModelSpec,
     image_b64: str | None,
     name: str,
@@ -696,15 +728,15 @@ def _typed_prompt(
     text_block: str,
     text_only_page: bool,
 ) -> dict:
-    """``build_llm_prompt(answer=<typed>)``'s reasoned request: the scoring
+    """``build_llm_prompt(answer=<label>)``'s reasoned request: the scoring
     prompt's prefix, then ``CRITERION:``, the labels (each a JSON string,
-    ``TYPED_LABEL_LINE`` / ``TYPED_LABEL_MEANS_LINE``) under
-    ``TYPED_HEADINGS``, ``TYPED_INSTRUCTION`` and ``ANSWER_SCAFFOLD``; the
+    ``LABEL_LINE`` / ``LABEL_MEANS_LINE``) under
+    ``LABEL_HEADINGS``, ``LABEL_INSTRUCTION`` and ``ANSWER_SCAFFOLD``; the
     rating's system prompt (role, source, confidence, JSON — with
-    ``SCORING_TYPED_TEXT_ONLY_SENTENCE`` as the text-only source) plus a
+    ``SCORING_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source) plus a
     ``system_line`` model's reasoning line; body kind ``answer``."""
     lines = [
-        (TYPED_LABEL_MEANS_LINE if item["means"] else TYPED_LABEL_LINE).format(
+        (LABEL_MEANS_LINE if item["means"] else LABEL_LINE).format(
             label=json.dumps(item["label"], ensure_ascii=False), means=item["means"])
         for item in llm_answers.labels_of(answer)
     ]
@@ -712,13 +744,13 @@ def _typed_prompt(
         f"{context_line}"
         f"{text_block}\n\n"
         f"CRITERION: {name}\n\n"
-        f"{TYPED_HEADINGS[llm_answers.type_of(answer)]}\n"
+        f"{LABEL_HEADINGS[llm_answers.kind_of(answer)]}\n"
         + "\n".join(lines)
-        + f"\n\n{TYPED_INSTRUCTION}\n\n"
+        + f"\n\n{LABEL_INSTRUCTION}\n\n"
         + json.dumps(ANSWER_SCAFFOLD, indent=2)
     )
     source_sentence = (
-        SCORING_TYPED_TEXT_ONLY_SENTENCE if text_only_page
+        SCORING_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
         else _source_sentence(image_b64, document_text, text_only_page)
     )
     system_prompt = _system_prompt(
@@ -734,7 +766,7 @@ def _typed_prompt(
     )
 
 
-def _fast_typed_prompt(
+def _fast_label_prompt(
     spec: ModelSpec,
     image_b64: str | None,
     name: str,
@@ -746,11 +778,11 @@ def _fast_typed_prompt(
     text_block: str,
     text_only_page: bool,
 ) -> dict:
-    """``build_llm_prompt(style="fast", answer=<typed>, scheme=...)``'s
-    readout: the prefix, ``CRITERION:``, one ``FAST_TYPED_LABEL_LINE`` per
+    """``build_llm_prompt(style="fast", answer=<label>, scheme=...)``'s
+    readout: the prefix, ``CRITERION:``, one ``FAST_LABEL_LINE`` per
     label (its scheme symbol, then the label as plain text — and its
-    meaning), ``FAST_TYPED_INSTRUCTION[scheme.kind]``; the fast system
-    prompt (``FAST_TYPED_TEXT_ONLY_SENTENCE`` as the text-only source,
+    meaning), ``FAST_LABEL_INSTRUCTION[scheme.kind]``; the fast system
+    prompt (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source,
     ``FAST_CODES_SYSTEM_LINE`` for number codes), no reasoning line;
     ``fast.strip_markers`` removed from every label and meaning (the name
     and the text arrive stripped); ``fast_body(max_tokens=
@@ -763,21 +795,104 @@ def _fast_typed_prompt(
     for symbol, item in zip(scheme.symbols, items):
         label = strip_markers(item["label"], markers)
         means = strip_markers(item["means"], markers) if item["means"] else None
-        lines.append((FAST_TYPED_LABEL_MEANS_LINE if means else FAST_TYPED_LABEL_LINE).format(
+        lines.append((FAST_LABEL_MEANS_LINE if means else FAST_LABEL_LINE).format(
             symbol=symbol, label=label, means=means))
     user_text = (
         f"{context_line}"
         f"{text_block}\n\n"
         f"CRITERION: {name}\n\n"
-        f"{TYPED_HEADINGS[llm_answers.type_of(answer)]}\n"
+        f"{LABEL_HEADINGS[llm_answers.kind_of(answer)]}\n"
         + "\n".join(lines)
-        + f"\n\n{FAST_TYPED_INSTRUCTION[scheme.kind]}"
+        + f"\n\n{FAST_LABEL_INSTRUCTION[scheme.kind]}"
     )
     source_sentence = (
-        FAST_TYPED_TEXT_ONLY_SENTENCE if text_only_page
+        FAST_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
         else _source_sentence(image_b64, document_text, text_only_page)
     )
     last = FAST_CODES_SYSTEM_LINE if scheme.kind == "codes" else FAST_SYSTEM_LINE
+    system_prompt = f"{SCORING_ROLE_SENTENCE}{source_sentence}{last}"
+    return spec.fast_body(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": _image_and_text(image_b64, user_text)},
+        ],
+        max_tokens=scheme.max_tokens,
+    )
+
+
+def _hits_prompt(
+    spec: ModelSpec,
+    image_b64: str | None,
+    name: str,
+    document_text: str,
+    answer: dict,
+    scheme: object,
+    *,
+    context_line: str,
+    text_block: str,
+    text_only_page: bool,
+) -> dict:
+    """``build_llm_prompt(answer=<hits>)``'s reasoned request: the scoring
+    prompt's prefix, then ``CRITERION:``, ``HITS_HEADING``, ``HITS_INSTRUCTION`` and
+    ``HITS_SCAFFOLD`` — no cap stated (a stated count is exact); the label prompts' system
+    prompt (``SCORING_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source) plus a
+    ``system_line`` model's reasoning line; body kind ``answer``."""
+    user_text = (
+        f"{context_line}"
+        f"{text_block}\n\n"
+        f"CRITERION: {name}\n\n"
+        f"{HITS_HEADING}\n\n"
+        f"{HITS_INSTRUCTION}\n\n"
+        + json.dumps(HITS_SCAFFOLD, indent=2)
+    )
+    source_sentence = (
+        SCORING_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
+        else _source_sentence(image_b64, document_text, text_only_page)
+    )
+    system_prompt = _system_prompt(
+        f"{SCORING_ROLE_SENTENCE}{source_sentence}{SCORING_CONFIDENCE_SENTENCE}{JSON_ONLY_SENTENCE}",
+        spec,
+    )
+    return spec.body(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": _image_and_text(image_b64, user_text)},
+        ],
+        "answer",
+    )
+
+
+def _fast_hits_prompt(
+    spec: ModelSpec,
+    image_b64: str | None,
+    name: str,
+    document_text: str,
+    answer: dict,
+    scheme: "llm_answers.HitsScheme",
+    *,
+    context_line: str,
+    text_block: str,
+    text_only_page: bool,
+) -> dict:
+    """``build_llm_prompt(style="fast", answer=<hits>, scheme=...)``'s FIRST readout: the
+    prefix, ``CRITERION:``, ``HITS_HEADING``, ``FAST_HITS_INSTRUCTION[scheme.kind]``
+    (one digit, "9 or more" → 9; or the number, digits only); the fast system prompt
+    (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source) ending in ``FAST_SYSTEM_LINE``
+    (digit) or ``FAST_CODES_SYSTEM_LINE`` (number), no reasoning line; ``fast_body(max_tokens=
+    scheme.max_tokens)``. A continuation readout is this body's messages plus the prefilled
+    assistant message (``ModelSpec.prefill_body`` — ``llm.client.call_hits_readout``)."""
+    user_text = (
+        f"{context_line}"
+        f"{text_block}\n\n"
+        f"CRITERION: {name}\n\n"
+        f"{HITS_HEADING}\n\n"
+        f"{FAST_HITS_INSTRUCTION[scheme.kind]}"
+    )
+    source_sentence = (
+        FAST_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
+        else _source_sentence(image_b64, document_text, text_only_page)
+    )
+    last = FAST_CODES_SYSTEM_LINE if scheme.kind == "number" else FAST_SYSTEM_LINE
     system_prompt = f"{SCORING_ROLE_SENTENCE}{source_sentence}{last}"
     return spec.fast_body(
         [

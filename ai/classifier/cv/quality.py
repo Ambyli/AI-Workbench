@@ -117,7 +117,7 @@ def check_exposure(image) -> dict:
     A correctly exposed image has mean intensity between EXPOSURE_LOW (30)
     and EXPOSURE_HIGH (220).  Images outside this range receive a fixed
     FAIL score of 2.  Within the normal range, mean intensity is linearly
-    mapped to 1-10.
+    mapped to 1-10, which ``cv_result`` clamps into the PASS band (7-10).
     Confidence is always 100 — this is a deterministic measurement.
 
     Emits no ``regions`` — like check_blur, the measurement is whole-page.

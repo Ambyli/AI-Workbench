@@ -1,0 +1,250 @@
+{
+ "assessment": {
+  "overall_score": 4,
+  "overall_verdict": "MARGINAL",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 1.0,
+   "weighted_sum": 4.0,
+   "unrounded_average": 4.0,
+   "final_score": 4,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "sharpness": {
+     "score": 4,
+     "weight": 1.0,
+     "contribution": 4.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "sharpness": {
+    "status": "ok",
+    "type": "cv",
+    "key": null,
+    "method": "cv",
+    "scored": true,
+    "score": 4,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 1: Laplacian variance: 139.5 (threshold: 100.0)",
+    "detail": {
+     "detector": "check_blur",
+     "metric": "laplacian_variance",
+     "value": 139.489,
+     "measurements": {
+      "laplacian_variance": 139.489
+     },
+     "thresholds": {
+      "pass_at_or_above": 100.0,
+      "full_score_at": 300.0
+     },
+     "parameters": {},
+     "image": {
+      "width": 834,
+      "height": 625,
+      "frame": "working",
+      "working_scale": 1.0
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 139.489,
+       "document 1": 162.4522
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "fallback": "detector",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Laplacian variance: 329.7 (threshold: 100.0)",
+      "detail": {
+       "detector": "check_blur",
+       "metric": "laplacian_variance",
+       "value": 329.7401,
+       "measurements": {
+        "laplacian_variance": 329.7401
+       },
+       "thresholds": {
+        "pass_at_or_above": 100.0,
+        "full_score_at": 300.0
+       },
+       "parameters": {},
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 4,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Laplacian variance: 139.5 (threshold: 100.0)",
+      "detail": {
+       "detector": "check_blur",
+       "metric": "laplacian_variance",
+       "value": 139.489,
+       "measurements": {
+        "laplacian_variance": 139.489
+       },
+       "thresholds": {
+        "pass_at_or_above": 100.0,
+        "full_score_at": 300.0
+       },
+       "parameters": {},
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 5,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Laplacian variance: 162.5 (threshold: 100.0)",
+      "detail": {
+       "detector": "check_blur",
+       "metric": "laplacian_variance",
+       "value": 162.4522,
+       "measurements": {
+        "laplacian_variance": 162.4522
+       },
+       "thresholds": {
+        "pass_at_or_above": 100.0,
+        "full_score_at": 300.0
+       },
+       "parameters": {},
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 6,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Laplacian variance: 185.4 (threshold: 100.0)",
+      "detail": {
+       "detector": "check_blur",
+       "metric": "laplacian_variance",
+       "value": 185.4228,
+       "measurements": {
+        "laplacian_variance": 185.4228
+       },
+       "thresholds": {
+        "pass_at_or_above": 100.0,
+        "full_score_at": 300.0
+       },
+       "parameters": {},
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 10,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 4,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 5,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 6,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  }
+ ],
+ "verdict": "MARGINAL"
+}

@@ -1,0 +1,197 @@
+"""``detail.unit``: the ONE place a unit is reported (ZT-603 phase 3b).
+
+:data:`UNIT_DETAIL` declares ``detail.unit`` per answer type (a :class:`UnitField` per key — the
+generated ``$defs.unit_detail``; ``GET /answer-types`` serves it as ``result.unit``);
+:func:`report` writes it — a unit's point, its own distribution and bands, a level's rule and its
+result only; :func:`report_for` reports a criterion's unit or level from its resolved options;
+:func:`handed_up` is a member's unit as its level hands it up (``detail.aggregate.units``, nested),
+so a stored result keeps what a corrected formula would need; :func:`attach` is the one writer of
+a unit's ``detail.unit``.
+
+Read by the scheduler (:func:`attach`), ``analysis.result_specs`` (:func:`report_for`,
+:func:`handed_up`) and ``llm.answers`` (:data:`UNIT_DETAIL`, served by ``GET /answer-types``).
+Imports the standard library, ``config`` and the rest of ``units`` only.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from fractions import Fraction
+from typing import Any, Mapping, Optional, Sequence
+
+from config import DETAIL_FLOAT_DECIMALS, FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
+from units.answer_types import _lines, reporting
+from units.distribution import Dist, _index_probs
+from units.judging import bands
+from units.rounding import _outward, as_number
+from units.unit import Unit
+
+
+@dataclass(frozen=True)
+class UnitField:
+    """One key of ``detail.unit``: its JSON kind, what it holds, whether it may be null, and —
+    ``when`` — the condition under which it is present (None: always; the generated schema
+    requires exactly the keys without one)."""
+
+    kind: str
+    description: str
+    nullable: bool = False
+    when: Optional[str] = None
+
+
+_A_UNIT = "a unit (an aggregate level reports its rule's result only)"
+_A_LEVEL = "an aggregate level"
+_HANDED_UP = "a level handed up to the next one (an entry of detail.aggregate.units)"
+_A_TEXT = "a text criterion's unit or level"
+_BUCKETS = ("the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else "
+            "an interval holding the mass somewhere inside — the unit's own, every bucket kept")
+_BANDS = ("P(each verdict) under the criterion's pass block, read from the unit's own distribution; "
+          "'unsettled' is the mass of buckets that straddle a line, never guessed. Null when unjudged "
+          "(score: false).")
+_RULE = ("The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, "
+         "whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them.")
+_UNITS = ("This level's members' units, by member label, each as its level handed it up (nested the "
+          "same way) — every member's own data, for a formula to be computed again.")
+
+# detail.unit, declared per answer type (its ``type`` picks the shape — the generated
+# ``$defs.unit_detail`` is a union on it); keys in the order :func:`report` /
+# :func:`handed_up` write them. GET /answer-types serves it as ``result.unit``.
+UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
+    "rating": {
+        "type": UnitField("string", "rating."),
+        "point": UnitField("number", "The score the verdict was judged from, unrounded (stored on its "
+                           "verdict's side of each line of the criterion's pass block): a unit's own, the "
+                           "kept member's, or a mean's."),
+        "distribution": UnitField("array", "P(score): " + _BUCKETS + "; one point when nothing was "
+                                  "measured (a stated answer, a cv / detector score).", when=_A_UNIT),
+        "bands": UnitField("object", _BANDS + " PASS, MARGINAL (absent when the block has no "
+                           "MARGINAL band), FAIL, unsettled.", nullable=True, when=_A_UNIT),
+        "rule": UnitField("string", _RULE, when=_A_LEVEL),
+        "units": UnitField("object", _UNITS, when=_HANDED_UP),
+    },
+    "hits": {
+        "type": UnitField("string", "hits."),
+        "point": UnitField("number", "The count the verdict was judged from: a unit's own, the kept "
+                           "member's, a mean's (may be fractional, stored on its side of pass.min) or a "
+                           "sum's."),
+        "censored": UnitField("boolean", "The point is a lower bound ('9 or more'); a mean's / sum's when "
+                              "any member's is."),
+        "best_ratio": UnitField("number", "text: the best match's similarity ratio (0-1; a literal or "
+                                "regex match 1 or 0), the rubric's second input beside the count — a "
+                                "level's the kept member's (any / worst) or the members' highest (mean / "
+                                "sum); stored on its side of fuzzy_threshold and of the near-miss floor.",
+                                when=_A_TEXT),
+        "distribution": UnitField("array", "P(count): " + _BUCKETS + "; one point for a text search or "
+                                  "a stated count.", when=_A_UNIT),
+        "bands": UnitField("object", _BANDS + " llm: PASS, FAIL, unsettled — P(count >= pass.min); "
+                           "text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict.", nullable=True,
+                           when=_A_UNIT),
+        "rule": UnitField("string", _RULE, when=_A_LEVEL),
+        "units": UnitField("object", _UNITS, when=_HANDED_UP),
+    },
+    "label": {
+        "type": UnitField("string", "label."),
+        "kind": UnitField("string", "yesno, choice or levels."),
+        "point": UnitField("string", "The label the verdict was judged from (judged: the most "
+                           "probable label on the verdict's side; unjudged: the most probable)."),
+        "distribution": UnitField("object", "P(label), {label: p} in label order: the unit's own (one-hot "
+                                  "for a stated answer); at a level, what its rule read — the kept "
+                                  "member's own (any / worst), the members' mixture (mean)."),
+        "bands": UnitField("object", _BANDS + f" PASS, FAIL — P(pass), which PASSes over {LABEL_PASS_ABOVE} "
+                           "(rounded first): a unit's own, the kept member's (any / worst), the "
+                           "mixture's (mean).", nullable=True),
+        "rule": UnitField("string", _RULE + " A label mean mixed the members' distributions.",
+                          when=_A_LEVEL),
+        "units": UnitField("object", _UNITS, when=_HANDED_UP),
+    },
+}
+
+
+def _report_buckets(dist: Dist, lines: Sequence[Fraction]) -> list[dict]:
+    out = []
+    for b in dist:
+        if b.hi == b.lo:
+            lo = hi = as_number(b.lo, lines)
+        else:
+            lo, hi = _outward(b.lo, False), (None if b.hi is None else _outward(b.hi, True))
+        out.append({"lo": lo, "hi": hi, "p": round(b.p, DETAIL_FLOAT_DECIMALS)})
+    return out
+
+
+def _ratio_lines(options: Optional[Mapping[str, Any]]) -> list:
+    """The lines a text hits unit's best ratio is stored on the side of: the near-miss floor and
+    a fuzzy search's threshold (where the rubric's branch changes)."""
+    if not options or options.get("match") != "fuzzy":
+        return []
+    return [FUZZY_CREDIT_FLOOR, options["fuzzy_threshold"]]
+
+
+def report(unit: Unit, block: Optional[Mapping[str, Any]], *, labels: Optional[Sequence[str]] = None,
+           options: Optional[Mapping[str, Any]] = None) -> dict:
+    """``detail.unit`` (:data:`UNIT_DETAIL`): ``{type, kind?, point, censored?, best_ratio?,
+    distribution?, bands?, rule?}`` — a unit: its point, its own distribution (every bucket,
+    numbers rounded on their verdict's side of each line) and :func:`bands`; a level: its rule's
+    point and the rule (a label level also the distribution and P(pass) its rule read — the kept
+    member's own, or the mixture's). A text hits unit or level also its ``best_ratio``, the
+    rubric's second input, so its verdict can be read again from the report alone."""
+    lines = _lines(unit.type, block)
+    out: dict[str, Any] = {"type": unit.type}
+    if unit.type == "label":
+        out["kind"] = unit.kind
+        out["point"] = labels[unit.point] if labels is not None else unit.point
+        probs = _index_probs(unit.dist)
+        keys = range(len(labels)) if labels is not None else sorted(probs)
+        out["distribution"] = {(labels[i] if labels is not None else str(i)): round(probs.get(i, 0.0),
+                                                                                   DETAIL_FLOAT_DECIMALS)
+                               for i in keys}
+        out["bands"] = bands(unit, block, options=options)
+    else:
+        out["point"] = as_number(unit.point, lines)
+        if unit.type == "hits":
+            out["censored"] = bool(unit.censored)
+            if unit.best_ratio is not None:
+                out["best_ratio"] = as_number(unit.best_ratio, _ratio_lines(options))
+        if unit.rule is None:
+            out["distribution"] = _report_buckets(unit.dist, lines)
+            got = bands(unit, block, options=options)
+            out["bands"] = None if got is None else {k: round(float(v), DETAIL_FLOAT_DECIMALS)
+                                                     for k, v in got.items()}
+    if unit.rule is not None:
+        out["rule"] = unit.rule
+    return out
+
+
+def report_for(unit: Optional[Unit], criterion_type: str, resolved_options: Optional[Mapping],
+               judged: bool) -> Optional[dict]:
+    """``detail.unit`` for a criterion's unit or level (:func:`report` with what
+    :func:`reporting` reads off its resolved options), or None for no unit."""
+    if unit is None:
+        return None
+    how = reporting(criterion_type, resolved_options, judged)
+    return report(unit, how["block"], labels=how["labels"], options=how["options"])
+
+
+def handed_up(detail: Any) -> Optional[dict]:
+    """A member's unit as its level hands it up (an entry of ``detail.aggregate.units``): the
+    member's ``detail.unit`` unchanged and — a member that is itself a level (a document
+    aggregated over its pages) — its own members' units under ``units``, nested the same way,
+    so every unit of every level reaches the result. None for a member with no unit (a rating
+    under ``score: false``)."""
+    if not isinstance(detail, Mapping) or detail.get("unit") is None:
+        return None
+    unit = dict(detail["unit"])
+    block = detail.get("aggregate")
+    if "rule" in unit and isinstance(block, Mapping) and isinstance(block.get("units"), Mapping):
+        unit["units"] = dict(block["units"])
+    return unit
+
+
+def attach(outcome: Any, block: Optional[Mapping[str, Any]], *, labels: Optional[Sequence[str]] = None,
+           options: Optional[Mapping[str, Any]] = None) -> Any:
+    """The ONE writer of a unit's ``detail.unit`` (the scheduler, after ``_unjudged``):
+    ``report(outcome.unit, …)``, or null when the outcome has no unit (a rating under ``score:
+    false``). Returns the outcome with the key set (``dataclasses.replace``)."""
+    detail = dict(outcome.detail) if isinstance(outcome.detail, Mapping) else {}
+    unit = getattr(outcome, "unit", None)
+    detail["unit"] = None if unit is None else report(unit, block, labels=labels, options=options)
+    return replace(outcome, detail=detail)

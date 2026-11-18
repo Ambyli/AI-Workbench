@@ -22,12 +22,15 @@ a 400 naming the field: one source, not two; ``page`` only with a document;
 rules (``api.schemas.check_criteria_rules`` — the same function /assess
 runs) and criterion keys unique within the reference
 (``check_unique_keys``, which /assess does not run: there keys may repeat);
-a breakdown verdict that disagrees with its score
-(``utils.verdict_from_score``); a breakdown for a ``score: false`` criterion;
-a request-level ``mode`` and a criterion with ``options.mode: "fast"`` or
-``"adaptive"`` (a reference records reasoned 1-10 answers —
-``config.REFERENCE_REFUSES_READOUT_MODE``), or with a typed
-``options.answer`` (``config.REFERENCE_REFUSES_TYPED_ANSWER``);
+a breakdown verdict that disagrees with its score under the named
+criterion's resolved rating pass block (``units.judge_rating`` — the default
+bands unless its ``options.answer`` sends a pass block; checked with the
+criteria, ``ReferenceRequest.check_keys``); a breakdown for a ``score: false``
+criterion; a request-level ``mode`` and a criterion with ``options.mode: "fast"``
+or ``"adaptive"`` (a reference records reasoned 1-10 answers —
+``config.REFERENCE_REFUSES_READOUT_MODE``), or with an llm hits or label
+``options.answer`` (``config.REFERENCE_REFUSES_ANSWER``; a rating with a pass
+block is accepted);
 breakdown / regions keys that name no criterion; a malformed box or polygon;
 grid coordinates outside 0–1000; a blank ``criteria_keys`` value. What needs
 the bytes (the page exists, a pixel region lies inside it) or the store
@@ -61,13 +64,13 @@ from config import (
     REFERENCE_MAX_TAGS,
     REFERENCE_REASON_MAX_CHARS,
     REFERENCE_REFUSES_READOUT_MODE,
-    REFERENCE_REFUSES_TYPED_ANSWER,
+    REFERENCE_REFUSES_ANSWER,
     REFERENCE_TAG_MAX_CHARS,
     REFERENCE_TITLE_MAX_CHARS,
     SCORE_HI,
     SCORE_LO,
 )
-from utils import verdict_from_score
+import units
 
 # A job id is common.jobs' 12 hex.
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -75,31 +78,22 @@ _JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
 
 class BreakdownInput(BaseModel):
     """One criterion's expected answer: the score, and optionally its verdict
-    (which must agree with the score) and a reason."""
+    (which must agree with the score under the criterion's rating pass block —
+    ``ReferenceRequest.check_keys``, which fills it in) and a reason."""
 
     model_config = ConfigDict(extra="forbid")
 
     score: int = Field(ge=SCORE_LO, le=SCORE_HI, description="The expected 1-10 score.")
     verdict: Optional[Literal["PASS", "MARGINAL", "FAIL"]] = Field(
         default=None,
-        description="Optional; must be the score's verdict (7-10 PASS, 4-6 MARGINAL, 1-3 FAIL).",
+        description="Optional; must be the score's verdict under the criterion's pass block "
+                    "(options.answer.pass; the defaults: 7-10 PASS, 4-6 MARGINAL, 1-3 FAIL).",
     )
     reason: Optional[str] = Field(
         default=None,
         max_length=REFERENCE_REASON_MAX_CHARS,
         description="Why — shown to the model as the example's caption.",
     )
-
-    @model_validator(mode="after")
-    def _verdict_agrees(self) -> "BreakdownInput":
-        derived = verdict_from_score(self.score)
-        if self.verdict is not None and self.verdict != derived:
-            raise ValueError(
-                f"verdict {self.verdict} does not match score {self.score} "
-                f"(a {self.score} is {derived}); send the score alone or the matching verdict"
-            )
-        self.verdict = derived
-        return self
 
 
 class RegionInput(BaseModel):
@@ -279,11 +273,12 @@ class ReferenceRequest(_Meta):
                 ]
                 if names:
                     raise ValueError(REFERENCE_REFUSES_READOUT_MODE.format(mode=mode, names=names))
-            # Typed answers: a reference records reasoned 1-10 answers (its
-            # expected answer becomes a later prompt's caption).
+            # Hits and label answers: a reference records reasoned 1-10 answers
+            # (its expected answer becomes a later prompt's caption); a rating
+            # with a pass block is accepted.
             typed = [c.name for c in self.criteria if c.reports_answer()]
             if typed:
-                raise ValueError(REFERENCE_REFUSES_TYPED_ANSWER.format(names=typed))
+                raise ValueError(REFERENCE_REFUSES_ANSWER.format(names=typed))
             self.check_keys([c.name for c in self.criteria], {c.name: c for c in self.criteria})
         # Every model the creation job uses must see images: the job model,
         # and each criterion's own options.model. (A from_job reference's
@@ -301,7 +296,9 @@ class ReferenceRequest(_Meta):
 
     def check_keys(self, names: list[str], by_name: dict[str, CriterionInput]) -> None:
         """Every breakdown / regions key names a criterion; no breakdown for a
-        ``score: false`` criterion. Raises ValueError. Called again by the
+        ``score: false`` criterion; each breakdown's verdict agrees with its score under
+        the named criterion's resolved rating pass block (``units.judge_rating``), and an
+        omitted one is filled in from it. Raises ValueError. Called again by the
         endpoint once ``from_job`` has supplied the criteria."""
         known = set(names)
         for field, keys in (("breakdown", self.breakdown), ("regions", self.regions)):
@@ -316,6 +313,17 @@ class ReferenceRequest(_Meta):
             raise ValueError(
                 f"breakdown for {unscored}: a score: false criterion has no expected answer"
             )
+        for name, bd in self.breakdown.items():
+            c = by_name[name]
+            block = units.rating_pass(c.type, c.resolved_options(), c.score)
+            derived = units.judge_rating(bd.score, block)
+            if bd.verdict is not None and bd.verdict != derived:
+                raise ValueError(
+                    f"breakdown[{name!r}]: verdict {bd.verdict} does not match score {bd.score} "
+                    f"(a {bd.score} is {derived} under the criterion's pass block "
+                    f"min {block['min']}, marginal_min {block['marginal_min']}); send the score alone or the matching verdict"
+                )
+            bd.verdict = derived
 
 
 class ReferencePatch(_Meta):

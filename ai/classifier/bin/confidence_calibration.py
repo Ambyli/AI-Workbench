@@ -209,7 +209,8 @@ from api.criterion_options import OPTIONS_MODELS  # noqa: E402
 from api.schemas import CriterionInput  # noqa: E402
 from common.logprobs import OptionReadout, softmax_temperature  # noqa: E402
 from config import (  # noqa: E402
-    DEFAULT_ANSWER_TYPE,
+    DEFAULT_ANSWER_TYPE_BY_CRITERION,
+    DEFAULT_RATING_PASS,
     ESCALATE_BELOW_MAX,
     ESCALATE_BELOW_MIN,
     FAST_DIGITS,
@@ -223,6 +224,9 @@ from utils import verdict_from_score  # noqa: E402
 
 VERDICTS = ("PASS", "MARGINAL", "FAIL")
 SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")
+# The answer type this tool fits: the llm default, the 1-10 rating — its fast.calibration.rating
+# and fast.escalate_below.rating (the hits and label keys are phase 5's).
+RATING = DEFAULT_ANSWER_TYPE_BY_CRITERION["llm"]
 BINS = 10
 
 # --mode fast: the temperatures the log-loss fit tries (log-spaced from MIN to
@@ -994,7 +998,7 @@ def _bands(logprobs: dict[str, float], temperature: float) -> dict[str, float]:
     probs = softmax_temperature(logprobs, temperature)
     bands = dict.fromkeys(VERDICTS, 0.0)
     for digit in FAST_DIGITS:
-        bands[verdict_from_score(int(digit) + FAST_SCORE_OFFSET)] += probs.get(digit, 0.0)
+        bands[verdict_from_score(int(digit) + FAST_SCORE_OFFSET, DEFAULT_RATING_PASS)] += probs.get(digit, 0.0)
     return bands
 
 
@@ -1006,7 +1010,7 @@ def _rate(row: dict, temperature: float) -> dict:
         logprobs=row["logprobs"], probs={}, coverage=row["coverage"],
         unseen_bound=row.get("unseen_bound") or 0.0,
     )
-    rated = llm_confidence.rate_readout(readout, types.SimpleNamespace(temperature=temperature))
+    rated = llm_confidence.rate_readout(readout, DEFAULT_RATING_PASS, types.SimpleNamespace(temperature=temperature))
     return {"verdict": rated["verdict"], "confidence": rated["confidence"]}
 
 
@@ -1141,7 +1145,7 @@ def _temperature(args, fast: ModelSpec, complete: list[dict]) -> tuple[float, st
     if given is not None:
         return float(given), "given", None
     if getattr(args, "no_fit", False):
-        configured = fast.fast.calibration.get(DEFAULT_ANSWER_TYPE)
+        configured = fast.fast.calibration_for(RATING)
         if configured is not None:
             return float(configured.temperature), "configured", None
         return 1.0, "identity", None
@@ -1161,7 +1165,7 @@ def _block_calibration(source: str, temperature: float, fit: Optional[dict], fas
     if source == "given":
         return {"temperature": temperature}
     if source == "configured":
-        return fast.fast.calibration[DEFAULT_ANSWER_TYPE].model_dump(exclude_defaults=True)
+        return fast.fast.calibration_for(RATING).model_dump(exclude_defaults=True)
     return None
 
 
@@ -1175,7 +1179,7 @@ def _checked_threshold(args, fast: ModelSpec) -> tuple[Optional[int], Optional[s
     if given is not None:
         return given, "given"
     if getattr(args, "no_fit", False):
-        configured = fast.fast.escalate_below.get(DEFAULT_ANSWER_TYPE)
+        configured = fast.fast.escalate_below_for(RATING)
         if configured is not None:
             return configured, "configured"
     return None, None
@@ -1257,8 +1261,8 @@ def _summarise_fast(records: list[dict], fast: ModelSpec, reasoned: ModelSpec, a
     if complete:
         calibration = _block_calibration(source, temperature, fit, fast, args)
         block = {
-            "calibration": {DEFAULT_ANSWER_TYPE: calibration} if calibration else {},
-            "escalate_below": {DEFAULT_ANSWER_TYPE: suggested} if suggested is not None else {},
+            "calibration": {RATING: calibration} if calibration else {},
+            "escalate_below": {RATING: suggested} if suggested is not None else {},
         }
         if cap_given:
             # The curve was measured under this cap: it goes with the threshold.
@@ -1362,17 +1366,17 @@ def _print_fast_summary(summary: dict) -> None:
               f"Measured at T={summary['rows']['fast_calibrated']['temperature']} under "
               f"max_unseen_mass {summary['max_unseen_mass']} ({cap_source}) — the tune run's "
               "cap must be the same:\n")
-    cal = block["calibration"].get(DEFAULT_ANSWER_TYPE)
+    cal = block["calibration"].get(RATING)
     if cal is None:
         print("      calibration: {}")
     else:
         fields = ", ".join(f'{k}: "{v}"' if k == "fitted_on" else f"{k}: {v}"
                            for k, v in cal.items())
         print("      calibration:")
-        print(f"        {DEFAULT_ANSWER_TYPE}: {{{fields}}}")
+        print(f"        {RATING}: {{{fields}}}")
     if block["escalate_below"]:
-        print(f"      escalate_below: {{{DEFAULT_ANSWER_TYPE}: "
-              f"{block['escalate_below'][DEFAULT_ANSWER_TYPE]}}}")
+        print(f"      escalate_below: {{{RATING}: "
+              f"{block['escalate_below'][RATING]}}}")
     if "max_unseen_mass" in block:
         print(f"      max_unseen_mass: {block['max_unseen_mass']}")
     _print_threshold_check(summary)

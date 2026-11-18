@@ -25,11 +25,13 @@ bind-mounted read-only over the same path in the container), validated here:
     Registry          the entries by id, the default, the ``escalation``
                       model, ``resolve(id)``, ``check_selectable(id)`` (the
                       400 messages), ``fast_ids()`` (where ``mode: "fast"``
-                      may run) and ``public()`` (the GET /models payload —
-                      never a key).
+                      may run), ``prefill_ids()`` (where a hits readout may
+                      write the number — ``fast.prefill``) and ``public()``
+                      (the GET /models payload — never a key).
     ModelSpec         one loaded entry: everything a prompt builder and the
                       transport need (``body()``; ``fast_body()`` for a
-                      readout), plus its own ``ConcurrencyLimit``.
+                      readout; ``prefill_body()`` for a hits readout's
+                      continuation), plus its own ``ConcurrencyLimit``.
 
 **Keys never live in the YAML.** An entry names an environment variable
 (``api_key_env``); its value is read once, at load, into the spec's request
@@ -61,18 +63,26 @@ the ``chat_template_kwargs`` that turn reasoning off, the body extras
 (default ``{temperature: 0}``), ``top_logprobs`` (≥ 11, never above the
 server's ``--max-logprobs``), ``min_coverage`` / ``max_unseen_mass`` (when a
 readout is believed — ``llm.client.call_readout``), ``strip_markers`` (caller
-text that would turn thinking back on), a per-answer-type
-``calibration`` and a per-answer-type ``escalate_below`` (0-100: an
+text that would turn thinking back on), a ``calibration`` and an
+``escalate_below`` keyed by answer type, then a label's kind — ``{rating,
+hits, label: {yesno, choice, levels}}`` (ZT-603 phase 3b; 0-100: an
 ``options.mode: "adaptive"`` criterion escalates when its readout's
-confidence is under it; a type left out is filled with the default at load).
-``ModelSpec.fast_body`` builds the request. No block = fast and adaptive are
+confidence is under it; every leaf left out is filled with the default at
+load) — and ``prefill`` (null = none): whether a hits readout may write the
+number out and resolve the digit branches it did not write by prefilled
+continuations (``extra_body``, ``min_mass``, ``max_calls``, ``end_tokens``;
+set per entry only after the box probe passed for it). Readers ask through
+``FastConfig.calibration_for`` / ``escalate_below_for`` / ``calibrated``,
+never by indexing. ``ModelSpec.fast_body`` builds the request,
+``ModelSpec.prefill_body`` a continuation. No block = fast and adaptive are
 a 400 on that entry; nothing branches on a model name. Load refuses a
 reserved key in ``fast.extra_body`` (as in ``confidence.logprobs.request``,
-plus ``logprobs`` / ``top_logprobs``), ``top_logprobs`` under 11, a
-``max_unseen_mass`` of 0 (it would cap every readout), an unknown
-calibration or escalate_below answer type and a threshold outside 0-100. The
-defaults, that floor (11), the bounds and the answer types are ``config.py``
-§ Fast mode.
+plus ``logprobs`` / ``top_logprobs``, and the two prefill keys any
+``extra_body`` refuses), ``top_logprobs`` under 11, a ``max_unseen_mass`` of
+0 (it would cap every readout), an unknown calibration or escalate_below
+key, a threshold outside 0-100, and a ``prefill`` whose ``min_mass`` is not
+under ``max_unseen_mass``. The defaults, that floor (11) and the bounds are
+``config.py`` § Fast mode.
 
 **The escalation model.** ``CLASSIFIER_ESCALATION_MODEL`` names the ONE entry
 an adaptive criterion escalates to (its reasoned scoring call); unset is the
@@ -92,7 +102,10 @@ adaptive is a 400 at submit.
 ``CLASSIFIER_REFERENCE_SELECT_MAX_TOKENS`` and ``CLASSIFIER_TEXT_CHAR_BUDGET``.
 They are not read any more — there is no fallback — and ``startup_check``
 logs one WARNING naming whichever are still set, so a stale ``.env`` is
-visible rather than silently ignored.
+visible rather than silently ignored. A RENAMED variable
+(``config.RENAMED_ENV``: ``CLASSIFIER_TEXT_MIN_COUNT_CAP`` is
+``CLASSIFIER_HITS_CAP`` since ZT-603 phase 3b) gets its own WARNING naming
+the new name (:func:`renamed_env_set`).
 
 Process flow position: a leaf of the ``llm`` package — it imports no other
 classifier module but ``logger`` and ``config`` (the ``confidence:`` and
@@ -134,15 +147,21 @@ from config import (
     ESCALATE_BELOW_MAX,
     ESCALATE_BELOW_MIN,
     ESCALATION_MODEL_ENV,
-    FAST_ANSWER_TYPES,
     FAST_DEFAULT_ALPHABET,
     FAST_DEFAULT_ESCALATE_BELOW,
     FAST_DEFAULT_EXTRA_BODY,
     FAST_DEFAULT_MAX_UNSEEN_MASS,
     FAST_DEFAULT_MIN_COVERAGE,
+    FAST_DEFAULT_RESOLVE_MAX_CALLS,
+    FAST_DEFAULT_RESOLVE_MIN_MASS,
     FAST_DEFAULT_TOP_LOGPROBS,
     FAST_MIN_ALPHABET,
     FAST_MIN_TOP_LOGPROBS,
+    FAST_PREFILL_DEFAULT_BODY,
+    FAST_PREFILL_DEFAULT_END_TOKENS,
+    LABEL_KINDS,
+    RENAMED_ENV,
+    RENAMED_ENV_WARNING,
 )
 from logger import logger
 
@@ -170,19 +189,24 @@ REMOVED_ENV: tuple[str, ...] = (
 # The call kinds a budget is set per. "box" covers all three box-loop calls
 # (ask, refine, verify) — they answer ~60 tokens of JSON each.
 TOKEN_KINDS: tuple[str, ...] = ("score", "box", "select", "describe")
-# A body kind that spends another kind's budget: a reasoned typed answer
+# A body kind that spends another kind's budget: a reasoned hits or label answer
 # (call kind "answer", llm/answers.py) is a scoring call's size — reasoning
 # plus a short JSON answer — so it uses max_tokens.score. It is NOT a score
 # body: no confidence request (logprobs / n) rides on it. MaxTokens,
 # models.yaml and GET /models max_tokens do not change.
 BODY_BUDGET_KIND: dict[str, str] = {"answer": "score"}
 
+# The body keys that make the server continue a prefilled final assistant
+# message (config.FAST_PREFILL_DEFAULT_BODY): only fast.prefill.extra_body sets
+# them — an extra_body that did would turn every request into a continuation.
+_PREFILL_KEYS = frozenset(FAST_PREFILL_DEFAULT_BODY)
+
 # Body keys the prompt builders own. extra_body may not set them: a silent
 # override of the model name or the token budget is exactly the kind of drift
 # a validated file is for.
 _RESERVED_BODY_KEYS = frozenset({
     "model", "messages", "max_tokens", "max_completion_tokens", "response_format",
-})
+}) | _PREFILL_KEYS
 
 # chat_template_kwargs keys that set a reasoning depth (Muse Glimmer's, the
 # qwen family's). A system_line model may not also send one of these.
@@ -402,24 +426,19 @@ class ConfidenceConfig(_Strict):
 #
 # An entry with a `fast:` block can answer a criterion with reasoning OFF and
 # ONE generated token, read from that token's probabilities
-# (common.logprobs.option_distribution — or, for a typed answer over more
+# (common.logprobs.option_distribution — or, for a label answer over more
 # labels than the entry's label_cap, common.logprobs.code_distribution over
-# 2-3 tokens of number code) instead of from what it wrote. No
+# 2-3 tokens of number code; a hits answer's count, common.logprobs.number_step
+# — one digit, or the number written out with prefilled continuations where
+# fast.prefill allows) instead of from what it wrote. No
 # block = fast is a 400 on this entry (a model that cannot turn reasoning
 # off — Muse Glimmer's lowest level is `low` — simply has none). How the body
-# is built is `ModelSpec.fast_body`; what the readout must look like before
-# it is believed is `min_coverage` / `max_unseen_mass` (llm.client.call_readout).
-# The defaults, the top_logprobs floor, the alphabet and the calibratable
-# answer types are config.py § Fast mode (FAST_DEFAULT_*,
-# FAST_MIN_TOP_LOGPROBS, FAST_MIN_ALPHABET, FAST_ANSWER_TYPES); an entry's
-# own value wins.
-
-# A fast.calibration / fast.escalate_below key: one of config.FAST_ANSWER_TYPES
-# — every answer type: the 1-10 rating and the typed answers (yesno, choice,
-# levels — llm/answers.py). Written out for type checkers (a Literal cannot
-# take a variable); a test pins typing.get_args(FastAnswerType) ==
-# config.FAST_ANSWER_TYPES.
-FastAnswerType = Literal["rating", "yesno", "choice", "levels"]
+# is built is `ModelSpec.fast_body` (`prefill_body` for a continuation); what
+# the readout must look like before it is believed is `min_coverage` /
+# `max_unseen_mass` (llm.client.call_readout / call_hits_readout).
+# The defaults, the top_logprobs floor and the alphabet are config.py § Fast
+# mode (FAST_DEFAULT_*, FAST_MIN_TOP_LOGPROBS, FAST_MIN_ALPHABET,
+# FAST_PREFILL_DEFAULT_*); an entry's own value wins.
 
 # One fast.escalate_below value: the 0-100 readout confidence under which an
 # adaptive criterion escalates (config.ESCALATE_BELOW_MIN / _MAX).
@@ -427,24 +446,113 @@ EscalateBelow = Annotated[int, Field(ge=ESCALATE_BELOW_MIN, le=ESCALATE_BELOW_MA
 
 # Body keys fast.extra_body may not set: the confidence block's reserved keys
 # (model / messages / the token field / response_format / chat_template_kwargs
-# — its own field below — stream / n) plus the two a readout owns.
+# — its own field below — stream / n, the two prefill keys) plus the two a
+# readout owns.
 _FAST_RESERVED = _CONFIDENCE_RESERVED | {"logprobs", "top_logprobs"}
 
 
 class FastCalibration(_Strict):
-    """``fast.calibration.<answer type>`` — a fitted temperature (and, for a
-    two-way answer, a Platt bias) applied to the readout before it is
-    reported (``bin/confidence_calibration.py --mode fast`` fits and prints
-    it, with the ``escalate_below`` its escalation curve suggests)."""
+    """``fast.calibration.rating`` / ``.hits`` / ``.label.choice`` / ``.label.levels`` — a
+    fitted temperature applied to the readout before it is reported
+    (``bin/confidence_calibration.py --mode fast`` fits and prints the rating's, with the
+    ``escalate_below`` its escalation curve suggests; the others are phase 5's)."""
 
     temperature: float = Field(gt=0.0, description="p ∝ exp(logprob / temperature)")
-    bias: float = Field(
-        default=0.0, description="Platt offset — yesno only (p_yes = sigmoid(logit(p) / "
-                                 "temperature + bias)); unused by every other type",
-    )
     n: Optional[int] = Field(default=None, ge=0)
     fitted_on: Optional[str] = None
     ground_truth: Optional[str] = None
+
+
+class PlattCalibration(FastCalibration):
+    """``fast.calibration.label.yesno`` — Platt scaling over the two letters."""
+
+    bias: float = Field(default=0.0, description="p_yes = sigmoid(logit(p) / temperature + bias)")
+
+
+class LabelCalibration(_Strict):
+    """``fast.calibration.label`` — per kind: yesno by Platt, choice / levels by temperature."""
+
+    yesno: Optional[PlattCalibration] = None
+    choice: Optional[FastCalibration] = None
+    levels: Optional[FastCalibration] = None
+
+
+class FastCalibrations(_Strict):
+    """``fast.calibration`` — keyed by answer type, then a label's kind: the key
+    path is the request's own (``options.answer.type``, then ``kind``). A key left out =
+    uncalibrated (the raw readout is reported)."""
+
+    rating: Optional[FastCalibration] = None
+    hits: Optional[FastCalibration] = Field(
+        default=None, description="The one-digit hits readout's temperature over its ten digits "
+                                  "(never applied on the number path).")
+    label: Optional[LabelCalibration] = None
+
+
+class LabelThresholds(_Strict):
+    """``fast.escalate_below.label`` — per kind."""
+
+    yesno: Optional[EscalateBelow] = None
+    choice: Optional[EscalateBelow] = None
+    levels: Optional[EscalateBelow] = None
+
+
+class FastThresholds(_Strict):
+    """``fast.escalate_below`` — the same keys as ``fast.calibration``; every leaf left out is
+    ``config.FAST_DEFAULT_ESCALATE_BELOW`` (filled in at load). A fitted ``rating`` threshold
+    holds for the default bands only (a non-default rating pass block sends its own
+    ``options.escalate_below``)."""
+
+    rating: Optional[EscalateBelow] = None
+    hits: Optional[EscalateBelow] = None
+    label: Optional[LabelThresholds] = None
+
+
+class PrefillConfig(_Strict):
+    """``fast.prefill`` — this entry's server continues a prefilled final assistant message, so
+    a hits readout may write the number out and resolve the digit branches it did not write by
+    short continuation readouts (``llm.client.call_hits_readout``; ZT-603 phase 3b).
+    Absent = no number path here (a hits criterion that needs it is a 400 at submit). Set per
+    entry only after the box probe passed for it."""
+
+    extra_body: dict[str, Any] = Field(
+        default_factory=lambda: dict(FAST_PREFILL_DEFAULT_BODY),
+        description="Merged into a continuation body after fast.extra_body: the keys that make "
+                    "the server continue the final assistant message (vLLM and llama.cpp both "
+                    "take continue_final_message / add_generation_prompt).",
+    )
+    min_mass: float = Field(
+        default=FAST_DEFAULT_RESOLVE_MIN_MASS, gt=0.0, lt=1.0,
+        description="An open digit branch under this path probability is not followed (it "
+                    "stays unresolved, toward the probability cap). Under fast.max_unseen_mass.",
+    )
+    max_calls: int = Field(
+        default=FAST_DEFAULT_RESOLVE_MAX_CALLS, ge=1,
+        description="The most continuation readouts one unit may post (largest open mass "
+                    "first; never retried).",
+    )
+    end_tokens: list[str] = Field(
+        default_factory=lambda: list(FAST_PREFILL_DEFAULT_END_TOKENS),
+        description="Token texts that END a written number besides an empty / whitespace-only "
+                    "token (the server's end-of-answer entry as the logprobs show it).",
+    )
+
+    @field_validator("end_tokens")
+    @classmethod
+    def _end_tokens(cls, value: list[str]) -> list[str]:
+        if not value or any(not isinstance(t, str) or not t for t in value):
+            raise ValueError("fast.prefill.end_tokens is a non-empty list of non-empty strings")
+        return value
+
+    @model_validator(mode="after")
+    def _body(self) -> "PrefillConfig":
+        reserved = sorted((_FAST_RESERVED - _PREFILL_KEYS) & set(self.extra_body))
+        if reserved:
+            raise ValueError(
+                f"fast.prefill.extra_body may not set {reserved} — it carries only what makes "
+                "the server continue the final assistant message"
+            )
+        return self
 
 
 class FastConfig(_Strict):
@@ -491,24 +599,31 @@ class FastConfig(_Strict):
     )
     alphabet: str = Field(
         default=FAST_DEFAULT_ALPHABET,
-        description="The readout letters a typed answer's labels are listed with, in order "
+        description="The readout letters a label answer's labels are listed with, in order "
                     "(each must be one token on this model). label_cap = min(len(alphabet), "
-                    "top_logprobs - 1); a typed answer with more labels writes number codes. "
+                    "top_logprobs - 1); a label answer with more labels writes number codes. "
                     "At least config.FAST_MIN_ALPHABET characters, each once, none a digit, "
                     "whitespace or a bracket / punctuation the matcher trims.",
     )
-    calibration: dict[FastAnswerType, FastCalibration] = Field(
-        default_factory=dict,
-        description="Per answer type: {temperature, bias, n, fitted_on, ground_truth}. "
-                    "{} = uncalibrated (the raw readout is reported).",
+    calibration: FastCalibrations = Field(
+        default_factory=FastCalibrations,
+        description="Keyed by answer type, then a label's kind: {rating, hits, label: {yesno "
+                    "(Platt: temperature, bias), choice, levels}}, each {temperature, n, "
+                    "fitted_on, ground_truth}. A key left out = uncalibrated.",
     )
-    escalate_below: dict[FastAnswerType, EscalateBelow] = Field(
-        default_factory=dict,
-        description="Per answer type, 0-100: an options.mode 'adaptive' criterion on this "
-                    "entry escalates to the escalation model's reasoned call when the "
-                    "readout's confidence (the headline, after calibration) is under it, "
-                    "unless the criterion sends options.escalate_below. A type left out is "
+    escalate_below: FastThresholds = Field(
+        default_factory=FastThresholds,
+        description="The same keys, 0-100: an options.mode 'adaptive' criterion on this entry "
+                    "escalates to the escalation model's reasoned call when the readout's "
+                    "confidence (the headline, after calibration) is under it, unless the "
+                    "criterion sends options.escalate_below. A leaf left out is "
                     "config.FAST_DEFAULT_ESCALATE_BELOW (filled in at load).",
+    )
+    prefill: Optional[PrefillConfig] = Field(
+        default=None,
+        description="null = no number path here: a hits readout that needs the number written "
+                    "out (more than one digit) is a 400. {extra_body, min_mass, max_calls, "
+                    "end_tokens} — set only after the box probe passed for this entry.",
     )
 
     @field_validator("strip_markers")
@@ -549,33 +664,78 @@ class FastConfig(_Strict):
                 f"fast.extra_body may not set {reserved} — the readout builder owns model / "
                 "messages / the token field (1, or a number code's digits + 1) / logprobs / "
                 "top_logprobs, the client reads "
-                "one non-streamed body, response_format and n are dropped, and "
-                "chat_template_kwargs is fast.chat_template_kwargs"
+                "one non-streamed body, response_format and n are dropped, "
+                "chat_template_kwargs is fast.chat_template_kwargs and the prefill keys are "
+                "fast.prefill.extra_body's"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _prefill_under_the_cap(self) -> "FastConfig":
+        """An open branch under ``prefill.min_mass`` is left unresolved and counts toward the
+        cap: at or over ``max_unseen_mass`` one such branch alone would cap the readout."""
+        if self.prefill is not None and self.prefill.min_mass >= self.max_unseen_mass:
+            raise ValueError(
+                f"fast.prefill.min_mass {self.prefill.min_mass} must be under "
+                f"fast.max_unseen_mass {self.max_unseen_mass}: a branch left under it counts "
+                "toward the probability cap"
             )
         return self
 
     @model_validator(mode="after")
     def _every_threshold(self) -> "FastConfig":
-        """``escalate_below`` complete: every answer type, the default where
-        the entry left one out — so ``GET /models`` shows what will run."""
-        self.escalate_below = {
-            t: int(self.escalate_below.get(t, FAST_DEFAULT_ESCALATE_BELOW))
-            for t in FAST_ANSWER_TYPES
-        }
+        """``escalate_below`` complete: every leaf, the default where the entry
+        left one out — so ``GET /models`` shows what will run."""
+        given = self.escalate_below
+        label = given.label or LabelThresholds()
+        self.escalate_below = FastThresholds(
+            rating=FAST_DEFAULT_ESCALATE_BELOW if given.rating is None else given.rating,
+            hits=FAST_DEFAULT_ESCALATE_BELOW if given.hits is None else given.hits,
+            label=LabelThresholds(**{
+                k: FAST_DEFAULT_ESCALATE_BELOW if getattr(label, k) is None else getattr(label, k)
+                for k in LABEL_KINDS
+            }),
+        )
         return self
 
     @property
     def label_cap(self) -> int:
-        """The most labels a typed answer's readout names with one letter each:
+        """The most labels a label answer's readout names with one letter each:
         min(len(alphabet), top_logprobs - 1) — every label must be able to
         show in the top-k with one alternative to spare. Above it the
         readout writes number codes (llm/answers.readout_scheme)."""
         return min(len(self.alphabet), int(self.top_logprobs) - 1)
 
-    def escalate_below_for(self, answer_type: str) -> int:
-        """The threshold an adaptive criterion of ``answer_type`` escalates
-        under on this entry (its ``options.escalate_below`` wins)."""
-        return int(self.escalate_below.get(answer_type, FAST_DEFAULT_ESCALATE_BELOW))
+    @staticmethod
+    def _leaf(block: Any, answer_type: str, kind: Optional[str]) -> Any:
+        if answer_type == "label":
+            if kind not in LABEL_KINDS:
+                raise ValueError(f"a label answer's kind is one of {LABEL_KINDS}, not {kind!r}")
+            return None if block.label is None else getattr(block.label, kind)
+        if answer_type not in ("rating", "hits") or kind is not None:
+            raise ValueError(f"no fast key for answer type {answer_type!r} (kind {kind!r})")
+        return getattr(block, answer_type)
+
+    def calibration_for(self, answer_type: str, kind: Optional[str] = None) -> Optional[FastCalibration]:
+        """The fitted calibration of ``answer_type`` (a label's by its ``kind``), or None.
+
+        Raises:
+            ValueError: An unknown answer type, or a label without a known kind.
+        """
+        return self._leaf(self.calibration, answer_type, kind)
+
+    def escalate_below_for(self, answer_type: str, kind: Optional[str] = None) -> int:
+        """The threshold an adaptive criterion of ``answer_type`` (a label's by its ``kind``)
+        escalates under on this entry (its ``options.escalate_below`` wins)."""
+        return int(self._leaf(self.escalate_below, answer_type, kind))
+
+    def calibrated(self) -> dict[str, Any]:
+        """Which calibrations are fitted, in ``fast.calibration``'s nesting (GET /models)."""
+        return {
+            "rating": self.calibration.rating is not None,
+            "hits": self.calibration.hits is not None,
+            "label": {k: self.calibration_for("label", k) is not None for k in LABEL_KINDS},
+        }
 
     def public(self) -> dict[str, Any]:
         """The GET /models ``fast`` block — never the body extras."""
@@ -585,8 +745,13 @@ class FastConfig(_Strict):
             "max_unseen_mass": self.max_unseen_mass,
             "alphabet": self.alphabet,
             "label_cap": self.label_cap,
-            "calibrated": [t for t in FAST_ANSWER_TYPES if t in self.calibration],
-            "escalate_below": dict(self.escalate_below),
+            "calibrated": self.calibrated(),
+            "escalate_below": self.escalate_below.model_dump(),
+            "prefill": None if self.prefill is None else {
+                "min_mass": self.prefill.min_mass,
+                "max_calls": self.prefill.max_calls,
+                "end_tokens": list(self.prefill.end_tokens),
+            },
         }
 
 
@@ -770,7 +935,7 @@ class ModelSpec:
         asks for (``ConfidenceConfig.score_body``: the logprobs request, or
         ``n`` plus the sampling extras), after ``extra_body`` so a sampling
         override wins for the score call alone. Box, select and describe
-        bodies never change. An ``answer`` call (a reasoned typed answer)
+        bodies never change. An ``answer`` call (a reasoned hits or label answer)
         spends the ``score`` budget (``BODY_BUDGET_KIND``) and carries no
         confidence request — it is never measured.
         """
@@ -794,8 +959,9 @@ class ModelSpec:
 
     def fast_body(self, messages: list[dict], *, max_tokens: int = 1) -> dict[str, Any]:
         """A READOUT request body (``options.mode: "fast"``): one token, or
-        — a typed answer's number code — ``max_tokens`` (the code's width +
-        ``config.FAST_CODES_EXTRA_TOKENS``, ``llm.answers.ReadoutScheme``).
+        — a label answer's number code, a hits count — ``max_tokens`` (the code's
+        width + ``config.FAST_CODES_EXTRA_TOKENS``, ``llm.answers.ReadoutScheme``;
+        a hits readout's ``llm.answers.HitsScheme.max_tokens``).
 
         Beside :meth:`body`, from the entry's ``fast:`` block:
 
@@ -843,6 +1009,30 @@ class ModelSpec:
             out["chat_template_kwargs"] = kwargs
         return out
 
+    def prefill_body(self, messages: list[dict], text: str, *, max_tokens: int) -> dict[str, Any]:
+        """A hits readout's CONTINUATION body (``llm.client.call_hits_readout``): the same
+        messages as its first readout plus a final assistant message ``text`` — the EXACT
+        generated text of the open branch it resolves, lead included (``"[4"``, ``"12"``) — as
+        :meth:`fast_body` builds it, with ``fast.prefill.extra_body`` (which makes the server
+        continue that message) merged after the fast extras, before
+        ``chat_template_kwargs``.
+
+        Raises:
+            ValueError: The entry has no ``fast.prefill`` block, or ``text`` is empty or starts
+                with whitespace (the chat template trims message content, so such a prefix
+                would condition the continuation on another context).
+        """
+        if self.fast is None or self.fast.prefill is None:
+            raise ValueError(f"model {self.id!r} has no fast.prefill block in models.yaml")
+        if not text or text[0].isspace():
+            raise ValueError(f"a continuation's prefill must not be empty or start with whitespace: {text!r}")
+        body = self.fast_body([*messages, {"role": "assistant", "content": text}], max_tokens=max_tokens)
+        kwargs = body.pop("chat_template_kwargs", None)
+        body.update(self.fast.prefill.extra_body)
+        if kwargs is not None:
+            body["chat_template_kwargs"] = kwargs
+        return body
+
     # ── What it supports ──────────────────────────────────────────────────
     @property
     def supports_boxes(self) -> bool:
@@ -865,8 +1055,9 @@ class ModelSpec:
         """The GET /models entry. Never a key value — only whether there is one.
 
         ``fast`` is null without a ``fast:`` block, else ``{top_logprobs,
-        min_coverage, max_unseen_mass, calibrated: [answer types],
-        escalate_below: {answer type: 0-100}}`` — never the body extras."""
+        min_coverage, max_unseen_mass, alphabet, label_cap, calibrated: {rating, hits,
+        label: {yesno, choice, levels}} (booleans), escalate_below: the same keys (0-100),
+        prefill: null | {min_mass, max_calls, end_tokens}}`` — never the body extras."""
         parts = urlsplit(self.url)
         return {
             "id": self.id,
@@ -989,6 +1180,12 @@ class Registry:
         may run on: entries with a ``fast:`` block that are available, in file
         order."""
         return [mid for mid, spec in self.models.items() if spec.supports_fast and spec.available]
+
+    def prefill_ids(self) -> list[str]:
+        """The ids a hits readout may write the number out on (``fast.prefill``), available,
+        in file order — the ones ``config.HITS_NEEDS_PREFILL`` names."""
+        return [mid for mid, spec in self.models.items()
+                if spec.fast is not None and spec.fast.prefill is not None and spec.available]
 
     def total_concurrency(self) -> int:
         """Σ max_concurrent — every request slot the registry can hold at once.
@@ -1167,11 +1364,19 @@ def removed_env_set(env: Optional[Mapping[str, str]] = None) -> list[str]:
     return [name for name in REMOVED_ENV if name in env]
 
 
+def renamed_env_set(env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
+    """The renamed env vars (``config.RENAMED_ENV``, old → new) whose OLD name
+    is still present in ``env`` (default: os.environ)."""
+    env = os.environ if env is None else env
+    return {old: new for old, new in RENAMED_ENV.items() if old in env}
+
+
 def startup_check() -> Registry:
     """Load the registry (raising ``RegistryError`` for a bad file or an
     unknown ``CLASSIFIER_ESCALATION_MODEL``), log what loaded — the default
     marked ``[default]``, the escalation model ``[escalation]`` — warn once
-    about removed env vars still set, and warn when the escalation model is
+    about removed env vars still set, once about renamed ones still set under
+    their old name, and warn when the escalation model is
     unavailable (adaptive criteria are then refused at submit)."""
     registry = get_registry()
     stale = removed_env_set()
@@ -1181,6 +1386,10 @@ def startup_check() -> Registry:
             "them; remove them from .env and the compose file",
             ", ".join(stale), "is" if len(stale) == 1 else "are", registry.path or DEFAULT_PATH,
         )
+    renamed = renamed_env_set()
+    if renamed:
+        logger.warning(RENAMED_ENV_WARNING.format(
+            pairs=", ".join(f"{old} -> {new}" for old, new in renamed.items())))
     for spec in registry.models.values():
         logger.info(
             "models: %s%s%s → %s (%s) vision=%s images=%d concurrent=%d timeout=%gs "

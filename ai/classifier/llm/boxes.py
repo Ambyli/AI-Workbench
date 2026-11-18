@@ -123,8 +123,9 @@ additionally the criterion's ``source="llm"`` region.
 
 **The loop never changes a score or a verdict.** It runs AFTER the scoring
 call, reads that call's score to decide whether there is anything to locate at
-all (below LLM_BBOX_PRESENCE_MIN the model just said the feature is absent, so
-there is not), and only ever adds keys. A criterion whose every attempt was
+all (below the criterion's PASS line — its rating pass block's ``min``,
+:func:`wants_boxes` — the model just said the feature is absent, so there is
+not), and only ever adds keys. A criterion whose every attempt was
 rejected keeps its score and comes back with ``accepted_attempt: null``.
 
 Cost: one ask per attempt, plus one refine and one verify per attempt whose
@@ -147,7 +148,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Mapping, Optional
 
 from common.vision import (
     PageGeometry,
@@ -169,7 +170,6 @@ from config import (
     LLM_BBOX_MAX_AREA,
     LLM_BBOX_MAX_ATTEMPTS,
     LLM_BBOX_MIN_AREA,
-    LLM_BBOX_PRESENCE_MIN,
     LLM_BBOX_REFINE,
     LLM_BBOX_REFINE_MIN_SPAN,
     LLM_BBOX_REFINE_MODE,
@@ -192,6 +192,7 @@ from llm import client, prompts
 from llm.models import ModelSpec
 from logger import logger
 from metrics import llm_bbox_attempts
+from utils import exact
 
 # The marks pass's window OCR, injected by the service (``analysis.context
 # .DocumentContext.window_lines``): a rect ``(left, top, right, bottom)`` in
@@ -398,7 +399,7 @@ class Localization:
 # ---------------------------------------------------------------------------
 
 
-def wants_boxes(hint: str, entry: Any) -> bool:
+def wants_boxes(hint: str, entry: Any, rating_pass: Mapping[str, Any]) -> bool:
     """Is this criterion worth spending the loop's calls on?
 
     Called only for an ``llm`` criterion with ``options.boxes`` set (a `cv` /
@@ -408,22 +409,28 @@ def wants_boxes(hint: str, entry: Any) -> bool:
 
       * the hint is ``presence`` or ``auto`` — "image sharpness" is a
         property of the whole page and boxing it would be a fabrication;
-      * the scoring call gave it LLM_BBOX_PRESENCE_MIN or more — below that
-        line the model has just said the feature is absent, and asking the
-        same model where the thing it cannot see is produces a guess.
+      * the scoring call's score reaches the criterion's PASS line —
+        ``rating_pass["min"]``, its resolved rating pass block (the default
+        block, ``config.DEFAULT_RATING_PASS``, under ``score: false``, which
+        sends none). Below it the model has just said the feature is
+        absent, and asking the same model where the thing it cannot see is
+        produces a guess. It is the criterion's own line, not a service-wide
+        one: a separate presence line could locate features the same result
+        calls FAIL (a located MARGINAL / FAIL), or leave a PASS unlocated.
 
     Args:
-        hint:  The criterion's ``options.hint``.
-        entry: Its scoring-call answer (``{"score", ...}``).
+        hint:        The criterion's ``options.hint``.
+        entry:       Its scoring-call answer (``{"score", ...}``).
+        rating_pass: The criterion's resolved rating pass block (``units.rating_pass``).
     """
     if hint not in ("presence", "auto"):
         return False
     if not isinstance(entry, dict):
         return False
     score = entry.get("score")
-    if not isinstance(score, (int, float)):
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
         return False
-    return score >= LLM_BBOX_PRESENCE_MIN
+    return exact(score) >= exact(rating_pass["min"])
 
 
 # ---------------------------------------------------------------------------

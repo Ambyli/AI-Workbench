@@ -962,7 +962,7 @@ def test_reference_text_on_a_criterion_quotes_each_examples_region(
 @pytest.mark.parametrize("rule, score, verdict, reason", [
     ("any", 9, "PASS", "scored 9"),
     ("all", 4, "MARGINAL", "scored 4"),
-    ("mean", 6, "MARGINAL", None),   # round(6.5) — banker's rounding — is 6
+    ("mean", 6.5, "MARGINAL", None),   # the unrounded mean of 9 and 4 (ZT-603 phase 3b)
 ])
 def test_combine(client, model, refs, rule, score, verdict, reason):
     model.scores = {"alpha house": 9, "beta house": 4}
@@ -1051,15 +1051,39 @@ def test_position_miss_caps_the_score(client, model, refs):
     assert "score capped at" in entry["reason"]
 
 
+def test_a_position_cap_stays_under_the_criterions_pass_line(client, model, refs):
+    """The cap is min(REFERENCE_POSITION_CAP, pass.min - 1) — under a PASS line of 5 a
+    missed position caps a 9 at 4 (MARGINAL under that block), never at the default 6, which
+    would PASS there."""
+    from config import REFERENCE_POSITION_CAP
+
+    model.bbox = FAR_BOX
+    block = {"min": 5, "marginal_min": 3}
+    entry = _entry(_assess(client, {
+        "criteria": [_house(boxes=True, reference={"position": "check"}, answer={"type": "rating", "pass": block})],
+        "references": [refs["pass"]],
+    }))
+    position = entry["detail"]["reference"]["position"]
+    assert position["status"] == "miss" and position["capped_from"] == 9
+    assert REFERENCE_POSITION_CAP >= block["min"]
+    assert (entry["score"], entry["verdict"]) == (block["min"] - 1, "MARGINAL")
+
+
 def test_a_cap_never_raises_a_score(client, model, refs, monkeypatch):
+    """A miss caps at min(REFERENCE_POSITION_CAP, pass.min - 1), even when the constant is
+    raised past the PASS line. The box loop locates only at or over pass.min and the cap
+    sits under it, so a located miss is always lowered, never raised."""
     from analysis import references as analysis_references
 
     monkeypatch.setattr(analysis_references, "REFERENCE_POSITION_CAP", 10)
     model.bbox = FAR_BOX
     entry = _entry(_positioned(client, refs))
     position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] is None
-    assert entry["score"] == 9
+    # The PASS line (7) still bounds it: a 9 is capped at 6.
+    assert position["status"] == "miss" and position["capped_from"] == 9 and entry["score"] == 6
+    for block in ({"min": 7, "marginal_min": 4}, {"min": 9, "marginal_min": 5}, {"min": 2, "marginal_min": 1},
+                  {"min": 1, "marginal_min": 1}):
+        assert analysis_references.position_cap(block) < block["min"] or block["min"] == 1
 
 
 def test_position_unlocated_is_not_capped(client, model, refs):

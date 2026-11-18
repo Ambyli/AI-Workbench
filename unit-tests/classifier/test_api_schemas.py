@@ -114,6 +114,15 @@ def schema_file():
 # A type whose `detail` carries more than its ResultSpec types: cv's
 # `measurements` are its own detector's (`cv_measurements`, generated below).
 DETAIL_CHECKS = {"cv": [{"$ref": "#/$defs/cv_measurements"}]}
+# The aggregate blocks each shape admits, per type (every other type keeps
+# `whole_detail_aggregate` / `mean_detail_aggregate`, so its generated schemas do not change):
+# a text hits mean / sum builds a whole match record with `from` null
+# (`text_whole_detail_aggregate`); an llm hits judged `sum` keeps the stable keys with `from`
+# null (`llm_mean_detail_aggregate`). The shared `mean_detail_aggregate` is NOT widened: no rule
+# ties `detail.aggregate.rule` to `aggregate_used`, so widening it would admit every type's
+# stable-keys detail under `sum`.
+WHOLE_AGGREGATE = {"text": "text_whole_detail_aggregate"}
+MEAN_AGGREGATE = {"llm": "llm_mean_detail_aggregate"}
 
 
 def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
@@ -132,17 +141,21 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
     assert whole_only, (f"{type_}: every required detail key is kept by `mean`, so its two "
                         "detail shapes cannot be told apart by their keys")
     checks = {"allOf": DETAIL_CHECKS[type_]} if type_ in DETAIL_CHECKS else {}
+    whole_aggregate = WHOLE_AGGREGATE.get(type_, "whole_detail_aggregate")
+    mean_aggregate = MEAN_AGGREGATE.get(type_, "mean_detail_aggregate")
     named = " or ".join(f"`{key}`" for key in whole_only)
+    # Only a text hits mean / sum builds a NEW whole detail (one match record, `from` null).
+    record = " or a hits `mean` / `sum`'s whole match record" if type_ in WHOLE_AGGREGATE else ""
     whole = {
         "$comment": generate.generated_comment(source),
         "description": (f"The `detail` of a criterion answered by `{type_}`, in the full shape "
                         f"(`detail_{type_}`) -- a unit's own, a member's kept whole by an aggregate "
-                        "(any / worst / all; every rule under `score: false`) or a scored text `sum`'s "
-                        "record -- or null (skipped, errored)"),
+                        f"(any / worst / all; every rule under `score: false`){record} -- or null "
+                        "(skipped, errored)"),
         "anyOf": [
             {"type": "null"},
             {"$ref": f"#/$defs/detail_{type_}",
-             "properties": {"aggregate": {"$ref": "#/$defs/whole_detail_aggregate"}}, **checks},
+             "properties": {"aggregate": {"$ref": f"#/$defs/{whole_aggregate}"}}, **checks},
         ],
     }
     selector = {
@@ -154,7 +167,7 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
         "if": {"required": ["aggregate"],
                "not": {"anyOf": [{"required": [key]} for key in whole_only]}},
         "then": {"$ref": f"#/$defs/detail_{type_}_mean",
-                 "properties": {"aggregate": {"$ref": "#/$defs/mean_detail_aggregate"}}, **checks},
+                 "properties": {"aggregate": {"$ref": f"#/$defs/{mean_aggregate}"}}, **checks},
         "else": {"$ref": f"#/$defs/{type_}_whole_detail"},
     }
     return {("$defs", f"{type_}_detail"): selector, ("$defs", f"{type_}_whole_detail"): whole}
@@ -197,19 +210,52 @@ def generated_schemas() -> Dict[tuple, Any]:
                                "(the members' mean) and `aggregate`")
         out[("$defs", f"detail_{type_}_mean")] = mean
         out.update(detail_selectors(type_, spec, source))
-    # detail.answer (a typed options.answer), which the llm detail's `answer`
-    # references (FieldSpec.ref): declared field by field beside its producers
-    # (llm.answers.ANSWER_DETAIL), wrapped as FieldSpecs in analysis.llm_eval.
-    from analysis.llm_eval import ANSWER_DETAIL_FIELDS
-    out[("$defs", "answer_detail")] = {
-        "$comment": generate.generated_comment("analysis.llm_eval.ANSWER_DETAIL_FIELDS"),
+    # detail.answer (an llm hits or label options.answer), which the llm detail's `answer`
+    # references (FieldSpec.ref): the union on `type` (common.apidocs.generate.union_on) of the
+    # two shapes, each declared field by field beside its producers (llm.answers.HITS_DETAIL /
+    # LABEL_DETAIL), wrapped as FieldSpecs in analysis.llm_eval.
+    from analysis.llm_eval import HITS_DETAIL_FIELDS, LABEL_DETAIL_FIELDS
+    out[("$defs", "label_answer_detail")] = {
+        "$comment": generate.generated_comment("analysis.llm_eval.LABEL_DETAIL_FIELDS"),
         **generate.fields_object(
-            ANSWER_DETAIL_FIELDS,
-            description=("`detail.answer` -- a typed answer (options.answer yesno / choice / levels): "
-                         "the label, its probabilities and how it was read (a readout) or stated "
-                         "(a reasoned call); an aggregate's is rebuilt from all its members"),
+            LABEL_DETAIL_FIELDS,
+            description=("`detail.answer` of a label answer (options.answer {type: label, kind: yesno / "
+                         "choice / levels}): the label and how it was read (a readout) or stated (a "
+                         "reasoned call) — its distribution and P(pass) are `detail.unit`'s; an "
+                         "aggregate's is rebuilt by its rule (any / worst the kept member's, a mean the "
+                         "mixture's)"),
         ),
     }
+    out[("$defs", "hits_answer_detail")] = {
+        "$comment": generate.generated_comment("analysis.llm_eval.HITS_DETAIL_FIELDS"),
+        **generate.fields_object(
+            HITS_DETAIL_FIELDS,
+            description=("`detail.answer` of an llm hits answer (options.answer {type: hits}): the count "
+                         "and how it was read (one digit, or the number with its digit branches "
+                         "resolved) or stated — its distribution and P(pass) are `detail.unit`'s; an "
+                         "aggregate's is rebuilt by its rule (any / worst the kept member's, a mean / sum "
+                         "the level's count)"),
+        ),
+    }
+    out[("$defs", "answer_detail")] = generate.union_on(
+        "type", {"hits": "#/$defs/hits_answer_detail", "label": "#/$defs/label_answer_detail"},
+        source="analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS",
+        description="`detail.answer` — an llm hits or label answer, its shape picked by its `type`")
+    # detail.unit (every type) and each member's in aggregate.units: the union on `type` of the
+    # three shapes declared in units.UNIT_DETAIL (rating / hits / label). Their values beyond the
+    # JSON kinds (bounds, band keys, bucket items) are the hand-written `unit_detail_values`.
+    from units import UNIT_DETAIL
+    for unit_type, fields in UNIT_DETAIL.items():
+        out[("$defs", f"{unit_type}_unit_detail")] = {
+            "$comment": generate.generated_comment(f"units.UNIT_DETAIL[{unit_type!r}]"),
+            **generate.fields_object(fields, description=f"`detail.unit` of a {unit_type} unit or level"),
+        }
+    out[("$defs", "unit_detail")] = generate.union_on(
+        "type", {t: f"#/$defs/{t}_unit_detail" for t in UNIT_DETAIL}, source="units.UNIT_DETAIL",
+        description=("`detail.unit` — the unit the verdict was judged from: a unit's point, its own "
+                     "distribution and bands; an aggregate level's rule and its result (handed up, its "
+                     "members' units under `units`) — its shape picked by its `type` (rating / hits / "
+                     "label)"))
     functions = {fn.__name__: fn for fn in REGISTRY.values()}
     cases = {}
     for name, fn in sorted(functions.items()):
@@ -298,12 +344,14 @@ def test_introspection(schema_file, app_client, monkeypatch):
     types_ = check(schema_file, "GET", "/criterion-types", app_client.get("/criterion-types"))
     assert types_["types"]["llm"]["result"]["fields"]["value"]["nullable"] is True
     check(schema_file, "GET", "/hints", app_client.get("/hints"))
-    # GET /answer-types: every @answer_spec, and detail.answer's declared keys.
-    from llm.answers import ANSWER_DETAIL, answer_specs
+    # GET /answer-types: every @answer_spec, and detail.answer's declared keys per type.
+    from llm.answers import HITS_DETAIL, LABEL_DETAIL, answer_specs
     answer_types = check(schema_file, "GET", "/answer-types", app_client.get("/answer-types"))
     assert answer_types["types"] == {t: json.loads(json.dumps(s.as_dict()))
                                      for t, s in answer_specs().items()}
-    assert answer_types["result"]["fields"] == {k: f.as_dict() for k, f in ANSWER_DETAIL.items()}
+    assert answer_types["result"]["answer"] == {
+        "hits": {k: f.as_dict() for k, f in HITS_DETAIL.items()},
+        "label": {k: f.as_dict() for k, f in LABEL_DETAIL.items()}}
     assert types_["answer"]["catalog"] == "GET /answer-types"
     check(schema_file, "GET", "/cv-detectors", app_client.get("/cv-detectors"))
     check(schema_file, "GET", "/document-kinds", app_client.get("/document-kinds"))
@@ -355,26 +403,32 @@ def _prompt_text(prompt: dict) -> str:
 
 def _first_label(prompt: dict):
     """A reasoned typed prompt's first listed label (`  - "label"` lines,
-    config.TYPED_LABEL_LINE), or None for any other prompt."""
+    config.LABEL_LINE), or None for any other prompt."""
     import re
 
     import config
 
     text = _prompt_text(prompt)
-    if config.TYPED_INSTRUCTION not in text:
+    if config.LABEL_INSTRUCTION not in text:
         return None
     return json.loads(re.search(r'^  - (".*?")(?: — .*)?$', text, re.M).group(1))
 
 
 @pytest.fixture
 def model(monkeypatch):
-    """A model that answers 8 / PASS — and a typed answer's first label."""
+    """A model that answers 8 / PASS — a label answer's first label, and a hits answer's
+    reasoned prompt (config.HITS_INSTRUCTION) a count of 2."""
+    import config
     from llm import client as llm_client
 
     async def send(prompt):
         label = _first_label(prompt)
-        body = ({"answer": label, "confidence": 80, "reason": "I see it."} if label is not None
-                else {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."})
+        if label is not None:
+            body = {"answer": label, "confidence": 80, "reason": "I see it."}
+        elif config.HITS_INSTRUCTION in _prompt_text(prompt):
+            body = {"count": 2, "confidence": 80, "reason": "I count two of them."}
+        else:
+            body = {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."}
         return {"choices": [{"message": {"content": json.dumps(body)}}]}
 
     monkeypatch.setattr(llm_client, "_send", send)
@@ -698,21 +752,30 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
 _RULES = ("any", "worst", "all", "mean")
 # key -> (criterion name, its options, the rules it takes). `score: false` needs geometry
 # (CriterionInput.can_locate): the llm loop's boxes, a cv feature detector -- so the scored
-# runs use the same criteria, and only `score` differs. A typed llm answer (options.answer,
-# `llm-<answer type>`: its own aggregate branch, analysis.aggregate._typed_level) reports
-# its label under `score: false` (it needs no geometry; the yesno locates where the answer
-# is yes); unjudged it sends no `pass` (_options), and an unjudged choice takes `mean` only.
+# runs use the same criteria, and only `score` differs. An llm hits or label answer
+# (options.answer, `llm-<answer type or kind>`: its own aggregate branch,
+# analysis.aggregate._answer_level) reports its count / label under `score: false` (it needs no
+# geometry; the yesno locates where the answer is yes); unjudged it sends no `pass` (_options),
+# and an unjudged choice takes `mean` only. `text` is a hits record (its default answer, every
+# level a whole match record, `sum` its default), `text-rating` the closeness rating;
+# `llm-rating-pass` a rating under its own pass block; only hits add (`sum`).
 _AGGREGATE_TYPES = {
     "llm": ("has a meter", {"hint": "presence", "boxes": True}, _RULES),
+    "llm-rating-pass": ("has a meter", {"hint": "presence", "boxes": True, "answer": {
+        "type": "rating", "pass": {"min": 8, "marginal_min": 6}}}, _RULES),
+    "llm-hits": ("how many meters", {"answer": {"type": "hits", "pass": {"min": 2}}}, _RULES + ("sum",)),
     "text": ("Net 30", {}, _RULES + ("sum",)),
+    "text-rating": ("Net 30", {"answer": {"type": "rating"}}, _RULES),
     "detector": ("has bicycle", {}, _RULES),
     "cv": ("has text", {}, _RULES),
-    "llm-yesno": ("has a meter", {"boxes": True, "answer": {"type": "yesno"}}, _RULES),
+    "llm-yesno": ("has a meter", {"boxes": True, "answer": {"type": "label", "kind": "yesno"}}, _RULES),
     "llm-choice": ("which document", {"answer": {
-        "type": "choice", "labels": ["utility bill", "permit", {"label": "other", "means": "anything else"}],
-        "pass": ["utility bill"]}}, _RULES),
+        "type": "label", "kind": "choice",
+        "labels": ["utility bill", "permit", {"label": "other", "means": "anything else"}],
+        "pass": {"labels": ["utility bill"]}}}, _RULES),
     "llm-levels": ("how legible", {"answer": {
-        "type": "levels", "levels": ["unreadable", "readable", "crisp"], "pass": ["readable", "crisp"]}},
+        "type": "label", "kind": "levels", "levels": ["unreadable", "readable", "crisp"],
+        "pass": {"labels": ["readable", "crisp"]}}},
         _RULES),
 }
 _UNJUDGED_MEAN_ONLY = {"llm-choice"}       # config.ANSWER_UNJUDGED_CHOICE_MEAN_ONLY
@@ -723,9 +786,28 @@ def _ctype(key: str) -> str:
     return key.split("-")[0]
 
 
+def _answer_type(key: str) -> str:
+    """The answer type an _AGGREGATE_TYPES key resolves to: its options.answer's, else its
+    criterion type's default (config.DEFAULT_ANSWER_TYPE_BY_CRITERION)."""
+    import config
+
+    answer = _AGGREGATE_TYPES[key][1].get("answer")
+    return answer["type"] if answer is not None else config.DEFAULT_ANSWER_TYPE_BY_CRITERION[_ctype(key)]
+
+
+def _reports_answer(key: str) -> bool:
+    """An llm hits or label answer: `detail.answer`, never the rating's keys."""
+    return _ctype(key) == "llm" and _answer_type(key) in ("hits", "label")
+
+
+def _hits_record(key: str) -> bool:
+    """A text hits criterion: its detail is a whole match record at every level."""
+    return _ctype(key) == "text" and _answer_type(key) == "hits"
+
+
 def _options(key: str, scored: bool) -> dict:
-    """The key's options, a typed answer's `pass` dropped when unjudged
-    (exactly one of `pass` and `score: false`)."""
+    """The key's options, an answer's `pass` dropped when unjudged
+    (exactly one of `pass` and `score: false`, every answer type)."""
     options = _AGGREGATE_TYPES[key][1]
     if not scored and "answer" in options:
         options = {**options, "answer": {k: v for k, v in options["answer"].items() if k != "pass"}}
@@ -742,16 +824,16 @@ def _rule_matrix():
             rules = _rules(type_, scored)
             for pages in rules:
                 for documents in rules:
-                    if type_ == "text" and (pages, documents) == ("mean", "sum"):
-                        continue  # refused at submit (config.AGGREGATE_MEAN_THEN_SUM)
                     yield pytest.param(
                         type_, pages, documents, scored,
                         id=f"{type_}-pages_{pages}-documents_{documents}-{'scored' if scored else 'unscored'}")
     # A document-scope text criterion: one unit per document, so only the documents level.
-    for documents in _AGGREGATE_TYPES["text"][2]:
-        for scored in (True, False):
-            yield pytest.param("text", None, documents, scored,
-                               id=f"text_document_scope-documents_{documents}-{'scored' if scored else 'unscored'}")
+    for type_ in ("text", "text-rating"):
+        for documents in _AGGREGATE_TYPES[type_][2]:
+            for scored in (True, False):
+                yield pytest.param(
+                    type_, None, documents, scored,
+                    id=f"{type_}_document_scope-documents_{documents}-{'scored' if scored else 'unscored'}")
 
 
 def _pairing(type_: str, pages, documents: str, scored: bool) -> dict:
@@ -770,6 +852,38 @@ def _pairing(type_: str, pages, documents: str, scored: bool) -> dict:
                 [C(name=name, type=_ctype(type_), score=scored, options=options)])
 
 
+def _units_of(entry: dict) -> list:
+    """Every `detail.unit` in a criterion entry: its own, each member's in its aggregate
+    block (and their members', nested), every unit's own."""
+    detail = entry["detail"] or {}
+    found = [detail.get("unit"), *((detail.get("aggregate") or {}).get("units") or {}).values()]
+    found += [(unit["detail"] or {}).get("unit") for unit in entry["items"]]
+    out = []
+    while found:
+        unit = found.pop()
+        if unit is not None:
+            out.append(unit)
+            found.extend((unit.get("units") or {}).values())
+    return out
+
+
+def _check_buckets(entry: dict) -> None:
+    """What JSON Schema cannot state (it compares no two keys): every bucket list in a
+    `detail.unit` -- a unit's own, every bucket kept -- runs upward by `lo`, each bucket's `hi`
+    null or >= its `lo` (an interval may straddle the points beside it: a measured group), and
+    holds the whole mass (rounded to config.DETAIL_FLOAT_DECIMALS)."""
+    for unit in _units_of(entry):
+        buckets = unit.get("distribution")
+        if not isinstance(buckets, list):
+            continue
+        assert buckets, unit
+        for b in buckets:
+            assert b["hi"] is None or b["hi"] >= b["lo"], buckets
+        for a, b in zip(buckets, buckets[1:]):
+            assert b["lo"] >= a["lo"], buckets
+        assert abs(sum(b["p"] for b in buckets) - 1) < 0.01, buckets
+
+
 def _result_errors(schema_file, result) -> list:
     return schemas.validate(schemas.standalone({"$ref": "#/$defs/assess_result"}, schema_file.defs), result)
 
@@ -782,11 +896,15 @@ def test_every_aggregate_rule_pairing(schema_file, model, detector, type_, pages
     # Both levels really ran: ok, every unit answered, two documents combined last.
     assert entry["status"] == "ok", (entry["status"], entry["reason"])
     assert entry["method"] == _ctype(type_) and entry["scored"] is scored
-    if "answer" in _AGGREGATE_TYPES[type_][1]:
-        # A typed answer kept its own shape: `answer`, rebuilt at both levels, no rating keys.
+    # Keyed on the resolved answer type (options.answer is always resolved on llm and text).
+    answer_type = entry["options_used"].get("answer", {"type": "rating"})["type"]
+    assert answer_type == _answer_type(type_), entry["options_used"]
+    if entry["method"] == "llm" and answer_type in ("hits", "label"):
+        # An llm hits / label answer kept its own shape: `answer`, rebuilt at both levels, no rating keys.
         assert "answer" in entry["detail"] and "confidence" not in entry["detail"], sorted(entry["detail"])
         assert (entry["score"] in (1, 10)) if scored else entry["score"] is None
         assert entry["verdict"] != "MARGINAL"
+    _check_buckets(entry)
     assert entry["aggregate_used"]["pages"] == pages and entry["aggregate_used"]["documents"] == documents
     assert len(entry["items"]) == (2 if pages is None else 4)
     assert all(unit["status"] == "ok" for unit in entry["items"]), [u["reason"] for u in entry["items"]]
@@ -805,34 +923,72 @@ def test_every_aggregate_rule_pairing(schema_file, model, detector, type_, pages
                     f"{sorted(entry['detail'])}; against each shape: {shapes}; whole result: {errors}")
 
 
+# Hand-built units, one per answer type, each valid on its own (unit_detail + unit_detail_values;
+# checked in _wrong_details): a near miss swaps one in where the option's answer type differs.
+_OTHER_UNITS = {
+    "rating": {"type": "hits", "point": 2, "censored": False,
+               "distribution": [{"lo": 2, "hi": 2, "p": 1.0}], "bands": {"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0}},
+    "hits": {"type": "rating", "point": 8, "distribution": [{"lo": 8, "hi": 8, "p": 1.0}],
+             "bands": {"PASS": 1.0, "MARGINAL": 0.0, "FAIL": 0.0, "unsettled": 0.0}},
+    "label": {"type": "rating", "point": 8, "distribution": [{"lo": 8, "hi": 8, "p": 1.0}],
+              "bands": {"PASS": 1.0, "MARGINAL": 0.0, "FAIL": 0.0, "unsettled": 0.0}},
+}
+# Bands another unit type carries, never this one's (unit_detail_values).
+_WRONG_BANDS = {
+    "rating": {"PASS": 1.0, "FAIL": 0.0},                               # a label's: no `unsettled`
+    "hits": {"PASS": 0.5, "MARGINAL": 0.5},                             # no FAIL
+    "label": {"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0},              # a rating's
+}
+
+
 def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
-    """Four real pairings of a `type_` criterion, checked valid -- the two
+    """The real pairings of a `type_` criterion, checked valid -- the two
     shapes under the rule that makes each, and the two the old rule-based
-    choice refused -- then changed into what the producer never emits: why
-    -> the changed result."""
+    choice refused (a text hits record: every level whole, a mean / sum
+    built with `from` null; a type that adds: its `sum` too) -- then changed
+    into what the producer never emits: why -> the changed result."""
     from analysis.result_specs import specs
 
     name = _AGGREGATE_TYPES[type_][0]
     ctype = _ctype(type_)
+    answer_type = _answer_type(type_)
     whole_only = whole_only_keys(specs()[ctype])
     # An unjudged choice takes `mean` only: its unscored run is mean / mean.
     unscored_pages = _rules(type_, False)[0]
+    adds = "sum" in _AGGREGATE_TYPES[type_][2]
     runs = {
         "mean": _pairing(type_, "any", "mean", True),       # a scored mean: stable keys, `from` null
         "kept": _pairing(type_, "mean", "any", True),       # a documents `any` of pages means: kept whole
         "whole": _pairing(type_, "any", "any", True),       # the full shape, `from` the chosen document
         "unscored": _pairing(type_, unscored_pages, "mean", False),  # the full shape under `mean`, `from` set
     }
+    if adds:
+        runs["sum"] = _pairing(type_, "sum", "sum", True)   # hits: one combined record / answer, `from` null
     for label, result in runs.items():
         assert _result_errors(schema_file, result) == [], label
-    detail = {label: _entries(result)[name]["detail"] for label, result in runs.items()}
-    # The two shapes the old choice (by the top-level rule alone) refused.
-    assert detail["kept"]["aggregate"]["rule"] == "any" and not set(whole_only) & set(detail["kept"])
-    assert detail["unscored"]["aggregate"]["rule"] == "mean" and set(whole_only) <= set(detail["unscored"])
-    assert detail["mean"]["aggregate"]["from"] is None and detail["unscored"]["aggregate"]["from"]
+    entries = {label: _entries(result)[name] for label, result in runs.items()}
+    detail = {label: entry["detail"] for label, entry in entries.items()}
+    assert {entry["options_used"].get("answer", {}).get("type", "rating")
+            for entry in entries.values()} == {answer_type}
+    hits_record = _hits_record(type_)
+    if hits_record:
+        # A text hits record is whole at every level: mean / sum build one (`from` null, judged
+        # or not), any keeps a member's (`from` names it) -- text_unit_entry.
+        assert all(set(whole_only) <= set(d) for d in detail.values()), {k: sorted(d) for k, d in detail.items()}
+        assert all(detail[k]["aggregate"]["from"] is None for k in ("mean", "sum", "unscored"))
+        assert detail["kept"]["aggregate"]["from"] and detail["whole"]["aggregate"]["from"]
+    else:
+        # The two shapes the old choice (by the top-level rule alone) refused.
+        assert detail["kept"]["aggregate"]["rule"] == "any" and not set(whole_only) & set(detail["kept"])
+        assert detail["unscored"]["aggregate"]["rule"] == "mean" and set(whole_only) <= set(detail["unscored"])
+        assert detail["mean"]["aggregate"]["from"] is None and detail["unscored"]["aggregate"]["from"]
+    if adds and not hits_record:
+        # An llm hits judged `sum`: the stable keys, `from` null (llm_mean_detail_aggregate).
+        assert detail["sum"]["aggregate"]["rule"] == "sum" and detail["sum"]["aggregate"]["from"] is None
+        assert not set(whole_only) & set(detail["sum"])
 
     mean_keys = set(schema_file.defs[f"detail_{ctype}_mean"]["properties"])
-    typed = "answer" in _AGGREGATE_TYPES[type_][1]
+    typed = _reports_answer(type_)
     # A key only the full shape declares that does not decide the shape (a
     # `when` key) -- and that this criterion may carry -- else one nothing declares.
     foreign = {"hint", "confidence"} if typed else {"answer"}
@@ -871,16 +1027,31 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
         }
         # Its `answer`'s values (answer_detail_values) and type (llm_answer_entry).
         whole_answer = detail["whole"]["answer"]
-        other = next(t for t in ("yesno", "choice", "levels") if t != whole_answer["type"])
-        for why, change in {
-            "a typed `answer` of another answer type": {"type": other},
-            "a typed `answer` from an unknown source": {"source": "guess"},
-            "a typed `answer` read out some other way": {"readout": "hex"},
-            "a typed `answer` confidence over 100": {"confidence": 250},
-        }.items():
+        if answer_type == "label":
+            other = next(k for k in ("yesno", "choice", "levels") if k != whole_answer["kind"])
+            value_changes = {
+                "a typed `answer` of another answer type": {"type": "hits"},
+                "a typed `answer` of another label kind": {"kind": other},
+                "a typed `answer` from an unknown source": {"source": "guess"},
+                "a typed `answer` read out some other way": {"readout": "hex"},
+                "a typed `answer` confidence over 100": {"confidence": 250},
+            }
+            unit_change = ("a typed unit's `answer` of another label kind", {"kind": other})
+        else:
+            value_changes = {
+                "a hits `answer` of another answer type": {"type": "label"},
+                "a hits `answer` carrying a label kind": {"kind": "yesno"},
+                "a hits `answer` from an unknown source": {"source": "guess"},
+                "a hits `answer` read out as letters": {"readout": "letters"},
+                "a hits `answer` confidence over 100": {"confidence": 250},
+                "a hits `answer` with a negative count": {"count": -1},
+                "a hits `answer` posting no readout": {"calls": 0},
+            }
+            unit_change = ("a hits unit's `answer` of another answer type", {"type": "label"})
+        for why, change in value_changes.items():
             answer_keys[why] = changed("whole", detail={**detail["whole"], "answer": {**whole_answer, **change}})
-        answer_keys["a typed unit's `answer` of another answer type"] = changed(
-            "whole", item_detail={**first_item, "answer": {**first_item["answer"], "type": other}})
+        answer_keys[unit_change[0]] = changed(
+            "whole", item_detail={**first_item, "answer": {**first_item["answer"], **unit_change[1]}})
     elif ctype == "llm":
         answer_keys = {
             "a rating detail carrying an `answer`":
@@ -894,8 +1065,115 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
         }
     else:
         answer_keys = {}
+    # detail.unit (unit_type_entry, unit_detail_values): its type is the option's answer type -- the
+    # entry's, a member's in the block (nested too), a unit's; a unit carries its own distribution
+    # and that type's bands, numbers in range; a level its rule and point (a label level also the
+    # distribution and P(pass) its rule read), never a combined distribution, bands or `passing`.
+    level = detail["whole"]["unit"]                 # the documents any's result
+    own = first_item["unit"]                        # a unit's own
+    other_unit = _OTHER_UNITS[answer_type]
+    unit_schema = schemas.standalone({"allOf": [{"$ref": "#/$defs/unit_detail"},
+                                                {"$ref": "#/$defs/unit_detail_values"}]}, schema_file.defs)
+    assert schemas.validate(unit_schema, other_unit) == [], other_unit
+    assert (level["type"], level["rule"], own["type"]) == (answer_type, "any", answer_type), (level, own)
+    assert "rule" not in own and own["bands"] is not None, own
+    members = detail["whole"]["aggregate"]["units"]
+    member = next(iter(members))
+    # Two-page documents: each member is a pages level, its pages' own units nested under it.
+    assert set(members[member]["units"]) and "rule" in members[member], members[member]
+    page = next(iter(members[member]["units"]))
+
+    def with_own(**changes) -> dict:
+        return changed("whole", item_detail={**first_item, "unit": {**own, **changes}})
+
+    def with_level(**changes) -> dict:
+        return changed("whole", detail={**detail["whole"], "unit": {**level, **changes}})
+
+    unit_keys = {
+        "a `detail.unit` of another answer type":
+            changed("whole", detail={**detail["whole"], "unit": other_unit}),
+        "a member's unit (`aggregate.units`) of another answer type":
+            changed("whole", detail={**detail["whole"], "aggregate": block(
+                "whole", units={**members, member: other_unit})}),
+        "a nested member's unit of another answer type":
+            changed("whole", detail={**detail["whole"], "aggregate": block("whole", units={
+                **members, member: {**members[member], "units": {**members[member]["units"], page: other_unit}}})}),
+        "a unit's own `detail.unit` of another answer type":
+            changed("whole", item_detail={**first_item, "unit": other_unit}),
+        "a unit's own `detail.unit` with another type's bands": with_own(bands=_WRONG_BANDS[answer_type]),
+        "a unit's own band over 1": with_own(bands={**own["bands"], "PASS": 1.5}),
+        "a unit's own `detail.unit` without its distribution":
+            changed("whole", item_detail={**first_item, "unit": {k: v for k, v in own.items() if k != "distribution"}}),
+        "a unit's own `detail.unit` tagged with a rule": with_own(rule="any"),
+        "the entry's `detail.unit` carrying its members (`units`)": with_level(units=members),
+        "a `detail.unit` carrying a passing distribution": with_level(
+            passing=[{"lo": 0, "hi": 0, "p": 0.5}, {"lo": 1, "hi": 1, "p": 0.5}]),
+        "a level under a rule its type does not take": with_level(rule="all"),
+    }
+    if answer_type == "label":
+        labels = list(own["distribution"])
+        unit_keys["a label level without its distribution"] = changed(
+            "whole", detail={**detail["whole"], "unit": {k: v for k, v in level.items() if k != "distribution"}})
+        unit_keys["a label distribution probability over 1"] = with_level(distribution={k: 1.5 for k in labels})
+        unit_keys["a label unit of another kind"] = with_level(
+            kind=next(k for k in ("yesno", "choice", "levels") if k != level["kind"]))
+        unit_keys["a nested label unit of another kind"] = changed("whole", detail={**detail["whole"], "aggregate": block(
+            "whole", units={**members, member: {**members[member], "units": {
+                **members[member]["units"],
+                page: {**members[member]["units"][page],
+                       "kind": next(k for k in ("yesno", "choice", "levels") if k != level["kind"])}}}})})
+    else:
+        unit_keys["a level carrying a combined distribution"] = with_level(distribution=own["distribution"])
+        unit_keys["a level carrying bands"] = with_level(bands=own["bands"])
+        unit_keys["a bucket probability over 1"] = with_own(
+            distribution=[{**own["distribution"][0], "p": 1.5}, *own["distribution"][1:]])
+        unit_keys["a bucket without its `hi`"] = with_own(
+            distribution=[{k: v for k, v in own["distribution"][0].items() if k != "hi"}, *own["distribution"][1:]])
+    if answer_type == "rating":
+        unit_keys["a rating point off the 1-10 scale"] = with_level(point=11)
+        unit_keys["a rating level under `sum`"] = with_level(rule="sum")
+    if answer_type == "hits":
+        unit_keys["a hits level without `censored`"] = changed(
+            "whole", detail={**detail["whole"], "unit": {k: v for k, v in level.items() if k != "censored"}})
+        unit_keys["a negative hits point"] = with_level(point=-1)
+    if not adds:
+        # A rating or a label never adds (no_sum_entry; llm_answer_entry, text_unit_entry).
+        unit_keys[f"a {type_} entry under `sum`"] = changed(
+            "whole", aggregate_used={**entries["whole"]["aggregate_used"], "pages": "sum"})
+    if hits_record:
+        return {
+            **unit_keys,
+            "the stable-keys shape under hits":
+                changed("mean", detail={k: v for k, v in detail["mean"].items() if k in mean_keys}),
+            "a hits `mean` with `from` set":
+                changed("mean", detail={**detail["mean"], "aggregate": block("mean", **{"from": "document 0"})}),
+            "a hits `sum` with `from` set":
+                changed("sum", detail={**detail["sum"], "aggregate": block("sum", **{"from": "document 0"})}),
+            "a hits `any` with `from` null":
+                changed("whole", detail={**detail["whole"], "aggregate": block("whole", **{"from": None})}),
+            "a hits record without `count`":
+                changed("mean", detail={k: v for k, v in detail["mean"].items() if k != "count"}),
+            "a hits record without `pass_min`":
+                changed("mean", detail={k: v for k, v in detail["mean"].items() if k != "pass_min"}),
+            "a text-rating entry under `sum`":
+                changed("sum", options_used={**entries["sum"]["options_used"],
+                                             "answer": {"type": "rating", "pass": {"min": 7, "marginal_min": 4}}}),
+            "the full shape without one of its whole-only keys":
+                changed("whole", detail={k: v for k, v in detail["whole"].items() if k != whole_only[0]}),
+            "an aggregate block on a unit's own detail":
+                changed("whole", item_detail={**first_item, "aggregate": detail["whole"]["aggregate"]}),
+        }
+    if adds:
+        # An llm hits judged `sum` IS the stable keys with `from` null; naming a member is not.
+        under_sum = ("the stable-keys shape under `sum` with `from` set",
+                     changed("mean", detail={**detail["mean"], "aggregate": block(
+                         "mean", rule="sum", **{"from": "document 0"})}))
+    else:
+        under_sum = ("the stable-keys shape under `sum`",
+                     changed("mean", detail={**detail["mean"], "aggregate": block("mean", rule="sum")}))
     return {
         **answer_keys,
+        **unit_keys,
         # Its keys.
         "the full shape without one of its whole-only keys":
             changed("whole", detail={k: v for k, v in detail["whole"].items() if k != whole_only[0]}),
@@ -906,8 +1184,7 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
         # Its own aggregate block.
         "a scored `mean` (`from` null) in the full shape":
             changed("mean", detail={**detail["whole"], "aggregate": detail["mean"]["aggregate"]}),
-        "the stable-keys shape under `sum`":
-            changed("mean", detail={**detail["mean"], "aggregate": block("mean", rule="sum")}),
+        under_sum[0]: under_sum[1],
         "the stable-keys shape chosen by any at the pages level":
             changed("kept", detail={**detail["kept"], "aggregate": block("kept", level="pages")}),
         # The entry it is in.
@@ -962,6 +1239,8 @@ def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model
 
     name = _AGGREGATE_TYPES[type_][0]
     whole_only = set(whole_only_keys(specs()[_ctype(type_)]))
+    # A text hits pages mean is itself a whole match record (analysis.aggregate._hits_level).
+    hits_record = _hits_record(type_)
     shapes = set()
     for documents in ("any", "worst", "all"):
         for first, second in (("invoice_native.pdf", "invoice_two_page.pdf"),
@@ -974,10 +1253,14 @@ def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model
             detail = entry["detail"]
             one_page = "document 0" if first == "invoice_native.pdf" else "document 1"
             whole = whole_only <= set(detail)
-            assert whole == (detail["aggregate"]["from"] == one_page), (where, detail["aggregate"])
+            if hits_record:
+                assert whole and detail["aggregate"]["from"] in ("document 0", "document 1"), where
+            else:
+                assert whole == (detail["aggregate"]["from"] == one_page), (where, detail["aggregate"])
             shapes.add("whole" if whole else "mean")
-    # Both shapes really ran: the one-page document was chosen at least once.
-    assert shapes == {"whole", "mean"}, f"{type_}: only {shapes}"
+    # Both shapes really ran: the one-page document was chosen at least once (a text hits record:
+    # only the whole shape exists).
+    assert shapes == ({"whole"} if hits_record else {"whole", "mean"}), f"{type_}: only {shapes}"
 
 
 # -- (b) the artifact routes ---------------------------------------------------------------------

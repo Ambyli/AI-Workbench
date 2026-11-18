@@ -419,6 +419,25 @@ def test_the_startup_warning_names_removed_env_vars(monkeypatch, caplog):
     assert "VISION_LLM_API" in warnings[0] and "CLASSIFIER_MAX_LLM_CALLS" in warnings[0]
 
 
+def test_the_startup_warning_names_a_renamed_env_var_and_its_new_name(monkeypatch, caplog):
+    """CLASSIFIER_TEXT_MIN_COUNT_CAP is CLASSIFIER_HITS_CAP (ZT-603 phase 3b): the old
+    name is not read, and startup says so once, naming the new one."""
+    import config
+
+    monkeypatch.delenv("CLASSIFIER_HITS_CAP", raising=False)
+    monkeypatch.setenv("CLASSIFIER_TEXT_MIN_COUNT_CAP", "50")
+    assert llm_models.renamed_env_set() == {"CLASSIFIER_TEXT_MIN_COUNT_CAP": "CLASSIFIER_HITS_CAP"}
+    assert llm_models.removed_env_set() == []
+    with caplog.at_level(logging.WARNING, logger="classifier"):
+        llm_models.startup_check()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [config.RENAMED_ENV_WARNING.format(
+        pairs="CLASSIFIER_TEXT_MIN_COUNT_CAP -> CLASSIFIER_HITS_CAP")]
+    # Read only under its new name: the old one moves nothing.
+    assert config.HITS_CAP_ENV == "CLASSIFIER_HITS_CAP"
+    assert llm_models.renamed_env_set({"CLASSIFIER_HITS_CAP": "50"}) == {}
+
+
 # ---------------------------------------------------------------------------
 # Precedence: criterion > job > default
 # ---------------------------------------------------------------------------
@@ -582,13 +601,13 @@ def test_references_need_a_vision_model(registry):
 
 
 def test_options_model_is_not_part_of_a_criterions_identity():
-    from api.criterion_options import without_model
+    from api.criterion_options import identity
     from references.resolve import _same
 
     a = CriterionInput(name="q", options={"hint": "presence"})
     b = CriterionInput(name="q", options={"hint": "presence", "model": "muse-glimmer"})
     assert "model" not in a.resolved_options() and b.resolved_options()["model"] == "muse-glimmer"
-    assert without_model(a.resolved_options()) == without_model(b.resolved_options())
+    assert identity(a.resolved_options(), a.type) == identity(b.resolved_options(), b.type)
     assert _same(a, b)
 
 

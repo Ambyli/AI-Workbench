@@ -819,6 +819,28 @@ def test_by_discriminator_checks_each_case():
     assert schemas.validate(schema, {"type": "c", "detail": {}}) == ['$.type: is not one of ["a", "b"]']
 
 
+def test_union_on_checks_each_case_against_the_whole_object():
+    defs = {"hits": {"type": "object", "additionalProperties": False, "required": ["type", "count"],
+                     "properties": {"type": {"const": "hits"}, "count": {"type": "integer"}}},
+            "label": {"type": "object", "additionalProperties": False, "required": ["type", "kind"],
+                      "properties": {"type": {"const": "label"}, "kind": {"type": "string"}}}}
+    union = generate.union_on("type", {"hits": "#/$defs/hits", "label": "#/$defs/label"},
+                              source="pkg.units", description="one unit")
+    assert union["$comment"] == "generated from pkg.units — do not edit" and union["description"] == "one unit"
+    assert generate.is_generated(union)
+    # Stated open at its own level (schemas.open_objects): each case closes the object.
+    assert union["additionalProperties"] is True and schemas.open_objects(union) == []
+    schema = schemas.standalone({"$ref": "#/$defs/union"}, {**defs, "union": union})
+    assert schemas.check_schema(schema) == []
+    assert schemas.validate(schema, {"type": "hits", "count": 3}) == []
+    assert schemas.validate(schema, {"type": "label", "kind": "yesno"}) == []
+    assert schemas.validate(schema, {"type": "hits", "kind": "yesno"}) != []      # the hits case's keys
+    assert schemas.validate(schema, {"type": "label", "count": 3}) != []
+    assert schemas.validate(schema, {"type": "rating"}) == ['$.type: is not one of ["hits", "label"]']
+    assert schemas.validate(schema, {"count": 3}) == ["$: missing required 'type'"]
+    assert schemas.validate(schema, [1]) != []
+
+
 def test_from_mcp_tools():
     tools = [SimpleNamespace(name="run", inputSchema={"type": "object", "properties": {"code": {"type": "string"}},
                                                       "required": ["code"]})]

@@ -7,14 +7,19 @@ survive a container restart — and what makes the ``job_id`` ride INSIDE the
 payload: the row is registered before the payload is written, so the id is
 already known here, and the runner needs it to name the artifact directory.
 
-    PAYLOAD_SCHEMA         — 3: a LIST of documents, each with its kind and
-                             page count as counted at submit. A payload with
+    PAYLOAD_SCHEMA         — 4: a LIST of documents, each with its kind and
+                             page count as counted at submit, and criteria
+                             in the units request shape (ZT-603 phase 3b:
+                             options.answer; a text criterion's
+                             options.min_count is gone). A payload with
                              any other schema was written by an older
-                             container (schema 2: one single-page document;
-                             none: the pre-redesign shapes) and is refused by
-                             the runner by name rather than half-run. Drain
-                             the queue before deploying — see API.md
-                             § Deploying.
+                             container (schema 3: every text criterion's
+                             dump carries "min_count": 1, which this one
+                             refuses as moved; schema 2: one single-page
+                             document; none: the pre-redesign shapes) and is
+                             refused by the runner by name rather than
+                             half-run. Drain the queue before deploying —
+                             see API.md § Deploying.
     SubmittedDocument      — one document as the endpoint resolved it.
     build_assess_payload() — an /assess job's payload.
     build_reference_payload() — a reference creation job's (POST
@@ -53,7 +58,7 @@ from typing import Any, Optional
 
 from api.schemas import AssessRequest, CriterionInput
 
-PAYLOAD_SCHEMA = 3
+PAYLOAD_SCHEMA = 4
 
 
 @dataclass

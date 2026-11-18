@@ -44,7 +44,7 @@ import json
 import pytest
 
 from analysis.references import box_selection, combine, plan_calls
-from config import DOCUMENT_TEXT_HEADING, HINT_RUBRICS
+from config import DEFAULT_RATING_PASS, DOCUMENT_TEXT_HEADING, HINT_RUBRICS
 from llm.prompts import (
     BOX_CANDIDATE_HEADING,
     BOX_REFERENCE_GUARD,
@@ -588,19 +588,27 @@ def test_plan_calls_one_per_call_at_two_images_and_the_cap():
 def _answer(score, reason="r", confidence=50):
     from utils import verdict_from_score
 
-    return {"score": score, "verdict": verdict_from_score(score),
+    return {"score": score, "verdict": verdict_from_score(score, DEFAULT_RATING_PASS),
             "confidence": confidence, "reason": reason}
 
 
 def test_combine_rules():
     answers = [(0, _answer(4, "low", 40)), (1, _answer(9, "high", 90)), (2, _answer(9, "tie"))]
-    best, chosen = combine(answers, "any")
+    best, chosen = combine(answers, "any", DEFAULT_RATING_PASS)
     assert (best["score"], best["reason"], chosen) == (9, "high", 1)
-    worst, chosen = combine(answers, "all")
+    worst, chosen = combine(answers, "all", DEFAULT_RATING_PASS)
     assert (worst["score"], worst["reason"], chosen) == (4, "low", 0)
-    mean, _ = combine(answers[:2], "mean")
-    assert mean["score"] == 6 and mean["verdict"] == "MARGINAL"   # round(6.5) == 6
+    mean, _ = combine(answers[:2], "mean", DEFAULT_RATING_PASS)
+    # The exact mean, unrounded and judged unrounded (was round(6.5) == 6).
+    assert mean["score"] == 6.5 and mean["verdict"] == "MARGINAL"
     assert mean["confidence"] == 65
+    # 6.67 MARGINAL — a mean of (6, 7, 7) was 7 PASS before 3b.
+    three = [(0, _answer(6, "a")), (1, _answer(7, "b")), (2, _answer(7, "c"))]
+    mean, _ = combine(three, "mean", DEFAULT_RATING_PASS)
+    assert (mean["score"], mean["verdict"]) == (6.6667, "MARGINAL")
+    # Judged under the criterion's pass block: PASS from 6.5 under min 6.5.
+    mean, _ = combine(answers[:2], "mean", {"min": 6.5, "marginal_min": 4})
+    assert (mean["score"], mean["verdict"]) == (6.5, "PASS")
 
 
 # ── box_selection / box_examples — what the box loop is shown ──────────────

@@ -11,6 +11,12 @@ keys.
 (``detail_selectors``), and ``test_result_specs.py``, whose ``_check`` tells
 the shapes apart the same way.
 
+``answer_type_of_entry`` -- the unit a criterion entry was judged in
+(``rating`` / ``hits`` / ``label``): its ``options_used.answer.type`` (llm and
+text always carry it), else ``rating`` (cv, detector). A text hits mean /
+sum builds a whole match record (``from`` null), never the stable-keys shape —
+the shape choice reads it (``test_result_specs.py``).
+
 Each is defined once here so the schema and the tests cannot drift apart.
 """
 
@@ -36,3 +42,10 @@ def whole_only_keys(spec) -> list:
     """
     kept = spec.stable() | spec.rebuilt() | {"metric", "value", "aggregate"}
     return [key for key in spec.fields if key in spec.required() and key not in kept]
+
+
+def answer_type_of_entry(entry) -> str:
+    """The answer type a criterion entry was judged in (ZT-603 phase 3b): ``rating``,
+    ``hits`` or ``label`` — ``options_used.answer.type``, else ``rating`` (cv, detector)."""
+    answer = (entry.get("options_used") or {}).get("answer")
+    return answer["type"] if isinstance(answer, dict) and answer.get("type") else "rating"

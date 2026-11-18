@@ -58,9 +58,9 @@ request, never a creation job that fails a minute later:
                      it). Inherited criteria keep their ``key``s, and two
                      sharing one is a 400 (send ``criteria`` explicitly),
                      and lose ``options.reference``, ``options.mode`` and
-                     ``options.escalate_below``. A job with typed-answer
+                     ``options.escalate_below``. A job with hits / label
                      criteria (``options.answer``) and no explicit
-                     ``criteria`` is a 400 (``config.FROM_JOB_TYPED_ANSWER``:
+                     ``criteria`` is a 400 (``config.FROM_JOB_ANSWER``:
                      a reference records reasoned 1-10 answers — the one
                      seam a later phase changes).
                      Each criterion whose type, ``score`` and resolved
@@ -131,7 +131,7 @@ import config
 from config import (
     FROM_JOB_RAN_AS,
     FROM_JOB_READOUT_NOT_COPIED,
-    FROM_JOB_TYPED_ANSWER,
+    FROM_JOB_ANSWER,
     FROM_JOB_THEN_BREAKDOWN,
     FROM_JOB_THEN_RESCORED,
     LLM_BBOX_GRID,
@@ -141,6 +141,7 @@ from config import (
     REFERENCE_MAX_COUNT,
 )
 from jobs.payloads import SubmittedDocument, build_reference_payload
+import units
 from jobs.queue import jobs_registry, queue
 from logger import logger
 from metrics import jobs_total
@@ -409,7 +410,7 @@ def _same_question(a: CriterionInput, b: CriterionInput) -> bool:
     compared either."""
     return (
         a.type == b.type and a.score == b.score
-        and identity(a.resolved_options()) == identity(b.resolved_options())
+        and identity(a.resolved_options(), a.type) == identity(b.resolved_options(), b.type)
     )
 
 
@@ -545,14 +546,14 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
         job_criteria, warning = _legacy_criteria(job_id, result)
         warnings.append(warning)
     if model.criteria is None:
-        # A reference records reasoned 1-10 answers, so the job's typed
+        # A reference records reasoned 1-10 answers, so the job's hits / label
         # criteria cannot be inherited — and dropping them would break a
-        # depends_on on them. The ONE seam a later phase (typed answers in
-        # references) changes. With explicit criteria, _same_question keeps a
-        # typed job answer off any criterion that is not the same question.
+        # depends_on on them. The ONE seam a later phase (hits and label answers
+        # in references) changes. With explicit criteria, _same_question keeps a
+        # hits / label job answer off any criterion that is not the same question.
         typed = [c.name for c in job_criteria if c.reports_answer()]
         if typed:
-            raise _bad(FROM_JOB_TYPED_ANSWER.format(job_id=job_id, names=typed))
+            raise _bad(FROM_JOB_ANSWER.format(job_id=job_id, names=typed))
     # Which of the job's criteria started with a readout, by mode — read from
     # the job's OWN criteria, before the mode is stripped below: an errored
     # fast / adaptive unit (an incomplete or capped readout, and for
@@ -620,10 +621,13 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
                 "score": unit.get("score"), "verdict": unit.get("verdict"),
                 "confidence": unit.get("confidence"), "reason": unit.get("reason"),
                 "error": unit.get("error"), "job_id": job_id,
+                # The unit's own data, kept in the record for a corrected formula.
+                "unit": (unit.get("detail") or {}).get("unit"),
             }
             if c.score and unit.get("status") == "ok" and unit.get("score") is not None:
                 entry["breakdown"] = {
-                    "score": int(unit["score"]), "verdict": unit["verdict"],
+                    # The observed number as stored — never int().
+                    "score": units.as_number(unit["score"]), "verdict": unit["verdict"],
                     "reason": unit.get("reason") or "", "source": "pipeline",
                 }
         located = [

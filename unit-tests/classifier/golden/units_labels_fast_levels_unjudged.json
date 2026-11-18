@@ -1,0 +1,5185 @@
+{
+ "assessment": {
+  "overall_score": null,
+  "overall_verdict": null,
+  "complete": true,
+  "weighted_score_breakdown": null,
+  "per_criterion_scores": {
+   "how legible any any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "any of 2 document(s) → document 1: any of 2 item(s) → item 3: Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 77,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "crisp",
+      "index": 2,
+      "confidence": 70,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.05,
+       "readable": 0.25,
+       "crisp": 0.7
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 1",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "any"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible any worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "worst of 2 document(s) → document 0: any of 2 item(s) → item 1: Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "readable",
+      "index": 1,
+      "confidence": 60,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.3,
+       "readable": 0.6,
+       "crisp": 0.1
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "worst"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible any all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "all of 2 document(s) → document 0: any of 2 item(s) → item 1: Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "readable",
+      "index": 1,
+      "confidence": 60,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.3,
+       "readable": 0.6,
+       "crisp": 0.1
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "all"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible any mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "mean of 2 document answer(s): 'readable' 0.4250.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "readable",
+      "index": 1,
+      "confidence": 42,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.175,
+       "readable": 0.425,
+       "crisp": 0.4
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "mean"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible worst any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "any of 2 document(s) → document 0: worst of 2 item(s) → item 0: Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 90,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.9,
+       "readable": 0.08,
+       "crisp": 0.02
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "any"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible worst worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 0: Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 90,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.9,
+       "readable": 0.08,
+       "crisp": 0.02
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible worst all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "all of 2 document(s) → document 0: worst of 2 item(s) → item 0: Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 90,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.9,
+       "readable": 0.08,
+       "crisp": 0.02
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "all"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible worst mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "mean of 2 document answer(s): 'unreadable' 0.7250.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 73,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.725,
+       "readable": 0.115,
+       "crisp": 0.16
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "mean"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible all any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "any of 2 document(s) → document 0: all of 2 item(s) → item 0: Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 90,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.9,
+       "readable": 0.08,
+       "crisp": 0.02
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "any"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible all worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "worst of 2 document(s) → document 0: all of 2 item(s) → item 0: Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 90,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.9,
+       "readable": 0.08,
+       "crisp": 0.02
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "worst"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible all all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "all of 2 document(s) → document 0: all of 2 item(s) → item 0: Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 90,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.9,
+       "readable": 0.08,
+       "crisp": 0.02
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": 1,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "all"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible all mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "mean of 2 document answer(s): 'unreadable' 0.7250.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 73,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.725,
+       "readable": 0.115,
+       "crisp": 0.16
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "mean"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible mean any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "any of 2 document(s) → document 1: mean of 2 item answer(s): 'crisp' 0.5000.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 88,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "crisp",
+      "index": 2,
+      "confidence": 50,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.3,
+       "readable": 0.2,
+       "crisp": 0.5
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 1",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "any"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible mean worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "worst of 2 document(s) → document 0: mean of 2 item answer(s): 'unreadable' 0.6000.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 60,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.6,
+       "readable": 0.34,
+       "crisp": 0.06
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "worst"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible mean all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "all of 2 document(s) → document 0: mean of 2 item answer(s): 'unreadable' 0.6000.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 60,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.6,
+       "readable": 0.34,
+       "crisp": 0.06
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "all"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "how legible mean mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": false,
+    "score": null,
+    "verdict": null,
+    "confidence": null,
+    "reason": "mean of 2 document answer(s): 'unreadable' 0.4500.",
+    "detail": {
+     "metric": "score",
+     "value": null,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "levels",
+      "label": "unreadable",
+      "index": 0,
+      "confidence": 45,
+      "pass_probability": null,
+      "source": "readout",
+      "calibrated": false,
+      "probabilities": {
+       "unreadable": 0.45,
+       "readable": 0.27,
+       "crisp": 0.28
+      },
+      "coverage": 1.0,
+      "unseen_bound": 0.0,
+      "readout": "letters",
+      "tokens": null,
+      "stated_defaulted": null
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": null,
+       "document 1": null
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "mean"
+     },
+     "mode": "fast",
+     "answer": {
+      "type": "levels",
+      "levels": [
+       {
+        "label": "unreadable",
+        "means": null
+       },
+       {
+        "label": "readable",
+        "means": null
+       },
+       {
+        "label": "crisp",
+        "means": null
+       }
+      ],
+      "pass": null
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.9000, 'readable' 0.0800, 'crisp' 0.0200.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 90,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.9,
+         "readable": 0.08,
+         "crisp": 0.02
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'readable' 0.6000, 'unreadable' 0.3000, 'crisp' 0.1000.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "readable",
+        "index": 1,
+        "confidence": 60,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.3,
+         "readable": 0.6,
+         "crisp": 0.1
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'unreadable' 0.5500, 'crisp' 0.3000, 'readable' 0.1500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "unreadable",
+        "index": 0,
+        "confidence": 55,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.55,
+         "readable": 0.15,
+         "crisp": 0.3
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": null,
+      "verdict": null,
+      "confidence": null,
+      "reason": "Fast readout (no reasoning): 'crisp' 0.7000, 'readable' 0.2500, 'unreadable' 0.0500.",
+      "detail": {
+       "metric": "score",
+       "value": null,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "levels",
+        "label": "crisp",
+        "index": 2,
+        "confidence": 70,
+        "pass_probability": null,
+        "source": "readout",
+        "calibrated": false,
+        "probabilities": {
+         "unreadable": 0.05,
+         "readable": 0.25,
+         "crisp": 0.7
+        },
+        "coverage": 1.0,
+        "unseen_bound": 0.0,
+        "readout": "letters",
+        "tokens": 1,
+        "stated_defaulted": null
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": null,
+   "overall_verdict": null,
+   "complete": true
+  }
+ ],
+ "verdict": null
+}

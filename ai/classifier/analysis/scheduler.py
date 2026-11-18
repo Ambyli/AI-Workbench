@@ -42,7 +42,16 @@ Three rules, all enforced here and nowhere else:
 ``score: false`` does not change how a unit runs — only what is kept: its
 score / verdict / confidence are cleared after it finishes, so it can never
 reach the weighting or satisfy a dependency (the latter was refused at submit
-too).
+too). A RATING unit (``Outcome.unit``) goes with them — the score IS the
+judgement withheld; a hits or label unit stays (it is the report).
+
+**The unit guard** (ZT-603 phase 3b): every evaluator judges from an
+exact unit and sets it (``Outcome.unit``). An ``ok`` return without one is a
+``ValueError`` (``config.UNIT_MISSING``) that fails that unit alone — checked
+on the evaluator's OWN return, before the position check and ``score: false``
+may change or withhold the unit, so no path can forget it. Last,
+``units.attach`` — the ONE writer of a unit's ``detail.unit`` — reports the
+unit that stands (null for a rating under ``score: false``).
 
 Every region a per-item unit returns is re-stamped ``page = item``: the
 evaluators work in one page's frame, and the global item index is the page
@@ -90,9 +99,10 @@ from analysis.context import DocumentContext, DocumentGroup
 from analysis.outcome import Outcome, skipped
 from analysis.result_specs import clear_judgement
 from api.schemas import CriterionInput
-from config import MAX_UNITS_PER_JOB
+from config import MAX_UNITS_PER_JOB, UNIT_MISSING
 from llm.usage import unit_scope
 from logger import logger
+import units
 
 EVALUATORS = {
     "cv": cv_eval.evaluate,
@@ -256,6 +266,16 @@ def _failed(c: CriterionInput, exc: Exception) -> Outcome:
     )
 
 
+def _check_unit(c: CriterionInput, outcome: Outcome) -> None:
+    """The unit guard: an ``ok`` evaluator return carries the unit it was judged from.
+
+    Raises:
+        ValueError: It does not (``config.UNIT_MISSING``) — the caller fails the unit.
+    """
+    if outcome.status == "ok" and outcome.unit is None:
+        raise ValueError(UNIT_MISSING.format(evaluator=c.type, name=c.name))
+
+
 def _unjudged(c: CriterionInput, outcome: Outcome) -> Outcome:
     if not c.score and outcome.status == "ok":
         # Locate without judging: keep the geometry and the explanation,
@@ -263,11 +283,24 @@ def _unjudged(c: CriterionInput, outcome: Outcome) -> Outcome:
         outcome.score = None
         outcome.verdict = None
         outcome.confidence = None
+        # A rating's unit IS the judgement withheld; a hits count or a
+        # label is the report, and stays.
+        if outcome.unit is not None and outcome.unit.type == "rating":
+            outcome.unit = None
         # An llm criterion's detail.value IS the score; it goes with the rest
         # of the judgement. A cv measurement or a text count is not a
         # judgement and stays.
         outcome.detail = clear_judgement(outcome.detail, outcome.method)
     return outcome
+
+
+def _attach(c: CriterionInput, outcome: Outcome) -> Outcome:
+    """``detail.unit`` on an ``ok`` unit (``units.attach``, after ``_unjudged`` — the one
+    writer): the unit that stands, or null for a rating under ``score: false``."""
+    if outcome.status != "ok":
+        return outcome
+    how = units.reporting(c.type, c.resolved_options(), c.score)
+    return units.attach(outcome, how["block"], labels=how["labels"], options=how["options"])
 
 
 async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
@@ -276,6 +309,7 @@ async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
         # Every model call this unit makes is attributed to it (llm.usage).
         with unit_scope(criterion=c.name, item=ctx.item, document=ctx.document):
             outcome = await EVALUATORS[c.type](c, ctx)
+        _check_unit(c, outcome)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — every failure is this unit's alone
@@ -287,7 +321,7 @@ async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
             outcome = ctx.references.finish(c, ctx, outcome)
         except Exception as exc:  # noqa: BLE001 — the check fails this unit alone
             return _failed(c, exc)
-    return _unjudged(c, outcome)
+    return _attach(c, _unjudged(c, outcome))
 
 
 async def _evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
@@ -295,8 +329,9 @@ async def _evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome
     try:
         with unit_scope(criterion=c.name, document=group.index):
             outcome = await DOCUMENT_EVALUATORS[c.type](c, group)
+        _check_unit(c, outcome)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
         return _failed(c, exc)
-    return _unjudged(c, outcome)
+    return _attach(c, _unjudged(c, outcome))

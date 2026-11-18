@@ -126,10 +126,12 @@ services:
       # The thumbnail guard: a page image under this on either axis is a 400.
       - CLASSIFIER_MIN_IMAGE_WIDTH=${CLASSIFIER_MIN_IMAGE_WIDTH:-32}
       - CLASSIFIER_MIN_IMAGE_HEIGHT=${CLASSIFIER_MIN_IMAGE_HEIGHT:-32}
-      # Criterion input caps: longest criterion name, largest text min_count,
-      # most typed-answer labels.
+      # Criterion input caps: longest criterion name, largest hits count
+      # (options.answer pass.min / up_to on text and llm — it replaced
+      # CLASSIFIER_TEXT_MIN_COUNT_CAP, which is no longer read), most
+      # label-answer labels.
       - CLASSIFIER_CRITERION_NAME_MAX_CHARS=${CLASSIFIER_CRITERION_NAME_MAX_CHARS:-200}
-      - CLASSIFIER_TEXT_MIN_COUNT_CAP=${CLASSIFIER_TEXT_MIN_COUNT_CAP:-1000}
+      - CLASSIFIER_HITS_CAP=${CLASSIFIER_HITS_CAP:-1000}
       - CLASSIFIER_ANSWER_MAX_LABELS=${CLASSIFIER_ANSWER_MAX_LABELS:-200}
       # Region layers: where the per-job artifact directories live on the
       # classifier_data volume, how often the sweeper prunes them (and the

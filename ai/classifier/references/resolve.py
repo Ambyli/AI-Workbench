@@ -82,6 +82,7 @@ from config import REFERENCE_AUTO_POOL_MAX, REFERENCE_MAX_PER_CRITERION
 from references.model import Reference
 from references.render import catalogue_entry
 from references.store import ReferenceRegistry
+import units
 
 
 class ReferenceResolutionError(Exception):
@@ -104,6 +105,29 @@ class Resolved:
 
 def _fold(name: str) -> str:
     return name.casefold().strip()
+
+
+def polarity_of(verdict: Any) -> str:
+    """An example's polarity from its verdict: ``pass`` / ``fail``, else ``marginal`` (the
+    contrastive pairing, ``analysis.references.plan_calls``, and the box loop's selection read
+    it)."""
+    return {"PASS": "pass", "FAIL": "fail"}.get(verdict, "marginal")
+
+
+def _block_for(request: AssessRequest):
+    """``(reference criterion name, its record entry) -> rating pass block | None``: the
+    resolved rating pass block of the first request criterion a reference criterion matches
+    (``match_target`` / ``_matches``: by key, else name), None when none does (its
+    stored verdict stands)."""
+    targets = [(c, *match_target(c)) for c in request.criteria if c.guided_by_llm()]
+
+    def block_for(name: str, entry: dict[str, Any]) -> Optional[dict]:
+        for c, by, value in targets:
+            if _matches(by, value, name, entry):
+                return units.rating_pass(c.type, c.resolved_options(), c.score)
+        return None
+
+    return block_for
 
 
 def _fold_key(key: Optional[str]) -> Optional[str]:
@@ -151,7 +175,7 @@ def _same(a: CriterionInput, b: CriterionInput) -> bool:
     references that would run the loop differently today are a conflict."""
     return (
         a.type == b.type
-        and identity(a.resolved_options()) == identity(b.resolved_options())
+        and identity(a.resolved_options(), a.type) == identity(b.resolved_options(), b.type)
         and a.weight == b.weight
         and a.score == b.score
         and a.depends_on == b.depends_on
@@ -211,7 +235,7 @@ def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]
         "title": ref.title,
         "criterion": name,
         "expected": dict(expected),
-        "polarity": {"PASS": "pass", "FAIL": "fail"}.get(verdict, "marginal"),
+        "polarity": polarity_of(verdict),
         "region_source": entry.get("region_source"),
         "regions": list(entry.get("regions") or []),
         "composite": entry.get("composite"),
@@ -320,7 +344,9 @@ async def resolve_references(
                 "resolved": [],
                 "inherited": False,
                 "criteria": criteria_plan,
-                "catalogue": [catalogue_entry(ref) for ref in pool],
+                # The selection prompt's '{name}' was {verdict} ({score}) lines, each
+                # re-judged under the request criterion it matches.
+                "catalogue": [catalogue_entry(ref, _block_for(request)) for ref in pool],
                 "examples": examples,
                 "examples_by_key": examples_by_key,
             },

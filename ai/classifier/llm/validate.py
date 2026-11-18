@@ -19,15 +19,20 @@ that agrees with the score.
                      (``stated_defaulted``), and carry the client's measured
                      confidence keys through (``llm.confidence``).
     clamp_confidence() — the stated 0-100 confidence alone, and whether it
-                     was made up (``clamp_answer`` and the typed validator
+                     was made up (``clamp_answer`` and the answer validators
                      share it).
-    typed_validator() — a typed answer's (``options.answer`` yesno / choice /
-                     levels) reasoned answer: ``{"answer": <label text>,
-                     "confidence", "reason"}`` (``llm.prompts
-                     .ANSWER_SCAFFOLD``), the text matched to a label by
-                     ``llm.answers.label_key`` (a JSON number or — yesno —
-                     a boolean is read as its text first); no match is a
-                     ``ValueError``, which ``call_model`` retries.
+    label_validator() — a label answer's (``options.answer`` {type: label,
+                     kind: yesno / choice / levels}) reasoned answer:
+                     ``{"answer": <label text>, "confidence", "reason"}``
+                     (``llm.prompts.ANSWER_SCAFFOLD``), the text matched to a
+                     label by ``llm.answers.label_key`` (a JSON number or —
+                     yesno — a boolean is read as its text first); no match is
+                     a ``ValueError``, which ``call_model`` retries.
+    hits_validator() — a hits answer's reasoned answer: ``{"count": <whole
+                     number>, "confidence", "reason"}`` (``llm.prompts
+                     .HITS_SCAFFOLD``); a count that is not a whole number
+                     (negative, fractional, a bool, null, a list, words) is a
+                     ``ValueError`` — a retry; a count is never made up.
     description_validator() — a reference description call's answer: one
                      non-empty ``description`` string, whitespace collapsed,
                      cut to the length cap.
@@ -57,6 +62,7 @@ from config import (
 )
 from llm import answers as llm_answers
 from logger import logger
+import units
 from utils import verdict_from_score as _verdict_from_score
 
 
@@ -95,8 +101,9 @@ def find_answer(raw: Any, name: str) -> dict:
 _PASS_THROUGH = ("_score_dist", "_samples", "_confidence_note")
 
 
-def clamp_answer(entry: dict) -> dict:
-    """Clamp one answer to valid ranges and derive the verdict from the score.
+def clamp_answer(entry: dict, rating_pass: Mapping[str, Any]) -> dict:
+    """Clamp one answer to valid ranges and derive the verdict from the score, under the
+    criterion's rating pass block (``rating_pass``; the model's written verdict is discarded).
 
     A missing or non-numeric score becomes ``config.STATED_SCORE_DEFAULT``
     (5) and a missing confidence ``config.STATED_CONFIDENCE_DEFAULT`` (50) —
@@ -114,7 +121,7 @@ def clamp_answer(entry: dict) -> dict:
     reason = entry.get("reason")
     out = {
         "score": score,
-        "verdict": _verdict_from_score(score),
+        "verdict": _verdict_from_score(score, rating_pass),
         "confidence": confidence,
         "reason": str(reason) if reason is not None else "",
         "stated_defaulted": stated_defaulted,
@@ -130,7 +137,7 @@ def clamp_confidence(entry: Mapping[str, Any]) -> tuple[int, bool]:
     .. ``CONFIDENCE_MAX`` (0-100), and whether it was made up: a missing,
     boolean or unreadable value is ``config.STATED_CONFIDENCE_DEFAULT`` (50,
     logged), ``True`` — what ``clamp_answer`` always did, shared with the
-    typed validator."""
+    label and hits validators."""
     raw_confidence = entry.get("confidence")
     try:
         if raw_confidence is None or isinstance(raw_confidence, bool):
@@ -142,17 +149,18 @@ def clamp_confidence(entry: Mapping[str, Any]) -> tuple[int, bool]:
         return STATED_CONFIDENCE_DEFAULT, True
 
 
-def answer_validator(name: str):
-    """A ``call_model`` validator that extracts and clamps ``name``'s answer."""
+def answer_validator(name: str, rating_pass: Mapping[str, Any]):
+    """A ``call_model`` validator that extracts and clamps ``name``'s answer, its verdict
+    under the criterion's rating pass block."""
 
     def _validate(raw: Any) -> dict:
-        return clamp_answer(find_answer(raw, name))
+        return clamp_answer(find_answer(raw, name), rating_pass)
 
     return _validate
 
 
-def _answer_texts(value: Any, type_: str) -> tuple[str, ...]:
-    """A typed answer's ``answer`` value as the text(s) it may spell, tried
+def _answer_texts(value: Any, kind: str) -> tuple[str, ...]:
+    """A label answer's ``answer`` value as the text(s) it may spell, tried
     in order: a string as it is; a JSON integer (not a bool) as its digits,
     then with ``.0``; a finite float as its digits when integral, then as
     written (3.0 -> "3", "3.0" — JSON cannot tell a label "3.0" from 3),
@@ -167,7 +175,7 @@ def _answer_texts(value: Any, type_: str) -> tuple[str, ...]:
     if isinstance(value, str):
         return (value,)
     if isinstance(value, bool):
-        if type_ == "yesno":
+        if kind == "yesno":
             return (YESNO_LABELS[0] if value else YESNO_LABELS[1],)
         raise ValueError(f"'answer' is {str(value).lower()}, not one of the labels")
     if isinstance(value, int):
@@ -192,8 +200,8 @@ def _match(texts: tuple[str, ...], answer: Mapping[str, Any]) -> int:
     raise first
 
 
-def typed_validator(name: str, answer: Mapping[str, Any], judged: bool):
-    """A ``call_model`` validator for a typed answer's reasoned call
+def label_validator(name: str, answer: Mapping[str, Any], judged: bool):
+    """A ``call_model`` validator for a label answer's reasoned call
     (label ``answer/<name>`` or ``escalate_answer/<name>``): ``answer`` is
     the RESOLVED ``options.answer`` and ``judged`` the criterion's
     ``score``.
@@ -203,8 +211,9 @@ def typed_validator(name: str, answer: Mapping[str, Any], judged: bool):
     equality — case, spaces, compatibility forms, quotes, brackets, '.' and
     ':' at the ends ignored; no fuzzy matching);
     the confidence is :func:`clamp_confidence`'s. Judged: score
-    ``SCORE_HI`` when the label is in ``pass``, else ``SCORE_LO``, and the
-    verdict from it (PASS / FAIL); unjudged: both None.
+    ``SCORE_HI`` when the label is in ``pass.labels``, else ``SCORE_LO``, and
+    the verdict from it (PASS / FAIL — ``units.judge_label``); unjudged: both
+    None.
 
     Returns ``{score, verdict, confidence, reason, stated_defaulted, label,
     index}`` (``label`` the canonical text).
@@ -213,7 +222,7 @@ def typed_validator(name: str, answer: Mapping[str, Any], judged: bool):
         ValueError: Not an object with an ``answer``, or no label matches
             (``call_model`` retries, then ``AnswerUnparsed``).
     """
-    type_ = llm_answers.type_of(answer)
+    kind = llm_answers.kind_of(answer)
     labels = [item["label"] for item in llm_answers.labels_of(answer)]
     passes = llm_answers.pass_of(answer) if judged else None
     pass_keys = {llm_answers.label_key(x) for x in passes or ()}
@@ -221,14 +230,13 @@ def typed_validator(name: str, answer: Mapping[str, Any], judged: bool):
     def _validate(raw: Any) -> dict:
         if not isinstance(raw, dict) or "answer" not in raw:
             raise ValueError(f"no 'answer' for {name!r} in the answer: {str(raw)[:200]}")
-        index = _match(_answer_texts(raw["answer"], type_), answer)
+        index = _match(_answer_texts(raw["answer"], kind), answer)
         label = labels[index]
         confidence, stated_defaulted = clamp_confidence(raw)
         reason = raw.get("reason")
         score = verdict = None
         if passes:
-            score = SCORE_HI if llm_answers.label_key(label) in pass_keys else SCORE_LO
-            verdict = _verdict_from_score(score)
+            score, verdict = units.judge_label(1.0 if llm_answers.label_key(label) in pass_keys else 0.0)
         return {
             "score": score,
             "verdict": verdict,
@@ -237,6 +245,67 @@ def typed_validator(name: str, answer: Mapping[str, Any], judged: bool):
             "stated_defaulted": stated_defaulted,
             "label": label,
             "index": index,
+        }
+
+    return _validate
+
+
+def _count(value: Any) -> int:
+    """A stated count: a JSON integer (not a bool), an integral finite float, or a string of
+    ASCII digits — as the whole number it names.
+
+    Raises:
+        ValueError: Anything else — negative, fractional, a bool, null, a list, an object, words
+            (a retry: a count is never made up).
+    """
+    if isinstance(value, bool):
+        raise ValueError(f"'count' is {str(value).lower()}, not a whole number")
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError(f"'count' is {value}, not a whole number of things")
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer() and value >= 0:
+        return int(value)
+    if isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        return int(value.strip())
+    raise ValueError(f"'count' must be a whole number, got {str(value)[:60]}")
+
+
+def hits_validator(name: str, answer: Mapping[str, Any], judged: bool):
+    """A ``call_model`` validator for a hits answer's reasoned call (label ``answer/<name>``
+    or ``escalate_answer/<name>``): ``answer`` is the RESOLVED ``options.answer`` and
+    ``judged`` the criterion's ``score``.
+
+    The model's ``count`` must be a whole number (:func:`_count` — ``3``, ``3.0`` and ``"3"``
+    are 3); anything else is a retry, never made up. The confidence is
+    :func:`clamp_confidence`'s. Judged: ``units.judge_hits_llm`` against ``pass.min`` (PASS
+    ``SCORE_HI`` / FAIL ``SCORE_LO``); unjudged: score and verdict None. A stated count is
+    exact: it states no cap.
+
+    Returns ``{score, verdict, confidence, reason, stated_defaulted, count}``.
+
+    Raises:
+        ValueError: Not an object with a whole-number ``count`` (``call_model`` retries, then
+            ``AnswerUnparsed``).
+    """
+    block = units.pass_block("llm", {"answer": answer}, judged)
+
+    def _validate(raw: Any) -> dict:
+        if not isinstance(raw, dict) or "count" not in raw:
+            raise ValueError(f"no 'count' for {name!r} in the answer: {str(raw)[:200]}")
+        count = _count(raw["count"])
+        confidence, stated_defaulted = clamp_confidence(raw)
+        reason = raw.get("reason")
+        score = verdict = None
+        if block is not None:
+            score, verdict = units.judge_hits_llm(count, block)
+        return {
+            "score": score,
+            "verdict": verdict,
+            "confidence": confidence,
+            "reason": str(reason) if reason is not None else "",
+            "stated_defaulted": stated_defaulted,
+            "count": count,
         }
 
     return _validate

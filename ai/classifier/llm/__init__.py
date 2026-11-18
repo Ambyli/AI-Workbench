@@ -19,14 +19,16 @@
                  item through context vars), written by ``client._post``.
     validate.py  believing the answer only so far: find the criterion's answer,
                  clamp it, recompute the verdict from the clamped score (a
-                 typed answer: match its label, ``typed_validator``).
-    answers.py   typed answers (``options.answer`` yesno / choice / levels):
+                 label answer: match its label, ``label_validator``; a hits
+                 answer: a whole-number count, ``hits_validator``).
+    answers.py   answers (``options.answer`` rating / hits / label + kind):
                  the request models and their checks, the canonical
-                 resolved form, the readout scheme (letters / digits /
-                 number codes), the judging math, aggregation and the
-                 ``@answer_spec`` declarations ``GET /answer-types`` serves —
-                 pure, imported by ``prompts``, ``validate``, ``api`` and
-                 ``analysis``.
+                 resolved form, the readout schemes (a label's letters /
+                 digits / number codes; a hits count's one digit or number
+                 with prefilled continuations), the readouts' rating,
+                 aggregation and the ``@answer_spec`` declarations
+                 ``GET /answer-types`` serves — pure, imported by
+                 ``prompts``, ``validate``, ``api`` and ``analysis``.
     boxes.py     not believing it at all: ask -> validate -> refine (on a
                  grid, or by numbered OCR-line marks) -> verify by crop ->
                  retry, the bounding-box enforcement loop.

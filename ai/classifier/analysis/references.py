@@ -91,8 +91,18 @@ examples' regions are each normalised to their own page
 (``common.vision.normalize_region``) and compared pair by pair — the best
 IoU, and the smallest centre distance / √2. A HIT is IoU ≥ ``min_iou`` or
 offset ≤ CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET; a MISS caps the score at
-CLASSIFIER_REFERENCE_POSITION_CAP (never raises it) and recomputes the
-verdict; nothing located is ``unlocated`` and is not capped. On a ``score:
+``min(CLASSIFIER_REFERENCE_POSITION_CAP, the criterion's pass.min − 1)``,
+floored at ``SCORE_LO`` (a miss never PASSes under the criterion's
+own block — at the default block the configured cap of 6 or less, as before),
+never raises it, and recomputes the verdict under the criterion's pass block;
+nothing located is ``unlocated`` and is not capped.
+
+**Every stored verdict an example shows is re-judged**: an
+example's ``expected.verdict`` — its caption's verdict word — and its
+``polarity`` (which ``plan_calls`` / ``box_selection`` read) are judged again
+from its stored score under the pass block of the request criterion it
+guides (``rejudged``), so a criterion with its own bands sees its examples on
+its own bands. On a ``score:
 false`` criterion the check is reported and changes nothing. No model call.
 
 Every model call goes through ``llm.client``, so its model's
@@ -119,6 +129,7 @@ from common.vision import PageGeometry, Region, center_distance, iou, normalize_
 from analysis.context import OCR_PASSES
 from analysis.ocr import get_ocr_engine
 from analysis.outcome import EvaluationError, Outcome
+import units
 from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_NOT_GUIDED_NOTE,
@@ -133,7 +144,6 @@ from config import (
     REFERENCE_POSITION_CAP,
     REFERENCE_POSITION_MAX_OFFSET,
     REFERENCE_POSITION_MIN_IOU,
-    SCORE_HI,
     SCORE_LO,
 )
 # A module, not names: tests script the model at `llm.client._send`, under
@@ -150,10 +160,12 @@ from llm.prompts import (
 from llm.validate import description_validator, selection_validator
 from logger import logger
 from metrics import reference_calls_total
+from llm.confidence import EXACT_SCORE_KEY
 from references.model import PAGE_FILE
 from references.render import catalogue_text
+from references.resolve import polarity_of
 from references.store import reference_files
-from utils import verdict_from_score
+from utils import exact
 
 _SQRT2 = math.sqrt(2.0)
 
@@ -161,6 +173,16 @@ _SQRT2 = math.sqrt(2.0)
 # ---------------------------------------------------------------------------
 # Planning and combining the guided calls (pure)
 # ---------------------------------------------------------------------------
+
+
+def position_cap(rating_pass: dict) -> Any:
+    """The score a position MISS is capped at under the criterion's rating pass block:
+    ``min(REFERENCE_POSITION_CAP, pass.min − 1)``, floored at ``SCORE_LO`` — a miss never
+    PASSes under the criterion's own block (at the default block the configured cap whenever it
+    is 6 or less: 5 by default, as before). A block whose ``min`` is 1 PASSes every score, so its
+    cap cannot demote. An int when integral (``units.as_number``)."""
+    return units.as_number(max(exact(SCORE_LO), min(exact(REFERENCE_POSITION_CAP),
+                                                     exact(rating_pass["min"]) - 1)))
 
 
 def plan_calls(
@@ -193,32 +215,47 @@ def plan_calls(
     return calls[: max(1, max_calls)]
 
 
-def combine(answers: list[tuple[int, dict]], rule: str) -> tuple[dict, int]:
+def combine(answers: list[tuple[int, dict]], rule: str, rating_pass: dict) -> tuple[dict, int]:
     """``[(call, answer), ...]`` (the survivors) → ``(answer, chosen call)``.
 
     ``any`` keeps the highest score's answer whole (the first, on a tie);
-    ``all`` the lowest's; ``mean`` rounds the mean score, derives the verdict
-    from it, averages the confidence, and keeps the reason of the call
-    closest to the mean.
+    ``all`` the lowest's; ``mean`` is the EXACT mean of the calls' scores, unrounded —
+    stored on its verdict's side of each line (``units.as_number``), the exact value under
+    ``llm.confidence.EXACT_SCORE_KEY`` for the unit — its verdict under the criterion's rating
+    pass block, the confidence averaged, the reason the call's closest to the mean.
     """
     if rule == "all":
         call, answer = min(answers, key=lambda pair: pair[1]["score"])
         return dict(answer), call
     if rule == "mean":
-        scores = [a["score"] for _, a in answers]
-        mean = sum(scores) / len(scores)
-        score = max(SCORE_LO, min(SCORE_HI, int(round(mean))))
-        call, nearest = min(answers, key=lambda pair: abs(pair[1]["score"] - mean))
+        scores = [exact(a["score"]) for _, a in answers]
+        mean = sum(scores, exact(0)) / len(scores)
+        call, nearest = min(answers, key=lambda pair: abs(exact(pair[1]["score"]) - mean))
         confidence = int(round(sum(a["confidence"] for _, a in answers) / len(answers)))
         return {
-            "score": score,
-            "verdict": verdict_from_score(score),
+            "score": units.as_number(mean, units.rating_lines(rating_pass)),
+            "verdict": units.judge_rating(mean, rating_pass),
             "confidence": confidence,
             "reason": nearest["reason"],
+            EXACT_SCORE_KEY: mean,
         }, call
     best = max(a["score"] for _, a in answers)
     call, answer = next(pair for pair in answers if pair[1]["score"] == best)
     return dict(answer), call
+
+
+def rejudged(example: dict[str, Any], rating_pass: dict) -> dict[str, Any]:
+    """``example`` with its ``expected.verdict`` and ``polarity`` judged again from its STORED
+    score under ``rating_pass`` — the pass block of the request criterion it guides —
+    so its caption, its contrastive pairing (``plan_calls``) and the box loop's selection
+    (``box_selection``) all read the criterion's own bands. A stored score that is not a number
+    keeps the stored verdict."""
+    expected = example.get("expected") or {}
+    score = expected.get("score")
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return example
+    verdict = units.judge_rating(score, rating_pass)
+    return {**example, "expected": {**expected, "verdict": verdict}, "polarity": polarity_of(verdict)}
 
 
 def box_selection(
@@ -437,7 +474,7 @@ class JobReferences:
         guided: an empty guide whose note says so
         (``config.FAST_NOT_GUIDED_NOTE`` / ``ADAPTIVE_NOT_GUIDED_NOTE``), so
         its ``detail.reference`` reads ``applied: false`` with the reason. So
-        is a typed answer (``options.answer``; a reference records reasoned
+        is a hits or label answer (``options.answer``; a reference records reasoned
         1-10 answers — ``config.ANSWER_NOT_GUIDED_NOTE``), reasoned too."""
         if c.answered_by_model() and c.reads_out():
             note = ADAPTIVE_NOT_GUIDED_NOTE if c.is_adaptive() else FAST_NOT_GUIDED_NOTE
@@ -457,7 +494,8 @@ class JobReferences:
         if not options.get("use", True):
             return CriterionGuide(c.name, self.mode, options, [],
                                   note="options.reference.use is false")
-        examples = list(entry.get("examples") or [])
+        block = units.rating_pass(c.type, c.resolved_options(), c.score)
+        examples = [rejudged(e, block) for e in entry.get("examples") or []]
         matched = entry.get("matched")
         rule = (
             f"with key {matched!r}" if entry.get("matched_by", "name") == "key"
@@ -567,6 +605,7 @@ class JobReferences:
         value = entry.get("matched") or options.get("criterion") or c.name
         target = value.casefold().strip()
         by_ref = self.plan.get("examples_by_key" if by == "key" else "examples") or {}
+        block = units.rating_pass(c.type, c.resolved_options(), c.score)
         examples = []
         for match in record["matches"]:
             if match["confidence"] < REFERENCE_AUTO_MIN_CONFIDENCE:
@@ -574,7 +613,7 @@ class JobReferences:
             example = (by_ref.get(match["id"]) or {}).get(target)
             if example is None:
                 continue
-            examples.append({**example, "selection": {
+            examples.append({**rejudged(example, block), "selection": {
                 "confidence": match["confidence"], "reason": match["reason"]}})
             if len(examples) >= REFERENCE_MAX_PER_CRITERION:
                 break
@@ -831,13 +870,18 @@ class JobReferences:
                     f"Position check: the located box is not where reference {best_ref} "
                     f"has it (IoU {best_iou:.2f}, offset {best_offset:.2f})"
                 )
-                if outcome.score > REFERENCE_POSITION_CAP:
+                block = units.rating_pass(c.type, c.resolved_options(), c.score)
+                cap = position_cap(block)
+                if exact(outcome.score) > cap:
                     position["capped_from"] = outcome.score
-                    outcome.score = REFERENCE_POSITION_CAP
-                    outcome.verdict = verdict_from_score(REFERENCE_POSITION_CAP)
+                    outcome.score = cap
+                    outcome.verdict = units.judge_rating(cap, block)
+                    # The capped score is a point: the measured distribution no longer
+                    # describes the judged score (API.md § The position check).
+                    outcome.unit = units.rating_unit(cap)
                     if "value" in detail:
-                        detail["value"] = REFERENCE_POSITION_CAP
-                    where += f"; score capped at {REFERENCE_POSITION_CAP}"
+                        detail["value"] = cap
+                    where += f"; score capped at {cap}"
                 outcome.reason = f"{outcome.reason or ''} {where}.".strip()
         ref["position"] = position
         logger.info(

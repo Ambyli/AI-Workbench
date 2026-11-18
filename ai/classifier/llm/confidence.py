@@ -92,12 +92,12 @@ config) and ``common.logprobs`` only.
 from __future__ import annotations
 
 from collections import Counter
-from typing import Any, Iterable, Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
 from common.logprobs import Distribution, OptionReadout, Unresolved, softmax_temperature
 
-# The score scale (SCORE_LO..SCORE_HI; the verdict bands are
-# utils.verdict_from_score's, from the same section), the fast readout's
+# The score scale (SCORE_LO..SCORE_HI; the verdict bands are the criterion's
+# rating pass block — units.rating_bands, the one P(band)), the fast readout's
 # scale (FAST_DIGITS, score = digit + FAST_SCORE_OFFSET) and the reason it
 # reports (it writes none: decision 2, 2026-11-12) are config.py's — § The
 # score scale and the verdict bands, § Prompt wording and § Fast mode.
@@ -105,12 +105,13 @@ from config import (
     DETAIL_FLOAT_DECIMALS,
     FAST_DIGITS,
     FAST_REASON,
+    FAST_REASON_TWO_BANDS,
     FAST_SCORE_OFFSET,
     SCORE_HI,
     SCORE_LO,
 )
 from llm.models import ConfidenceConfig
-from utils import verdict_from_score
+import units
 
 # The scoring field, as the prompt asks for it (llm.prompts) and
 # llm.validate.clamp_answer clamps it to config's SCORE_LO..SCORE_HI.
@@ -122,7 +123,11 @@ BANDS: tuple[str, ...] = ("PASS", "MARGINAL", "FAIL")
 DIST_KEY = "_score_dist"
 SAMPLES_KEY = "_samples"
 NOTE_KEY = "_confidence_note"
-PRIVATE_KEYS: tuple[str, ...] = (DIST_KEY, SAMPLES_KEY, NOTE_KEY)
+# A guided `combine: mean` answer (analysis.references.combine): the EXACT mean its stored
+# `score` was rounded from (ZT-603 phase 3b) — the unit's point. Its measured distribution is
+# DIST_KEY, the mixture of the calls' (combined_answer).
+EXACT_SCORE_KEY = "_score_exact"
+PRIVATE_KEYS: tuple[str, ...] = (DIST_KEY, SAMPLES_KEY, NOTE_KEY, EXACT_SCORE_KEY)
 
 # The detail.confidence keys, in order (declared in analysis.llm_eval's
 # LLM_RESULT; checked by unit-tests/classifier/test_result_specs.py).
@@ -148,20 +153,24 @@ def _r(value: Optional[float]) -> Optional[float]:
 # ---------------------------------------------------------------------------
 
 
-def band_mass(dist: Distribution) -> dict[str, float]:
-    """The probability of each verdict band (``utils.verdict_from_score``).
+def as_dist(dist: Distribution) -> units.Dist:
+    """A measured score distribution as a unit's buckets (``units.Dist``): each value a point,
+    each unresolved group the interval of its values (the mass is somewhere inside)."""
+    rows = [(v, v, p) for v, p in dist.probs.items() if p > 0.0]
+    rows += [(min(u.values), max(u.values), u.mass) for u in dist.unresolved if u.values and u.mass > 0.0]
+    return units.from_buckets(rows)
 
-    A LOWER bound per band: unresolved mass whose possible values fall in
-    two bands ({1, 10}: FAIL or PASS) counts in neither.
+
+def band_mass(dist: Distribution, rating_pass: Mapping[str, Any]) -> dict[str, float]:
+    """The probability of each verdict band under the criterion's rating pass block
+    (``units.rating_bands`` — the one P(band)): PASS, MARGINAL (0.0 when the block has no
+    MARGINAL band), FAIL.
+
+    A LOWER bound per band: unresolved mass whose possible values straddle a line
+    ({1, 10}: FAIL or PASS) counts in neither — it is ``unsettled``.
     """
-    out = {band: 0.0 for band in BANDS}
-    for value, p in dist.probs.items():
-        out[verdict_from_score(value)] += p
-    for u in dist.unresolved:
-        bands = {verdict_from_score(v) for v in u.values}
-        if len(bands) == 1:
-            out[bands.pop()] += u.mass
-    return out
+    got = units.rating_bands(as_dist(dist), rating_pass)
+    return {band: got.get(band, 0.0) for band in BANDS}
 
 
 def mixture(dists: Sequence[Distribution]) -> Distribution:
@@ -216,6 +225,7 @@ def signals(
     stated: Optional[int],
     stated_defaulted: bool,
     *,
+    rating_pass: Mapping[str, Any],
     method: str = "stated",
     source: str = "stated",
     samples: Optional[dict] = None,
@@ -238,7 +248,7 @@ def signals(
     )
     if dist is None:
         return block
-    bands = band_mass(dist)
+    bands = band_mass(dist, rating_pass)
     block.update(
         verdict_probability=_r(bands.get(verdict, 0.0)),
         band={b: _r(p) for b, p in bands.items()},
@@ -268,16 +278,11 @@ def signal_value(block: dict[str, Any], signal: str) -> Optional[float]:
 # ---------------------------------------------------------------------------
 
 
-def assess(answer: dict[str, Any], conf: ConfidenceConfig) -> tuple[dict[str, Any], int]:
-    """``(detail.confidence, the top-level confidence)`` for one answer.
-
-    ``answer`` is a clamped scoring answer (``llm.validate.clamp_answer``:
-    score, verdict, confidence, stated_defaulted) with the private keys
-    ``llm.client.call_model`` attached when it measured something. An answer
-    without them (a test that replaces ``call_model``) reports source
-    ``stated``. Never raises for a missing signal: the fallback is reported,
-    and the block's ``note`` says why.
-    """
+def _measured(answer: dict[str, Any], conf: ConfidenceConfig) -> tuple[Optional[Distribution], Optional[str]]:
+    """``(the distribution the answer was measured to have, the note)`` — the ONE rule
+    :func:`assess` reports and :func:`rating_unit` carries: the answer's measured
+    distribution (``DIST_KEY``) unless the entry measures nothing (``stated``) or a logprobs
+    readout's coverage is under its ``min_coverage`` (then None, and the note says why)."""
     method = conf.method
     dist: Optional[Distribution] = answer.get(DIST_KEY)
     note: Optional[str] = answer.get(NOTE_KEY)
@@ -294,12 +299,42 @@ def assess(answer: dict[str, Any], conf: ConfidenceConfig) -> tuple[dict[str, An
         dist = None
     if method == "stated":
         dist = None
+    return dist, note
+
+
+def rating_unit(answer: dict[str, Any], conf: ConfidenceConfig) -> units.Unit:
+    """A reasoned rating answer's unit (ZT-603 phase 3b): its score, and the distribution
+    :func:`assess` reports when one was measured (logprobs / sampling; ``unresolved`` groups as
+    intervals, :func:`as_dist`) — a point otherwise. A guided ``combine: mean`` answer's point
+    is its EXACT mean (``EXACT_SCORE_KEY``) and its distribution the :func:`mixture` of its
+    calls' measured ones that :func:`combined_answer` put on it."""
+    dist, _ = _measured(answer, conf)
+    measured = dist is not None and (any(p > 0.0 for p in dist.probs.values())
+                                     or any(u.values and u.mass > 0.0 for u in dist.unresolved))
+    point = answer.get(EXACT_SCORE_KEY, answer["score"])
+    return units.rating_unit(point, as_dist(dist) if measured else None)
+
+
+def assess(answer: dict[str, Any], conf: ConfidenceConfig,
+           rating_pass: Mapping[str, Any]) -> tuple[dict[str, Any], int]:
+    """``(detail.confidence, the top-level confidence)`` for one answer.
+
+    ``answer`` is a clamped scoring answer (``llm.validate.clamp_answer``:
+    score, verdict, confidence, stated_defaulted) with the private keys
+    ``llm.client.call_model`` attached when it measured something. An answer
+    without them (a test that replaces ``call_model``) reports source
+    ``stated``. Never raises for a missing signal: the fallback is reported,
+    and the block's ``note`` says why.
+    """
+    method = conf.method
+    dist, note = _measured(answer, conf)
     source = method if dist is not None else conf.fallback
     block = signals(
         dist,
         answer["verdict"],
         answer["confidence"],
         bool(answer.get("stated_defaulted", False)),
+        rating_pass=rating_pass,
         method=method,
         source=source,
         samples=answer.get(SAMPLES_KEY) if method == "sampling" else None,
@@ -351,7 +386,8 @@ def combined_answer(answer: dict[str, Any], members: Iterable[dict[str, Any]]) -
 # ---------------------------------------------------------------------------
 
 
-def rate_readout(readout: OptionReadout, calibration: Optional[Any] = None) -> dict[str, Any]:
+def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
+                 calibration: Optional[Any] = None) -> dict[str, Any]:
     """A 1-10 rating from a digit readout (``config.FAST_DIGITS``; score =
     digit + ``config.FAST_SCORE_OFFSET``, i.e. digit + 1).
 
@@ -371,7 +407,8 @@ def rate_readout(readout: OptionReadout, calibration: Optional[Any] = None) -> d
         over the score distribution) with ``method`` / ``source``
         ``readout``, ``stated`` null, ``headline`` ``readout`` (or
         ``calibrated``, with ``calibrated`` = the headline), the readout's
-        raw ``coverage``, plus ``unseen_bound`` (``READOUT_BLOCK_KEYS``).
+        raw ``coverage``, plus ``unseen_bound`` (``READOUT_BLOCK_KEYS``);
+      * ``unit`` — the score and the score distribution (``units.Unit``).
     """
     if calibration is not None:
         scaled = softmax_temperature(readout.logprobs, float(calibration.temperature))
@@ -379,11 +416,9 @@ def rate_readout(readout: OptionReadout, calibration: Optional[Any] = None) -> d
     else:
         probs = {d: float(readout.probs.get(d, 0.0)) for d in FAST_DIGITS}
     by_score = {int(d) + FAST_SCORE_OFFSET: p for d, p in probs.items()}
-    bands = {band: 0.0 for band in BANDS}
-    for value, p in by_score.items():
-        bands[verdict_from_score(value)] += p
-    verdict = max(("FAIL", "MARGINAL", "PASS"), key=lambda band: bands[band])
-    inside = [v for v in sorted(by_score) if verdict_from_score(v) == verdict]
+    bands = units.rating_bands(units.from_probs(by_score), rating_pass)
+    verdict = max([b for b in ("FAIL", "MARGINAL", "PASS") if b in bands], key=lambda band: bands[band])
+    inside = [v for v in sorted(by_score) if units.judge_rating(v, rating_pass) == verdict]
     score = max(inside, key=lambda v: by_score[v])
     # The probabilities sum to 1 (the readout and softmax_temperature both
     # renormalise); the clamp keeps the declared 0-100 whatever arrives.
@@ -396,7 +431,7 @@ def rate_readout(readout: OptionReadout, calibration: Optional[Any] = None) -> d
         lo=SCORE_LO,
         hi=SCORE_HI,
     )
-    block = signals(dist, verdict, None, False, method="readout", source="readout")
+    block = signals(dist, verdict, None, False, rating_pass=rating_pass, method="readout", source="readout")
     calibrated = calibration is not None
     block["headline"] = "calibrated" if calibrated else "readout"
     block["calibrated"] = confidence if calibrated else None
@@ -405,8 +440,12 @@ def rate_readout(readout: OptionReadout, calibration: Optional[Any] = None) -> d
         "score": score,
         "verdict": verdict,
         "confidence": confidence,
-        "reason": FAST_REASON.format(**{b: bands[b] for b in BANDS}),
+        "reason": (FAST_REASON if "MARGINAL" in bands else FAST_REASON_TWO_BANDS).format(
+            **{b: bands[b] for b in BANDS if b in bands}),
         "block": block,
+        # The unit (ZT-603 phase 3b): the score and the readout's score distribution (after
+        # calibration).
+        "unit": units.rating_unit(score, units.from_probs(by_score)),
     }
 
 

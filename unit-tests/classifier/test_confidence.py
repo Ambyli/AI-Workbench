@@ -46,6 +46,7 @@ from llm import models as llm_models
 from llm import usage as llm_usage
 from llm.models import parse_registry
 from llm.validate import answer_validator, clamp_answer
+from config import DEFAULT_RATING_PASS
 
 # ---------------------------------------------------------------------------
 # Probe-shaped responses
@@ -174,7 +175,7 @@ def _call(monkeypatch, spec, make, label="score/q"):
     monkeypatch.setattr(llm_client, "_send", script)
     answer = asyncio.run(llm_client.call_model(
         spec.body([{"role": "user", "content": "q"}], "score"), label=label,
-        validator=answer_validator("q"), model=spec))
+        validator=answer_validator("q", DEFAULT_RATING_PASS), model=spec))
     return answer, script
 
 
@@ -191,14 +192,14 @@ def _dist(probs, unresolved=(), coverage=1.0, sampled=9):
 def test_band_mass_counts_straddling_unresolved_mass_nowhere():
     d = _dist({9: 0.6, 5: 0.1, 2: 0.05},
               [Unresolved((1, 10), 0.2), Unresolved((8, 9), 0.05)])
-    bands = conf_mod.band_mass(d)
+    bands = conf_mod.band_mass(d, DEFAULT_RATING_PASS)
     assert bands == pytest.approx({"PASS": 0.65, "MARGINAL": 0.1, "FAIL": 0.05})
     assert sum(bands.values()) == pytest.approx(0.8)  # a lower bound
 
 
 def test_signals_block_with_and_without_a_distribution():
     d = _dist({9: 0.75, 4: 0.25}, coverage=0.98)
-    block = conf_mod.signals(d, "PASS", 95, False, method="logprobs", source="logprobs")
+    block = conf_mod.signals(d, "PASS", 95, False, rating_pass=DEFAULT_RATING_PASS, method="logprobs", source="logprobs")
     assert tuple(block) == conf_mod.BLOCK_KEYS
     assert block["verdict_probability"] == 0.75
     assert block["band"] == {"PASS": 0.75, "MARGINAL": 0.25, "FAIL": 0.0}
@@ -210,7 +211,7 @@ def test_signals_block_with_and_without_a_distribution():
     assert block["unresolved"] == [] and block["samples"] is None
     assert (block["stated"], block["stated_defaulted"], block["calibrated"]) == (95, False, None)
 
-    empty = conf_mod.signals(None, "PASS", 50, True)
+    empty = conf_mod.signals(None, "PASS", 50, True, rating_pass=DEFAULT_RATING_PASS)
     assert empty["source"] == "stated" and empty["stated_defaulted"] is True
     assert all(empty[k] is None for k in ("verdict_probability", "band", "distribution",
                                           "expected_score", "entropy_bits", "certainty",
@@ -244,13 +245,13 @@ def test_isotonic_fit_pools_violators_and_apply_interpolates():
 
 
 def test_clamp_answer_says_when_the_confidence_was_made_up():
-    assert clamp_answer({"score": 8, "confidence": 70})["stated_defaulted"] is False
+    assert clamp_answer({"score": 8, "confidence": 70}, DEFAULT_RATING_PASS)["stated_defaulted"] is False
     for bad in ({"score": 8}, {"score": 8, "confidence": "high"},
                 {"score": 8, "confidence": None}, {"score": 8, "confidence": True}):
-        out = clamp_answer(bad)
+        out = clamp_answer(bad, DEFAULT_RATING_PASS)
         assert out["confidence"] == 50 and out["stated_defaulted"] is True
     # The client's private keys survive clamping.
-    out = clamp_answer({"score": 8, "_score_dist": "d", "_confidence_note": "n"})
+    out = clamp_answer({"score": 8, "_score_dist": "d", "_confidence_note": "n"}, DEFAULT_RATING_PASS)
     assert (out["_score_dist"], out["_confidence_note"]) == ("d", "n")
 
 
@@ -269,7 +270,7 @@ def test_muse_shaped_logprobs_are_extracted(registry, monkeypatch):
     dist = answer["_score_dist"]
     assert dist.sampled == 10 and dist.coverage == pytest.approx(0.993)
     assert dist.probs[10] == pytest.approx(0.97 / 0.993)
-    block, headline = conf_mod.assess(answer, spec.confidence)
+    block, headline = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["source"] == "logprobs" and headline == 95
     assert block["verdict_probability"] == pytest.approx(1.0)
 
@@ -281,7 +282,7 @@ def test_qwen_shaped_split_digits_and_reasoning_decoy(registry, monkeypatch):
     dist = answer["_score_dist"]
     assert answer["score"] == 10 and dist.sampled == 10       # not the decoy's 3
     assert dist.probs == pytest.approx({1: 0.18, 8: 0.04, 9: 0.06, 10: 0.72})
-    block, _ = conf_mod.assess(answer, spec.confidence)
+    block, _ = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["verdict_probability"] == pytest.approx(0.82)
     assert block["band"]["FAIL"] == pytest.approx(0.18)
 
@@ -328,7 +329,7 @@ def test_sampling_n_param_is_one_request_holding_n_slots(registry, monkeypatch):
     assert len(script.calls) == 1 and spec.limit.peak == 3
     assert answer["score"] == 8 and answer["confidence"] == 90   # the first sample's
     assert answer["_score_dist"].probs == pytest.approx({3: 0.5, 8: 0.5})
-    block, headline = conf_mod.assess(answer, spec.confidence)
+    block, headline = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["source"] == "sampling" and headline == 90
     assert block["samples"] == {"asked": 3, "answered": 2, "agreement": 0.5, "stated_mean": 75.0}
     assert block["verdict_probability"] == 0.5 and block["coverage"] == 1.0
@@ -360,7 +361,7 @@ def test_sampling_repeat_sends_n_plain_requests(registry, monkeypatch):
     assert len(script.calls) == 3 and all("n" not in body for _, body in script.calls)
     assert spec.limit.peak == 1                                 # one slot per request
     assert answer["score"] == 4                                 # the first answer
-    block, _ = conf_mod.assess(answer, spec.confidence)
+    block, _ = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["samples"]["agreement"] == pytest.approx(0.6667, abs=1e-4)
     assert block["distribution"]["9"] == pytest.approx(0.6667, abs=1e-4)
 
@@ -374,7 +375,7 @@ def test_missing_logprobs_fall_back_to_stated(registry, monkeypatch):
     spec = registry.get("lp")
     answer, _ = _call(monkeypatch, spec, _response([_e("8"), _e(",")], [], logprobs=False))
     assert answer["score"] == 8 and answer["_score_dist"] is None
-    block, headline = conf_mod.assess(answer, spec.confidence)
+    block, headline = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert (block["method"], block["source"], headline) == ("logprobs", "stated", 95)
     assert "no entries at choices.0.logprobs.content" in block["note"]
     assert block["verdict_probability"] is None
@@ -384,14 +385,14 @@ def test_low_coverage_falls_back_to_stated(registry, monkeypatch):
     spec = registry.get("lp")
     answer, _ = _call(monkeypatch, spec, muse([("8", 0.3), (" eight", 0.7)], sampled="8"))
     assert answer["_score_dist"].coverage == pytest.approx(0.3)
-    block, _ = conf_mod.assess(answer, spec.confidence)
+    block, _ = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["source"] == "stated" and "coverage 0.300" in block["note"]
 
 
 def test_a_plain_answer_from_a_replaced_call_model_is_stated(registry):
     plain = {"score": 8, "verdict": "PASS", "confidence": 70, "reason": "r"}
     for mid in ("lp", "st", "nparam"):
-        block, headline = conf_mod.assess(plain, registry.get(mid).confidence)
+        block, headline = conf_mod.assess(plain, registry.get(mid).confidence, DEFAULT_RATING_PASS)
         assert block["source"] == "stated" and headline == 70
         assert (block["note"] is None) == (mid == "st")
 

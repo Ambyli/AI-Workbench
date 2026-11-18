@@ -29,6 +29,7 @@ from analysis.context import DocumentContext
 from analysis.outcome import EvaluationError, Outcome, skipped
 from analysis.result_specs import (
     AGGREGATE_FIELD,
+    UNIT_FIELD,
     METRIC_FIELD,
     VALUE_FIELD,
     FieldSpec,
@@ -36,8 +37,10 @@ from analysis.result_specs import (
     result_spec,
     with_metric,
 )
+import units
 from api.schemas import CriterionInput
 from config import (
+    DEFAULT_RATING_PASS,
     DETAIL_FLOAT_DECIMALS,
     DETECTOR_STRONG_SCORE,
     SCORE_HI,
@@ -64,6 +67,7 @@ DETECTOR_RESULT = ResultSpec(
         "detector_matches": FieldSpec("Boxes found at or above min_score", "integer"),
         "best_score": FieldSpec("The best box's confidence, 0-1; 0 when none", "number"),
         "min_score": FieldSpec("The confidence floor used", "number", stable=True),
+        "unit": UNIT_FIELD,
         "aggregate": AGGREGATE_FIELD,
     },
 )
@@ -140,6 +144,7 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
                 {"detector_matches": 0, "best_score": 0.0, "min_score": threshold},
                 "detector", 0.0,
             ),
+            unit=units.rating_unit(SCORE_LO),
         )
 
     best = max(float(r.score or 0.0) for r in regions)
@@ -147,7 +152,7 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
     return Outcome(
         method="detector",
         score=score,
-        verdict=_verdict_from_score(score),
+        verdict=_verdict_from_score(score, DEFAULT_RATING_PASS),
         confidence=int(round(min(1.0, best) * 100)),
         reason=(
             f"The open-vocabulary detector found {len(regions)} '{name}' box(es); "
@@ -163,4 +168,6 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
             "detector", round(best, DETAIL_FLOAT_DECIMALS),
         ),
         regions=list(regions),
+        # A detector criterion is judged in a fixed rating (default bands): a point.
+        unit=units.rating_unit(score),
     )

@@ -160,20 +160,29 @@
 #                          y in [0, 100]. Re-fit after a model, prompt or
 #                          reasoning change
 #   fast                   OPTIONAL — this entry can answer an llm criterion
-#                          with options.mode "fast": reasoning OFF, ONE
-#                          generated token (a digit 0-9 for the 1-10 rating,
-#                          score = digit + 1; a letter per label for a typed
-#                          answer, options.answer), the answer read from that
-#                          token's probabilities (common.logprobs
-#                          .option_distribution) instead of from what it
-#                          wrote — prefill plus one token, no reason written
-#                          — and the readout of options.mode "adaptive". A
-#                          typed answer with more labels than the entry's
-#                          label_cap (= min(len(alphabet), top_logprobs - 1))
-#                          scales up by itself: the model writes a number
+#                          with options.mode "fast": reasoning OFF, the
+#                          answer read from the generated tokens'
+#                          probabilities instead of from what the model wrote
+#                          — prefill plus a token or a few, no reason written
+#                          — and the readout of options.mode "adaptive". By
+#                          options.answer type: a RATING (the default) is one
+#                          digit 0-9, score = digit + 1 (common.logprobs
+#                          .option_distribution); a LABEL is one letter per
+#                          label (digits 0-9 when a label is itself a
+#                          letter), and above the entry's label_cap (=
+#                          min(len(alphabet), top_logprobs - 1)) a number
 #                          code (10-99 up to 90 labels, 100-999 up to 900)
 #                          over 2-3 tokens, read digit by digit
-#                          (common.logprobs.code_distribution).
+#                          (common.logprobs.code_distribution); a HITS count
+#                          is one digit 0-9 ("9 or more" = 9) when every
+#                          count the criterion needs is under 9 and the entry
+#                          has no `prefill`, else — only on an entry WITH
+#                          `prefill` (below), which always takes it — the
+#                          number written out, its unwritten digit branches
+#                          resolved by short prefilled continuation readouts
+#                          (common.logprobs.number_step / NumberTree; call
+#                          kind `resolve`). A hits need over 9 on an entry
+#                          without `prefill` is a 400 at submit.
 #                          No block = mode "fast" / "adaptive" on this entry
 #                          is a 400 that names the entries that have one.
 #                          Only for a model whose reasoning can be turned OFF
@@ -200,7 +209,8 @@
 #                          top_logprobs. A fast body never carries
 #                          response_format, the sampling n or the confidence
 #                          request keys, and its token field is 1 (a number
-#                          code's digits + 1)
+#                          code's digits + 1; a hits number readout's digits
+#                          + 2, a one-digit hits readout 2)
 #     top_logprobs         alternatives asked for at the answer position
 #                          (default 20, at least 11 so all ten digits fit).
 #                          NEVER above the server's own ceiling: vLLM's
@@ -234,42 +244,82 @@
 #                          back on (ai/jinja/qwen_fixed_chat_template.jinja
 #                          reads <|think_on|>, <|think_low|>, … in any user
 #                          or system text). Default []
-#     alphabet             the readout letters a typed answer's labels are
+#     alphabet             the readout letters a label answer's labels are
 #                          listed with (default A-Z then a-z, 52; each must
 #                          be ONE token on the model — probed 2026-11-13 on
 #                          both qwen entries). At least 2 characters, each
 #                          once, no digit, whitespace or [ ] ( ) . : (an
 #                          invalid one stops the container). label_cap =
 #                          min(len(alphabet), top_logprobs - 1); above it a
-#                          typed answer reads number codes. A label that IS
+#                          label answer reads number codes. A label that IS
 #                          a readout letter (energy ratings A-G) makes that
 #                          criterion read digits 0-9 instead (at most 10
 #                          labels). Set it per entry only when a model splits
 #                          a letter or puts mass on a letter's other-case
 #                          twin (e.g. the 26 capitals: label_cap 26)
-#     calibration          {} (default: the raw readout is reported) | per
-#                          answer type (rating, yesno, choice, levels):
-#                          {temperature, bias, n, fitted_on, ground_truth} —
-#                          p ∝ exp(logprob / temperature) before the verdict
-#                          is read (yesno: Platt, sigmoid(logit(p) /
-#                          temperature + bias); never applied to a number-
-#                          code readout). Fitted and printed by
-#                          bin/confidence_calibration.py --mode fast for
+#     calibration          {} (default: the raw readout is reported) | keyed
+#                          by options.answer type, then a label's kind:
+#                          {rating, hits, label: {yesno, choice, levels}},
+#                          each optional, each {temperature, n, fitted_on,
+#                          ground_truth} (label.yesno adds `bias`) — p ∝
+#                          exp(logprob / temperature) before the verdict is
+#                          read (yesno: Platt, sigmoid(logit(p) /
+#                          temperature + bias); never applied to a label
+#                          number-code readout or a hits number readout —
+#                          only to one-token readouts). Fitted and printed
+#                          by bin/confidence_calibration.py --mode fast for
 #                          rating (a log-loss temperature on labelled pages;
-#                          the typed types are fitted in a later phase).
-#                          Re-fit after a model, prompt or template change
-#     escalate_below       per answer type (rating, yesno, choice, levels),
-#                          0-100: an options.mode "adaptive" criterion on
-#                          this entry escalates to the escalation model
-#                          (above) when the readout's confidence — after
-#                          `calibration`, for its own answer type —
-#                          is under it (a criterion's options.escalate_below
-#                          wins). A type left out is 80 (the default; GET
-#                          /models shows the value in force). Set it from
+#                          hits and label are fitted in a later phase, and
+#                          applied here when set). Re-fit after a model,
+#                          prompt or template change
+#     escalate_below       the same nesting ({rating, hits, label: {yesno,
+#                          choice, levels}}), each 0-100: an options.mode
+#                          "adaptive" criterion on this entry escalates to
+#                          the escalation model (above) when the readout's
+#                          confidence — after `calibration`, for its own
+#                          type and kind — is under it (a criterion's
+#                          options.escalate_below wins). One left out is 80
+#                          (the default; GET /models shows every value in
+#                          force). A fitted `rating` threshold holds for the
+#                          DEFAULT bands only (PASS 7, MARGINAL 4): an
+#                          adaptive rating with its own options.answer pass
+#                          block must send options.escalate_below (a 400
+#                          otherwise). Set it from
 #                          bin/confidence_calibration.py --mode fast's
 #                          escalation curve (escalation rate vs accuracy vs
 #                          model-seconds per threshold), which prints it
 #                          beside the calibration; refit both together
+#     prefill              absent (default) | {extra_body, min_mass,
+#                          max_calls, end_tokens} — this entry's server
+#                          continues a prefilled final assistant message, so
+#                          a fast hits readout writes the number out and
+#                          resolves the digit branches it did not write by
+#                          continuation readouts (the same prompt plus
+#                          {role: assistant, content: <the branch's exact
+#                          text>}; label resolve/<name>#k, call kind
+#                          `resolve`, largest open mass first, never
+#                          retried). Absent = no number path on this entry.
+#                          Set it ONLY after the ZT-603 box probe passed for
+#                          the entry (the server continues the prefix, its
+#                          logprobs agree with the first readout's, the
+#                          number is written bare and its end is visible).
+#                          `prefill: {}` takes every default:
+#       extra_body         merged into a continuation body after the fast
+#                          extra_body. Default {continue_final_message:
+#                          true, add_generation_prompt: false} (vLLM and
+#                          llama.cpp both take them); it may set nothing
+#                          else a fast body reserves
+#       min_mass           an open digit branch under this path probability
+#                          is not followed — it stays unresolved, toward the
+#                          probability cap (default 0.005; above 0 and under
+#                          max_unseen_mass)
+#       max_calls          the most continuation readouts one unit may post
+#                          (default 8, at least 1)
+#       end_tokens         token texts that END a written number besides an
+#                          empty / whitespace-only token — the server's
+#                          end-of-answer entry as its logprobs show it
+#                          (default ["<|im_end|>", "<|endoftext|>"]); a
+#                          text not listed is outside coverage, never an end
 
 default: muse-glimmer
 
@@ -393,7 +443,7 @@ models:
     # bracket variant). top_logprobs 20 = what was probed (llama.cpp's
     # n_probs); thinking is already off in extra_body, said again here so the
     # fast body never depends on it. label_cap = min(52, 20 - 1) = 19: a
-    # typed answer with 20+ labels reads number codes (probed 2026-11-13:
+    # label answer with 20+ labels reads number codes (probed 2026-11-13:
     # 60 and 120 labels written cleanly; the 52 letters are one token each,
     # but 0.025 sits on a letter's other-case twin — moot at a cap of 19).
     fast:
@@ -483,3 +533,16 @@ models:
       calibration:
         rating: {temperature: 1.834, n: 287, fitted_on: "2026-11-16", ground_truth: mixed}
       escalate_below: {rating: 50}
+      # The number path (a fast hits count written out, every digit branch the
+      # model did not write resolved by a prefilled continuation readout).
+      # Probed on the box 2026-11-17 (zt603_3b_probe.sh, synthetic dot pages):
+      # vLLM v0.27.1 continues the prefill (content = the continuation), its
+      # logprobs match the first readout (max |dp| 0.016, KL 0.0015), numbers
+      # are bare and end on <|im_end|> (a default end token), and the whole
+      # tree settled under max_unseen_mass on 12 / 27 / 104 dots in 0 / 4 / 4
+      # continuations of ~0.27 s each. The defaults hold (min_mass 0.005,
+      # max_calls 8). With it, every fast hits count here takes the number
+      # path: the one-digit prompt read a 12-dot page as `1` (p 0.81). The
+      # CPU-bound qwen3.5-4b failed the probe (llama.cpp echoes the prefill; a
+      # 27-dot page stayed capped after 5 calls) and has none.
+      prefill: {}

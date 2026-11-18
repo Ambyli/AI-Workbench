@@ -18,15 +18,16 @@ the prompt with; ``None`` means the registry's default.
                                model there — and written as one ``llm_calls``
                                row linked to its job (``llm.usage``), with the
                                registry id and the URL actually posted to.
-    call_kind()              — label -> fast | escalate | escalate_answer |
-                               score | answer | ask | refine | verify |
-                               select | describe | other (the metric label;
-                               ``escalate`` is an adaptive criterion's
-                               scoring call on the escalation model,
-                               measured like ``score``; ``answer`` /
-                               ``escalate_answer`` are a typed answer's
-                               reasoned call and its escalation — never
-                               measured).
+    call_kind()              — label -> fast | resolve | escalate |
+                               escalate_answer | score | answer | ask |
+                               refine | verify | select | describe | other
+                               (the metric label; ``escalate`` is an
+                               adaptive criterion's scoring call on the
+                               escalation model, measured like ``score``;
+                               ``answer`` / ``escalate_answer`` are a hits or
+                               label answer's reasoned call and its
+                               escalation — never measured; ``resolve`` a
+                               hits readout's prefilled continuation).
     usage_counts()           — a response's prompt / cached / completion /
                                reasoning token counts, None where absent.
     call_model()              — the SCORING call. Retries a parse failure up to
@@ -47,7 +48,7 @@ the prompt with; ``None`` means the registry's default.
                                same prompt gets the same logits), its answer
                                read from the first generated position's
                                probabilities (``common.logprobs
-                               .option_distribution``) — or, for a typed
+                               .option_distribution``) — or, for a label
                                answer's number codes (``codes=(lo, hi)``),
                                digit by digit (``code_distribution``). Raises
                                ``ReadoutIncomplete`` (coverage under
@@ -58,7 +59,18 @@ the prompt with; ``None`` means the registry's default.
                                ``classifier_readout_incomplete_total{model,
                                kind, reason}``; a server's 4xx about
                                logprobs becomes the named ``LLMCallError``
-                               "the server refused top_logprobs K".
+                               "the server refused top_logprobs K". With
+                               ``hits=`` (a hits answer's
+                               ``llm.answers.HitsScheme``) it is
+                               :func:`call_hits_readout`.
+    call_hits_readout()       — a hits answer's readout: the first readout
+                               (one digit, or the number written out —
+                               ``common.logprobs.number_step``), then — on
+                               the number path — one prefilled CONTINUATION
+                               readout per open digit branch (call kind
+                               ``resolve``, largest mass first, at most
+                               ``fast.prefill.max_calls``, never retried),
+                               then the cap check once, on the closed tree.
 
 The difference in failure mode between the first two is the whole reason
 they are separate functions.
@@ -118,17 +130,20 @@ import re
 import time
 import weakref
 from contextvars import ContextVar
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
 from prometheus_client import Counter, Histogram
 
 from common.logprobs import (
     CodeReadout,
+    NumberReadout,
+    NumberTree,
     OptionReadout,
     code_distribution,
     from_samples,
     int_field_distribution,
+    number_step,
     option_distribution,
     resolve_path,
 )
@@ -137,6 +152,17 @@ from config import (
     CODES_CAP_KNOBS,
     CODES_CAP_SUMMARY,
     DETAIL_FLOAT_DECIMALS,
+    FAST_CODES_EXTRA_TOKENS,
+    HITS_CAP_ENV,
+    HITS_CAP_KNOBS,
+    HITS_CAP_PART_SEP,
+    HITS_CAP_PARTS,
+    HITS_CAP_SUMMARY,
+    HITS_DIGIT_TOP,
+    HITS_READOUT_INCOMPLETE,
+    HITS_READOUT_MAX_DIGITS,
+    HITS_READOUT_RESOLVED_OUTSIDE,
+    HITS_READOUT_RUN_PAST,
     HTTP_CONNECT_TIMEOUT,
     MAX_LLM_RETRIES,
     SCORE_HI,
@@ -146,6 +172,9 @@ from llm import confidence as llm_confidence
 from llm import usage as llm_usage
 from llm.models import ModelSpec, get_registry
 from logger import logger
+
+if TYPE_CHECKING:  # llm.answers imports nothing from here; the scheme is only a type
+    from llm import answers as llm_answers
 
 # One pooled client per event loop, so a model call reuses a kept-alive
 # connection instead of opening a new one. Per loop because an AsyncClient's
@@ -248,11 +277,13 @@ readout_incomplete = Counter(
 )
 
 # label prefix -> call kind. The callers' labels are "score/<name>",
-# "score/<name>/ref<k>", "fast/<name>" (a one-token readout, call_readout —
-# a typed answer's included), "escalate/<name>" (an adaptive criterion's
-# reasoned scoring call on the escalation model), "answer/<name>" (a typed
-# answer's reasoned call, llm/answers.py), "escalate_answer/<name>" (an
-# adaptive typed answer's reasoned call on the escalation model — its own
+# "score/<name>/ref<k>", "fast/<name>" (a readout, call_readout — a hits or
+# label answer's first readout included), "resolve/<name>#<k>" (a hits
+# readout's prefilled continuation, call_hits_readout — never measured, not a
+# scoring kind), "escalate/<name>" (an adaptive criterion's
+# reasoned scoring call on the escalation model), "answer/<name>" (a hits or
+# label answer's reasoned call, llm/answers.py), "escalate_answer/<name>" (an
+# adaptive hits or label answer's reasoned call on the escalation model — its own
 # prefix, so a rating criterion named "answer/x" never reads as one),
 # "bbox/<name>#<n>", "refine/<name>#<n>",
 # "verify/<name>#<n>", "reference/select#<item>" and "reference/describe"; a
@@ -261,6 +292,7 @@ readout_incomplete = Counter(
 # shares) so its tokens are attributed.
 _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
     ("fast/", "fast"),
+    ("resolve/", "resolve"),
     ("escalate/", "escalate"),
     ("escalate_answer/", "escalate_answer"),
     ("score/", "score"),
@@ -274,9 +306,10 @@ _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
 CALL_KINDS: tuple[str, ...] = tuple(kind for _, kind in _KIND_PREFIXES) + ("other",)
 # The kinds that are SCORING calls (a ModelSpec.body(..., "score") body), so
 # call_model measures their confidence per the entry's confidence.method: the
-# plain / guided scoring call and an adaptive criterion's escalation. A typed
-# answer's calls (answer, escalate_answer) are not: no logprobs or n ride on
-# their body, they hold one slot and nothing is measured.
+# plain / guided scoring call and an adaptive criterion's escalation. A hits
+# or label answer's calls (answer, escalate_answer, resolve) are not: no
+# logprobs or n ride on their body, they hold one slot and nothing is
+# measured.
 _SCORING_KINDS: frozenset[str] = frozenset({"score", "escalate"})
 
 
@@ -781,14 +814,56 @@ def _refused_top_logprobs(exc: httpx.HTTPError) -> bool:
     return "logprobs" in (text or "").lower()
 
 
+async def _readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
+    """A readout's request (``call_readout``'s, ``call_hits_readout``'s first readout and each
+    continuation): ONE ``_post``, never retried; the response checked to be a chat completion.
+
+    Raises:
+        LLMCallError: An HTTP failure (a 4xx about logprobs named — "the server refused
+            top_logprobs K"), a body that is not JSON, or no choices; counted
+            ``llm_calls_total{status="failed"}``.
+    """
+    fast = spec.fast
+    try:
+        data = await _post(prompt, label=label, attempt=1, model=spec)
+    except httpx.HTTPError as exc:
+        llm_calls_total.labels(status="failed", model=spec.id).inc()
+        logger.error("call_readout(%s): HTTP error: %s", label, exc)
+        if _refused_top_logprobs(exc):
+            raise LLMCallError(
+                f"the server refused top_logprobs {fast.top_logprobs} — its --max-logprobs is "
+                "lower: raise it (ai/vllm) or lower models.yaml fast.top_logprobs "
+                f"(model {spec.id!r})"
+            ) from exc
+        raise LLMCallError(f"model {spec.id!r} call failed: {exc}") from exc
+    except (ValueError, KeyError) as exc:
+        # A 2xx whose body is not JSON (a proxy's HTML page, a truncated
+        # body: `_send`'s response.json() raises JSONDecodeError, a
+        # ValueError). Named here rather than left a bare parse error, and
+        # still not retried. ReadoutIncomplete is not a ValueError, and
+        # `_post` never raises it.
+        llm_calls_total.labels(status="failed", model=spec.id).inc()
+        logger.error("call_readout(%s): unreadable response: %s", label, exc)
+        what = "not JSON" if isinstance(exc, json.JSONDecodeError) else "unreadable"
+        raise LLMCallError(f"unexpected response from model {spec.id!r}: {what} ({exc})") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("choices"), list) or not data["choices"]:
+        llm_calls_total.labels(status="failed", model=spec.id).inc()
+        raise LLMCallError(f"unexpected response from model {spec.id!r}: no choices")
+    return data
+
+
 async def call_readout(
-    prompt: dict, *, labels: tuple[str, ...], label: str = "", model: Optional[ModelSpec] = None,
-    codes: Optional[tuple[int, int]] = None,
-) -> OptionReadout | CodeReadout:
+    prompt: dict, *, labels: tuple[str, ...] = (), label: str = "", model: Optional[ModelSpec] = None,
+    codes: Optional[tuple[int, int]] = None, hits: Optional["llm_answers.HitsScheme"] = None,
+) -> OptionReadout | CodeReadout | NumberReadout:
     """A ONE-TOKEN readout: post ``prompt`` (built by ``ModelSpec.fast_body``)
     ONCE and read the answer position's distribution over ``labels``.
 
-    With ``codes=(lo, hi)`` (a typed answer over more labels than the
+    With ``hits`` (a hits answer's ``llm.answers.HitsScheme``) it is
+    :func:`call_hits_readout` — the count read digit by digit, its open
+    branches resolved by continuations on the number path.
+
+    With ``codes=(lo, hi)`` (a label answer over more labels than the
     entry's label_cap — ``llm.answers.ReadoutScheme``) the answer is a
     number code written over a few tokens, read with
     ``common.logprobs.code_distribution`` (``labels`` must be the codes
@@ -828,6 +903,8 @@ async def call_readout(
             counted ``llm_calls_total{status="failed"}``, and none is
             retried.
     """
+    if hits is not None:
+        return await call_hits_readout(prompt, hits, label=label, model=model)
     spec = _spec(model)
     if spec.fast is None:
         raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
@@ -836,31 +913,7 @@ async def call_readout(
     fast = spec.fast
     kind = call_kind(label)
     cfg = spec.confidence.logprobs
-    try:
-        data = await _post(prompt, label=label, attempt=1, model=spec)
-    except httpx.HTTPError as exc:
-        llm_calls_total.labels(status="failed", model=spec.id).inc()
-        logger.error("call_readout(%s): HTTP error: %s", label, exc)
-        if _refused_top_logprobs(exc):
-            raise LLMCallError(
-                f"the server refused top_logprobs {fast.top_logprobs} — its --max-logprobs is "
-                "lower: raise it (ai/vllm) or lower models.yaml fast.top_logprobs "
-                f"(model {spec.id!r})"
-            ) from exc
-        raise LLMCallError(f"model {spec.id!r} call failed: {exc}") from exc
-    except (ValueError, KeyError) as exc:
-        # A 2xx whose body is not JSON (a proxy's HTML page, a truncated
-        # body: `_send`'s response.json() raises JSONDecodeError, a
-        # ValueError). Named here rather than left a bare parse error, and
-        # still not retried. ReadoutIncomplete is not a ValueError, and
-        # `_post` never raises it.
-        llm_calls_total.labels(status="failed", model=spec.id).inc()
-        logger.error("call_readout(%s): unreadable response: %s", label, exc)
-        what = "not JSON" if isinstance(exc, json.JSONDecodeError) else "unreadable"
-        raise LLMCallError(f"unexpected response from model {spec.id!r}: {what} ({exc})") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("choices"), list) or not data["choices"]:
-        llm_calls_total.labels(status="failed", model=spec.id).inc()
-        raise LLMCallError(f"unexpected response from model {spec.id!r}: no choices")
+    data = await _readout_data(prompt, label=label, spec=spec)
     try:
         entries = resolve_path(data, cfg.entries_path)
         if codes is not None:
@@ -917,6 +970,166 @@ async def call_readout(
     logger.debug(
         "call_readout(%s): %s coverage=%.3f unseen_bound=%.4f", label, readout.best(),
         readout.coverage, readout.unseen_bound,
+    )
+    return readout
+
+
+def _number_step(data: dict, spec: ModelSpec, scheme: Any, branch: Any = None) -> Any:
+    """One stream of a hits readout read (``common.logprobs.number_step``), the logprob payload
+    dropped once read; None for a stream that carries no number to read."""
+    cfg = spec.confidence.logprobs
+    prefill = spec.fast.prefill
+    try:
+        entries = resolve_path(data, cfg.entries_path)
+        if scheme.kind == "digit":
+            return number_step(entries, cap=HITS_DIGIT_TOP, max_digits=1, single_digit=True,
+                               top_key=cfg.top_key)
+        return number_step(entries, cap=scheme.cap, max_digits=HITS_READOUT_MAX_DIGITS, branch=branch,
+                           end_tokens=tuple(prefill.end_tokens) if prefill is not None else (),
+                           top_key=cfg.top_key)
+    except Exception as exc:  # noqa: BLE001 — a garbled stream is a stream with nothing read
+        logger.warning("call_hits_readout: could not read the entries: %s", exc)
+        return None
+    finally:
+        _drop_logprobs(data)
+
+
+def _hits_cap_summary(readout: NumberReadout, fast: Any, calls: int) -> str:
+    """``config.HITS_CAP_SUMMARY``: the closed readout's ``unseen_bound`` told part by part
+    (``config.HITS_CAP_PARTS``, in that order, a part with no mass at the stored precision left
+    out) — sendable branches no continuation read, branches written after whitespace, counts
+    past the readout's digits (the ceiling), a one-digit run-past, unlisted digits — so each
+    names only what can move it."""
+    sendable = sum(u.mass for u in readout.unresolved if u.text is not None and u.sendable)
+    unsendable = sum(u.mass for u in readout.unresolved if u.text is not None and not u.sendable)
+    ceiling = sum(u.mass for u in readout.unresolved if u.text is None)
+    prefill = fast.prefill
+    masses = {
+        "unfollowed": sendable, "unsendable": unsendable, "ceiling": ceiling,
+        "run_past": readout.run_past, "unlisted": readout.unlisted_bound,
+    }
+    fill = {
+        "unfollowed": {"calls": calls, "max_calls": getattr(prefill, "max_calls", None),
+                       "min_mass": getattr(prefill, "min_mass", None)},
+        "ceiling": {"ceiling": 10 ** HITS_READOUT_MAX_DIGITS, "digits": HITS_READOUT_MAX_DIGITS,
+                    "env": HITS_CAP_ENV},
+        "unlisted": {"top_logprobs": fast.top_logprobs},
+    }
+    parts = [
+        HITS_CAP_PARTS[key].format(mass=round(mass, DETAIL_FLOAT_DECIMALS), **fill.get(key, {}))
+        for key, mass in masses.items() if round(mass, DETAIL_FLOAT_DECIMALS) > 0
+    ]
+    return HITS_CAP_SUMMARY.format(parts=HITS_CAP_PART_SEP.join(parts), cap=fast.max_unseen_mass)
+
+
+async def call_hits_readout(
+    prompt: dict, scheme: Any, *, label: str = "", model: Optional[ModelSpec] = None,
+) -> NumberReadout:
+    """A hits answer's readout (ZT-603 phase 3b; API.md § Answers, Hits): ``prompt`` is the first
+    readout's body (``build_llm_prompt(style="fast", answer=<hits>, scheme=…)``), ``scheme`` its
+    ``llm.answers.HitsScheme``, ``label`` ``fast/<name>``.
+
+      1. The first readout, through :func:`call_readout`'s request path (one ``_post``, never
+         retried), read with ``common.logprobs.number_step``: one digit (``scheme.kind`` digit —
+         the first digit IS the answer, "9" = 9 or more; a run past the digit is outside
+         coverage and counted as ``run_past``) or the number (``cap`` = the scheme's ``C``; the
+         ceiling ``10 ** HITS_READOUT_MAX_DIGITS``). Its COVERAGE is checked here — an answer
+         that is not a number at all is incomplete (``ReadoutIncomplete``).
+      2. The number path only: while ``tree.open(fast.prefill.min_mass)`` holds a RESOLVABLE
+         branch and fewer than ``fast.prefill.max_calls`` continuations were posted, ONE
+         continuation for the branch with the most mass — ``ModelSpec.prefill_body``: the same
+         messages plus the branch's EXACT text as the final assistant message, label
+         ``resolve/<name>#<k>`` (call kind ``resolve``), ``max_tokens`` the digits left + 2 ×
+         ``FAST_CODES_EXTRA_TOKENS`` — read with ``branch=`` and folded in (``tree.extend``). A
+         continuation that fails (HTTP, unreadable, nothing read) is never retried: its branch
+         stays open (``tree.give_up``) and the cap decides. Sequential, so the order is
+         deterministic.
+      3. ``tree.close()``, then the coverage AGAIN — a continuation's mass outside coverage (the
+         ``,`` of ``1,200`` after its branch) lowers the closed tree's, so the outcome never
+         depends on which digit the first readout happened to write (``ReadoutIncomplete``,
+         ``HITS_READOUT_RESOLVED_OUTSIDE``) — then the probability cap once: ``unseen_bound``
+         (unresolved branches and the ceiling, unlisted digits, a one-digit run-past) at or over
+         ``fast.max_unseen_mass`` is ``ReadoutCapped`` (``config.HITS_CAP_SUMMARY``, each part
+         of the bound named with what moves it — :func:`_hits_cap_summary` — + ``HITS_CAP_KNOBS``).
+
+    Returns the closed ``common.logprobs.NumberReadout``. Counted like :func:`call_readout`
+    (``classifier_readout_incomplete_total{model, kind=fast, reason}``).
+
+    Raises:
+        ReadoutIncomplete / ReadoutCapped: As above.
+        LLMCallError: The FIRST readout's request failed, or the model has no ``fast:`` block.
+        ValueError: The number path on a model without ``fast.prefill`` (the scheme was chosen
+            for another registry).
+    """
+    spec = _spec(model)
+    if spec.fast is None:
+        raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
+    fast = spec.fast
+    prefill = fast.prefill
+    if scheme.kind == "number" and prefill is None:
+        raise ValueError(f"model {spec.id!r} has no fast.prefill block: the number path cannot resolve")
+    kind = call_kind(label)
+    name = label.split("/", 1)[1] if "/" in label else label
+    data = await _readout_data(prompt, label=label, spec=spec)
+    step = _number_step(data, spec, scheme)
+    llm_calls_total.labels(status="success", model=spec.id).inc()
+    if step is None:
+        readout_incomplete.labels(model=spec.id, kind=kind, reason="coverage").inc()
+        summary = (
+            f"readout incomplete: the response carried no number to read at "
+            f"{spec.confidence.logprobs.entries_path} (models.yaml confidence.logprobs.entries_path)"
+        )
+        raise ReadoutIncomplete(summary, summary=summary)
+    tree = NumberTree.start(step)
+    first = tree.close()
+    if first.coverage < fast.min_coverage:
+        readout_incomplete.labels(model=spec.id, kind=kind, reason="coverage").inc()
+        summary = HITS_READOUT_INCOMPLETE.format(
+            coverage=_beside(first.coverage, fast.min_coverage, below=True),
+            min_coverage=fast.min_coverage, first=first.first_token,
+            why=HITS_READOUT_RUN_PAST if scheme.kind == "digit" else "")
+        raise ReadoutIncomplete(summary, summary=summary, readout=first)
+    calls = 0
+    if scheme.kind == "number":
+        while calls < prefill.max_calls:
+            open_ = tree.open(prefill.min_mass)
+            if not open_:
+                break
+            branch = open_[0]
+            calls += 1
+            body = spec.prefill_body(
+                prompt["messages"], branch.text,
+                max_tokens=HITS_READOUT_MAX_DIGITS - len(branch.digits) + 2 * FAST_CODES_EXTRA_TOKENS)
+            body_label = f"resolve/{name}#{calls}"
+            try:
+                cont = await _readout_data(body, label=body_label, spec=spec)
+            except LLMCallError as exc:
+                logger.warning("call_hits_readout(%s): continuation failed, branch %r left open: %s",
+                               body_label, branch.text, exc)
+                tree = tree.give_up(branch)
+                continue
+            got = _number_step(cont, spec, scheme, branch=branch)
+            llm_calls_total.labels(status="success", model=spec.id).inc()
+            if got is None:
+                tree = tree.give_up(branch)
+                continue
+            tree = tree.extend(branch, got)
+    readout = tree.close()
+    if readout.coverage < fast.min_coverage:
+        readout_incomplete.labels(model=spec.id, kind=kind, reason="coverage").inc()
+        summary = HITS_READOUT_INCOMPLETE.format(
+            coverage=_beside(readout.coverage, fast.min_coverage, below=True),
+            min_coverage=fast.min_coverage, first=readout.first_token,
+            why=HITS_READOUT_RESOLVED_OUTSIDE.format(calls=calls))
+        raise ReadoutIncomplete(summary, summary=summary, readout=readout)
+    if readout.unseen_bound >= fast.max_unseen_mass:
+        readout_incomplete.labels(model=spec.id, kind=kind, reason="cap").inc()
+        summary = _hits_cap_summary(readout, fast, calls)
+        raise ReadoutCapped(f"{summary}; {HITS_CAP_KNOBS}", summary=f"{summary}; {HITS_CAP_KNOBS}",
+                            readout=readout)
+    logger.debug(
+        "call_hits_readout(%s): %s path, %d continuation(s), coverage=%.3f unseen_bound=%.4f",
+        label, scheme.kind, calls, readout.coverage, readout.unseen_bound,
     )
     return readout
 

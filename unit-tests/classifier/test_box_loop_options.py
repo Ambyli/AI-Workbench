@@ -274,8 +274,9 @@ def test_options_used_shows_the_values_that_ran(monkeypatch):
     result, _ = _analyze(monkeypatch, CriterionInput.model_validate(
         _criterion(boxes=True, refine="marks", verify_min_span=0.1)), answers=[])
     used = _entry(result)["options_used"]
+    # `answer` last, always (ZT-603 phase 3b: the rating's resolved pass block).
     assert list(used) == ["hint", "boxes", "max_attempts", "refine", "verify_partial",
-                          "verify_min_span", "ocr", "aggregate"]
+                          "verify_min_span", "ocr", "aggregate", "answer"]
     assert (used["refine"], used["verify_partial"], used["verify_min_span"]) == (
         "marks", False, 0.1)
     # The request block keeps what was SENT (unset is null), options_used
@@ -466,12 +467,12 @@ def test_an_old_payload_runs_exactly_as_a_new_one_with_nothing_set(monkeypatch):
     document = SubmittedDocument(raw=_png_bytes(), filename="page.png",
                                  content_type="image/png", kind="image", pages=1)
     new = build_assess_payload(request, [document])
-    # The new dump carries the keys, unset (null); the old one has none. No
-    # schema bump: both are schema 3.
+    # The new dump carries the keys, unset (null); the old one has none. The
+    # loop keys needed no schema bump: both are the current schema.
     assert all(new["criteria"][0]["options"][key] is None for key in LOOP_KEYS)
     old = {**new, "criteria": [_strip_loop_keys(c) for c in new["criteria"]]}
     assert not set(LOOP_KEYS) & set(old["criteria"][0]["options"])
-    assert old["schema"] == new["schema"] == 3
+    assert old["schema"] == new["schema"] == 4
 
     old_result, old_model = _run_payload(monkeypatch, old)
     new_result, new_model = _run_payload(monkeypatch, new)

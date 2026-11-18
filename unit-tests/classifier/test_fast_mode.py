@@ -313,8 +313,9 @@ def test_the_checked_in_fast_blocks(checked_in):
     assert solo.fast.extra_body == {"temperature": 0}
     assert (solo.fast.min_coverage, solo.fast.max_unseen_mass) == (0.5, 0.02)
     # Fitted 2026-11-16 on the ZT-603 evaluation set (models.yaml says how).
-    assert solo.fast.calibration["rating"].temperature == 1.834
-    assert solo.fast.escalate_below == {"rating": 50, "yesno": 80, "choice": 80, "levels": 80}
+    assert solo.fast.calibration_for("rating").temperature == 1.834
+    assert solo.fast.escalate_below.model_dump() == {
+        "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}}
     # The readout alphabet (the default, 52 letters) and the one-token label cap.
     assert solo.fast.alphabet == config.FAST_DEFAULT_ALPHABET and solo.fast.label_cap == 52
     # Every marker the shared template turns thinking back ON for.
@@ -360,7 +361,7 @@ def test_qwen38_solo_top_logprobs_equals_its_max_logprobs():
     ({"max_unseen_mass": 0.0}, "max_unseen_mass"),
     ({"strip_markers": [""]}, "strip_markers"),
     ({"calibration": {"maybe": {"temperature": 1.0}}}, "calibration"),
-    ({"calibration": {"yesno": {"temperature": 0}}}, "temperature"),
+    ({"calibration": {"label": {"yesno": {"temperature": 0}}}}, "temperature"),
     ({"alphabet": "A"}, "fast.alphabet needs at least 2 characters"),
     ({"alphabet": "ABA"}, "fast.alphabet repeats ['A']"),
     ({"alphabet": "A B"}, "fast.alphabet may not hold [' ']"),
@@ -377,22 +378,113 @@ def test_invalid_fast_blocks_refuse_to_load(fast, needle):
     assert needle in str(info.value)
 
 
-def test_typed_calibrations_and_thresholds_load():
-    """Phase 3: every answer type may carry a calibration and a threshold;
-    an alphabet sets the label cap."""
+def test_nested_calibrations_and_thresholds_load():
+    """Keyed by answer type, then a label's kind: yesno by Platt (a bias), the rest
+    by temperature; an alphabet sets the label cap; read through the accessors only."""
     fast = {**QUICK_FAST, "top_logprobs": 30, "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
-            "calibration": {"yesno": {"temperature": 1.2, "bias": -0.3},
-                            "choice": {"temperature": 0.9}},
-            "escalate_below": {"rating": 70, "yesno": 60, "choice": 50, "levels": 40}}
+            "calibration": {"hits": {"temperature": 1.1},
+                            "label": {"yesno": {"temperature": 1.2, "bias": -0.3},
+                                      "choice": {"temperature": 0.9}}},
+            "escalate_below": {"rating": 70, "hits": 65, "label": {"yesno": 60, "choice": 50, "levels": 40}}}
     block = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={}).default.fast
-    assert block.calibration["yesno"].bias == -0.3 and block.calibration["choice"].temperature == 0.9
-    assert block.escalate_below == {"rating": 70, "yesno": 60, "choice": 50, "levels": 40}
+    assert block.calibration_for("label", "yesno").bias == -0.3
+    assert block.calibration_for("label", "choice").temperature == 0.9
+    assert block.calibration_for("hits").temperature == 1.1
+    assert block.calibration_for("rating") is None and block.calibration_for("label", "levels") is None
+    assert block.escalate_below_for("rating") == 70 and block.escalate_below_for("label", "levels") == 40
     assert block.label_cap == 26                         # min(26 letters, 30 - 1)
     public = block.public()
     assert public["alphabet"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ" and public["label_cap"] == 26
-    assert public["calibrated"] == ["yesno", "choice"]
+    assert public["calibrated"] == {"rating": False, "hits": True,
+                                    "label": {"yesno": True, "choice": True, "levels": False}}
+    assert public["escalate_below"] == {"rating": 70, "hits": 65,
+                                        "label": {"yesno": 60, "choice": 50, "levels": 40}}
     assert list(public) == ["top_logprobs", "min_coverage", "max_unseen_mass", "alphabet",
-                            "label_cap", "calibrated", "escalate_below"]
+                            "label_cap", "calibrated", "escalate_below", "prefill"]
+    assert public["prefill"] is None
+
+
+@pytest.mark.parametrize("calibration", [
+    {"yesno": {"temperature": 1.2}},                          # phase 3's flat key: a kind nests under label
+    {"rating": {"temperature": 1.2, "bias": 0.1}},            # a bias is yesno's alone (Platt)
+    {"label": {"choice": {"temperature": 1.2, "bias": 0.1}}},
+    {"label": {"maybe": {"temperature": 1.2}}},
+])
+def test_a_misplaced_calibration_refuses_to_load(calibration):
+    with pytest.raises(RegistryError) as info:
+        parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "calibration": calibration})),
+                       env={})
+    assert "calibration" in str(info.value)
+
+
+def test_a_prefill_block_loads_with_its_defaults():
+    """fast.prefill: absent = no number path; {} = the config defaults."""
+    reg = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "prefill": {}}),
+                               b=_entry("http://b:1/x", "b", fast=dict(QUICK_FAST))), env={})
+    prefill = reg.get("a").fast.prefill
+    assert prefill.extra_body == config.FAST_PREFILL_DEFAULT_BODY
+    assert (prefill.min_mass, prefill.max_calls) == (config.FAST_DEFAULT_RESOLVE_MIN_MASS,
+                                                     config.FAST_DEFAULT_RESOLVE_MAX_CALLS)
+    assert prefill.end_tokens == list(config.FAST_PREFILL_DEFAULT_END_TOKENS)
+    assert reg.get("a").fast.public()["prefill"] == {
+        "min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS, "max_calls": config.FAST_DEFAULT_RESOLVE_MAX_CALLS,
+        "end_tokens": list(config.FAST_PREFILL_DEFAULT_END_TOKENS)}
+    assert reg.get("b").fast.prefill is None
+    assert reg.prefill_ids() == ["a"]
+
+
+@pytest.mark.parametrize("prefill, needle", [
+    ({"min_mass": 0.02}, "must be under fast.max_unseen_mass"),
+    ({"min_mass": 0}, "greater than 0"),
+    ({"max_calls": 0}, "greater than or equal to 1"),
+    ({"end_tokens": []}, "end_tokens"),
+    ({"end_tokens": [""]}, "end_tokens"),
+    ({"extra_body": {"logprobs": False}}, "fast.prefill.extra_body may not set"),
+    ({"surprise": 1}, "prefill"),
+])
+def test_an_invalid_prefill_refuses_to_load(prefill, needle):
+    with pytest.raises(RegistryError) as info:
+        parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "prefill": prefill})), env={})
+    assert needle in str(info.value)
+
+
+@pytest.mark.parametrize("where", ["extra_body", "fast.extra_body"])
+@pytest.mark.parametrize("key", ["continue_final_message", "add_generation_prompt"])
+def test_only_the_prefill_block_sets_the_continuation_keys(where, key):
+    """A continuation's keys ride on prefill.extra_body only: an entry's or the fast
+    block's extra_body that set one would turn every request into a continuation."""
+    fast = dict(QUICK_FAST)
+    entry = _entry("http://a:1/x", "a", fast=fast)
+    if where == "extra_body":
+        entry["extra_body"] = {key: True}
+    else:
+        fast["extra_body"] = {"temperature": 0, key: True}
+    with pytest.raises(RegistryError) as info:
+        parse_registry(_data(a=entry), env={})
+    assert key in str(info.value)
+
+
+def test_a_continuation_body_is_the_readout_body_with_the_branch_prefilled():
+    """``prefill_body``: the same messages plus the assistant message, the prefill keys after the
+    fast extras and before chat_template_kwargs; refused without a prefill block or for a text the
+    template would trim."""
+    reg = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "prefill": {}}),
+                               b=_entry("http://b:1/x", "b", fast=dict(QUICK_FAST))), env={})
+    spec = reg.get("a")
+    messages = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    first = spec.fast_body(messages, max_tokens=6)
+    body = spec.prefill_body(messages, "[4", max_tokens=5)
+    assert body["messages"] == [*messages, {"role": "assistant", "content": "[4"}]
+    assert body[spec.token_param] == 5 and body["logprobs"] is True
+    keys = list(body)
+    assert keys[:keys.index("continue_final_message")] == [k for k in first if k != "chat_template_kwargs"]
+    assert body["continue_final_message"] is True and body["add_generation_prompt"] is False
+    assert keys[-1] == "chat_template_kwargs" and body["chat_template_kwargs"] == first["chat_template_kwargs"]
+    for bad in ("", " 4", "\n4"):
+        with pytest.raises(ValueError):
+            spec.prefill_body(messages, bad, max_tokens=5)
+    with pytest.raises(ValueError):
+        reg.get("b").prefill_body(messages, "4", max_tokens=5)
     # A small top_logprobs is the cap: min(52, 11 - 1) = 10.
     small = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "top_logprobs": 11})),
                            env={}).default.fast
@@ -807,18 +899,18 @@ def _readout(top):
 
 def test_rate_readout_picks_the_band_then_the_score_inside_it():
     rated = llm_confidence.rate_readout(_readout(
-        {"9": 0.50, "8": 0.10, "6": 0.33, "2": 0.02, "1": 0.05}))
+        {"9": 0.50, "8": 0.10, "6": 0.33, "2": 0.02, "1": 0.05}), config.DEFAULT_RATING_PASS)
     # PASS (7-10) = digits 6-9 = 0.93, MARGINAL 0.00, FAIL 0.07 ...
     assert rated["verdict"] == "PASS" and rated["score"] == 10 and rated["confidence"] == 93
     assert rated["reason"] == "Fast readout (no reasoning): PASS 0.93, MARGINAL 0.00, FAIL 0.07."
     # ... and the band beats the single digit: MARGINAL wins on mass here.
-    rated = llm_confidence.rate_readout(_readout({"9": 0.40, "5": 0.30, "4": 0.30}))
+    rated = llm_confidence.rate_readout(_readout({"9": 0.40, "5": 0.30, "4": 0.30}), config.DEFAULT_RATING_PASS)
     assert rated["verdict"] == "MARGINAL" and rated["score"] == 5 and rated["confidence"] == 60
 
 
 def test_an_over_counted_stream_still_rates_within_0_100():
     # "9" and "[9" each near their own ceiling: the matched rows add past 1.
-    rated = llm_confidence.rate_readout(_readout({"9": 0.7, "[9": 0.5}))
+    rated = llm_confidence.rate_readout(_readout({"9": 0.7, "[9": 0.5}), config.DEFAULT_RATING_PASS)
     assert rated["verdict"] == "PASS" and rated["score"] == 10
     assert rated["confidence"] == 100
     assert rated["reason"] == "Fast readout (no reasoning): PASS 1.00, MARGINAL 0.00, FAIL 0.00."
@@ -826,13 +918,13 @@ def test_an_over_counted_stream_still_rates_within_0_100():
 
 
 def test_rate_readout_ties_go_to_the_lower_band_and_score():
-    rated = llm_confidence.rate_readout(_readout({"8": 0.5, "1": 0.25, "2": 0.25}))
+    rated = llm_confidence.rate_readout(_readout({"8": 0.5, "1": 0.25, "2": 0.25}), config.DEFAULT_RATING_PASS)
     assert rated["verdict"] == "FAIL" and rated["score"] == 2
 
 
 def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
     readout = _readout(CONFIDENT_9)
-    rated = llm_confidence.rate_readout(readout)
+    rated = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS)
     block = rated["block"]
     assert tuple(block) == llm_confidence.READOUT_BLOCK_KEYS
     assert block["method"] == block["source"] == "readout" and block["headline"] == "readout"
@@ -847,15 +939,15 @@ def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
 
 def test_a_fitted_temperature_moves_the_headline_and_says_so(registry):
     readout = _readout({"9": 0.7, "1": 0.3})
-    raw = llm_confidence.rate_readout(readout)
-    cal = llm_confidence.rate_readout(readout, registry.get("calibrated").fast.calibration["rating"])
+    raw = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS)
+    cal = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS, registry.get("calibrated").fast.calibration_for("rating"))
     assert raw["confidence"] == 70 and cal["confidence"] < 70 and cal["verdict"] == "PASS"
     assert cal["block"]["headline"] == "calibrated"
     assert cal["block"]["calibrated"] == cal["confidence"]
 
 
 def test_signals_accepts_no_stated_number():
-    block = llm_confidence.signals(None, "PASS", None, False, method="readout", source="readout")
+    block = llm_confidence.signals(None, "PASS", None, False, rating_pass=config.DEFAULT_RATING_PASS, method="readout", source="readout")
     assert block["stated"] is None
     assert llm_confidence.signal_value(block, "stated") is None
 
@@ -1183,15 +1275,14 @@ def test_explicit_and_auto_references_skip_a_fast_criterion(registry):
 
 
 def test_identity_drops_model_and_mode(registry):
-    from api.criterion_options import identity, without_model
+    from api.criterion_options import identity
     from api.references import _same_question
     from references.resolve import _same
 
     unset = CriterionInput.model_validate({"name": "x", "options": {"hint": "presence"}})
     for other in ({"mode": "reasoned"}, {"mode": "fast", "model": "quick"}, {"model": "slow"}):
         c = CriterionInput.model_validate({"name": "x", "options": {"hint": "presence", **other}})
-        assert identity(c.resolved_options()) == identity(unset.resolved_options())
-        assert without_model(c.resolved_options()) == identity(c.resolved_options())
+        assert identity(c.resolved_options(), c.type) == identity(unset.resolved_options(), unset.type)
         assert _same(c, unset) and _same_question(c, unset)
     # The hint IS the question.
     other = CriterionInput.model_validate({"name": "x", "options": {"hint": "quality"}})
@@ -1221,9 +1312,15 @@ def test_get_models_reports_fast(checked_in):
     assert by_id["qwen3.8-solo"]["supports"]["fast"] is True
     assert by_id["qwen3.8-solo"]["fast"] == {
         "top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
-        "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52, "calibrated": ["rating"],
-        "escalate_below": {"rating": 50, "yesno": 80, "choice": 80, "levels": 80},
+        "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52,
+        "calibrated": {"rating": True, "hits": False, "label": {"yesno": False, "choice": False, "levels": False}},
+        "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
+        # Its box probe passed (2026-11-17): fast.prefill {} — the defaults.
+        "prefill": {"min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS,
+                    "max_calls": config.FAST_DEFAULT_RESOLVE_MAX_CALLS,
+                    "end_tokens": list(config.FAST_PREFILL_DEFAULT_END_TOKENS)},
     }
+    assert by_id["qwen3.5-4b"]["fast"]["prefill"] is None    # its probe failed
     assert by_id["qwen3.5-4b"]["fast"]["label_cap"] == 19
     assert by_id["qwen3.8-solo"]["vision"] is True
     assert by_id["qwen3.8-solo"]["max_images_per_prompt"] == 3
@@ -1238,8 +1335,9 @@ def test_get_models_reports_a_fitted_calibration(registry):
 
     payload = json.loads(list_models().body.decode("utf-8"))
     by_id = {m["id"]: m for m in payload["models"]}
-    assert by_id["calibrated"]["fast"]["calibrated"] == ["rating"]
-    assert by_id["quick"]["fast"]["calibrated"] == []
+    none = {"yesno": False, "choice": False, "levels": False}
+    assert by_id["calibrated"]["fast"]["calibrated"] == {"rating": True, "hits": False, "label": none}
+    assert by_id["quick"]["fast"]["calibrated"] == {"rating": False, "hits": False, "label": none}
 
 
 def test_get_criterion_types_has_the_mode_block(checked_in):
@@ -1372,14 +1470,13 @@ def test_from_job_never_copies_an_errored_fast_units_observation(client, monkeyp
 
 
 def test_the_literal_types_spell_out_their_config_tuples():
-    """``Mode``, ``FastAnswerType`` and ``AnswerType`` are written out for
-    type checkers (a ``Literal`` cannot take a variable); config.py is still
-    the one source."""
+    """``Mode``, ``AnswerType`` and ``LabelKind`` are written out for type
+    checkers (a ``Literal`` cannot take a variable); config.py is still the
+    one source."""
     import typing
 
     from api import criterion_options
     from llm import answers as llm_answers
 
     assert typing.get_args(criterion_options.Mode) == config.MODES
-    assert typing.get_args(llm_models.FastAnswerType) == config.FAST_ANSWER_TYPES
     assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES

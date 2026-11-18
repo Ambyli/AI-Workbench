@@ -38,6 +38,7 @@ from common.vision import PageGeometry, Region, clamp_points, slugify_criterion
 
 from api.schemas import CriterionInput
 from references.model import composite_name, guides_llm
+import units
 
 
 class ReferenceIncomplete(ValueError):
@@ -76,9 +77,11 @@ def merge(
                           "observed": {...} | absent}}`` — what the submit
                           resolved: the caller's answers over a from_job's.
         observed:         ``{name: {status, method, score, verdict,
-                          confidence, reason, error}}`` from THIS creation
-                          job's pipeline run (absent for a criterion that did
-                          not run).
+                          confidence, reason, error, unit}}`` from THIS
+                          creation job's pipeline run (absent for a criterion
+                          that did not run); ``unit`` is the answer's
+                          ``detail.unit``, kept so a corrected formula can be
+                          applied to the reference later.
         observed_regions: ``{name: [Region]}`` — the run's ACCEPTED regions,
                           in page pixels.
         geometry:         The example page's frame (page 0).
@@ -101,14 +104,15 @@ def merge(
             expected = None
         elif breakdown:
             expected = {
-                "score": int(breakdown["score"]),
+                # The number as stored (a decimal score stays a decimal) — never int().
+                "score": units.as_number(breakdown["score"]),
                 "verdict": breakdown["verdict"],
                 "reason": breakdown.get("reason") or "",
                 "source": breakdown.get("source", "caller"),
             }
         elif obs and obs.get("status") == "ok" and obs.get("score") is not None:
             expected = {
-                "score": int(obs["score"]),
+                "score": units.as_number(obs["score"]),
                 "verdict": obs["verdict"],
                 "reason": obs.get("reason") or "",
                 "source": "pipeline",
@@ -190,5 +194,5 @@ def _could_locate(c: CriterionInput) -> bool:
 def _observed_view(obs: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
     if obs is None:
         return None
-    keys = ("status", "method", "score", "verdict", "confidence", "reason", "error", "job_id")
+    keys = ("status", "method", "score", "verdict", "confidence", "reason", "error", "job_id", "unit")
     return {k: obs.get(k) for k in keys if k in obs}

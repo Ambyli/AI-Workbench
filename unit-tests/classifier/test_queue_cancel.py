@@ -102,7 +102,7 @@ def _payload(job_id=None) -> dict:
 
 def test_the_payload_shape():
     payload = _payload("abc")
-    assert payload["schema"] == PAYLOAD_SCHEMA == 3
+    assert payload["schema"] == PAYLOAD_SCHEMA == 4
     assert set(payload) == {"schema", "documents", "criteria", "job_id"}
     (doc,) = payload["documents"]
     assert set(doc) == {"file_b64", "filename", "content_type", "kind", "pages"}
@@ -141,7 +141,7 @@ async def test_cancelled_job_keeps_its_payload(monkeypatch):
     result = await q.handle_job(job)
     # handle_job adds the job's model-usage totals (none here: no model call).
     assert result.pop("usage")["calls"] == 0
-    assert result == {"ok": True, "schema": 3}
+    assert result == {"ok": True, "schema": 4}           # PAYLOAD_SCHEMA (ZT-603 phase 3b)
     assert await q.payloads.read(job_id) is None  # consumed on completion
 
 
@@ -194,6 +194,28 @@ async def test_a_stale_payload_is_refused_by_the_runner():
         await runners.run_assess({"file_b64": "", "criteria": [], "ocr": "auto"})
     with pytest.raises(runners.StalePayloadError, match="payload schema 2"):
         await runners.run_assess({"schema": 2, "file_b64": "", "criteria": []})
+
+
+@pytest.mark.asyncio
+async def test_a_53d9c41_payload_with_a_text_criterion_is_stale_not_moved():
+    """A schema-3 payload (the box's 53d9c41) stores every text criterion's dump with
+    ``"min_count": 1`` — never sent by its caller. It fails as stale ("resubmit"), never as
+    config.TEXT_MIN_COUNT_MOVED."""
+    stored = {
+        "schema": 3,
+        "job_id": "abc",
+        "documents": [{"file_b64": "", "filename": "inline.txt", "content_type": None,
+                       "kind": "txt", "pages": 1}],
+        "criteria": [{"name": "Notice to Owner", "key": None, "type": "text", "weight": 1.0,
+                      "depends_on": None, "score": True,
+                      "options": {"pattern": None, "match": "contains", "case_sensitive": False,
+                                  "fuzzy_threshold": 0.85, "min_count": 1, "ocr": "auto",
+                                  "scope": "page", "aggregate": None}}],
+    }
+    with pytest.raises(runners.StalePayloadError, match="resubmit") as raised:
+        await runners.run_assess(stored)
+    assert "min_count" not in str(raised.value)
+    assert "payload schema 3" in str(raised.value)
 
 
 @pytest.mark.asyncio

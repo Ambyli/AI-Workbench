@@ -84,6 +84,34 @@ model writes ``10``-``99`` or ``100``-``999`` greedily over a few positions):
                      unlisted, at most 1), ``sampled`` (the code written),
                      ``width`` and ``tokens`` (positions consumed).
 
+And a NUMBER answer — a count written out (ZT-603 phase 3b), read over one or more streams:
+
+    number_step(entries, *, cap, max_digits, branch=None, single_digit=False,
+                end_tokens=(), top_key="top_logprobs")
+                     → NumberStep | None — what ONE stream says (``codes`` explains how,
+                       on the SAME walk as ``code_distribution``): ended ``values``, the
+                       ``bucket`` "cap or more", the ``ceiling`` past ``max_digits``, the open
+                       ``branches`` (a digit the model did not write), the ``outside`` mass
+                       (``1,200`` and ``1.5`` are never a confident 1), ``run_past`` (a
+                       one-digit readout that ran past its digit), ``unseen_est``. A fresh
+                       stream's lead positions are read too (a bare ``12`` beside a written
+                       ``[`` is its own branch). ``single_digit``: the first digit is the
+                       answer. ``branch``: a continuation prefilled with that branch's text.
+    Branch(text, digits, lead, mass)
+                     an open branch: ``text`` the EXACT generated text up to and including its
+                       own token (``[4``), what a continuation prefills; ``resolvable`` unless
+                       it starts with whitespace (chat templates trim message content).
+    NumberTree.start(step), tree.extend(branch, step), tree.give_up(branch),
+    tree.open(min_mass), tree.close() → NumberReadout
+                     the resolution: continuations multiply into their branch's mass;
+                       ``open`` lists the RESOLVABLE branches, the largest first.
+    NumberReadout    ``values`` / ``bucket`` (raw), ``unresolved`` (``OpenMass(text, lo, mass,
+                     resolvable)`` per open branch and the ceiling), ``unresolved_mass``,
+                     ``coverage`` (over every stream), ``run_past``, ``unlisted_bound``,
+                     ``unseen_bound`` (unresolved + unlisted + run-past), ``steps``,
+                     ``first_token``, ``lead``, ``sampled``, ``tokens``; ``buckets()`` every
+                     mass as ``(lo, hi, p)`` over coverage — an open branch ``(lo, None)``.
+
 Measured on the box (2026-10-22): vLLM (muse-glimmer — ``10`` is ONE token;
 qwen3.8-solo — digits split, and its stream includes the reasoning tokens)
 and llama.cpp (qwen3.5-4b — digits split) all answer the request. Claude and
@@ -105,7 +133,16 @@ typed answer over more labels than its model's one-token label cap;
 ``llm/answers.py`` trims label text with ``TRIM_CHARS``).
 """
 
-from common.logprobs.codes import CodeReadout, code_distribution
+from common.logprobs.codes import (
+    Branch,
+    CodeReadout,
+    NumberReadout,
+    NumberStep,
+    NumberTree,
+    OpenMass,
+    code_distribution,
+    number_step,
+)
 from common.logprobs.extract import (
     NUMBER_TOKEN_MODES,
     Distribution,
@@ -125,13 +162,19 @@ from common.logprobs.options import (
 __all__ = [
     "NUMBER_TOKEN_MODES",
     "TRIM_CHARS",
+    "Branch",
     "CodeReadout",
     "Distribution",
+    "NumberReadout",
+    "NumberStep",
+    "NumberTree",
+    "OpenMass",
     "OptionReadout",
     "Unresolved",
     "code_distribution",
     "from_samples",
     "int_field_distribution",
+    "number_step",
     "option_distribution",
     "platt",
     "resolve_path",

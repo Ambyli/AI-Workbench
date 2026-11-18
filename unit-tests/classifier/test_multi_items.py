@@ -304,8 +304,12 @@ def test_score_false_needs_an_image_somewhere_in_the_request(client, model):
 
 def _ok(score, *, regions=0, item=0, count=None, confidence=70):
     """A member outcome in the shape the evaluators produce: an llm detail
-    (metric score) by default, a text match record when ``count`` is given."""
+    (metric score) by default, a text match record when ``count`` is given —
+    with the unit it was judged from (ZT-603 phase 3b: ``hits_unit(count)`` for
+    text, carrying its best ratio; ``rating_unit(score)`` otherwise)."""
+    import units
     from analysis.result_specs import with_metric
+    from config import DEFAULT_RATING_PASS
     from utils import verdict_from_score
 
     if count is not None:
@@ -319,10 +323,12 @@ def _ok(score, *, regions=0, item=0, count=None, confidence=70):
                                             "budget": 60000, "source": "native"}},
                              "llm", score)
     return Outcome(
-        method="llm", score=score, verdict=verdict_from_score(score),
+        method="llm", score=score, verdict=verdict_from_score(score, DEFAULT_RATING_PASS),
         confidence=confidence, reason=f"s{score}", detail=detail,
         regions=[Region(page=item, kind="box", points=[(0, 0), (5, 5)], label="x", source="cv")
                  for _ in range(regions)],
+        unit=(units.hits_unit(count, best_ratio=1.0 if count else 0.0) if count is not None
+              else units.rating_unit(score)),
     )
 
 
@@ -343,9 +349,11 @@ C_LLM = CriterionInput(name="x", type="llm")
         ("any", [3, 9, 5], 9),
         ("worst", [3, 9, 5], 3),
         ("all", [3, 9, 5], 3),     # alias of worst
-        ("mean", [3, 9, 5], 6),    # 17/3 = 5.67 → 6
-        ("mean", [7, 8], 8),       # 7.5 → round-half-even 8, the weighted-score rounding
-        ("mean", [9, 10, 10], 10),
+        # A mean is unrounded and judged unrounded, stored on its verdict's side of
+        # each line (units.as_number) — 17/3 is 5.6667 MARGINAL, never 6.
+        ("mean", [3, 9, 5], 5.6667),
+        ("mean", [7, 8], 7.5),
+        ("mean", [9, 10, 10], 9.6667),
     ],
 )
 def test_each_rule(rule, scores, expected):
@@ -360,12 +368,15 @@ def test_mean_reports_its_arithmetic():
     assert out.detail["metric"] == "score" and out.detail["value"] == 6.0
     assert out.detail["aggregate"] == {
         "rule": "mean", "level": "pages", "from": None,
-        "values": {"item 0": 3, "item 1": 9},
+        "values": {"item 0": 3, "item 1": 9}, "units": {"item 0": None, "item 1": None},
     }
     # Only the llm type's stable keys survive a mean; what each page was sent
     # (text_sent) differs per member and is in items[] instead.
     assert set(out.detail) == {"metric", "value", "hint", "image_sent", "aggregate"}
-    assert out.reason.startswith("mean of 2 item score(s) = 6.00")
+    # The exact mean, as units.score_text prints it.
+    assert out.reason.startswith("mean of 2 item score(s) = 6.")
+    out = aggregate_level(C_LLM, "mean", _members(_ok(3), _ok(8)), "item")
+    assert out.score == 5.5 and out.reason.startswith("mean of 2 item score(s) = 5.5.")
 
 
 def test_any_and_worst_say_which_member_they_took():
@@ -375,7 +386,7 @@ def test_any_and_worst_say_which_member_they_took():
     assert out.detail["value"] == 8 and out.detail["text_sent"]["chars"] == 5
     assert out.detail["aggregate"] == {
         "rule": "any", "level": "pages", "from": "item 1",
-        "values": {"item 0": 2, "item 1": 8},
+        "values": {"item 0": 2, "item 1": 8}, "units": {"item 0": None, "item 1": None},
     }
     out = aggregate_level(C_LLM, "all", _members(_ok(2), _ok(8)), "item")
     assert out.reason.startswith("all of 2 item(s) → item 0: s2")
@@ -426,14 +437,17 @@ def test_an_unscored_criterion_aggregates_geometry_never_a_judgement():
 
 
 def test_sum_adds_hit_counts_and_rescores():
-    c = CriterionInput(name="Net 30", type="text", options={"min_count": 3})
+    c = CriterionInput(name="Net 30", type="text",
+                       options={"answer": {"type": "hits", "pass": {"min": 3}}})
     members = _members(_ok(1, count=0), _ok(10, count=2), _ok(10, count=1))
     out = aggregate_level(c, "sum", members, "item")
     assert out.detail["count"] == 3 and out.score == 10 and out.verdict == "PASS"
     assert out.detail["metric"] == "count" and out.detail["value"] == 3
+    assert out.detail["pass_min"] == 3 and out.unit.point == 3
     assert out.detail["aggregate"] == {
         "rule": "sum", "level": "pages", "from": None,
         "values": {"item 0": 0, "item 1": 2, "item 2": 1},
+        "units": {"item 0": None, "item 1": None, "item 2": None},
     }
     assert "counts" not in out.detail  # moved into the block
     out = aggregate_level(c, "sum", members[:2], "item")
@@ -466,7 +480,9 @@ def test_two_levels_pages_then_documents():
     assert [o.score for o in agg.per_document] == [2, 6] and agg.final.score == 6
     c = CriterionInput(name="x", type="llm", options={"aggregate": "mean"})
     agg = aggregate_criterion(c, _units(c, [_ok(2), _ok(9), _ok(6)]), _groups(2, 1))
-    assert [o.score for o in agg.per_document] == [6, 6] and agg.final.score == 6  # 5.5 → 6
+    # Unrounded — the documents' mean is of the pages' exact means (5.5, 6) = 5.75.
+    assert [o.score for o in agg.per_document] == [5.5, 6] and agg.final.score == 5.75
+    assert agg.final.verdict == "MARGINAL"
 
 
 def test_presence_defaults_mean_some_page_of_every_document():
@@ -485,25 +501,28 @@ def test_quality_defaults_mean_every_page():
 
 
 def test_text_defaults_sum_at_both_levels():
-    c = CriterionInput(name="Net 30", type="text", options={"min_count": 2})
-    # Each page unit scored its own count against min_count 2: one hit is a FAIL.
+    c = CriterionInput(name="Net 30", type="text",
+                       options={"answer": {"type": "hits", "pass": {"min": 2}}})
+    # Each page unit scored its own count against pass.min 2: one hit is a FAIL.
     agg = aggregate_criterion(c, _units(c, [_ok(1, count=1), _ok(1, count=0), _ok(1, count=1)]), _groups(2, 1))
     assert [o.detail["count"] for o in agg.per_document] == [1, 1]
-    assert [o.verdict for o in agg.per_document] == ["FAIL", "FAIL"]  # 1 < min_count on each
+    assert [o.verdict for o in agg.per_document] == ["FAIL", "FAIL"]  # 1 < pass.min on each
     assert agg.final.detail["count"] == 2 and agg.final.verdict == "PASS"  # 2 across the request
 
 
-def test_a_text_pages_mean_averages_the_documents_too():
-    """`{"pages": "mean"}` on a text criterion: the documents average their
-    means (the documents level defaults to `mean` after a pages `mean`) -- not
-    a `sum` that found no hit count in the means (count 0, FAIL)."""
+def test_a_text_pages_mean_averages_hits():
+    """`{"pages": "mean"}` on a text criterion (ZT-603 phase 3b): each document's pages
+    average their HITS (0.5 against pass.min 1: FAIL), and the omitted documents level is the
+    type's default `sum`, which adds those means (0.5 + 0.5 = 1: PASS) — the stop-gap's
+    `mean` default and its 400 are gone."""
     c = CriterionInput(name="Net 30", type="text", options={"aggregate": {"pages": "mean"}})
     pages = [_ok(10, count=1), _ok(1, count=0), _ok(1, count=0), _ok(10, count=1)]
     agg = aggregate_criterion(c, _units(c, pages), _groups(2, 2))
-    assert [o.score for o in agg.per_document] == [6, 6]  # 5.5 -> 6
-    assert agg.final.score == 6 and agg.final.verdict == "MARGINAL"
-    assert agg.final.detail["aggregate"]["rule"] == "mean"
-    assert agg.used == {"pages": "mean", "documents": "mean"}
+    assert [o.detail["count"] for o in agg.per_document] == [0.5, 0.5]
+    assert [(o.score, o.verdict) for o in agg.per_document] == [(1, "FAIL"), (1, "FAIL")]
+    assert agg.final.detail["count"] == 1 and agg.final.score == 10 and agg.final.verdict == "PASS"
+    assert agg.final.detail["aggregate"]["rule"] == "sum"
+    assert agg.used == {"pages": "mean", "documents": "sum"}
 
 
 def test_an_error_on_one_page_makes_the_criterion_incomplete_at_every_level():

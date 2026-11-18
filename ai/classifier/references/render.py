@@ -43,6 +43,7 @@ from common.vision import PageGeometry, Region, annotate_to_jpeg, to_working
 
 from config import REFERENCE_DESCRIPTION_MAX_CHARS, REFERENCE_JPEG_QUALITY
 from references.model import PAGE_FILE, WORKING_FILE, Reference
+import units
 
 
 def encode_jpeg(image_bgr: Any, quality: int = REFERENCE_JPEG_QUALITY) -> bytes:
@@ -103,17 +104,25 @@ def render_files(
 # ---------------------------------------------------------------------------
 
 
-def catalogue_entry(ref: Reference) -> dict[str, Any]:
-    """One reference's catalogue entry: who it is and what it can show."""
+def catalogue_entry(ref: Reference, block_for: Any = None) -> dict[str, Any]:
+    """One reference's catalogue entry: who it is and what it can show. ``block_for(name,
+    entry)`` (``references.resolve``) gives the rating pass block of the request criterion a
+    reference criterion matches: its stored score is judged again under it; a criterion
+    no request criterion matches keeps its stored verdict."""
     criteria = []
     for name, entry in ((ref.record or {}).get("criteria") or {}).items():
         if not entry.get("usable"):
             continue
         expected = entry.get("expected") or {}
+        score = expected.get("score")
+        verdict = expected.get("verdict")
+        block = block_for(name, entry) if block_for is not None else None
+        if block is not None and isinstance(score, (int, float)) and not isinstance(score, bool):
+            verdict = units.judge_rating(score, block)
         criteria.append({
             "name": name,
-            "verdict": expected.get("verdict"),
-            "score": expected.get("score"),
+            "verdict": verdict,
+            "score": score,
         })
     return {
         "reference_id": ref.id,

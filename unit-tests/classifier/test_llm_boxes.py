@@ -44,6 +44,7 @@ import pytest
 from common.vision import PageGeometry, Region
 
 from api.schemas import CriterionInput
+from config import DEFAULT_RATING_PASS
 from llm import boxes as llm_boxes
 from llm import client as llm_client
 from llm.prompts import BoxExample
@@ -261,7 +262,22 @@ def test_model_failure_is_a_rejected_attempt_not_an_exception(monkeypatch, page)
     ],
 )
 def test_wants_boxes(hint, entry, expected):
-    assert llm_boxes.wants_boxes(hint, entry) is expected
+    assert llm_boxes.wants_boxes(hint, entry, DEFAULT_RATING_PASS) is expected
+
+
+@pytest.mark.parametrize(
+    "score, block, expected",
+    [
+        # The gate is the criterion's PASS line (its resolved rating pass block's min).
+        (8, {"min": 7, "marginal_min": 4}, True),
+        (8, {"min": 9, "marginal_min": 4}, False),     # an 8 is MARGINAL under min 9: not located
+        (6, {"min": 5, "marginal_min": 3}, True),      # a 6 PASSes under min 5: located
+        (7.5, {"min": 7.5, "marginal_min": 7.5}, True),
+        (7.4, {"min": 7.5, "marginal_min": 4}, False),
+    ],
+)
+def test_the_box_gate_is_the_criterions_pass_line(score, block, expected):
+    assert llm_boxes.wants_boxes("presence", {"score": score}, block) is expected
 
 
 def test_max_attempts_is_honoured_and_clamped_to_the_cap(monkeypatch, page):
@@ -828,6 +844,22 @@ def test_low_presence_score_never_calls_the_loop(monkeypatch):
     )
     assert model.calls == []
     assert _entry(result)["localization"]["calls"] == 0
+
+
+@pytest.mark.parametrize("score, block, located", [
+    (8, None, True),                                   # the default PASS line, 7
+    (8, {"min": 9, "marginal_min": 5}, False),         # MARGINAL under min 9: nothing to locate
+    (9, {"min": 9, "marginal_min": 5}, True),
+    (6, {"min": 6, "marginal_min": 3}, True),          # a 6 PASSes under min 6 (the default line would not)
+])
+def test_the_loop_runs_from_the_criterions_pass_line(monkeypatch, score, block, located):
+    """End to end: the box loop locates when the scoring call's score reaches the
+    criterion's own PASS line (GET /document-kinds regions.llm_boxes.presence_gate)."""
+    answer = {"answer": {"type": "rating", "pass": block}} if block else {}
+    result, model = _analyze(monkeypatch, _criterion(boxes=True, **answer), answers=[{"bbox": GOOD_BOX}],
+                             score=score)
+    assert bool(model.calls) is located
+    assert (_entry(result)["localization"]["calls"] > 0) is located
 
 
 def test_quality_hint_is_never_boxed(monkeypatch):

@@ -376,3 +376,133 @@ def test_vegetation_verdict_flips_at_the_reported_threshold(cut, above, below):
     lo = detect_vegetation(_green_rows(rows_below, h=h))
     assert hi["detail"]["value"] > cut > lo["detail"]["value"]
     assert hi["verdict"] == above and lo["verdict"] == below
+
+
+# ---------------------------------------------------------------------------
+# The cv clamp (ZT-603 phase 3b): every cv score sits inside its own verdict's band
+# ---------------------------------------------------------------------------
+# cv.result.cv_result clamps the curve's score into the default band of the
+# verdict the detector returned (utils.score_band: PASS 7-10, MARGINAL 4-6,
+# FAIL 1-3); the verdict is the curve's own and never moves. Each sweep runs a
+# real detector over its whole input range and checks, at every point, that
+# the score is on the scale, that the verdict is the one the score reads as
+# under the default bands, and that the verdict is still the curve's (read
+# from the detector's own reported thresholds).
+
+from config import DEFAULT_RATING_PASS  # noqa: E402
+from utils import score_band, verdict_from_score  # noqa: E402
+
+
+def _judged(score) -> str:
+    """The verdict a score reads as under the default bands."""
+    return verdict_from_score(score, DEFAULT_RATING_PASS)
+
+
+def _in_band(result: dict) -> dict:
+    score, verdict = result["score"], result["verdict"]
+    assert isinstance(score, int) and 1 <= score <= 10, result
+    assert verdict == _judged(score), result
+    return result
+
+
+@pytest.mark.parametrize("verdict, band", [("PASS", (7, 10)), ("MARGINAL", (4, 6)), ("FAIL", (1, 3))])
+def test_score_band_is_the_default_bands(verdict, band):
+    assert score_band(verdict) == band
+    assert band[0] in (DEFAULT_RATING_PASS["min"], DEFAULT_RATING_PASS["marginal_min"], config.SCORE_LO)
+    assert {_judged(s) for s in range(band[0], band[1] + 1)} == {verdict}
+
+
+def test_score_band_refuses_an_unknown_verdict():
+    with pytest.raises(ValueError, match="PASS, MARGINAL or FAIL"):
+        score_band("MAYBE")
+
+
+@pytest.mark.parametrize("verdict", ["PASS", "MARGINAL", "FAIL"])
+def test_cv_result_clamps_every_score_into_its_verdicts_band(verdict):
+    lo, hi = score_band(verdict)
+    for score in range(-3, 15):
+        out = cv_result(detector="d", score=score, verdict=verdict, confidence=50, reason="r",
+                        metric="m", measurements={"m": 1.0})
+        assert out["verdict"] == verdict
+        assert out["score"] == min(hi, max(lo, score))
+        _in_band(out)
+
+
+def test_exposure_sweep_every_intensity():
+    moved = 0
+    for value in range(256):
+        result = _in_band(check_exposure(_flat(value, 40, 30)))
+        curve = "PASS" if EXPOSURE_LOW <= value <= EXPOSURE_HIGH else "FAIL"
+        assert result["verdict"] == curve, value
+        raw = int(1 + 9 * (value - EXPOSURE_LOW) / (EXPOSURE_HIGH - EXPOSURE_LOW))
+        moved += curve == "PASS" and raw < DEFAULT_RATING_PASS["min"]
+    assert moved > 100        # the low half of the normal range was a PASS at 1-6 (the clamp's movers)
+
+
+def test_blur_sweep_noise_amplitudes():
+    rng = np.random.default_rng(11)
+    noise = rng.standard_normal((300, 400))
+    seen = set()
+    for amp in [a / 4 for a in range(0, 160)]:
+        img = np.clip(128 + amp * noise, 0, 255).astype(np.uint8)
+        result = _in_band(check_blur(img))
+        variance = result["detail"]["value"]
+        assert result["verdict"] == ("PASS" if variance >= BLUR_THRESHOLD else "FAIL"), amp
+        seen.add(result["verdict"])
+        if BLUR_THRESHOLD <= variance < 0.7 * BLUR_THRESHOLD * BLUR_FULL_SCORE_MULTIPLE:
+            assert result["score"] == DEFAULT_RATING_PASS["min"]   # a PASS the curve put at 3-6
+    assert seen == {"PASS", "FAIL"}
+
+
+def _coverage_verdict(detail: dict) -> str:
+    ratio, t = detail["value"], detail["thresholds"]
+    return "PASS" if ratio > t["pass_above"] else ("MARGINAL" if ratio >= t["marginal_from"] else "FAIL")
+
+
+def test_vegetation_sweep_every_row_of_green():
+    seen = set()
+    for rows in range(0, 301):
+        result = _in_band(detect_vegetation(_green_rows(rows)))
+        assert result["verdict"] == _coverage_verdict(result["detail"]), rows
+        seen.add(result["verdict"])
+    assert seen == {"PASS", "MARGINAL", "FAIL"}
+
+
+def test_sky_sweep_the_top_band():
+    seen = set()
+    band = int(300 * config.CV_SKY_TOP_FRACTION)
+    for cols in range(0, 401, 4):
+        img = _flat(40)
+        img[:band, :cols] = (230, 180, 120)         # clear blue, in BGR
+        result = _in_band(detect_sky(img))
+        assert result["verdict"] == _coverage_verdict(result["detail"]), cols
+        seen.add(result["verdict"])
+    assert seen == {"PASS", "MARGINAL", "FAIL"}
+
+
+def test_water_sweep_pool_sizes():
+    seen = set()
+    for cols in range(0, 401, 4):
+        img = _flat(40)
+        img[:, :cols] = (200, 150, 30)              # a flat blue / teal pool, in BGR
+        result = _in_band(detect_water(img))
+        assert result["verdict"] == _coverage_verdict(result["detail"]), cols
+        seen.add(result["verdict"])
+    assert seen == {"PASS", "MARGINAL", "FAIL"}
+
+
+def test_text_sweep_dense_areas():
+    seen = set()
+    stripes = _stripes()
+    for cols in range(0, 401, 4):
+        img = _flat(128)
+        img[:, :cols] = stripes[:, :cols]
+        result = _in_band(detect_text(img))
+        assert result["verdict"] == _coverage_verdict(result["detail"]), cols
+        seen.add(result["verdict"])
+    assert seen == {"PASS", "MARGINAL", "FAIL"}
+
+
+def test_faces_scores_are_in_band():
+    _in_band(detect_faces(_flat(128)))
+    _in_band(detect_faces(_noise()))

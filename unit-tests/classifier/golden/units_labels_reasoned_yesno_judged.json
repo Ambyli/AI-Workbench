@@ -1,0 +1,7894 @@
+{
+ "assessment": {
+  "overall_score": 6,
+  "overall_verdict": "MARGINAL",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 16.0,
+   "weighted_sum": 88.0,
+   "unrounded_average": 5.5,
+   "final_score": 6,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "has a meter any any": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter any worst": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter any all": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter any mean": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter worst any": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter worst worst": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter worst all": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter worst mean": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter all any": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter all worst": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter all all": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter all mean": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter mean any": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "has a meter mean worst": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter mean all": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    },
+    "has a meter mean mean": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "has a meter any any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 75,
+    "reason": "any of 2 document(s) → document 0: any of 2 item(s) → item 0: read yes",
+    "detail": {
+     "metric": "score",
+     "value": 10,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 75,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 10,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "any"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter any worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 75,
+    "reason": "worst of 2 document(s) → document 0: any of 2 item(s) → item 0: read yes",
+    "detail": {
+     "metric": "score",
+     "value": 10,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 75,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 10,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "worst"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter any all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 75,
+    "reason": "all of 2 document(s) → document 0: any of 2 item(s) → item 0: read yes",
+    "detail": {
+     "metric": "score",
+     "value": 10,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 75,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 10,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "all"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter any mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "mean of 2 document answer(s): 'yes' 1.0000.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 10,
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 100,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 1.0,
+       "no": 0.0
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 10,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter any mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "mean"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter worst any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 80,
+    "reason": "any of 2 document(s) → document 1: worst of 2 item(s) → item 2: read yes",
+    "detail": {
+     "metric": "score",
+     "value": 10,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 88,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 80,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 1",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "any"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter worst worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 75,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 1: read no",
+    "detail": {
+     "metric": "score",
+     "value": 1,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 75,
+      "pass_probability": 0.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter worst all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 75,
+    "reason": "all of 2 document(s) → document 0: worst of 2 item(s) → item 1: read no",
+    "detail": {
+     "metric": "score",
+     "value": 1,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 75,
+      "pass_probability": 0.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "all"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter worst mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 50,
+    "reason": "mean of 2 document answer(s): 'no' 0.5000.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 1,
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 50,
+      "pass_probability": 0.5,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 0.5,
+       "no": 0.5
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter worst mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "mean"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter all any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 80,
+    "reason": "any of 2 document(s) → document 1: all of 2 item(s) → item 2: read yes",
+    "detail": {
+     "metric": "score",
+     "value": 10,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 88,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 80,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 1",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "any"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter all worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 75,
+    "reason": "worst of 2 document(s) → document 0: all of 2 item(s) → item 1: read no",
+    "detail": {
+     "metric": "score",
+     "value": 1,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 75,
+      "pass_probability": 0.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "worst"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter all all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 75,
+    "reason": "all of 2 document(s) → document 0: all of 2 item(s) → item 1: read no",
+    "detail": {
+     "metric": "score",
+     "value": 1,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 75,
+      "pass_probability": 0.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "all"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter all mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 50,
+    "reason": "mean of 2 document answer(s): 'no' 0.5000.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 1,
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 50,
+      "pass_probability": 0.5,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 0.5,
+       "no": 0.5
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter all mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "all",
+      "documents": "mean"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "all",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter mean any": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "any of 2 document(s) → document 1: mean of 2 item answer(s): 'yes' 1.0000.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 10,
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 100,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 1.0,
+       "no": 0.0
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "any",
+      "level": "documents",
+      "from": "document 1",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean any",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "any"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "any"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter mean worst": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 50,
+    "reason": "worst of 2 document(s) → document 0: mean of 2 item answer(s): 'no' 0.5000.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 1,
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 50,
+      "pass_probability": 0.5,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 0.5,
+       "no": 0.5
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean worst",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "worst"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter mean all": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 50,
+    "reason": "all of 2 document(s) → document 0: mean of 2 item answer(s): 'no' 0.5000.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 1,
+     "answer": {
+      "type": "yesno",
+      "label": "no",
+      "index": 1,
+      "confidence": 50,
+      "pass_probability": 0.5,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 0.5,
+       "no": 0.5
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean all",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "all"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   },
+   "has a meter mean mean": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 75,
+    "reason": "mean of 2 document answer(s): 'yes' 0.7500.",
+    "detail": {
+     "metric": "score",
+     "model": "quick",
+     "image_sent": true,
+     "value": 10,
+     "answer": {
+      "type": "yesno",
+      "label": "yes",
+      "index": 0,
+      "confidence": 75,
+      "pass_probability": 0.75,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": {
+       "yes": 0.75,
+       "no": 0.25
+      },
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     },
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 1,
+       "document 1": 10
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        125.0
+       ],
+       [
+        250.2,
+        250.0
+       ]
+      ],
+      "label": "has a meter mean mean",
+      "score": 9,
+      "source": "llm",
+      "attrs": {
+       "attempt": 1,
+       "accepted": true,
+       "verify_score": 9
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [
+      {
+       "item": 0,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 2,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      },
+      {
+       "item": 3,
+       "attempt": 1,
+       "bbox_grid": [
+        100.0,
+        200.0,
+        300.0,
+        400.0
+       ],
+       "bbox_px": [
+        83.4,
+        125.0,
+        250.2,
+        250.0
+       ],
+       "valid": true,
+       "accepted": true,
+       "verify_score": 9,
+       "verify_reason": "it is there"
+      }
+     ],
+     "accepted_attempt": null,
+     "accepted": [
+      {
+       "item": 0,
+       "attempt": 1
+      },
+      {
+       "item": 2,
+       "attempt": 1
+      },
+      {
+       "item": 3,
+       "attempt": 1
+      }
+     ],
+     "calls": 6
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": true,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "mean"
+     },
+     "answer": {
+      "type": "yesno",
+      "yes_means": null,
+      "no_means": null,
+      "pass": [
+       "yes"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 75,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "read no",
+      "detail": {
+       "metric": "score",
+       "value": 1,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "no",
+        "index": 1,
+        "confidence": 75,
+        "pass_probability": 0.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 80,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 65,
+      "reason": "read yes",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "yesno",
+        "label": "yes",
+        "index": 0,
+        "confidence": 65,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [
+        {
+         "attempt": 1,
+         "bbox_grid": [
+          100.0,
+          200.0,
+          300.0,
+          400.0
+         ],
+         "bbox_px": [
+          83.4,
+          125.0,
+          250.2,
+          250.0
+         ],
+         "valid": true,
+         "accepted": true,
+         "verify_score": 9,
+         "verify_reason": "it is there"
+        }
+       ],
+       "accepted_attempt": 1,
+       "calls": 2
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 10,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 10,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 10,
+   "overall_verdict": "PASS",
+   "complete": true
+  }
+ ],
+ "verdict": "MARGINAL"
+}

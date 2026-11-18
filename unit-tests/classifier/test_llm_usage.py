@@ -310,8 +310,10 @@ def test_the_scheduler_attributes_criterion_item_and_the_selection_call(store, m
 
     async def fake_llm(c, ctx):
         await llm_client.call_model({}, label=f"score/{c.name}")
+        import units
+
         return Outcome(status="ok", method="llm", score=9, verdict="PASS",
-                       confidence=80, reason="ok")
+                       confidence=80, reason="ok", unit=units.rating_unit(9))
 
     monkeypatch.setitem(scheduler.EVALUATORS, "llm", fake_llm)
 

@@ -22,6 +22,12 @@ is the ``reason``:
       "regions": [...]      # feature detectors only
     }
 
+``score`` is always inside its ``verdict``'s band (ZT-603 phase 3b): a detector's
+curve decides the verdict and the score's place on the scale, and ``cv_result`` clamps the
+score into the default band of the verdict the detector returned (``utils.score_band`` —
+PASS 7-10, MARGINAL 4-6, FAIL 1-3). So a cv score never contradicts its own verdict (an
+exposure PASS at 3, a vegetation MARGINAL at 9 were possible before), and no verdict moves.
+
 ``metric`` / ``value`` are the same two keys on every detector, so a consumer
 comparing pages or jobs never has to know which detector ran. Names carry
 their unit: ``*_ratio`` is 0-1, ``*_px`` is pixels, ``*_count`` a count.
@@ -46,6 +52,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from config import DETAIL_FLOAT_DECIMALS
+from utils import score_band
 
 
 @dataclass(frozen=True)
@@ -133,11 +140,16 @@ def cv_result(
 ) -> dict:
     """Assemble a detector result. ``metric`` must be a key of ``measurements``.
 
+    ``score`` is clamped into ``verdict``'s band (``utils.score_band``): the
+    verdict is the detector's, never changed here.
+
     Raises:
         KeyError: ``metric`` is not one of the measurements — a detector that
             names a headline number it did not measure is a bug, caught the
             first time it runs.
+        ValueError: ``verdict`` is not PASS / MARGINAL / FAIL.
     """
+    lo, hi = score_band(verdict)
     measured = _clean(dict(measurements))
     detail: dict[str, Any] = {
         "detector": detector,
@@ -150,7 +162,7 @@ def cv_result(
     if state is not None:
         detail["state"] = state
     result: dict[str, Any] = {
-        "score": int(score),
+        "score": max(lo, min(hi, int(score))),
         "verdict": verdict,
         "confidence": int(confidence),
         "method": "cv",

@@ -97,14 +97,15 @@ async def run_assess(payload: dict[str, Any]) -> dict:
     """Execute one assessment job from its stored payload.
 
     Raises:
-        StalePayloadError: The payload is not PAYLOAD_SCHEMA 3 — resubmit.
+        StalePayloadError: The payload is not PAYLOAD_SCHEMA — resubmit.
     """
     if payload.get("schema") != PAYLOAD_SCHEMA:
         raise StalePayloadError(
             "this job was queued by an older classifier with a request shape "
             "that no longer exists (payload schema "
             f"{payload.get('schema')!r}; this container reads {PAYLOAD_SCHEMA}: "
-            "a list of documents, every page an item); resubmit it"
+            "a list of documents, every page an item, criteria in the units shape — "
+            "options.answer); resubmit it"
         )
     criteria = [CriterionInput.model_validate(c) for c in payload["criteria"]]
     # One "load" step per document, credited from the worker thread as each
@@ -156,7 +157,7 @@ async def run_reference(payload: dict[str, Any]) -> dict:
     """Build the reference a POST /references queued; return the job result.
 
     Raises:
-        StalePayloadError: Not a schema-3 reference payload.
+        StalePayloadError: Not a PAYLOAD_SCHEMA reference payload.
         RuntimeError:      The reference was deleted before or during the job.
         Anything the load, the pipeline or the merge raises — the queue marks
         the reference failed with it.
@@ -316,11 +317,14 @@ def _observations(
     rejected box-loop attempt (``attrs.accepted: false``) is not a location.
     """
     per = result["assessment"]["per_criterion_scores"]
+    # Each answer with its detail.unit — the unit's own data, kept in the record so a corrected
+    # formula can be applied to the reference later (references are never swept).
     observed = {
         name: {
             "status": e.get("status"), "method": e.get("method"), "score": e.get("score"),
             "verdict": e.get("verdict"), "confidence": e.get("confidence"),
             "reason": e.get("reason"), "error": e.get("error"),
+            "unit": (e.get("detail") or {}).get("unit"),
         }
         for name, e in per.items()
     }

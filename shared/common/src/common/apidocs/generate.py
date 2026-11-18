@@ -177,6 +177,29 @@ def by_discriminator(discriminator: str, target: str, cases: Mapping[str, str], 
     return out
 
 
+def union_on(key: str, cases: Mapping[str, str], *, source: str,
+             description: Optional[str] = None) -> Dict[str, Any]:
+    """A SELF-discriminated union, for a generated ``$defs`` entry: an object whose own
+    ``key`` must be one of ``cases``' keys and which, for each value, must match the schema
+    ``cases[value]`` references (a ``$ref`` string) — one ``if`` / ``then`` per value, so a
+    validator checks each instance against its own case. Unlike :func:`by_discriminator`
+    (a sibling property picks another property's schema), the case schema applies to the
+    whole object, ``key`` included. Each case closes the object, so the union itself states
+    ``additionalProperties: true`` (stated, as a closed service's every object must be)."""
+    out: Dict[str, Any] = {"$comment": generated_comment(source)}
+    if description:
+        out["description"] = description
+    out["type"] = "object"
+    out["additionalProperties"] = True
+    out["required"] = [key]
+    out["properties"] = {key: {"enum": list(cases)}}
+    out["allOf"] = [
+        {"if": {"properties": {key: {"const": value}}, "required": [key]}, "then": {"$ref": ref}}
+        for value, ref in cases.items()
+    ]
+    return out
+
+
 def input_schema(tool: Any) -> Dict[str, Any]:
     """A tool's arguments schema as ``tools/list`` sends it: an MCP ``Tool``'s
     ``inputSchema``; for a FastMCP tool (``list_tools()`` of FastMCP 3 lists

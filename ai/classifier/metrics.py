@@ -126,7 +126,9 @@ escalations_total = Counter(
     # model   — the escalation model's registry id
     # why     — confidence (the readout's confidence under the threshold) |
     #           incomplete (its coverage under fast.min_coverage, or no
-    #           logprobs) | cap (the probability cap)
+    #           logprobs — a hits digit readout that runs past one digit
+    #           included) | cap (the probability cap — unseen labels, or a
+    #           hits count's unresolved digit branches)
     # outcome — ok (the reasoned answer is the result) | failed (the call
     #           failed: a complete readout's answer stands; after an
     #           incomplete / capped readout the unit errors)

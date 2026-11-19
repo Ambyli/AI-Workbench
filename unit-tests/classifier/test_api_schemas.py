@@ -28,7 +28,9 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
       directory is written, as every API job's is) and a scripted model,
       against ``assess_result`` -- every type, scored / unscored, an
       aggregate under every rule, ``mean`` across documents, document-scope
-      text, dependencies, the box loop (one and several items), a guided
+      text, dependencies, the box loop (one and several items, and an
+      ``options.boxes.mode`` fast loop — plus a fast attempt carrying every
+      fast key, and its near misses, against ``box_attempt``), a guided
       (references) run, measured confidence, a fast readout (``options.mode:
       "fast"``, alone and under ``mean``), an adaptive one (stood, escalated,
       under ``mean``), a failed model, a cv criterion on a text document;
@@ -570,6 +572,89 @@ def test_the_box_loop(schema_file, monkeypatch):
         "an untagged merged record must fail the schema"
 
 
+def _readout_body(top: dict) -> dict:
+    token = max(top, key=top.get)
+    row = {"token": token, "logprob": math.log(top[token]),
+           "top_logprobs": [{"token": t, "logprob": math.log(p)} for t, p in top.items()]}
+    return {"choices": [{"message": {"content": token}, "finish_reason": "length",
+                         "logprobs": {"content": [row]}}]}
+
+
+def test_a_fast_box_loop(schema_file, monkeypatch):
+    """``options.boxes.mode: "fast"`` through the real pipeline: the attempt's
+    fast keys (``mode``, the verify and partial readouts) validate as part of
+    ``assess_result``, and ``options_used.boxes`` reads ``mode: "fast"``."""
+    from api.schemas import CriterionInput as C
+    from llm import client as llm_client
+
+    async def send(prompt):                        # the readouts (the ask is scripted below)
+        text = _prompt_text(prompt)
+        return _readout_body({"9": 0.95, "8": 0.05} if "Score 0-9" in text else
+                             {"A": 0.1, "B": 0.9})
+
+    _boxes(monkeypatch, [{"bbox": GOOD_BOX, "confidence": 90, "reason": "x"}])
+    monkeypatch.setattr(llm_client, "_send", send)
+    criterion = C(name="has solar panels", type="llm", options={
+        "hint": "presence", "model": "qwen3.8-solo",
+        "boxes": {"mode": "fast", "verify_partial": True}})
+    entry = _entries(check_result(schema_file, _run([_doc(_png(), "page.png")], [criterion])))[
+        "has solar panels"]
+    (attempt,) = entry["localization"]["attempts"]
+    assert attempt["mode"] == "fast" and attempt["accepted"] and attempt["verify_score"] == 10
+    assert attempt["verify_partial"] is False and "verify_reason" not in attempt
+    assert set(attempt["verify_readout"]["distribution"]) == {str(s) for s in range(1, 11)}
+    assert attempt["verify_partial_readout"]["distribution"] == {"yes": 0.1, "no": 0.9}
+    assert entry["options_used"]["boxes"]["mode"] == "fast"
+
+
+def test_every_fast_attempt_key_and_its_near_misses(schema_file):
+    """A fast attempt carrying every new key (``llm.boxes.BoxAttempt.as_dict``,
+    the producer) — a marks fallback with its tokens, an unreadable verify's
+    error, a refused partial's error — validates against ``box_attempt``;
+    one changed out of shape fails."""
+    from config import FAST_MARKS_NOT_NUMBERS
+    from llm.boxes import BoxAttempt
+
+    readout = {"distribution": {str(s): (0.6 if s == 7 else 0.4 if s == 1 else 0.0)
+                                for s in range(1, 11)}, "coverage": 0.98, "unseen_bound": 0.01}
+    attempt = BoxAttempt(
+        attempt=2, bbox_grid=[100.0, 200.0, 300.0, 400.0], bbox_px=[40.0, 60.0, 120.0, 120.0],
+        valid=True, accepted=False, verify_score=None, mode="fast",
+        reject="the crop of your previous box did not show it (verify score unreadable); "
+               "look elsewhere",
+        verify_readout=readout, verify_error="the readout covered too little",
+        verify_partial_readout={"distribution": {"yes": 0.55, "no": 0.45}, "coverage": 1.0,
+                                "unseen_bound": 0.0},
+        verify_partial_error="the server refused top_logprobs 64",
+        coarse_bbox_grid=[90.0, 190.0, 310.0, 410.0], refine_window_grid=[0.0, 0.0, 500.0, 600.0],
+        refined=True, refine_mode="grid",
+        marks_shown=12, marks_lines="ocr",
+        marks_fallback=FAST_MARKS_NOT_NUMBERS.format(chars=9, pieces=1),
+        marks_tokens=[{"token": "Amount", "p": 0.41}, {"token": " 12", "p": 0.9},
+                      {"token": "<|im_end|>", "p": 0.99}],
+    ).as_dict()
+    fast_keys = {"mode", "verify_readout", "verify_error", "verify_partial_readout",
+                 "verify_partial_error", "marks_tokens"}
+    assert fast_keys <= set(attempt)
+    box_attempt = schemas.standalone({"$ref": "#/$defs/box_attempt"}, schema_file.defs)
+    assert schemas.validate(box_attempt, attempt) == []
+
+    def near(change):
+        wrong = copy.deepcopy(attempt)
+        change(wrong)
+        return schemas.validate(box_attempt, wrong)
+
+    assert near(lambda a: a.update(mode="reasoned"))
+    assert near(lambda a: a["verify_readout"]["distribution"].pop("10"))
+    assert near(lambda a: a["verify_partial_readout"]["distribution"].pop("no"))
+    assert near(lambda a: a["verify_readout"]["distribution"].update({"11": 0.0}))
+    assert near(lambda a: a["verify_readout"].update(coverage=1.2))
+    assert near(lambda a: a["marks_tokens"][0].update(p=1.5))
+    assert near(lambda a: a["marks_tokens"][1].pop("token"))
+    assert near(lambda a: a["verify_partial_readout"].update(entropy=0.3))
+    assert near(lambda a: a.update(marks_p=0.37))
+
+
 def _guided_plan(name: str) -> dict:
     """A one-example plan whose composite is in the reference store (as
     test_result_specs builds it)."""
@@ -587,8 +672,9 @@ def _guided_plan(name: str) -> dict:
     return {
         "mode": "explicit", "requested": [rid], "pool": None, "pool_truncated": False,
         "resolved": [rid], "inherited": False,
-        "criteria": {name: {"matched": name, "examples": [example], "options": {
-            "use": True, "criterion": name, "position": "off", "min_iou": 0.3, "combine": "any"}}},
+        # The plan entry's options: the criterion's resolved options.reference (no loop).
+        "criteria": {name: {"matched": name, "matched_by": "name", "examples": [example], "options": {
+            "criterion": name, "combine": "any", "boxes": None}}},
     }
 
 
@@ -609,7 +695,8 @@ def test_guided_and_measured_confidence(schema_file, monkeypatch):
 
     monkeypatch.setattr(llm_client, "_send", send)
     guided = check_result(schema_file, _run([_doc(_png(), "p.png")],
-                                            [C(name="has a meter", type="llm", options={"hint": "presence"})],
+                                            [C(name="has a meter", type="llm",
+                                               options={"hint": "presence", "reference": {}})],
                                             references_plan=_guided_plan("has a meter")))
     entry = _entries(guided)["has a meter"]
     assert entry["detail"]["reference"]["applied"] is True and guided["references"]["mode"] == "explicit"
@@ -1264,6 +1351,123 @@ def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model
 
 
 # -- (b) the artifact routes ---------------------------------------------------------------------
+
+
+# ---------------------------------------------------------------------------
+# The collection's request bodies are requests this build accepts
+# ---------------------------------------------------------------------------
+
+COLLECTION_PATH = SERVICE_DIR / "classifier.postman_collection.json"
+# An empty collection variable gets a value of its own shape (a job / reference id, base64).
+_STAND_INS = {"jobId": "0123456789ab", "referenceId": "r0123456789ab",
+              "invoice_native_b64": "aGVsbG8="}
+
+
+def _postman_requests():
+    """``(name, method, path, body)`` for every POST /assess, POST /references and
+    PATCH /references/:referenceId item, the body as the service builds it: a raw JSON body
+    parsed, a multipart form turned into the request the endpoint makes of it (a file part a
+    base64 document, ``criteria`` / ``references`` / … parsed) — collection variables filled
+    in."""
+    import re
+
+    data = postman.load(COLLECTION_PATH)
+    variables = {v["key"]: v.get("value") or _STAND_INS.get(v["key"], "x")
+                 for v in data.get("variable", [])}
+
+    def fill(text: str) -> str:
+        return re.sub(r"\{\{(\w+)\}\}", lambda m: str(variables.get(m.group(1), "x")), text)
+
+    def walk(items, path=()):
+        for item in items:
+            if "item" in item:
+                yield from walk(item["item"], path + (item["name"],))
+            else:
+                yield " / ".join(path + (item["name"],)), item
+
+    for name, item in walk(data["item"]):
+        request = item["request"]
+        path = (request["url"]["raw"] if isinstance(request["url"], dict) else request["url"])
+        path = path.split("}}", 1)[-1]
+        method, body = request["method"], request.get("body") or {}
+        if not ((method == "POST" and path.endswith(("/assess", "/references")))
+                or (method == "PATCH" and "/references/" in path)):
+            continue
+        if body.get("mode") == "raw":
+            yield name, method, path, json.loads(fill(body["raw"]))
+            continue
+        fields = [f for f in body.get("formdata") or [] if not f.get("disabled")]
+        out: dict = {}
+        if path.endswith("/assess"):
+            out["documents"] = [
+                {"type": "base64", "data": "aGVsbG8=", "filename": "x.png"}
+                if f["key"] == "file" else {"type": "text", "data": fill(f["value"])}
+                for f in fields if f["key"] in ("file", "text")]
+            for f in fields:
+                value = fill(f.get("value", "")).strip()
+                if f["key"] == "criteria":
+                    out["criteria"] = json.loads(value)
+                elif f["key"] == "references":
+                    out["references"] = "auto" if value == "auto" else json.loads(value)
+                elif f["key"] == "model":
+                    out["model"] = value
+        else:
+            for f in fields:
+                key, value = f["key"], fill(f.get("value", ""))
+                if key == "file":
+                    out["document"] = {"type": "base64", "data": "aGVsbG8=", "filename": "x.png"}
+                elif key in ("criteria", "breakdown", "regions"):
+                    out[key] = json.loads(value)
+                elif key in ("page", "from_job_item"):
+                    out[key] = int(value)
+                elif key == "tags":
+                    out[key] = json.loads(value) if value.lstrip().startswith("[") else [value]
+                else:
+                    out[key] = value
+        yield name, method, path, out
+
+
+def test_every_postman_body_is_a_request_this_build_accepts():
+    """Every ``/assess`` and ``/references`` item body validates through the request model
+    the endpoint validates it with (``AssessRequest``, ``ReferenceRequest``,
+    ``ReferencePatch``) — its options, the model rules included. ``unit-tests/apidocs``
+    checks the bodies against the JSON schemas, which leave a criterion's ``options`` open,
+    so a key at its old place (``options.refine`` → ``options.boxes.refine``) is caught only
+    here."""
+    from pydantic import ValidationError
+
+    from api.reference_schemas import ReferencePatch, ReferenceRequest
+    from api.schemas import AssessRequest, validation_message
+
+    options = []
+    for name, method, path, body in _postman_requests():
+        model = (AssessRequest if path.endswith("/assess") else
+                 ReferenceRequest if method == "POST" else ReferencePatch)
+        try:
+            model.model_validate(body)
+        except ValidationError as exc:
+            pytest.fail(f"{name}: {validation_message(exc)}")
+        options += [c.get("options") or {} for c in body.get("criteria") or []]
+    assert len(options) >= 50
+    # The box loop's object shape is exercised: the fast item, a loop setting, a reference
+    # step, a criterion guided with the defaults.
+    boxes = [o["boxes"] for o in options if isinstance(o.get("boxes"), dict)]
+    references = [o["reference"] for o in options if isinstance(o.get("reference"), dict)]
+    assert any(b.get("mode") == "fast" for b in boxes)
+    assert any(b.get("refine") == "marks" for b in boxes)
+    assert any((r.get("boxes") or {}).get("position") == "check" for r in references)
+    assert {} in references
+
+
+def test_the_body_guard_refuses_a_loop_setting_outside_boxes():
+    from api.schemas import AssessRequest
+
+    (name, _, _, body) = next(r for r in _postman_requests()
+                              if r[0].startswith("POST /assess — JSON, box loop — fast mode"))
+    old = copy.deepcopy(body)
+    old["criteria"][0]["options"]["refine"] = old["criteria"][0]["options"]["boxes"].pop("refine")
+    with pytest.raises(Exception, match="options.refine: Extra inputs are not permitted"):
+        AssessRequest.model_validate(old)
 
 
 class _Registry:

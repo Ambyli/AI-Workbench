@@ -55,6 +55,19 @@ other:
                             numbered (a PDF's own lines, or OCR's), "which
                             mark(s) are <criterion>?" —
                             ``{"reason", "marks": [n, ...]}``.
+                            The three box-loop builders take ``style="fast"``
+                            (the loop's ``options.boxes.mode: "fast"``):
+                            reasoning off, never guided, the entry's
+                            ``fast.strip_markers`` out of the name and the
+                            feedback — the ask and the grid refine the same
+                            messages with ``ModelSpec.body(reasoning=False)``;
+                            marks the mark number(s) written out
+                            (``FAST_MARKS_PROMPT``, ``fast_body``); the verify
+                            a one-digit readout of the crop, and with
+                            ``question="partial"`` a yes / no readout of the
+                            same crop (``_PARTIAL_ANSWER``) — wording in
+                            config.py § Prompt wording, "The box loop's fast
+                            mode".
     BoxExample            — one example as the loop's prompts need it: a
                             composite or a region crop, with its verdict —
                             and, behind CLASSIFIER_REFERENCE_BOX_TEXT, the
@@ -125,8 +138,8 @@ ITEM first — system prompt, page image, context line, DOCUMENT TEXT block —
 and the per-criterion parts (rubric, ``CRITERION:``, instructions) last, so
 every criterion scored on one page with the same text layer shares a
 byte-identical prefix that muse-glimmer's ``--enable-prefix-caching`` serves
-from cache. The text block used to sit after the criterion, which made vLLM
-re-prefill up to ~15k tokens of identical text per criterion. Keep it first;
+from cache. A text block after the criterion would make vLLM re-prefill up to
+~15k tokens of identical text per criterion. Keep it first;
 ``classifier_llm_cached_prompt_tokens_total{kind="score"}`` shows the saving.
 
 The rubric strings (HINT_RUBRICS), the extracted-text block heading
@@ -140,7 +153,10 @@ guards, headings, system sentences — ``REFERENCE_GUARD``,
 ``REFERENCE_SYSTEM_SENTENCE``, ``BOX_CAPTIONS`` and the rest) in config.py
 § Prompt wording — the reference examples, beside the box loop's opt-in
 wording (an example's text ``BOX_CAPTION_TEXT``, the marks ask ``MARKS_*``,
-the verify's ``VERIFY_PARTIAL_*``) and the fast readout's (``FAST_*``), so
+the verify's shared sentences and scale ``VERIFY_SYSTEM_ROLE`` /
+``VERIFY_QUESTION`` / ``VERIFY_CROP_NOTE`` / ``VERIFY_SCALE_ANCHORS`` and its
+``VERIFY_PARTIAL_*``, the box loop's fast mode ``FAST_MARKS_PROMPT`` /
+``FAST_VERIFY_*``) and the fast readout's (``FAST_*``), so
 prompt wording can be tuned without touching the assembly logic here;
 ``style``'s values are ``config.PROMPT_STYLES`` (an adaptive criterion's
 readout is the fast prompt, its escalation the reasoned one). This module
@@ -174,6 +190,11 @@ from config import (
     DEFAULT_MODE,
     DOCUMENT_TEXT_HEADING,
     FAST_CODES_SYSTEM_LINE,
+    FAST_DIGITS,
+    FAST_MARKS_PROMPT,
+    FAST_SCORE_OFFSET,
+    FAST_VERIFY_ANSWER,
+    FAST_VERIFY_PARTIAL_QUESTION,
     FAST_INSTRUCTION,
     FAST_RUBRICS,
     FAST_SYSTEM_LINE,
@@ -187,11 +208,13 @@ from config import (
     HITS_INSTRUCTION,
     HINT_RUBRICS,
     JSON_ONLY_SENTENCE,
+    LLM_BBOX_FAST_MARKS_MAX_TOKENS,
     LLM_BBOX_GRID,
     MARKS_FEEDBACK_HEADING,
     MARKS_PROMPT,
     MARKS_REFERENCE_GUARD,
     MARKS_SYSTEM_PROMPT,
+    MARKS_SYSTEM_ROLE,
     PROMPT_STYLES,
     REFERENCE_BOX_TEXT_MAX_CHARS,
     REFERENCE_DESCRIPTION_MAX_CHARS,
@@ -209,9 +232,13 @@ from config import (
     LABEL_LINE,
     LABEL_MEANS_LINE,
     VERIFY_CANDIDATE_HEADING,
+    VERIFY_CROP_NOTE,
     VERIFY_PARTIAL_QUESTION,
     VERIFY_PARTIAL_SCAFFOLD,
+    VERIFY_QUESTION,
     VERIFY_REFERENCE_NOTE,
+    VERIFY_SCALE_ANCHORS,
+    VERIFY_SYSTEM_ROLE,
     VERIFY_SYSTEM_SENTENCE,
 )
 from llm import answers as llm_answers
@@ -250,6 +277,19 @@ HITS_SCAFFOLD: dict = {"count": 0, "confidence": 0, "reason": "..."}
 # llm.boxes.parse_marks reads ("marks": the chosen numbers, null or [] for
 # none). Reason first, so the model quotes the lines before it picks them.
 MARKS_SCAFFOLD: dict = {"reason": "...", "marks": [0]}
+
+# The box loop's fast verify asks "is it cut off?" as its own readout (options.boxes.mode
+# "fast" with verify_partial; build_verify_prompt(style="fast", question="partial")): a yes /
+# no LABEL readout in every respect but its prompt — the default yesno answer, unjudged,
+# resolved once here. Its letters are llm.answers.readout_scheme's and its "yes" is
+# units.judge_label's (llm.boxes reads both); nothing writes them out again.
+_PARTIAL_ANSWER: dict = llm_answers.resolve(
+    {"type": "label", "kind": "yesno"}, False, criterion_type="llm"
+)
+
+# What build_verify_prompt's `question` may ask: the visibility scale (both styles), or —
+# fast only — the partial readout's yes / no.
+_VERIFY_QUESTIONS: tuple[str, ...] = ("visible", "partial")
 
 
 def _model(model: Optional[ModelSpec]) -> ModelSpec:
@@ -787,23 +827,11 @@ def _fast_label_prompt(
     ``fast.strip_markers`` removed from every label and meaning (the name
     and the text arrive stripped); ``fast_body(max_tokens=
     scheme.max_tokens)``."""
-    markers = spec.fast.strip_markers
-    items = llm_answers.labels_of(answer)
-    if len(scheme.symbols) != len(items):
-        raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(items)} labels")
-    lines = []
-    for symbol, item in zip(scheme.symbols, items):
-        label = strip_markers(item["label"], markers)
-        means = strip_markers(item["means"], markers) if item["means"] else None
-        lines.append((FAST_LABEL_MEANS_LINE if means else FAST_LABEL_LINE).format(
-            symbol=symbol, label=label, means=means))
     user_text = (
         f"{context_line}"
         f"{text_block}\n\n"
         f"CRITERION: {name}\n\n"
-        f"{LABEL_HEADINGS[llm_answers.kind_of(answer)]}\n"
-        + "\n".join(lines)
-        + f"\n\n{FAST_LABEL_INSTRUCTION[scheme.kind]}"
+        + _fast_label_list(spec, answer, scheme)
     )
     source_sentence = (
         FAST_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
@@ -817,6 +845,29 @@ def _fast_label_prompt(
             {"role": "user", "content": _image_and_text(image_b64, user_text)},
         ],
         max_tokens=scheme.max_tokens,
+    )
+
+
+def _fast_label_list(spec: ModelSpec, answer: dict, scheme: "llm_answers.ReadoutScheme") -> str:
+    """A fast label readout's answer list and instruction: ``LABEL_HEADINGS`` for the
+    answer's kind, one ``FAST_LABEL_LINE`` (``FAST_LABEL_MEANS_LINE`` with a meaning) per
+    label — its scheme symbol, then the label as plain text — with ``fast.strip_markers``
+    removed from every label and meaning, then ``FAST_LABEL_INSTRUCTION[scheme.kind]``.
+    Shared by ``_fast_label_prompt`` and the fast verify's partial readout."""
+    markers = spec.fast.strip_markers
+    items = llm_answers.labels_of(answer)
+    if len(scheme.symbols) != len(items):
+        raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(items)} labels")
+    lines = []
+    for symbol, item in zip(scheme.symbols, items):
+        label = strip_markers(item["label"], markers)
+        means = strip_markers(item["means"], markers) if item["means"] else None
+        lines.append((FAST_LABEL_MEANS_LINE if means else FAST_LABEL_LINE).format(
+            symbol=symbol, label=label, means=means))
+    return (
+        f"{LABEL_HEADINGS[llm_answers.kind_of(answer)]}\n"
+        + "\n".join(lines)
+        + f"\n\n{FAST_LABEL_INSTRUCTION[scheme.kind]}"
     )
 
 
@@ -919,6 +970,21 @@ def _system_prompt(instruction: str, model: Optional[ModelSpec] = None) -> str:
     return instruction
 
 
+def _box_style(style: str, spec: ModelSpec, references: Optional[list[BoxExample]]) -> bool:
+    """Whether a box-loop builder's ``style`` is ``"fast"`` (the loop's ``options.boxes.mode:
+    "fast"``), after the checks every fast box prompt shares: a known style, a model with a
+    ``fast:`` block, and no reference examples (a fast loop is never guided)."""
+    if style not in PROMPT_STYLES:
+        raise ValueError(f"style must be 'reasoned' or 'fast', got {style!r}")
+    if style != "fast":
+        return False
+    if spec.fast is None:
+        raise ValueError(f"model {spec.id!r} has no fast block in models.yaml")
+    if references:
+        raise ValueError("the fast box loop is never shown reference examples")
+    return True
+
+
 def build_bbox_prompt(
     image_b64: str,
     name: str,
@@ -930,6 +996,7 @@ def build_bbox_prompt(
     zoomed: bool = False,
     references: Optional[list[BoxExample]] = None,
     model: Optional[ModelSpec] = None,
+    style: str = DEFAULT_MODE,
 ) -> dict:
     """Ask for ONE criterion's bounding box on the attached page image.
 
@@ -960,6 +1027,15 @@ def build_bbox_prompt(
     company heading boxed), not placement. The feedback block is unchanged.
     None or [] is byte-for-byte the prompt without them (pinned by hash).
 
+    ``style="fast"`` (the box loop's ``options.boxes.mode: "fast"``) sends
+    the same user text and system instruction byte for byte, with the
+    entry's ``fast.strip_markers`` removed from ``name`` and every feedback
+    line (a template marker would turn thinking back on), no ``system_line``
+    reasoning line, and the body with reasoning off
+    (``ModelSpec.body(..., "box", reasoning=False)``: the entry's sampling,
+    ``response_format`` and ``max_tokens.box`` kept). Never with
+    ``references``; it needs a model with a ``fast:`` block.
+
     Args:
         image_b64:  Base64 JPEG of the ONE page image (or refine crop) the
                     box is asked on — the only image unless ``references``.
@@ -974,10 +1050,20 @@ def build_bbox_prompt(
         references: Examples to show before the candidate — composites, or
                     region crops (the refine pass, and the ask under the
                     position check).
+        style:      "reasoned" (default) | "fast".
 
     Returns:
         A dict ready to POST to the vLLM /v1/chat/completions endpoint.
+
+    Raises:
+        ValueError: ``style`` is unknown, or "fast" with references or on a
+            model without a ``fast:`` block.
     """
+    spec = _model(model)
+    fast = _box_style(style, spec, references)
+    if fast:
+        name = strip_markers(name, spec.fast.strip_markers)
+        feedback = [strip_markers(line, spec.fast.strip_markers) for line in feedback or []]
     span = int(grid)
     # How the prompt names the image it asks about. Unguided these are the
     # exact strings it always had; with examples the candidate is one image
@@ -1057,20 +1143,71 @@ def build_bbox_prompt(
     # Small budget (models.yaml max_tokens.box): the answer is ~60 tokens of
     # JSON. It is still four figures for a reasoning model because reasoning
     # tokens are spent before it — a budget exhausted mid-reasoning returns
-    # empty content, which call_model_json treats as a parse failure.
-    prompt = _model(model).body(
+    # empty content, which call_model_json treats as a parse failure. A fast
+    # ask keeps that budget (reasoning off spends none of it) and gets no
+    # reasoning line: its body turns reasoning off.
+    prompt = spec.body(
         [
-            {"role": "system", "content": _system_prompt(system_prompt, model)},
+            {"role": "system",
+             "content": system_prompt if fast else _system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
         ],
         "box",
+        reasoning=not fast,
     )
     logger.debug(
         "build_bbox_prompt: '%s' grid=%d feedback=%d line(s) gridlines=%s zoomed=%s "
-        "examples=%d",
-        name, span, len(feedback or []), gridlines, zoomed, len(references or []),
+        "examples=%d style=%s",
+        name, span, len(feedback or []), gridlines, zoomed, len(references or []), style,
     )
     return prompt
+
+
+def _verify_scale(*, fast: bool = False) -> str:
+    """The verify's scale, from ``config.VERIFY_SCALE_ANCHORS``, then a blank line. Reasoned:
+    "Score 1-10:", each anchor's score right-aligned in two columns ("  10 = …", "   7 = …").
+    Fast: "Score 0-9:" (``FAST_DIGITS``), each anchor on its digit, score −
+    ``FAST_SCORE_OFFSET`` ("  9 = …", "  6 = …") — the digit the readout reads."""
+    if fast:
+        lines = "".join(
+            f"  {score - FAST_SCORE_OFFSET} = {phrase}\n" for score, phrase in VERIFY_SCALE_ANCHORS
+        )
+        return f"Score {FAST_DIGITS[0]}-{FAST_DIGITS[-1]}:\n{lines}\n"
+    lines = "".join(f"  {score:>2} = {phrase}\n" for score, phrase in VERIFY_SCALE_ANCHORS)
+    return f"Score 1-10:\n{lines}\n"
+
+
+def _fast_verify_prompt(crop_b64: str, name: str, spec: ModelSpec, question: str) -> dict:
+    """``build_verify_prompt(style="fast", question=...)``: a readout of the crop with
+    reasoning off. The system prompt is ``VERIFY_SYSTEM_ROLE`` + ``FAST_SYSTEM_LINE`` and the
+    image the same crop for both questions, so the partial readout reuses the visibility
+    readout's prefix; only the text after the image differs. ``"visible"``:
+    ``VERIFY_QUESTION`` + ``VERIFY_CROP_NOTE`` (the reasoned opening), the scale on digits,
+    ``FAST_VERIFY_ANSWER`` — one digit. ``"partial"``: ``VERIFY_CROP_NOTE``,
+    ``FAST_VERIFY_PARTIAL_QUESTION``, then ``_PARTIAL_ANSWER``'s yes / no list as a fast label
+    readout shows it (``_fast_label_list``, the letters from ``llm.answers.readout_scheme``).
+    ``fast.strip_markers`` are removed from the name; ``fast_body``."""
+    name = strip_markers(name, spec.fast.strip_markers)
+    if question == "visible":
+        text = (
+            VERIFY_QUESTION.format(name=name) + VERIFY_CROP_NOTE + _verify_scale(fast=True)
+            + FAST_VERIFY_ANSWER
+        )
+        max_tokens = 1
+    else:
+        scheme = llm_answers.readout_scheme(_PARTIAL_ANSWER, spec.fast)
+        text = (
+            VERIFY_CROP_NOTE + FAST_VERIFY_PARTIAL_QUESTION.format(name=name) + "\n\n"
+            + _fast_label_list(spec, _PARTIAL_ANSWER, scheme)
+        )
+        max_tokens = scheme.max_tokens
+    return spec.fast_body(
+        [
+            {"role": "system", "content": f"{VERIFY_SYSTEM_ROLE} {FAST_SYSTEM_LINE}"},
+            {"role": "user", "content": _image_and_text(crop_b64, text)},
+        ],
+        max_tokens=max_tokens,
+    )
 
 
 def build_verify_prompt(
@@ -1080,6 +1217,8 @@ def build_verify_prompt(
     references: Optional[list[BoxExample]] = None,
     model: Optional[ModelSpec] = None,
     partial: bool = False,
+    style: str = DEFAULT_MODE,
+    question: str = "visible",
 ) -> dict:
     """Ask whether ``name`` is visible in a CROP, with no other context.
 
@@ -1121,17 +1260,48 @@ def build_verify_prompt(
     ``partial`` only changes what a REJECTED attempt's retry is told. False
     is byte-for-byte the prompt without it (pinned by hash).
 
+    ``style="fast"`` (the box loop's ``options.boxes.mode: "fast"``) is a
+    readout with reasoning off (``_fast_verify_prompt``): ``question="visible"``
+    asks the same question on the same 1-10 scale written on digits 0-9, one
+    digit read from its probabilities; ``question="partial"`` is the partial
+    check as its OWN yes / no readout of the same crop (a readout answers one
+    question, so ``partial=True`` is refused under fast). Never with
+    ``references``; it needs a model with a ``fast:`` block.
+
     Args:
         crop_b64:   Base64 JPEG of the padded crop, taken from the ORIGINAL
                     page image (not the ≤1000-px working copy — the crop of a
                     downscaled page is too soft to judge).
         name:       The criterion being verified.
         references: Examples to show before the candidate crop.
-        partial:    Also ask whether the crop cuts the feature off.
+        partial:    Also ask whether the crop cuts the feature off (reasoned).
+        style:      "reasoned" (default) | "fast".
+        question:   "visible" (default) | "partial" (fast only).
 
     Returns:
         A dict ready to POST to the vLLM /v1/chat/completions endpoint.
+
+    Raises:
+        ValueError: An unknown ``style`` or ``question``; "fast" with references,
+            ``partial=True`` or on a model without a ``fast:`` block; a reasoned
+            ``question="partial"``.
     """
+    spec = _model(model)
+    fast = _box_style(style, spec, references)
+    if question not in _VERIFY_QUESTIONS:
+        raise ValueError(f"question must be 'visible' or 'partial', got {question!r}")
+    if fast:
+        if partial:
+            raise ValueError(
+                "the fast verify asks 'partial' as its own readout (question='partial'), "
+                "never partial=True"
+            )
+        return _fast_verify_prompt(crop_b64, name, spec, question)
+    if question != "visible":
+        raise ValueError(
+            "question='partial' is the fast verify's second readout; a reasoned verify asks "
+            "it with partial=True"
+        )
     extra = dict(VERIFY_PARTIAL_SCAFFOLD) if partial else {}
     if references:
         scaffold = json.dumps({"reason": "...", "score": 0, **extra}, indent=2)
@@ -1148,30 +1318,19 @@ def build_verify_prompt(
         crop = "the CANDIDATE crop"
     else:
         scaffold = json.dumps({"score": 0, "reason": "...", **extra}, indent=2)
-        opening = (
-            f"Is this visible in the attached image: {name}?\n\n"
-            "The image is a close crop of a larger photo or document. Judge only "
-            "what you can see here.\n\n"
-        )
+        opening = VERIFY_QUESTION.format(name=name) + VERIFY_CROP_NOTE
         seen = "'reason' says what you actually see, in one sentence."
         crop = "the crop"
     if partial:
         seen += " " + VERIFY_PARTIAL_QUESTION.format(crop=crop, name=name)
     user_text = (
         f"{opening}"
-        "Score 1-10:\n"
-        "  10 = clearly and unmistakably visible\n"
-        "   7 = visible\n"
-        "   4 = something that might be it, but you are not sure\n"
-        "   1 = not visible at all\n\n"
+        f"{_verify_scale()}"
         f"{seen}\n\n"
         "Return ONLY this JSON object:\n\n"
         f"{scaffold}"
     )
-    system_prompt = (
-        "You say what is in an image crop. You judge only the crop "
-        f"you are shown. {JSON_ONLY_SENTENCE}"
-    )
+    system_prompt = f"{VERIFY_SYSTEM_ROLE} {JSON_ONLY_SENTENCE}"
     user_content: list[dict] = []
     if references:
         system_prompt += f" {VERIFY_SYSTEM_SENTENCE}"
@@ -1201,6 +1360,7 @@ def build_marks_prompt(
     feedback: list[str] | None = None,
     references: Optional[list[BoxExample]] = None,
     model: Optional[ModelSpec] = None,
+    style: str = DEFAULT_MODE,
 ) -> dict:
     """Ask which numbered mark(s) on the refine crop are ``name``.
 
@@ -1224,16 +1384,37 @@ def build_marks_prompt(
     talks about a grid this image does not have), the CANDIDATE heading and
     the same system sentence. All wording is in config.py § Prompt wording.
 
+    ``style="fast"`` (the box loop's ``options.boxes.mode: "fast"``) keeps the
+    question's head (``MARKS_PROMPT_HEAD``: the image, the count, the feedback
+    block, the "every mark whose line IS part of the feature" rule) and asks
+    for the mark number(s) written out — ``FAST_MARKS_PROMPT``, "0" for none —
+    under ``MARKS_SYSTEM_ROLE`` alone (no JSON sentence, no reasoning line),
+    with the entry's ``fast.strip_markers`` removed from ``name`` and every
+    feedback line; the body is ``ModelSpec.fast_body(max_tokens=
+    LLM_BBOX_FAST_MARKS_MAX_TOKENS)`` — greedy, logprobs, reasoning off, no
+    ``response_format``, a ceiling the answer stops well inside. Never with
+    ``references``; it needs a model with a ``fast:`` block.
+
     Args:
         image_b64:  Base64 JPEG of the marked refine crop.
         name:       The criterion to find.
         marks:      How many marks are drawn (numbered 1..marks).
         feedback:   One sentence per previous rejected attempt, newest last.
         references: Examples to show before the candidate.
+        style:      "reasoned" (default) | "fast".
 
     Returns:
         A dict ready to POST to the vLLM /v1/chat/completions endpoint.
+
+    Raises:
+        ValueError: ``style`` is unknown, or "fast" with references or on a
+            model without a ``fast:`` block.
     """
+    spec = _model(model)
+    fast = _box_style(style, spec, references)
+    if fast:
+        name = strip_markers(name, spec.fast.strip_markers)
+        feedback = [strip_markers(line, spec.fast.strip_markers) for line in feedback or []]
     if references:
         attached, crop_is, this_image = (
             "the zoomed CANDIDATE image", "The CANDIDATE image is", "the CANDIDATE image",
@@ -1247,12 +1428,19 @@ def build_marks_prompt(
             + "\n".join(f"  - {line}" for line in feedback)
             + "\n"
         )
-    user_text = MARKS_PROMPT.format(
-        attached=attached, crop_is=crop_is, this_image=this_image, name=name,
-        count=int(marks), feedback=feedback_block,
-        scaffold=json.dumps(MARKS_SCAFFOLD, indent=2),
-    )
-    system_prompt = MARKS_SYSTEM_PROMPT
+    if fast:
+        user_text = FAST_MARKS_PROMPT.format(
+            attached=attached, crop_is=crop_is, this_image=this_image, name=name,
+            count=int(marks), feedback=feedback_block,
+        )
+        system_prompt = MARKS_SYSTEM_ROLE
+    else:
+        user_text = MARKS_PROMPT.format(
+            attached=attached, crop_is=crop_is, this_image=this_image, name=name,
+            count=int(marks), feedback=feedback_block,
+            scaffold=json.dumps(MARKS_SCAFFOLD, indent=2),
+        )
+        system_prompt = MARKS_SYSTEM_PROMPT
     user_content: list[dict] = []
     if references:
         system_prompt += f" {BOX_SYSTEM_SENTENCE}"
@@ -1268,9 +1456,19 @@ def build_marks_prompt(
     )
     user_content.append({"type": "text", "text": user_text})
     logger.debug(
-        "build_marks_prompt: '%s' marks=%d feedback=%d line(s) examples=%d",
-        name, int(marks), len(feedback or []), len(references or []),
+        "build_marks_prompt: '%s' marks=%d feedback=%d line(s) examples=%d style=%s",
+        name, int(marks), len(feedback or []), len(references or []), style,
     )
+    if fast:
+        # Greedy, posted once (llm.client.call_written): the mark number(s) and the end, at
+        # most the ceiling — an answer that reaches it is never read.
+        return spec.fast_body(
+            [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+            max_tokens=LLM_BBOX_FAST_MARKS_MAX_TOKENS,
+        )
     # The same small budget as the ask it replaces (models.yaml max_tokens.box).
     return _model(model).body(
         [

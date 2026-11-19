@@ -94,19 +94,6 @@ load. It may be an external entry (Claude): the operator designates it, and
 available}``. Unavailable (its key unset), ``startup_check`` warns and
 adaptive is a 400 at submit.
 
-**Replaced settings.** The registry replaced ``VISION_LLM_API``,
-``VISION_LLM_MODEL``, ``VISION_LLM_REASONING_STRENGTH`` /
-``CLASSIFIER_REASONING_STRENGTH``, ``VISION_LLM_MAX_TOKENS``,
-``VISION_LLM_MAX_IMAGES_PER_PROMPT``, ``CLASSIFIER_MAX_LLM_CALLS``,
-``CLASSIFIER_HTTP_TIMEOUT_S``, ``CLASSIFIER_LLM_BBOX_MAX_TOKENS``,
-``CLASSIFIER_REFERENCE_SELECT_MAX_TOKENS`` and ``CLASSIFIER_TEXT_CHAR_BUDGET``.
-They are not read any more — there is no fallback — and ``startup_check``
-logs one WARNING naming whichever are still set, so a stale ``.env`` is
-visible rather than silently ignored. A RENAMED variable
-(``config.RENAMED_ENV``: ``CLASSIFIER_TEXT_MIN_COUNT_CAP`` is
-``CLASSIFIER_HITS_CAP`` since ZT-603 phase 3b) gets its own WARNING naming
-the new name (:func:`renamed_env_set`).
-
 Process flow position: a leaf of the ``llm`` package — it imports no other
 classifier module but ``logger`` and ``config`` (the ``confidence:`` and
 ``fast:`` blocks' defaults; ``config`` imports only the standard library and
@@ -160,8 +147,6 @@ from config import (
     FAST_PREFILL_DEFAULT_BODY,
     FAST_PREFILL_DEFAULT_END_TOKENS,
     LABEL_KINDS,
-    RENAMED_ENV,
-    RENAMED_ENV_WARNING,
 )
 from logger import logger
 
@@ -169,22 +154,6 @@ from logger import logger
 # exact path (/app/ai/classifier/models.yaml), so code, tests and the
 # container all read "the file next to the package".
 DEFAULT_PATH = Path(__file__).resolve().parent.parent / "models.yaml"
-
-# Env vars the registry replaced. Not read; named in one startup WARNING when
-# any is still set (see the module docstring).
-REMOVED_ENV: tuple[str, ...] = (
-    "VISION_LLM_API",
-    "VISION_LLM_MODEL",
-    "VISION_LLM_REASONING_STRENGTH",
-    "CLASSIFIER_REASONING_STRENGTH",
-    "VISION_LLM_MAX_TOKENS",
-    "VISION_LLM_MAX_IMAGES_PER_PROMPT",
-    "CLASSIFIER_MAX_LLM_CALLS",
-    "CLASSIFIER_HTTP_TIMEOUT_S",
-    "CLASSIFIER_LLM_BBOX_MAX_TOKENS",
-    "CLASSIFIER_REFERENCE_SELECT_MAX_TOKENS",
-    "CLASSIFIER_TEXT_CHAR_BUDGET",
-)
 
 # The call kinds a budget is set per. "box" covers all three box-loop calls
 # (ask, refine, verify) — they answer ~60 tokens of JSON each.
@@ -923,7 +892,7 @@ class ModelSpec:
             return self.reasoning.get("value")
         return None
 
-    def body(self, messages: list[dict], kind: str) -> dict[str, Any]:
+    def body(self, messages: list[dict], kind: str, *, reasoning: bool = True) -> dict[str, Any]:
         """A chat-completion request body for one call of ``kind``.
 
         Key order is model, messages, the token field, response_format, then
@@ -938,7 +907,29 @@ class ModelSpec:
         bodies never change. An ``answer`` call (a reasoned hits or label answer)
         spends the ``score`` budget (``BODY_BUDGET_KIND``) and carries no
         confidence request — it is never measured.
+
+        ``reasoning=False`` is the box loop's FAST ask and grid refine
+        (``options.boxes.mode: "fast"``, ``llm.prompts.build_bbox_prompt(style=
+        "fast")``): the same ``box`` body — key order, ``max_tokens.box``,
+        ``response_format`` (the entry's ``json_mode``; the box probe showed it
+        works with reasoning off) and the entry's ``extra_body`` — with
+        reasoning turned off as :meth:`fast_body` turns it off:
+        ``chat_template_kwargs`` is the entry's own WITHOUT its reasoning key,
+        then ``fast.chat_template_kwargs`` merged LAST. No logprobs, no ``n``
+        change, the entry's own sampling. The default (``True``) is the body
+        every reasoned call always had, byte for byte.
+
+        Raises:
+            ValueError: ``reasoning=False`` on an entry with no ``fast:`` block,
+                or for a ``kind`` other than ``box``.
         """
+        if not reasoning:
+            if self.fast is None:
+                raise ValueError(f"model {self.id!r} has no fast block in models.yaml")
+            if kind != "box":
+                raise ValueError(
+                    f"a body with reasoning off is the box loop's fast ask (kind 'box'), not {kind!r}"
+                )
         out: dict[str, Any] = {
             "model": self.served_name,
             "messages": messages,
@@ -951,8 +942,13 @@ class ModelSpec:
         if kind == "score":
             out.update(self.confidence.score_body())
         kwargs = dict(self.extra_body.get("chat_template_kwargs") or {})
-        if self.reasoning.get("style") == "chat_template_kwargs":
-            kwargs[self.reasoning["key"]] = self.reasoning["value"]
+        if reasoning:
+            if self.reasoning.get("style") == "chat_template_kwargs":
+                kwargs[self.reasoning["key"]] = self.reasoning["value"]
+        else:
+            if self.reasoning.get("style") == "chat_template_kwargs":
+                kwargs.pop(self.reasoning["key"], None)
+            kwargs.update(self.fast.chat_template_kwargs)
         if kwargs:
             out["chat_template_kwargs"] = kwargs
         return out
@@ -1181,6 +1177,14 @@ class Registry:
         order."""
         return [mid for mid, spec in self.models.items() if spec.supports_fast and spec.available]
 
+    def box_fast_ids(self) -> list[str]:
+        """The ids ``options.boxes.mode: "fast"`` (the box loop with reasoning off) may run
+        on: entries with a ``fast:`` block AND vision (the loop asks about images), that
+        are available, in file order — the ones ``config.BOX_MODE_NO_FAST_BLOCK`` names and
+        GET /criterion-types ``box_loop.mode.fast_models`` lists."""
+        return [mid for mid, spec in self.models.items()
+                if spec.supports_fast and spec.supports_boxes and spec.available]
+
     def prefill_ids(self) -> list[str]:
         """The ids a hits readout may write the number out on (``fast.prefill``), available,
         in file order — the ones ``config.HITS_NEEDS_PREFILL`` names."""
@@ -1358,38 +1362,13 @@ def use_registry(registry: Optional[Registry]) -> Optional[Registry]:
     return previous
 
 
-def removed_env_set(env: Optional[Mapping[str, str]] = None) -> list[str]:
-    """The replaced env vars still present in ``env`` (default: os.environ)."""
-    env = os.environ if env is None else env
-    return [name for name in REMOVED_ENV if name in env]
-
-
-def renamed_env_set(env: Optional[Mapping[str, str]] = None) -> dict[str, str]:
-    """The renamed env vars (``config.RENAMED_ENV``, old → new) whose OLD name
-    is still present in ``env`` (default: os.environ)."""
-    env = os.environ if env is None else env
-    return {old: new for old, new in RENAMED_ENV.items() if old in env}
-
-
 def startup_check() -> Registry:
     """Load the registry (raising ``RegistryError`` for a bad file or an
     unknown ``CLASSIFIER_ESCALATION_MODEL``), log what loaded — the default
-    marked ``[default]``, the escalation model ``[escalation]`` — warn once
-    about removed env vars still set, once about renamed ones still set under
-    their old name, and warn when the escalation model is
-    unavailable (adaptive criteria are then refused at submit)."""
+    marked ``[default]``, the escalation model ``[escalation]`` — and warn when
+    the escalation model is unavailable (adaptive criteria are then refused at
+    submit)."""
     registry = get_registry()
-    stale = removed_env_set()
-    if stale:
-        logger.warning(
-            "models: %s %s set but no longer read — the model registry (%s) replaced "
-            "them; remove them from .env and the compose file",
-            ", ".join(stale), "is" if len(stale) == 1 else "are", registry.path or DEFAULT_PATH,
-        )
-    renamed = renamed_env_set()
-    if renamed:
-        logger.warning(RENAMED_ENV_WARNING.format(
-            pairs=", ".join(f"{old} -> {new}" for old, new in renamed.items())))
     for spec in registry.models.values():
         logger.info(
             "models: %s%s%s → %s (%s) vision=%s images=%d concurrent=%d timeout=%gs "

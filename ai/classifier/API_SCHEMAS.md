@@ -583,6 +583,7 @@ Response `200` (`application/json`):
         "options_schema",
         "defaults",
         "applies_to",
+        "guided",
         "requires",
         "match",
         "caps",
@@ -597,10 +598,32 @@ Response `200` (`application/json`):
         },
         "defaults": {
           "type": "object",
-          "additionalProperties": true,
-          "description": "`ReferenceOptions` resolved for `<name>`"
+          "description": "options.reference `{}` resolved for an llm criterion named `<name>` with the box loop on (its `boxes` the service defaults; null with the loop off, absent on cv)",
+          "additionalProperties": false,
+          "required": ["criterion", "combine", "boxes"],
+          "properties": {
+            "criterion": {"type": "string"},
+            "combine": {"enum": ["any", "all", "mean"]},
+            "boxes": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["ask", "refine", "verify", "text", "position", "min_iou"],
+              "properties": {
+                "ask": {"type": "boolean"},
+                "refine": {"type": "boolean"},
+                "verify": {"type": "boolean"},
+                "text": {"type": "boolean"},
+                "position": {"enum": ["off", "check"]},
+                "min_iou": {"type": "number", "minimum": 0, "maximum": 1}
+              }
+            }
+          }
         },
         "applies_to": {"type": "string"},
+        "guided": {
+          "type": "string",
+          "description": "Which criteria the references guide: only those with options.reference"
+        },
         "requires": {"type": "string"},
         "match": {"type": "string"},
         "caps": {
@@ -629,40 +652,84 @@ Response `200` (`application/json`):
     "box_loop": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["applies_to", "options", "precedence", "service_defaults", "marks_max", "score"],
+      "required": [
+        "applies_to",
+        "options",
+        "options_schema",
+        "precedence",
+        "service_defaults",
+        "mode",
+        "fast_marks_max_tokens",
+        "marks_max",
+        "score"
+      ],
       "properties": {
         "applies_to": {"type": "string"},
         "options": {
           "type": "object",
+          "description": "One line per setting, keyed by its path under options (boxes.* and reference.boxes.*)",
           "additionalProperties": {"type": "string"}
+        },
+        "options_schema": {
+          "type": "object",
+          "additionalProperties": true,
+          "description": "A JSON Schema: `BoxOptions` (options.boxes as an object)"
         },
         "precedence": {"type": "string"},
         "service_defaults": {
           "type": "object",
+          "description": "This container's env-var defaults, by path (boxes.mode has none)",
           "additionalProperties": false,
           "required": [
-            "refine",
-            "verify_partial",
-            "verify_min_span",
-            "reference.boxes",
-            "reference.text"
+            "boxes.max_attempts",
+            "boxes.refine",
+            "boxes.verify_partial",
+            "boxes.verify_min_span",
+            "reference.boxes"
           ],
           "properties": {
-            "refine": {"enum": ["grid", "marks"]},
-            "verify_partial": {"type": "boolean"},
-            "verify_min_span": {"type": "number"},
+            "boxes.max_attempts": {"type": "integer", "minimum": 1},
+            "boxes.refine": {"enum": ["grid", "marks"]},
+            "boxes.verify_partial": {"type": "boolean"},
+            "boxes.verify_min_span": {"type": "number", "minimum": 0, "maximum": 1},
             "reference.boxes": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["ask", "refine", "verify"],
+              "required": ["ask", "refine", "verify", "text", "min_iou"],
               "properties": {
                 "ask": {"type": "boolean"},
                 "refine": {"type": "boolean"},
-                "verify": {"type": "boolean"}
+                "verify": {"type": "boolean"},
+                "text": {"type": "boolean"},
+                "min_iou": {"type": "number", "minimum": 0, "maximum": 1}
               }
-            },
-            "reference.text": {"type": "boolean"}
+            }
           }
+        },
+        "mode": {
+          "type": "object",
+          "description": "options.boxes.mode: how the loop's calls answer",
+          "additionalProperties": false,
+          "required": ["values", "default", "fast_models", "fast", "identity"],
+          "properties": {
+            "values": {
+              "type": "array",
+              "items": {"enum": ["reasoned", "fast"]}
+            },
+            "default": {"const": "reasoned"},
+            "fast_models": {
+              "type": "array",
+              "items": {"type": "string"},
+              "description": "Where \"fast\" may run on THIS container: the available entries with a models.yaml `fast` block and vision, in file order"
+            },
+            "fast": {"type": "string", "description": "What boxes.mode \"fast\" does"},
+            "identity": {"type": "string"}
+          }
+        },
+        "fast_marks_max_tokens": {
+          "type": "integer",
+          "minimum": 2,
+          "description": "The fast marks answer's token ceiling (CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS)"
         },
         "marks_max": {"type": "integer"},
         "score": {"type": "string"}
@@ -698,7 +765,8 @@ Response `200` (`application/json`):
         "adaptive",
         "escalation",
         "escalate_below",
-        "identity"
+        "identity",
+        "box_loop"
       ],
       "properties": {
         "applies_to": {"type": "string"},
@@ -745,7 +813,11 @@ Response `200` (`application/json`):
             "resolution": {"type": "string"}
           }
         },
-        "identity": {"type": "string"}
+        "identity": {"type": "string"},
+        "box_loop": {
+          "type": "string",
+          "description": "The box loop's own mode is options.boxes.mode (box_loop.mode)"
+        }
       }
     },
     "answer": {
@@ -2404,7 +2476,7 @@ Request body (`application/json`):
         {"type": "null"}
       ],
       "default": null,
-      "description": "Stored worked examples (POST /references) to show the vision model beside each llm-answered criterion: a list of reference ids, \"auto\", or {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}."
+      "description": "Stored worked examples (POST /references) to show the vision model beside each criterion that has options.reference (a criterion is guided only with it): a list of reference ids, \"auto\", or {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}."
     },
     "model": {
       "anyOf": [
@@ -2425,7 +2497,7 @@ Request body (`multipart/form-data`):
 {
   "type": "object",
   "additionalProperties": false,
-  "description": "Each `file` / `image` part and each `text` field is one document, in form order; anything else is refused by name (a 400)",
+  "description": "Each `file` part and each `text` field is one document, in form order; anything else is refused by name (a 400)",
   "properties": {
     "file": {
       "anyOf": [
@@ -2436,16 +2508,6 @@ Request body (`multipart/form-data`):
         }
       ],
       "description": "A document: JPEG, PNG, HEIC / HEIF / AVIF, PDF (any page count), SVG, .txt or .docx — repeat the part for more"
-    },
-    "image": {
-      "anyOf": [
-        {"type": "string"},
-        {
-          "type": "array",
-          "items": {"type": "string"}
-        }
-      ],
-      "description": "The legacy name of `file`"
     },
     "text": {
       "anyOf": [
@@ -2914,7 +2976,6 @@ Request body (`multipart/form-data`):
       "type": "string",
       "description": "The ONE example page: a JPEG / PNG / HEIC / HEIF / AVIF photo, an SVG, or a PDF with `page`"
     },
-    "image": {"type": "string", "description": "The legacy name of `file`"},
     "page": {"type": "string", "description": "An integer: the page of a PDF"},
     "from_job": {"type": "string"},
     "from_job_item": {"type": "string", "description": "An integer"},
@@ -3238,7 +3299,7 @@ Request body (`application/json`):
 {
   "$comment": "generated from api.reference_schemas.ReferencePatch — do not edit",
   "additionalProperties": false,
-  "description": "PATCH /references/{id}: the metadata, and the criteria's keys.\n\nAn explicit null clears a title or description. ``criteria_keys`` maps a\ncriterion name to its new key (null clears it): a key changes how the\nreference is FOUND, not what it teaches, so it sits with the lookup\nmetadata — and a reference saved before keys can be keyed without being\nre-created. Everything else (the criteria themselves, answers, regions,\npage) is immutable — a new answer key is a new reference. Here only the\nkey grammar is checked (``api.schemas.clean_key`` and the length cap);\nthat each name is a criterion, that the reference is ready and that its\nkeys stay unique need the record — ``api.references.patch_reference``.",
+  "description": "PATCH /references/{id}: the metadata, and the criteria's keys.\n\nAn explicit null clears a title or description. ``criteria_keys`` maps a\ncriterion name to its new key (null clears it): a key changes how the\nreference is FOUND, not what it teaches, so it sits with the lookup\nmetadata — and a reference saved without keys can be keyed without being\nre-created. Everything else (the criteria themselves, answers, regions,\npage) is immutable — a new answer key is a new reference. Here only the\nkey grammar is checked (``api.schemas.clean_key`` and the length cap);\nthat each name is a criterion, that the reference is ready and that its\nkeys stay unique need the record — ``api.references.patch_reference``.",
   "properties": {
     "title": {
       "anyOf": [
@@ -4405,7 +4466,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "type": "object",
-  "description": "One box-loop attempt (`llm.boxes.BoxAttempt.as_dict`): keys that never applied are left out",
+  "description": "One box-loop attempt (`llm.boxes.BoxAttempt.as_dict`): keys that never applied are left out; mode, the readouts, their errors and marks_tokens only on an options.boxes.mode 'fast' attempt (which has no verify_reason)",
   "additionalProperties": false,
   "required": ["attempt", "bbox_grid", "bbox_px", "valid", "accepted"],
   "properties": {
@@ -4438,10 +4499,68 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "valid": {"type": "boolean"},
     "accepted": {"type": "boolean"},
+    "mode": {
+      "const": "fast",
+      "description": "The attempt ran under options.boxes.mode 'fast' (`llm.boxes.locate_criterion`); absent on a reasoned attempt"
+    },
     "reject": {"type": "string", "description": "Why the box was rejected (the retry's feedback)"},
     "verify_score": {"type": "integer"},
     "verify_reason": {"type": "string"},
+    "verify_readout": {
+      "type": "object",
+      "description": "A fast verify's one-digit readout, keyed by score (digit + 1) (`llm.boxes._readout_record`): the readout's own probabilities keyed by score / label, every key present, rounded as detail.confidence rounds them; its coverage and unseen bound. Only under options.boxes.mode 'fast', when the readout was read or refused with a readout",
+      "additionalProperties": false,
+      "required": ["distribution", "coverage", "unseen_bound"],
+      "properties": {
+        "distribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"],
+          "properties": {
+            "1": {"type": "number", "minimum": 0, "maximum": 1},
+            "2": {"type": "number", "minimum": 0, "maximum": 1},
+            "3": {"type": "number", "minimum": 0, "maximum": 1},
+            "4": {"type": "number", "minimum": 0, "maximum": 1},
+            "5": {"type": "number", "minimum": 0, "maximum": 1},
+            "6": {"type": "number", "minimum": 0, "maximum": 1},
+            "7": {"type": "number", "minimum": 0, "maximum": 1},
+            "8": {"type": "number", "minimum": 0, "maximum": 1},
+            "9": {"type": "number", "minimum": 0, "maximum": 1},
+            "10": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        },
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "verify_error": {
+      "type": "string",
+      "description": "Why a fast verify readout could not be read (`llm.boxes._verify_fast`), in the service's words, never the model's: the refusal's service_summary (its summary without the token the model wrote), config.BOX_READOUT_NO_MASS (no probability on the digits), or the call error's message; the attempt is rejected as unreadable"
+    },
     "verify_partial": {"type": "boolean"},
+    "verify_partial_readout": {
+      "type": "object",
+      "description": "A fast verify_partial yes / no readout of the same crop, keyed by label (`llm.boxes._readout_record`): the readout's own probabilities keyed by score / label, every key present, rounded as detail.confidence rounds them; its coverage and unseen bound. Only under options.boxes.mode 'fast', when the readout was read or refused with a readout",
+      "additionalProperties": false,
+      "required": ["distribution", "coverage", "unseen_bound"],
+      "properties": {
+        "distribution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["yes", "no"],
+          "properties": {
+            "yes": {"type": "number", "minimum": 0, "maximum": 1},
+            "no": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        },
+        "coverage": {"type": "number", "minimum": 0, "maximum": 1},
+        "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1}
+      }
+    },
+    "verify_partial_error": {
+      "type": "string",
+      "description": "Why a fast verify_partial readout could not be read (`llm.boxes._verify_partial_fast`), in the service's words as verify_error; verify_partial is then absent"
+    },
     "detector_iou": {"type": "number"},
     "coarse_bbox_grid": {
       "type": "array",
@@ -4464,6 +4583,19 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "marks": {
       "type": "array",
       "items": {"type": "integer"}
+    },
+    "marks_tokens": {
+      "type": "array",
+      "description": "A fast marks answer as written (`common.logprobs.written_tokens`, via `llm.client.call_written`): each generated token and its probability, in order, the end token included where the server lists it; the model's own words",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["token", "p"],
+        "properties": {
+          "token": {"type": "string"},
+          "p": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
     },
     "marks_fallback": {"type": "string"}
   }
@@ -6033,8 +6165,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
   "required": ["type", "request_id"],
   "properties": {
     "type": {
-      "enum": ["assess", "reference", "compare", "locate"],
-      "description": "assess (POST /assess) or reference (the creation job POST /references queues); a row written by an older container may still say compare or locate (the worker fails it)"
+      "enum": ["assess", "reference"],
+      "description": "assess (POST /assess) or reference (the creation job POST /references queues)"
     },
     "request_id": {
       "type": "string",
@@ -7280,13 +7412,15 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["matched", "matched_by", "use", "combine", "position", "examples"],
+        "required": ["matched", "matched_by", "combine", "position", "examples"],
         "properties": {
           "matched": {"type": ["string", "null"]},
           "matched_by": {"enum": ["criterion", "key", "name"]},
-          "use": {"type": "boolean"},
           "combine": {"type": "string"},
-          "position": {"type": "string"},
+          "position": {
+            "type": "string",
+            "description": "options.reference.boxes.position: off | check (off when the box loop is off)"
+          },
           "examples": {
             "type": "array",
             "items": {

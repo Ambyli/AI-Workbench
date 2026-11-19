@@ -3,7 +3,7 @@
 Every detector returns the ``cv.result`` shape — ``detail`` carries
 ``detector`` / ``metric`` / ``value`` / ``measurements`` / ``thresholds`` /
 ``parameters`` (and ``state`` where the outcome is categorical), ``reason``
-carries the sentence ``detail`` used to be. What is pinned here:
+carries a sentence for a person. What is pinned here:
 
   * the common keys, on every registered detector, and that ``value`` is
     ``measurements[metric]`` — the one pair a consumer can rely on without

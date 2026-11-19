@@ -183,8 +183,10 @@
 #                          (common.logprobs.number_step / NumberTree; call
 #                          kind `resolve`). A hits need over 9 on an entry
 #                          without `prefill` is a 400 at submit.
-#                          No block = mode "fast" / "adaptive" on this entry
-#                          is a 400 that names the entries that have one.
+#                          No block = mode "fast" / "adaptive" on this entry,
+#                          and options.boxes.mode "fast" (the box loop with
+#                          its reasoning off — on a vision entry only), are a
+#                          400 that names the entries that have one.
 #                          Only for a model whose reasoning can be turned OFF
 #                          (Muse Glimmer's lowest level is `low`, so it has
 #                          none; it can still be the escalation model). The
@@ -369,7 +371,8 @@ models:
     # it is score 1 exactly.
     confidence: {method: logprobs, logprobs: {number_tokens: single}}
     # No `fast` block: its template's lowest reasoning level is `low` — the
-    # reasoning cannot be turned off, so options.mode "fast" is a 400 here.
+    # reasoning cannot be turned off, so options.mode "fast" (and the box
+    # loop's options.boxes.mode "fast") is a 400 here.
 
   qwen2.5-vl:
     description: >-

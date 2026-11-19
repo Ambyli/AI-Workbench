@@ -1,14 +1,12 @@
 """The one shape every OpenCV detector returns.
 
-A detector's measurement used to arrive as a sentence — "Laplacian variance:
-412.3 (threshold: 100.0)" — which a caller could only read, not use. Every
-detector now builds its result here, so the numbers are data and the sentence
-is the ``reason``:
+Every detector builds its result here, so the numbers are data and the
+sentence is the ``reason``:
 
     {
       "score": 1-10, "verdict": "PASS" | "MARGINAL" | "FAIL", "confidence": 0-100,
       "method": "cv",
-      "reason": "the same sentence as before, for a person",
+      "reason": "a sentence, for a person",
       "detail": {
         "detector":     the detector function's name,
         "metric":       the ONE headline number's name,

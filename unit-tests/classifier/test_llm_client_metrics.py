@@ -64,6 +64,16 @@ FULL_USAGE = {
     ("answer/what kind of page", "answer"),          # a typed answer's reasoned call
     ("escalate_answer/what kind of page", "escalate_answer"),
     ("score/answer/x", "score"),                     # a rating criterion named "answer/x"
+    ("refine/marks/has solar panels#1", "refine"),
+    # The box loop under options.boxes.mode "fast" (ZT-603 phase 4).
+    ("bbox_fast/has solar panels#1", "fast_ask"),
+    ("refine_fast/has solar panels#1", "fast_refine"),
+    ("refine_marks_fast/has solar panels#1", "fast_refine"),
+    ("verify_fast/has solar panels#1", "fast_verify"),
+    ("verify_partial_fast/has solar panels#1", "fast_verify"),
+    ("bbox/fast/x#1", "ask"),                        # a reasoned criterion named "fast/x"
+    ("refine/marks/fast/x#1", "refine"),
+    ("verify/fast/x#1", "verify"),
     ("", "other"),
     ("has solar panels", "other"),  # a bare criterion name is never a kind
 ])

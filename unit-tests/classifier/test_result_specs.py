@@ -468,9 +468,9 @@ def _guided_plan(name: str) -> dict:
     return {
         "mode": "explicit", "requested": [rid], "pool": None, "pool_truncated": False,
         "resolved": [rid], "inherited": False,
-        "criteria": {name: {"matched": name, "examples": [example], "options": {
-            "use": True, "criterion": name, "position": "off", "min_iou": 0.3,
-            "combine": "any"}}},
+        # The plan entry's options: the criterion's resolved options.reference (no loop).
+        "criteria": {name: {"matched": name, "matched_by": "name", "examples": [example], "options": {
+            "criterion": name, "combine": "any", "boxes": None}}},
     }
 
 
@@ -486,7 +486,8 @@ def test_reference_is_declared_on_llm_only():
 def test_llm_guided_detail_matches_its_declaration(model):
     from analysis.result_specs import REFERENCE_DETAIL_KEYS
 
-    c = CriterionInput(name="has a meter", type="llm", options={"hint": "presence"})
+    c = CriterionInput(name="has a meter", type="llm",
+                       options={"hint": "presence", "reference": {}})
     result = asyncio.run(analysis.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
@@ -498,7 +499,7 @@ def test_llm_guided_detail_matches_its_declaration(model):
 
 def test_cv_llm_fallback_guided_has_the_llm_shape(model):
     # "has a meter" would fuzzy-match an OpenCV detector; this name matches none.
-    c = CriterionInput(name="has a house", type="cv")
+    c = CriterionInput(name="has a house", type="cv", options={"reference": {}})
     result = asyncio.run(analysis.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a house")))
     entry = _entries(result)["has a house"]
@@ -590,7 +591,8 @@ def test_llm_confidence_is_dropped_by_mean_and_kept_in_items(logprob_model):
 
 
 def test_guided_calls_carry_verdict_probability(logprob_model):
-    c = CriterionInput(name="has a meter", type="llm", options={"hint": "presence"})
+    c = CriterionInput(name="has a meter", type="llm",
+                       options={"hint": "presence", "reference": {}})
     result = asyncio.run(analysis.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
@@ -602,7 +604,7 @@ def test_guided_calls_carry_verdict_probability(logprob_model):
 
 def test_reference_is_dropped_by_mean_and_kept_in_items(model):
     c = CriterionInput(name="has a meter", type="llm",
-                       options={"hint": "presence", "aggregate": "mean"})
+                       options={"hint": "presence", "aggregate": "mean", "reference": {}})
     docs = [_doc(_png(), "a.png"), _doc(_png(), "b.png")]
     result = asyncio.run(analysis.analyze_document(
         docs, [c], references_plan=_guided_plan("has a meter")))

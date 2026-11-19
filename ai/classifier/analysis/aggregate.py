@@ -14,8 +14,7 @@ so).
 **Each level applies its rule to its members' units, and judges once**
 (ZT-603 phase 3b). Every member hands up the exact unit it was
 judged from (``Outcome.unit`` — ``units``). A level applies its answer type's
-rule (``units.combine`` — the formula each type had before 3b, nothing
-added) and judges the result once, with the type's rule against the
+rule (``units.combine`` — each type's formula, nothing added) and judges the result once, with the type's rule against the
 criterion's pass block — never a mean of verdicts, never a rounded
 score. Its ``detail.unit`` is the rule's result (a point; a label level also
 the distribution its rule read); every member's unit goes up unchanged in

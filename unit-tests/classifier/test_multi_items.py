@@ -239,18 +239,18 @@ def test_multipart_repeats_file_parts_and_text_fields_in_order(client, model):
         ("file", ("first.png", _png(40), "image/png")),
         ("text", "inline one"),
         ("file", ("two.pdf", TWO_PAGE, "application/pdf")),
-        ("image", ("legacy.png", _png(90), "image/png")),
+        ("file", ("third.png", _png(90), "image/png")),
         ("text", "inline two"),
         ("criteria", json.dumps([{"name": "inline", "type": "text"}])),
     ])
     job = _done(client, client.post("/assess", content=body, headers=headers))
     docs = job["result"]["documents"]
     assert [d["filename"] for d in docs] == [
-        "first.png", "inline.txt", "two.pdf", "legacy.png", "inline.txt"
+        "first.png", "inline.txt", "two.pdf", "third.png", "inline.txt"
     ]
     assert [d["pages"] for d in docs] == [1, 1, 2, 1, 1]
     entry = _entries(job["result"])["inline"]
-    # items: first.png, inline one, two.pdf p1, two.pdf p2, legacy.png, inline two
+    # items: first.png, inline one, two.pdf p1, two.pdf p2, third.png, inline two
     assert [u["verdict"] for u in entry["items"]] == [
         "FAIL", "PASS", "FAIL", "FAIL", "FAIL", "PASS"
     ]

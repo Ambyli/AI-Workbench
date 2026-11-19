@@ -1,18 +1,14 @@
 """Believing the model's answer only as far as it can be checked.
 
 A vision model returns JSON that is usually right and occasionally not: a
-score of 47, a confidence of "high", the answer wrapped in the multi-criterion
-shape an older prompt asked for. All of it is fixed here, so every consumer of
-an ``llm`` result can assume a 1-10 score, a 0-100 confidence, and a verdict
-that agrees with the score.
+score of 47, a confidence of "high", an object of some other shape. The
+answer is checked here, so every consumer of an ``llm`` result can assume a
+1-10 score, a 0-100 confidence, and a verdict that agrees with the score.
 
-    find_answer()  — the one criterion's answer object inside whatever the
-                     model returned: the flat ``{"score": …}`` the prompt asks
-                     for, or — tolerated — ``{"assessment":
-                     {"per_criterion_scores": {name: {…}}}}``, matched by
-                     name (exact, case-insensitive, fuzzy, or the only entry).
-                     ``ValueError`` when there is none, which ``call_model``
-                     treats as a parse failure and retries.
+    find_answer()  — the model's answer object: the flat ``{"score": …}``
+                     the prompt asks for (``llm.prompts.SCORING_SCAFFOLD``).
+                     Any other shape is a ``ValueError``, which
+                     ``call_model`` treats as a parse failure and retries.
     clamp_answer() — clamp score and confidence, recompute the verdict FROM
                      the clamped score, keep the reason as a string, say
                      whether the confidence was defaulted
@@ -47,7 +43,6 @@ Process flow position: passed to ``llm.client.call_model`` as its
 ``validator`` by ``analysis.llm_eval``.
 """
 
-import difflib
 import math
 from typing import Any, Mapping, Optional
 
@@ -67,31 +62,15 @@ from utils import verdict_from_score as _verdict_from_score
 
 
 def find_answer(raw: Any, name: str) -> dict:
-    """The answer object for criterion ``name`` inside the model's JSON.
+    """The model's answer for criterion ``name``: the flat object carrying ``score``.
 
     Raises:
-        ValueError: No object carrying a ``score`` could be found.
+        ValueError: ``raw`` is not a JSON object with a ``score`` key.
     """
     if not isinstance(raw, dict):
         raise ValueError(f"expected a JSON object, got {type(raw).__name__}")
     if "score" in raw:
         return raw
-
-    nested = raw.get("assessment", raw)
-    per = nested.get("per_criterion_scores") if isinstance(nested, dict) else None
-    if isinstance(per, dict) and per:
-        entries = {k: v for k, v in per.items() if isinstance(v, dict)}
-        if name in entries:
-            return entries[name]
-        lowered = {k.lower().strip(): k for k in entries}
-        if name.lower().strip() in lowered:
-            return entries[lowered[name.lower().strip()]]
-        close = difflib.get_close_matches(name, list(entries), n=1, cutoff=0.6)
-        if close:
-            logger.debug("find_answer: fuzzy key '%s' -> '%s'", close[0], name)
-            return entries[close[0]]
-        if len(entries) == 1:
-            return next(iter(entries.values()))
     raise ValueError(f"no 'score' for {name!r} in the answer: {str(raw)[:200]}")
 
 

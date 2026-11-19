@@ -20,14 +20,18 @@ the prompt with; ``None`` means the registry's default.
                                registry id and the URL actually posted to.
     call_kind()              — label -> fast | resolve | escalate |
                                escalate_answer | score | answer | ask |
-                               refine | verify | select | describe | other
+                               refine | verify | fast_ask | fast_refine |
+                               fast_verify | select | describe | other
                                (the metric label; ``escalate`` is an
                                adaptive criterion's scoring call on the
                                escalation model, measured like ``score``;
                                ``answer`` / ``escalate_answer`` are a hits or
                                label answer's reasoned call and its
                                escalation — never measured; ``resolve`` a
-                               hits readout's prefilled continuation).
+                               hits readout's prefilled continuation;
+                               ``fast_*`` the box loop's calls under
+                               ``options.boxes.mode: "fast"`` — never
+                               measured).
     usage_counts()           — a response's prompt / cached / completion /
                                reasoning token counts, None where absent.
     call_model()              — the SCORING call. Retries a parse failure up to
@@ -71,6 +75,19 @@ the prompt with; ``None`` means the registry's default.
                                ``resolve``, largest mass first, at most
                                ``fast.prefill.max_calls``, never retried),
                                then the cap check once, on the closed tree.
+    call_written()            — a short GREEDY answer written out (the box
+                               loop's fast marks, ``options.boxes.mode:
+                               "fast"``: the mark number(s), a
+                               ``ModelSpec.fast_body`` prompt): posted ONCE
+                               through the readout's request path (greedy, so
+                               a retry writes the same), returned as
+                               :class:`Written` — the text, the
+                               ``finish_reason`` and each generated token
+                               with its probability
+                               (``common.logprobs.written_tokens``), the
+                               payload dropped once read. Raises
+                               ``LLMCallError`` like a readout; it reads
+                               nothing into an answer — the caller does.
 
 The difference in failure mode between the first two is the whole reason
 they are separate functions.
@@ -92,9 +109,10 @@ replaces ``call_model`` returns plain answers and gets the fallback.
 because both calls produce them and nothing else reads them — and so do the
 per-request ``classifier_llm_call_seconds`` histogram and the four
 ``classifier_llm_*_tokens_total`` counters ``_post`` records from each
-response's ``usage``. Those are labelled by call KIND — fast, escalate,
-escalate_answer, score, answer, ask, refine, verify, select, describe, other —
-derived from the ``label`` every caller
+response's ``usage``. Those are labelled by call KIND — fast, resolve,
+escalate, escalate_answer, score, answer, ask, refine, verify, fast_ask,
+fast_refine, fast_verify, select, describe, other — derived from the
+``label`` every caller
 already passes (:func:`call_kind`), and by ``model`` — the REGISTRY id, a
 fixed set from ``models.yaml`` — so they say where time goes without a
 criterion name or a free-form string ever becoming a label value.
@@ -120,7 +138,9 @@ timeout from it.
 
 Process flow position: ``call_model`` is the ``llm`` evaluator's scoring call
 (``analysis.llm_eval``), ``call_readout`` its fast one; ``call_model_json`` is
-every round of ``llm.boxes``.
+every JSON round of ``llm.boxes`` (each reasoned call, and the fast ask and
+grid refine), ``call_readout`` its fast verify and ``call_written`` its fast
+marks.
 """
 
 import asyncio
@@ -130,6 +150,7 @@ import re
 import time
 import weakref
 from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
@@ -146,6 +167,7 @@ from common.logprobs import (
     number_step,
     option_distribution,
     resolve_path,
+    written_tokens,
 )
 
 from config import (
@@ -268,11 +290,16 @@ llm_reasoning_tokens = Counter(
 # reason `coverage` — under fast.min_coverage of the answer position's
 # probability fell on the labels (or the response carried no logprobs);
 # `cap` — labels missing from the top_logprobs list could hold
-# fast.max_unseen_mass or more (ReadoutCapped). Each one fails its unit.
+# fast.max_unseen_mass or more (ReadoutCapped). A rating, hits or label
+# readout (kind fast) fails its unit in mode fast and escalates it in mode
+# adaptive; a box-loop verify readout (kind fast_verify, options.boxes.mode
+# "fast") rejects its attempt — never the unit (llm/boxes.py).
 readout_incomplete = Counter(
     "classifier_readout_incomplete_total",
     "One-token readouts refused after the model answered, by model, call kind and "
-    "reason (coverage | cap)",
+    "reason (coverage | cap): a rating, hits or label readout fails its unit (mode fast) "
+    "or escalates it (mode adaptive); a box-loop verify readout (kind fast_verify) "
+    "rejects its attempt",
     ["model", "kind", "reason"],
 )
 
@@ -285,11 +312,17 @@ readout_incomplete = Counter(
 # label answer's reasoned call, llm/answers.py), "escalate_answer/<name>" (an
 # adaptive hits or label answer's reasoned call on the escalation model — its own
 # prefix, so a rating criterion named "answer/x" never reads as one),
-# "bbox/<name>#<n>", "refine/<name>#<n>",
-# "verify/<name>#<n>", "reference/select#<item>" and "reference/describe"; a
+# "bbox/<name>#<n>", "refine/<name>#<n>" (the marks refine's
+# "refine/marks/<name>#<n>" too), "verify/<name>#<n>" (the box loop, reasoned),
+# "bbox_fast/<name>#<n>" (its fast ask), "refine_fast/<name>#<n>" and
+# "refine_marks_fast/<name>#<n>" (its fast grid / marks refine),
+# "verify_fast/<name>#<n>" and "verify_partial_fast/<name>#<n>" (its fast
+# verify's two readouts — options.boxes.mode "fast", llm/boxes.py; each fast
+# prefix its own first segment, so a reasoned criterion NAMED "fast/x" never
+# reads as a fast kind), "reference/select#<item>" and "reference/describe"; a
 # label that matches none of them is "other". A new call site picks one of
 # these prefixes (or adds a row here, AHEAD of any more generic prefix it
-# shares) so its tokens are attributed.
+# shares) so its tokens are attributed. Two prefixes may share a kind.
 _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
     ("fast/", "fast"),
     ("resolve/", "resolve"),
@@ -300,10 +333,16 @@ _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
     ("bbox/", "ask"),
     ("refine/", "refine"),
     ("verify/", "verify"),
+    ("bbox_fast/", "fast_ask"),
+    ("refine_fast/", "fast_refine"),
+    ("refine_marks_fast/", "fast_refine"),
+    ("verify_fast/", "fast_verify"),
+    ("verify_partial_fast/", "fast_verify"),
     ("reference/select", "select"),
     ("reference/describe", "describe"),
 )
-CALL_KINDS: tuple[str, ...] = tuple(kind for _, kind in _KIND_PREFIXES) + ("other",)
+# Each kind once, in table order (two prefixes may share a kind).
+CALL_KINDS: tuple[str, ...] = tuple(dict.fromkeys(kind for _, kind in _KIND_PREFIXES)) + ("other",)
 # The kinds that are SCORING calls (a ModelSpec.body(..., "score") body), so
 # call_model measures their confidence per the entry's confidence.method: the
 # plain / guided scoring call and an adaptive criterion's escalation. A hits
@@ -395,14 +434,21 @@ class ReadoutIncomplete(RuntimeError):
     ``coverage`` here, ``cap`` on :class:`ReadoutCapped`; ``readout`` is the
     ``common.logprobs.OptionReadout`` (None when there was nothing to read).
     ``summary`` is the message without its remedy, for a caller that words
-    its own.
+    its own. ``service_summary`` is ``summary`` with no model-written text, for
+    a record that leaves the box (the box loop's ``verify_error`` /
+    ``verify_partial_error``): :func:`call_readout`'s coverage refusal leaves
+    out the token its ``summary`` quotes; its other refusals quote none, so the
+    two are equal. (:func:`call_hits_readout`'s coverage refusals — never a box
+    loop's — name their first token in both.)
     """
 
     reason = "coverage"
 
-    def __init__(self, message: str, *, summary: Optional[str] = None, readout=None):
+    def __init__(self, message: str, *, summary: Optional[str] = None, readout=None,
+                 service_summary: Optional[str] = None):
         super().__init__(message)
         self.summary = summary or message
+        self.service_summary = service_summary or self.summary
         self.readout = readout
 
 
@@ -816,7 +862,8 @@ def _refused_top_logprobs(exc: httpx.HTTPError) -> bool:
 
 async def _readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
     """A readout's request (``call_readout``'s, ``call_hits_readout``'s first readout and each
-    continuation): ONE ``_post``, never retried; the response checked to be a chat completion.
+    continuation, and ``call_written``'s greedy answer): ONE ``_post``, never retried; the
+    response checked to be a chat completion.
 
     Raises:
         LLMCallError: An HTTP failure (a 4xx about logprobs named — "the server refused
@@ -936,12 +983,13 @@ async def call_readout(
         raise ReadoutIncomplete(summary, summary=summary)
     if readout.coverage < fast.min_coverage:
         readout_incomplete.labels(model=spec.id, kind=kind, reason="coverage").inc()
-        summary = (
+        coverage = (
             f"readout incomplete: coverage {_beside(readout.coverage, fast.min_coverage, below=True)}"
-            f" < {fast.min_coverage} "
-            f"(models.yaml fast.min_coverage; the model wrote {readout.first_token!r})"
+            f" < {fast.min_coverage} (models.yaml fast.min_coverage"
         )
-        raise ReadoutIncomplete(summary, summary=summary, readout=readout)
+        summary = f"{coverage}; the model wrote {readout.first_token!r})"
+        raise ReadoutIncomplete(summary, summary=summary, readout=readout,
+                                service_summary=f"{coverage})")
     if readout.unseen_bound >= fast.max_unseen_mass and codes is not None:
         readout_incomplete.labels(model=spec.id, kind=kind, reason="cap").inc()
         summary = CODES_CAP_SUMMARY.format(
@@ -1134,6 +1182,77 @@ async def call_hits_readout(
     return readout
 
 
+@dataclass(frozen=True)
+class Written:
+    """A short greedy answer as the model wrote it (:func:`call_written`) — the step's own
+    data, nothing read into it.
+
+    Attributes:
+        text:          ``choices[0].message.content`` — None when the server sent none (an
+                       answer filed under ``reasoning_content`` included).
+        finish_reason: ``choices[0].finish_reason`` (``stop``; ``length`` when the answer hit
+                       the body's ``max_tokens``), None when absent.
+        tokens:        Each generated token and its probability, in the order written, the
+                       end token included where the server lists it
+                       (``common.logprobs.written_tokens``); None when the response carried
+                       no readable logprobs. No product, no aggregate.
+    """
+
+    text: Optional[str]
+    finish_reason: Optional[str]
+    tokens: Optional[tuple[tuple[str, float], ...]]
+
+
+async def call_written(
+    prompt: dict, *, label: str = "", model: Optional[ModelSpec] = None,
+) -> Written:
+    """A short GREEDY answer written out — the box loop's fast marks (``options.boxes.mode:
+    "fast"``, label ``refine_marks_fast/<name>#<n>``, call kind ``fast_refine``): ``prompt``
+    is a ``ModelSpec.fast_body`` (greedy, logprobs, reasoning off, ``max_tokens`` a ceiling).
+
+    Posted ONCE through the readout's request path (``_readout_data``) — greedy, so a retry
+    would write the same — holding a slot, timed, token-counted and written as one
+    ``llm_calls`` row like every call. The entries are read at the entry's
+    ``confidence.logprobs.entries_path`` with ``common.logprobs.written_tokens`` and the
+    payload is dropped once read. Nothing is parsed here: the caller reads the text
+    (``llm.boxes.read_fast_marks``).
+
+    Raises:
+        LLMCallError: ``model`` has no ``fast:`` block; an HTTP failure (a 4xx about
+            logprobs named, as for a readout); a body that is not JSON or has no choices.
+            Counted ``llm_calls_total{status="failed"}``; never retried.
+    """
+    spec = _spec(model)
+    if spec.fast is None:
+        raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
+    data = await _readout_data(prompt, label=label, spec=spec)
+    choice = data["choices"][0]
+    if not isinstance(choice, dict):
+        llm_calls_total.labels(status="failed", model=spec.id).inc()
+        raise LLMCallError(f"unexpected response from model {spec.id!r}: its choice is not an object")
+    message = choice.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    reason = choice.get("finish_reason")
+    try:
+        tokens = written_tokens(resolve_path(data, spec.confidence.logprobs.entries_path))
+    except Exception as exc:  # noqa: BLE001 — a garbled stream is a stream with nothing read
+        logger.warning("call_written(%s): could not read the entries: %s", label, exc)
+        tokens = None
+    finally:
+        _drop_logprobs(data)
+    llm_calls_total.labels(status="success", model=spec.id).inc()
+    written = Written(
+        text=content if isinstance(content, str) else None,
+        finish_reason=reason if isinstance(reason, str) else None,
+        tokens=None if tokens is None else tuple(tokens),
+    )
+    logger.debug(
+        "call_written(%s): finish=%s tokens=%s", label, written.finish_reason,
+        None if written.tokens is None else len(written.tokens),
+    )
+    return written
+
+
 async def call_model_json(
     prompt: dict, *, label: str = "", model: Optional[ModelSpec] = None,
 ) -> dict | None:
@@ -1152,7 +1271,8 @@ async def call_model_json(
     Args:
         prompt: A dict from build_bbox_prompt / build_verify_prompt.
         label:  What this call was for: the log lines, and the metric kind
-                (``bbox/`` -> ask, ``refine/``, ``verify/``).
+                (``bbox/`` -> ask, ``refine/``, ``verify/``; the fast loop's
+                ``bbox_fast/`` -> fast_ask, ``refine_fast/`` -> fast_refine).
         model:  The registry entry the prompt was built for (None = default).
 
     Returns:

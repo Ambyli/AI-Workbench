@@ -332,7 +332,7 @@ class ReferencePatch(_Meta):
     An explicit null clears a title or description. ``criteria_keys`` maps a
     criterion name to its new key (null clears it): a key changes how the
     reference is FOUND, not what it teaches, so it sits with the lookup
-    metadata — and a reference saved before keys can be keyed without being
+    metadata — and a reference saved without keys can be keyed without being
     re-created. Everything else (the criteria themselves, answers, regions,
     page) is immutable — a new answer key is a new reference. Here only the
     key grammar is checked (``api.schemas.clean_key`` and the length cap);

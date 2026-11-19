@@ -9,8 +9,8 @@ and in memory (``Outcome.unit``; the result reports it as ``detail.unit``).
 This package is the ONE place a verdict is read off a unit (``judging``: :func:`judge_rating`,
 :func:`judge_hits_llm`, :func:`judge_hits_text`, :func:`judge_label`), the one place a level
 applies its rule to its members' units (``combining``: :func:`combine`) and the one place a unit
-is reported (``detail``: :func:`report`, :func:`handed_up`). A level's rule is the formula each
-type had before 3b: any / worst / all PICK a member (:func:`pick`), mean averages the members'
+is reported (``detail``: :func:`report`, :func:`handed_up`). A level's rule is its type's
+formula: any / worst / all PICK a member (:func:`pick`), mean averages the members'
 points (unrounded), sum adds them (hits), a label mean mixes the members' probabilities (phase
 3). Nothing is invented on the way up: a level reports its formula's result only — a rating /
 hits level its point, a label level the distribution its formula reads (the picked member's own,

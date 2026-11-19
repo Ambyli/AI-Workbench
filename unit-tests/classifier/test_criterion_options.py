@@ -33,7 +33,6 @@ from config import (
     DETECTOR_MIN_SCORE,
     HITS_CAP,
     LLM_BBOX_MAX_ATTEMPTS,
-    TEXT_MIN_COUNT_MOVED,
 )
 
 DOC = {"type": "text", "data": "hello"}
@@ -65,9 +64,8 @@ def test_type_defaults_to_llm_and_options_resolve():
     c = CriterionInput(name="has a roof")
     assert c.type == "llm"
     assert c.resolved_options() == {
-        "hint": "auto", "boxes": False, "max_attempts": LLM_BBOX_MAX_ATTEMPTS,
-        # The box loop's settings, resolved to the (off) service defaults.
-        "refine": "grid", "verify_partial": False, "verify_min_span": 0.0,
+        # The box loop off: null (its settings live in the options.boxes object).
+        "hint": "auto", "boxes": None,
         "ocr": "auto", "aggregate": {"pages": "worst", "documents": "worst"},
         # Always, last (ZT-603 phase 3b): the resolved answer, the default bands.
         "answer": {"type": "rating", "pass": dict(DEFAULT_RATING_PASS)},
@@ -115,13 +113,16 @@ def test_options_round_trip_through_a_payload():
 @pytest.mark.parametrize(
     "criterion, fragment",
     [
-        ({"name": "x", "options": {"boxes": 1}}, "options.boxes: Input should be a valid boolean"),
+        ({"name": "x", "options": {"boxes": 1}},
+         "options.boxes: Input should be a valid dictionary or instance of BoxOptions"),
         ({"name": "x", "options": {"hint": "vibes"}}, "options.hint"),
         ({"name": "x", "options": {"unknown": 1}}, "options.unknown: Extra inputs are not permitted"),
-        ({"name": "x", "options": {"max_attempts": 0}}, "options.max_attempts"),
-        ({"name": "x", "options": {"max_attempts": LLM_BBOX_MAX_ATTEMPTS + 1}},
+        ({"name": "x", "options": {"boxes": {"max_attempts": 0}}}, "options.boxes.max_attempts"),
+        ({"name": "x", "options": {"boxes": {"max_attempts": LLM_BBOX_MAX_ATTEMPTS + 1}}},
          "exceeds this server's cap (CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS="),
-        ({"name": "x", "options": {"max_attempts": "2"}}, "valid integer"),
+        ({"name": "x", "options": {"boxes": {"max_attempts": "2"}}}, "valid integer"),
+        ({"name": "x", "options": {"max_attempts": 2}},
+         "options.max_attempts: Extra inputs are not permitted"),
         ({"name": "x", "options": "boxes"}, "options must be an object"),
         ({"name": "x", "type": "text", "options": {"fuzzy_threshold": 1.5}}, "options.fuzzy_threshold"),
         ({"name": "x", "type": "text", "options": {"answer": {"type": "hits", "pass": {"min": 0}}}},
@@ -137,8 +138,8 @@ def test_options_round_trip_through_a_payload():
         ({"name": "x", "type": "nope"}, "type"),
         ({"name": "x", "weight": 0}, "weight"),
         ({"name": ""}, "name"),
-        ({"name": "x", "hint": "presence"}, "hint (options.hint on a llm criterion)"),
-        ({"name": "x", "pattern": "y"}, "pattern (options.pattern on a text criterion)"),
+        ({"name": "x", "hint": "presence"}, "criteria.0.hint: Extra inputs are not permitted"),
+        ({"name": "x", "pattern": "y"}, "criteria.0.pattern: Extra inputs are not permitted"),
         ({"name": "x", "regions": True}, "Extra inputs are not permitted"),
     ],
 )
@@ -191,8 +192,6 @@ def test_depending_on_an_unscored_criterion_is_refused():
     "criterion",
     [
         {"name": "has a roof", "type": "llm", "score": False},  # boxes off
-        {"name": "has a roof", "type": "llm", "score": False,
-         "options": {"hint": "quality", "boxes": True}},       # quality is not a place
         {"name": "sharpness", "type": "cv", "score": False},   # whole-page measurement
         {"name": "has bicycle", "type": "cv", "score": False,
          "options": {"fallback": "llm"}},                       # llm fallback, no boxes
@@ -200,6 +199,15 @@ def test_depending_on_an_unscored_criterion_is_refused():
 )
 def test_score_false_without_geometry_is_refused(criterion):
     assert "cannot produce any geometry" in _error(criterion)
+
+
+def test_quality_with_the_box_loop_is_refused_before_the_geometry_rule():
+    """Quality is not a place: the loop with it is its own 400
+    (config.BOXES_NEED_LOCATABLE_HINT), whether the criterion is judged or not."""
+    for score in (False, True):
+        message = _error({"name": "has a roof", "type": "llm", "score": score,
+                          "options": {"hint": "quality", "boxes": True}})
+        assert message == f"criteria.0: options: {config.BOXES_NEED_LOCATABLE_HINT}"
 
 
 @pytest.mark.parametrize(
@@ -436,21 +444,19 @@ def test_the_hits_cap_bounds_pass_min():
                        options={"answer": {"type": "hits", "pass": {"min": HITS_CAP + 1}}})
 
 
-# ── options.answer on text, cv, detector; min_count moved (ZT-603 phase 3b) ─────────────
+# ── options.answer on text, cv, detector (ZT-603 phase 3b) ──────────────────────────────
 
 
-@pytest.mark.parametrize("criterion", [
-    {"name": "x", "type": "text", "options": {"min_count": 2}},
-    {"name": "x", "type": "text", "min_count": 2},                 # the old top-level spelling
-    {"name": "x", "min_count": 2},
+@pytest.mark.parametrize("criterion, path", [
+    ({"name": "x", "type": "text", "options": {"min_count": 2}}, "options.min_count"),
+    ({"name": "x", "type": "text", "min_count": 2}, "min_count"),
+    ({"name": "x", "type": "text", "pattern": "x"}, "pattern"),
 ])
-def test_min_count_moved_to_answer_pass_min(criterion):
-    """A named 400 pointing at answer.pass.min — never "extra inputs", never the old
-    "options.min_count on a text criterion" legacy wording."""
+def test_a_key_the_criterion_does_not_have_is_an_unknown_key(criterion, path):
+    """A text criterion's threshold is options.answer.pass.min and its search settings live in
+    options; any other key is pydantic's unknown-key 400."""
     message = _error(criterion)
-    assert TEXT_MIN_COUNT_MOVED.format(accepts=ANSWER_ACCEPTS["hits"]) in message
-    assert "options.min_count on a text criterion" not in message
-    assert "Extra inputs" not in message
+    assert f"{path}: Extra inputs are not permitted" in message
 
 
 @pytest.mark.parametrize("type_", ["cv", "detector"])
@@ -625,12 +631,14 @@ def test_reference_resolves_only_when_sent():
     plain = CriterionInput(name="has a roof").resolved_options()
     assert "reference" not in plain
     guided = CriterionInput(name="has a roof", options={"reference": {}}).resolved_options()
-    assert guided["reference"] == {
-        "use": True, "criterion": "has a roof", "position": "off",
-        "min_iou": REFERENCE_POSITION_MIN_IOU, "combine": "any",
-        "boxes": {"ask": False, "refine": False, "verify": False}, "text": False,
-    }
+    # The loop off: reference.boxes null.
+    assert guided["reference"] == {"criterion": "has a roof", "combine": "any", "boxes": None}
     assert {k: v for k, v in guided.items() if k != "reference"} == plain
+    located = CriterionInput(name="has a roof", options={
+        "hint": "presence", "boxes": True, "reference": {}}).resolved_options()
+    assert located["reference"] == {"criterion": "has a roof", "combine": "any", "boxes": {
+        "ask": False, "refine": False, "verify": False, "text": False, "position": "off",
+        "min_iou": REFERENCE_POSITION_MIN_IOU}}
     cv = CriterionInput(name="has a house", type="cv",
                         options={"reference": {"criterion": "a house", "combine": "mean"}})
     assert cv.resolved_options()["reference"]["criterion"] == "a house"
@@ -642,13 +650,17 @@ def test_reference_resolves_only_when_sent():
     ({"name": "sharpness", "type": "cv", "options": {"reference": {}}}, "OpenCV detector"),
     ({"name": "has a house", "type": "cv", "options": {"fallback": "detector", "reference": {}}},
      "the detector service"),
-    ({"name": "x", "options": {"reference": {"position": "check"}}}, "needs options.boxes: true"),
+    ({"name": "x", "options": {"reference": {"boxes": {"position": "check"}}}},
+     "runs only with options.boxes (true, or an object of loop settings)"),
     ({"name": "x", "options": {"hint": "quality", "boxes": True,
-                               "reference": {"position": "check"}}}, "needs options.boxes: true"),
-    ({"name": "x", "type": "cv", "options": {"reference": {"position": "check"}}},
+                               "reference": {"boxes": {"position": "check"}}}}, "hint 'quality'"),
+    ({"name": "x", "options": {"reference": {"position": "check"}}},
+     "options.reference.position: Extra inputs are not permitted"),
+    ({"name": "x", "type": "cv", "options": {"reference": {"boxes": {}}}},
      "llm fallback runs without boxes"),
     ({"name": "x", "options": {"reference": {"combine": "sum"}}}, "combine"),
-    ({"name": "x", "options": {"reference": {"min_iou": 2}}}, "min_iou"),
+    ({"name": "x", "options": {"hint": "presence", "boxes": True,
+                               "reference": {"boxes": {"min_iou": 2}}}}, "min_iou"),
     ({"name": "x", "options": {"reference": {"guide": True}}}, "guide"),
 ])
 def test_bad_references_are_refused(criterion, fragment):
@@ -658,10 +670,10 @@ def test_bad_references_are_refused(criterion, fragment):
 
 
 def test_position_check_with_boxes_is_accepted():
-    c = CriterionInput(name="x", options={"hint": "presence", "boxes": True,
-                                          "reference": {"position": "check", "min_iou": 0.5}})
-    assert c.reference_options()["position"] == "check"
-    assert c.reference_options()["min_iou"] == 0.5
+    c = CriterionInput(name="x", options={"hint": "presence", "boxes": True, "reference": {
+        "boxes": {"position": "check", "min_iou": 0.5}}})
+    assert c.reference_options()["boxes"]["position"] == "check"
+    assert c.reference_options()["boxes"]["min_iou"] == 0.5
 
 
 def test_criterion_types_has_a_reference_block():
@@ -669,8 +681,10 @@ def test_criterion_types_has_a_reference_block():
 
     block = criterion_types()["reference"]
     assert block["options_schema"]["additionalProperties"] is False
-    assert set(block["defaults"]) == {
-        "use", "criterion", "position", "min_iou", "combine", "boxes", "text"}
+    assert set(block["defaults"]) == {"criterion", "combine", "boxes"}
+    assert set(block["defaults"]["boxes"]) == {
+        "ask", "refine", "verify", "text", "position", "min_iou"}
+    assert block["guided"] == config.REFERENCE_GUIDED_ONLY_WITH
     assert block["caps"]["max_per_criterion"] == REFERENCE_MAX_PER_CRITERION
     # Images per prompt is per MODEL now (GET /models), not a global cap.
     assert "images_per_llm_prompt" not in block["caps"]

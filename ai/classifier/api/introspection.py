@@ -127,9 +127,10 @@ def list_criterion_types():
     The schema is generated from the same pydantic models /assess validates
     against, so it cannot drift from what the endpoint accepts. ``defaults``
     are resolved for THIS container (a `cv` criterion's fallback depends on
-    whether DETECTOR_URL is set; an `llm` criterion's box-loop settings and
-    ``reference.boxes`` / ``.text`` show the service defaults, also listed
-    in the ``box_loop`` block); ``caps`` are the server limits a request
+    whether DETECTOR_URL is set; an `llm` criterion's ``boxes`` is null — the
+    loop off — and the loop's settings, ``options.boxes.*`` and
+    ``options.reference.boxes.*``, with their service defaults are in the
+    ``box_loop`` block, beside ``box_loop.mode``); ``caps`` are the server limits a request
     may not exceed. The ``mode`` block names ``options.mode``'s values, its
     default (``reasoned``), that it is per criterion only
     (``request_level: false``), ``fast_models`` — the ids ``fast`` (and
@@ -363,7 +364,7 @@ def list_document_kinds():
                 "json": ["base64", "url", "text"],
                 "json_shape": "documents: [{type, data, filename?}, ...] — or document: "
                               "{...} for one; not both",
-                "multipart": ["file (or legacy 'image'), repeatable", "text, repeatable"],
+                "multipart": ["file, repeatable", "text, repeatable"],
             },
             "ocr": {
                 **ocr_engine_status(),

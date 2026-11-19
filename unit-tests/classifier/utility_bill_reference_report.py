@@ -169,7 +169,8 @@ def load_spec(path: pathlib.Path, document: Optional[pathlib.Path]) -> Spec:
         if (c.get("options") or {}).get("reference") is not None:
             raise SystemExit(
                 f"{path.name}: {c['name']!r} carries options.reference, which the "
-                "baseline call (no references) would refuse — the guided call matches by name"
+                "baseline call (no references) would refuse — the guided call adds it to "
+                "the criteria the reference holds"
             )
     candidates = []
     for entry in raw.get("candidates") or []:
@@ -383,17 +384,26 @@ class CandidateResult:
 
 def _assess_case(
     document: pathlib.Path, criteria: list[dict], *, index: int, reference_id: Optional[str],
-    adhoc: bool,
+    adhoc: bool, guided: tuple[str, ...] = (),
 ) -> rr.Case:
+    if reference_id:
+        # A criterion is guided only with options.reference (ZT-603 phase 4): the ones the
+        # reference holds get {} — the defaults, matching by name.
+        criteria = [
+            {**c, "options": {**(c.get("options") or {}), "reference": {}}}
+            if c["name"] in guided else c
+            for c in criteria
+        ]
     form = {"criteria": rr._compact(criteria)}
     if reference_id:
         form["references"] = rr._compact([reference_id])
         name = f"guided by the reference — {document.name}"
         description = (
-            "The same criteria with references: [the reference]. Each llm criterion "
-            "matches the reference's criterion by name, so its one scoring call carries "
-            "two images: the reference (captioned with its answer) and this document. "
-            "Text criteria are not answered by the model and are unchanged."
+            "The same criteria with references: [the reference], each llm criterion the "
+            "reference holds with options.reference: {}. It matches the reference's "
+            "criterion by name, so its one scoring call carries two images: the reference "
+            "(captioned with its answer) and this document. Text criteria are not answered "
+            "by the model and are unchanged."
         )
     else:
         name = f"baseline, no reference — {document.name}"
@@ -431,7 +441,7 @@ def run_candidate(
         index += 1
     guided = rr.run_case(
         _assess_case(document, json.loads(json.dumps(spec.criteria)), index=index,
-                     reference_id=reference_id, adhoc=adhoc),
+                     reference_id=reference_id, adhoc=adhoc, guided=tuple(spec.guided)),
         transport, out_root, args, keep_remote=True,
     )
     return CandidateResult(document=document, expect=candidate.expect, guided=guided,

@@ -36,6 +36,18 @@ Usage::
     # The same against another registry model (GET /models)
     uv run --no-sync python bin/grounding_experiment.py --model qwen2.5-vl
 
+    # boxes.mode fast against reasoned on one fast-capable model (ZT-603
+    # phase 4): one run per mode, then the gate over both sets' files
+    uv run --no-sync python bin/grounding_experiment.py --images /data/grounding_ops/images \\
+        --truth /data/grounding_ops/truth.json --model qwen3.8-solo --configs off \\
+        --box-mode reasoned --out /data/grounding_ops/p4_ge_B_grid.json
+    uv run --no-sync python bin/grounding_experiment.py --images /data/grounding_ops/images \\
+        --truth /data/grounding_ops/truth.json --model qwen3.8-solo --configs off \\
+        --box-mode fast --out /data/grounding_ops/p4_ge_C_grid.json
+    uv run --no-sync python bin/grounding_experiment.py --max-rate-loss 0.05 --gate \\
+        /data/grounding_ops/p4_ge_B_grid.json,/data/grounding_holdout/p4_ge_B_grid.json \\
+        /data/grounding_ops/p4_ge_C_grid.json,/data/grounding_holdout/p4_ge_C_grid.json
+
     # With and without reference examples, scored against the truth file.
     # The container has no unit-tests/ folder, so copy the two bills and the
     # truth file into its data volume, then run once per bill as the
@@ -234,6 +246,77 @@ carries them (``refine_mode``, ``reference_text``, ``verify_partial``,
 ``marks_refined_rate`` (of the attempts that refined, how many the marks
 pass refined rather than the grid fallback).
 
+``--box-mode reasoned|fast`` (default ``reasoned``; ZT-603 phase 4) is the
+loop's own mode, ``options.boxes.mode`` on a criterion — passed to
+``llm.boxes.locate_criterion(box_mode=)``. ``fast`` turns the loop's
+reasoning off on ``--model``, which needs a ``fast`` block in models.yaml
+(else the run exits naming the fast-capable vision entries); it shows the
+loop no examples, so every examples flag (``--reference-image``,
+``--references``, ``--references-from-truth``, ``--fail-from-decoys``) and
+any ``--configs`` but ``off`` is refused (``--configs`` defaults to ``off``
+under fast). The header, ``summary.config.box_mode`` and every record
+(``box_mode``) say which ran; a fast run's call kinds are ``fast_ask`` /
+``fast_refine`` / ``fast_verify`` (labels ``bbox_fast/…``,
+``refine_fast/…``, ``refine_marks_fast/…``, ``verify_fast/…``,
+``verify_partial_fast/…``).
+
+``--gate REASONED[,…] FAST[,…]`` reads ``--out`` files — of this script
+(loop-only) or of ``bin/reference_box_assess.py`` (end to end), never mixed
+— and prints whether ``boxes.mode`` fast is shown no worse than reasoned
+(API.md § The LLM enforcement loop, "The gate"): it runs no model. Each
+positional argument is a side (every record on the REASONED side must have
+``box_mode: "reasoned"``, every one on the FAST side ``"fast"``), and a SET
+is a position in its comma list (both sides list their sets in the same
+order). A CELL is (criterion, the refine mode that ran — a loop-only
+record's ``refine_mode``, an end-to-end record's ``refine``); a PAIR is
+(set, page, criterion), and a pair on one side only is dropped and counted.
+Per cell four checks — hit and wrong box on the pages that have the
+feature, right "not found" on the pages that do not, and (end to end only)
+error — compare the FAST side's pooled run rate with the REASONED side's:
+Δ = fast − reasoned, with one-sided 95% bounds from a paired bootstrap over
+the pairs, stratified by set (``GROUNDING_GATE_BOOTSTRAP_DRAWS`` draws from
+the fixed seed ``GROUNDING_GATE_BOOTSTRAP_SEED``, so a re-run prints the
+same bounds). Against the tolerance δ (``--max-rate-loss``, default
+``GROUNDING_GATE_MAX_RATE_LOSS``, 0.05) a check is PASS (the worse side's
+bound within δ), FAIL (the better side's bound past δ: shown worse by more
+than δ), INCONCLUSIVE (the sets cannot tell) or NOT MEASURED (under
+``GROUNDING_GATE_MIN_PAIRS`` pairs with runs on both sides; never gating).
+The gate FAILS if any check fails, PASSES if every measured check passes
+(and one was measured), and is INCONCLUSIVE otherwise; the exit code is 0
+PASS, 1 FAIL, 2 INCONCLUSIVE. Δ and its bounds are rounded to
+``_DELTA_DECIMALS`` (12) first, so a loss of exactly δ PASSES, as the rule
+says, rather than failing on float noise. An end-to-end run whose
+``status`` is not ``ok`` (a unit error, a failed / cancelled / timed-out
+job, a missing entry) is ERRORED: left out of the three accuracy rates and
+counted in the error rate; a ``size_mismatch`` run is left out of
+everything and counted.
+Refused before any number: a record without ``box_mode`` (a file from an
+older build — it can only be ``--context``), a side holding the other
+mode, a file in which one criterion ran under two refine or box modes, a
+loop-only record whose ``config`` is not ``off``, files from both tools,
+and comma lists of different lengths. Besides the verdict it prints,
+never gating: each cell's pairs worse / better (a pair hits when it hits in
+at least half its runs — the ``--write-failures`` rule) and mean calls;
+per side the model seconds, ``finish_reason: length`` (n/a for
+``fast_verify``: a one-token readout always ends ``length``) and failed
+calls per kind, attempt-1 validity, the verify pass rate (accepted of the valid
+attempts), bbox null, where wrong boxes landed, the attempts told the model
+returned no usable answer (``BOX_ASK_NO_ANSWER`` / ``BOX_REFINE_NO_ANSWER``
+/ ``MARKS_NO_ANSWER``) and, loop-only, the unusable answers per kind
+(``answers[].ok`` false), the marks fallbacks counted by the sentence they
+were formatted from (never the sentence), the error kinds, and — when any
+attempt shows the partial check ran (``verify_partial``, or a fast partial
+readout's ``verify_partial_error`` / ``verify_partial_readout``) — the
+partial-yes rate on rejected attempts and how often a partial-yes reject was
+followed by an accepted attempt in the same run. It prints rates, counts,
+criterion names and the files' paths, never a record, a page name, a token,
+a filled sentence or any model text. ``--context FILE[,…]`` (only with
+``--gate``) prints each file's per-cell rates beside the verdict as
+"context — not gated": files without ``box_mode`` (the 2026-11-04
+``e2e_guided`` runs) are accepted there, and never paired; a loop-only
+file's cells are split by ``config`` too (its guided and unguided runs are
+never pooled).
+
 What it prints, per configuration, per criterion and overall:
 
     attempt-1 valid     how often the FIRST box survived validation. This is
@@ -293,8 +376,9 @@ What it prints, per configuration, per criterion and overall:
                         geometry one.
     per call kind       calls, mean prompt tokens (each response's ``usage``;
                         "n/a" when the server reports none) and mean seconds
-                        of the ask / refine / verify calls — what the examples
-                        cost: each guided call carries 1 + examples images.
+                        of the loop's calls (ask / refine / verify, and the
+                        fast kinds) — what the examples cost: each guided
+                        call carries 1 + examples images.
 
 Rule of thumb from the plan: if attempt-1 validity is under ~50%, make the
 detector the primary source and the LLM loop the fallback.
@@ -319,7 +403,8 @@ repeat), with the numbers above per run, and — to say WHY, not just how often:
                     mapped pair showed the PASS only (null when the FAIL was
                     there). ``summary.config`` holds ``fail_from_decoys``
                     (``{criterion: decoy}``) and ``max_images_per_prompt``.
-    attempt_log     ``[a.as_dict() for a in loc.attempts]`` — each attempt's
+    attempt_log     ``[_attempt_entry(a) for a in loc.attempts]`` (``as_dict``,
+                    with ``marks_tokens`` copied as ``marks_token_p``) — each attempt's
                     box (``bbox_grid`` / ``bbox_px``, coarse and refined),
                     ``verify_score``, ``verify_reason`` and ``reject`` (the
                     sentence the retry is told), as ``localization.attempts``
@@ -327,24 +412,38 @@ repeat), with the numbers above per run, and — to say WHY, not just how often:
                     (the chosen mark numbers), ``marks_shown``,
                     ``marks_lines`` (always ``ocr`` here: the script hands
                     the loop each image's OCR lines and no PDF or window
-                    tier), ``marks_fallback`` and ``verify_partial`` too.
+                    tier), ``marks_fallback`` and ``verify_partial`` too;
+                    under ``--box-mode fast`` ``mode``, ``verify_readout``,
+                    ``verify_partial_readout``, ``verify_error``,
+                    ``verify_partial_error`` and ``marks_token_p`` (the fast
+                    marks answer's ``marks_tokens``, each token's probability
+                    only — the model's words are left out, as every bin tool
+                    leaves them; its written text is ``answers[].text``).
+    box_mode        the loop's mode (``--box-mode``): reasoned | fast.
     answers         every model request of the run in call order, as the
-                    model answered it: ``{kind: ask | refine | verify,
-                    attempt, request, bbox (ask / grid refine) | marks (marks
-                    refine, label ``refine/marks/…``) | score (verify, plus
-                    ``partial`` when it answered one), reason, ok}``.
+                    model answered it: ``{kind: ask | refine | verify |
+                    fast_ask | fast_refine | fast_verify, attempt, request,
+                    bbox (ask / grid refine) | marks (marks refine, label
+                    ``refine/marks/…``) | score (verify, plus ``partial``
+                    when it answered one) | text (the fast marks refine,
+                    label ``refine_marks_fast/…``: its written content, cut
+                    to 80 characters) | token (a fast verify readout: the
+                    token written, cut to 8), reason, ok}``.
                     ``attempt`` is the loop attempt (from the
                     call label, ``bbox/<criterion>#<n>``), ``request`` the
                     request within it (> 1 is a parse retry). ``score`` is
                     the model's own number, before the loop clamps it. When
                     the answer would not parse (or the request failed) ``ok``
                     is false and ``raw`` holds its content (or the error), cut
-                    to 400 characters. The prompt is never stored — it holds
-                    the images.
+                    to 400 characters; a fast marks or verify answer is never
+                    "not parsed" for not being JSON. The prompt is never
+                    stored — it holds the images.
     example_text    the text the run's example captions quoted (the first
                     example's; null without --reference-text, without text,
                     or in the ``off`` configuration, which shows none).
-    call_log        per request: kind, seconds, prompt tokens, ok (HTTP).
+    call_log        per request: kind, seconds, prompt tokens, ok (HTTP),
+                    finish (the response's ``finish_reason``; null on an
+                    error).
 
 Process flow position: none — a standalone operator tool. It imports the same
 `llm.boxes` loop the pipeline runs, so what it measures is what production
@@ -360,11 +459,14 @@ import base64
 import json
 import math
 import pathlib
+import random
 import re
 import statistics
+import string
 import sys
 import time
 import zlib
+from collections import Counter
 from typing import Any
 
 # The classifier's modules import each other by bare name (the container's
@@ -378,7 +480,21 @@ from llm import boxes as llm_boxes  # noqa: E402
 from llm import client as llm_client  # noqa: E402
 from llm import usage as llm_usage  # noqa: E402
 from config import (  # noqa: E402
+    BOX_ASK_NO_ANSWER,
+    BOX_MODE_FAST_GUIDED,
+    BOX_MODES,
+    BOX_REFINE_NO_ANSWER,
+    DEFAULT_BOX_MODE,
+    FAST_MARKS_CEILING,
+    FAST_MARKS_EMPTY,
+    FAST_MARKS_NONE,
+    FAST_MARKS_NOT_NUMBERS,
     GROUNDING_DEFAULT_CRITERIA,
+    GROUNDING_GATE_BOOTSTRAP_DRAWS,
+    GROUNDING_GATE_BOOTSTRAP_SEED,
+    GROUNDING_GATE_BOUND,
+    GROUNDING_GATE_MAX_RATE_LOSS,
+    GROUNDING_GATE_MIN_PAIRS,
     GROUNDING_IMAGE_SUFFIXES,
     LLM_BBOX_GRID,
     LLM_BBOX_MARKS_MAX,
@@ -390,6 +506,7 @@ from config import (  # noqa: E402
     LLM_BBOX_VERIFY_MIN_SPAN,
     LLM_BBOX_VERIFY_PARTIAL,
     LLM_BBOX_VERIFY_PASS,
+    MARKS_NO_ANSWER,
     MAX_WORKING_DIMENSION,
     REFERENCE_BOX_TEXT,
 )
@@ -405,11 +522,28 @@ CONFIGS: dict[str, tuple[bool, bool, bool]] = {
     "verify": (False, False, True),
     "all": (True, True, True),
 }
-CALL_KINDS: tuple[str, ...] = ("ask", "refine", "verify")
+# The loop's three steps, in CONFIGS' flag order — what the summary zips with
+# a configuration's flags. A fixed tuple, so the zip can never mislabel a step.
+LOOP_STEPS: tuple[str, ...] = ("ask", "refine", "verify")
+# The loop's call kinds (llm.client.CALL_KINDS, in its order): the reasoned
+# loop's ask / refine / verify and boxes.mode fast's fast_ask / fast_refine /
+# fast_verify — what the per-kind call table counts.
+_LOOP_KIND_NAMES = frozenset({"ask", "refine", "verify", "fast_ask", "fast_refine", "fast_verify"})
+LOOP_KINDS: tuple[str, ...] = tuple(k for k in llm_client.CALL_KINDS if k in _LOOP_KIND_NAMES)
+# The loop kinds whose every call is a one-token readout (max_tokens 1): finish_reason
+# "length" is how such a call ends, so their finish-length count says nothing — printed
+# n/a, never as the truncation signal it is for the other kinds (the count is kept).
+_ONE_TOKEN_KINDS: tuple[str, ...] = ("fast_verify",)
 
 
-def _model(model_id: str | None) -> ModelSpec:
-    """The registry entry ``--model`` names (default: the registry's), or exit."""
+def _finish_length(kind: str, count: int) -> str:
+    """A kind's ``finish_reason: length`` count as printed (n/a for a one-token kind)."""
+    return "n/a (one-token readout)" if kind in _ONE_TOKEN_KINDS else str(count)
+
+
+def _model(model_id: str | None, box_mode: str = DEFAULT_BOX_MODE) -> ModelSpec:
+    """The registry entry ``--model`` names (default: the registry's), or exit.
+    ``--box-mode fast`` also needs a ``fast`` block on it."""
     registry = get_registry()
     try:
         spec = registry.check_selectable(model_id) if model_id else registry.default
@@ -417,7 +551,35 @@ def _model(model_id: str | None) -> ModelSpec:
         raise SystemExit(f"--model: {exc}")
     if not spec.vision:
         raise SystemExit(f"--model: {spec.id!r} is text-only; grounding needs a vision model")
+    if box_mode == "fast" and spec.fast is None:
+        capable = registry.box_fast_ids()
+        raise SystemExit(
+            f"--model: {spec.id!r} has no fast block in models.yaml; --box-mode fast needs one "
+            f"of {', '.join(capable) if capable else 'none (no vision entry has one)'}"
+        )
     return spec
+
+
+def _box_mode_refusal(args) -> str | None:
+    """``--box-mode fast`` shows the loop no examples (BOX_MODE_FAST_GUIDED):
+    every examples flag given and any ``--configs`` value but ``off`` is
+    refused, the flags named. None when nothing is refused."""
+    if getattr(args, "box_mode", DEFAULT_BOX_MODE) != "fast":
+        return None
+    sent: list[str] = []
+    configs = [c.strip() for c in (args.configs or "off").split(",") if c.strip()]
+    guided = [c for c in configs if c != "off"]
+    if guided:
+        sent.append(f"--configs {','.join(guided)}")
+    for flag, value in (("--reference-image", args.reference_image),
+                        ("--references", args.references),
+                        ("--references-from-truth", args.references_from_truth),
+                        ("--fail-from-decoys", args.fail_from_decoys)):
+        if value:
+            sent.append(flag)
+    if not sent:
+        return None
+    return "--box-mode fast: " + BOX_MODE_FAST_GUIDED.format(sent=" and ".join(sent))
 
 # The image suffixes scanned for and the per-fixture default criteria live in
 # config.py § Grounding experiment, next to every other classifier constant.
@@ -1029,19 +1191,26 @@ def _landed_on(accepted: list[float], label: str, truth: Truth) -> str | None:
     )
 
 
-# The loop's call labels: "bbox/<criterion>#<attempt>", "refine/…" (the marks
-# refine: "refine/marks/…"), "verify/…".
-_LABEL = re.compile(r"^(?:bbox|refine|verify)/.*#(\d+)$")
+# The loop's call labels (llm.boxes._LABELS): "bbox/<criterion>#<attempt>",
+# "refine/…" (the marks refine: "refine/marks/…"), "verify/…"; under
+# boxes.mode fast "bbox_fast/…", "refine_fast/…", "refine_marks_fast/…",
+# "verify_fast/…", "verify_partial_fast/…".
+_LABEL = re.compile(r"^(?:bbox|refine|verify)(?:_marks|_partial)?(?:_fast)?/.*#(\d+)$")
 _MARKS_LABEL = "refine/marks/"
+_FAST_MARKS_LABEL = "refine_marks_fast/"
+# A fast answer as an answers[] row keeps: the marks' written content up to
+# _MARKS_TEXT_CHARS, the verify readout's written token up to _TOKEN_CHARS.
+_MARKS_TEXT_CHARS = 80
+_TOKEN_CHARS = 8
 
 
 class _CallLog:
     """Every model request the loop makes, as ``llm.client`` reports it to
-    ``llm.usage.record_call``: its kind, seconds and prompt tokens (``rows``),
-    and what the model answered (``answers``). Installed in place of the usage
-    writer for the run — the script has no job and no database pool, and the
-    per-call cost is one of the numbers it reports. The prompt is never kept:
-    it holds the images."""
+    ``llm.usage.record_call``: its kind, seconds, prompt tokens and
+    ``finish_reason`` (``rows``), and what the model answered (``answers``).
+    Installed in place of the usage writer for the run — the script has no
+    job and no database pool, and the per-call cost is one of the numbers it
+    reports. The prompt is never kept: it holds the images."""
 
     def __init__(self) -> None:
         self.rows: list[dict] = []
@@ -1054,22 +1223,68 @@ class _CallLog:
             "seconds": round(float(fields.get("seconds") or 0.0), 3),
             "prompt_tokens": counts.get("prompt"),
             "ok": fields.get("error") is None,
+            "finish": _finish(fields.get("data")) if fields.get("error") is None else None,
         })
         self.answers.append(_answer(fields))
+
+
+def _attempt_entry(attempt: Any) -> dict:
+    """One ``attempt_log`` entry: the attempt's record (``as_dict``), its fast marks
+    answer's ``marks_tokens`` — the model's written words — copied as ``marks_token_p``,
+    each token's probability only (every bin tool's rule; the written text this file
+    keeps is ``answers[].text``)."""
+    entry = attempt.as_dict()
+    tokens = entry.pop("marks_tokens", None)
+    if tokens is not None:
+        entry["marks_token_p"] = [t.get("p") for t in tokens if isinstance(t, dict)]
+    return entry
+
+
+def _choice(data) -> dict:
+    """``data``'s first choice, or ``{}`` — never raises."""
+    choices = data.get("choices") if isinstance(data, dict) else None
+    first = choices[0] if isinstance(choices, list) and choices else None
+    return first if isinstance(first, dict) else {}
+
+
+def _finish(data) -> str | None:
+    """A response's ``finish_reason`` (None when it has none)."""
+    reason = _choice(data).get("finish_reason")
+    return reason if isinstance(reason, str) else None
+
+
+def _content(data) -> str | None:
+    """A response's ``choices[0].message.content`` when it is a string."""
+    message = _choice(data).get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    return content if isinstance(content, str) else None
 
 
 def _answer(fields: dict) -> dict:
     """One request's answer: parsed the way ``llm.client`` parses it
     (``_parse_content``), else its raw content — or the error — cut to 400
-    characters. Never raises: a record must not cost the run."""
+    characters. A fast marks call (``refine_marks_fast/``) keeps its written
+    content (``text``, 80 characters) and a fast verify readout
+    (``fast_verify``) its written token (``token``, 8): neither is JSON, and
+    neither is "not parsed" for it. Never raises: a record must not cost the
+    run."""
     kind = fields.get("kind")
-    match = _LABEL.match(fields.get("label") or "")
+    label = fields.get("label") or ""
+    match = _LABEL.match(label)
     out: dict = {
         "kind": kind,
         "attempt": int(match.group(1)) if match else None,
         "request": fields.get("attempt"),
     }
     data, error = fields.get("data"), fields.get("error")
+    if kind == "fast_verify" or label.startswith(_FAST_MARKS_LABEL):
+        written = _content(data) if error is None else None
+        if written is None:
+            raw = str(error) if error is not None else json.dumps(data)[:400]
+            return {**out, "reason": None, "ok": False, "raw": str(raw)[:400]}
+        if kind == "fast_verify":
+            return {**out, "token": written[:_TOKEN_CHARS], "reason": None, "ok": True}
+        return {**out, "text": written[:_MARKS_TEXT_CHARS], "reason": None, "ok": True}
     try:
         parsed = llm_client._parse_content(data)
     except Exception:  # noqa: BLE001 — the raw text is the evidence
@@ -1130,7 +1345,15 @@ async def run(args) -> dict:
         print(f"subset  : {kept} of the {wanted} pair(s) in {args.subset} found among the "
               "images and their criteria")
 
-    spec = _model(args.model)
+    box_mode = args.box_mode
+    if box_mode not in BOX_MODES:
+        raise SystemExit(f"--box-mode: {box_mode!r}; choose from {', '.join(BOX_MODES)}")
+    refused = _box_mode_refusal(args)
+    if refused:
+        raise SystemExit(refused)
+    spec = _model(args.model, box_mode)
+    if args.configs is None:
+        args.configs = "off" if box_mode == "fast" else ",".join(CONFIGS)
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
     unknown = [c for c in configs if c not in CONFIGS]
     if unknown or not configs:
@@ -1225,7 +1448,8 @@ async def run(args) -> dict:
 
     print(f"model   : {spec.id} ({spec.served_name}) at {spec.url}")
     print(f"detector: {'on — ' + str(detector_client.status()['url_host']) if detector_client.is_configured() else 'off'}")
-    print(f"loop    : {args.attempts} attempt(s), verify >= {LLM_BBOX_VERIFY_PASS}, "
+    print(f"loop    : box mode {box_mode}, {args.attempts} attempt(s), "
+          f"verify >= {LLM_BBOX_VERIFY_PASS}, "
           f"area {LLM_BBOX_MIN_AREA:.3%}-{LLM_BBOX_MAX_AREA:.0%}, refine {LLM_BBOX_REFINE}")
     if args.references_from_truth:
         excluded = (f"outside its group (--groups {args.groups}, {len(groups)} page(s) "
@@ -1365,6 +1589,7 @@ async def run(args) -> dict:
                         refine_mode=aids["refine_mode"],
                         verify_partial=aids["verify_partial"],
                         verify_min_span=aids["verify_min_span"],
+                        box_mode=box_mode,
                     )
                     elapsed = time.monotonic() - t0
                     first = loc.attempts[0] if loc.attempts else None
@@ -1374,6 +1599,7 @@ async def run(args) -> dict:
                         "criterion": label,
                         "config": config,
                         "repeat": repeat,
+                        "box_mode": box_mode,
                         "attempt_1_valid": bool(first and first.valid),
                         "attempt_1_reject": first.reject if first else "no attempt made",
                         "any_valid": any(a.valid for a in loc.attempts),
@@ -1409,7 +1635,7 @@ async def run(args) -> dict:
                         "truth_px": boxes["criteria"].get(label),
                         **_against_truth(accepted.bbox_px if accepted else None, label,
                                          boxes, geometry),
-                        "attempt_log": [a.as_dict() for a in loc.attempts],
+                        "attempt_log": [_attempt_entry(a) for a in loc.attempts],
                         "answers": log.answers[first_answer:],
                         "call_log": log.rows[first_row:],
                     }
@@ -1435,7 +1661,8 @@ async def run(args) -> dict:
         print()
 
     summary = _summarise(records, time.monotonic() - started, spec.id, configs, bool(truth),
-                         args.verify_images, aids, fail_map, spec.max_images_per_prompt)
+                         args.verify_images, aids, fail_map, spec.max_images_per_prompt,
+                         box_mode=box_mode)
     _print_summary(summary)
     if args.write_failures:
         failing, measured = _failures(records)
@@ -1488,11 +1715,12 @@ def _mean(values: list, digits: int = 3):
 def _summarise(
     records: list[dict], elapsed: float, model_id: str, configs: list[str], scored: bool,
     verify_images: str, aids: dict | None = None, fail_map: dict | None = None,
-    max_images: int | None = None,
+    max_images: int | None = None, *, box_mode: str = DEFAULT_BOX_MODE,
 ) -> dict:
     """Per configuration: the rates overall and per criterion, and what each
     call kind cost. ``fail_map`` (``--fail-from-decoys``, ``{criterion:
-    decoy}``) and the model's ``max_images`` go into ``config``."""
+    decoy}``), the model's ``max_images`` and the ``box_mode`` go into
+    ``config``."""
 
     def block(rows: list[dict]) -> dict:
         valid_first = [r["attempt_1_valid"] for r in rows]
@@ -1559,11 +1787,12 @@ def _summarise(
     def calls(rows: list[dict]) -> dict:
         logged = [c for r in rows for c in r["call_log"]]
         per_kind = {}
-        for kind in CALL_KINDS:
+        for kind in LOOP_KINDS:
             mine = [c for c in logged if c["kind"] == kind]
             per_kind[kind] = {
                 "calls": len(mine),
                 "failed": sum(1 for c in mine if not c["ok"]),
+                "finish_length": sum(1 for c in mine if c.get("finish") == "length"),
                 "mean_prompt_tokens": _mean([c["prompt_tokens"] for c in mine], 1),
                 "mean_seconds": _mean([c["seconds"] for c in mine], 2),
             }
@@ -1585,6 +1814,7 @@ def _summarise(
         "elapsed_seconds": round(elapsed, 1),
         "config": {
             "model": model_id,
+            "box_mode": box_mode,
             "verify_pass": LLM_BBOX_VERIFY_PASS,
             "min_area": LLM_BBOX_MIN_AREA,
             "max_area": LLM_BBOX_MAX_AREA,
@@ -1638,7 +1868,7 @@ def _print_summary(summary: dict) -> None:
     for config, block in summary["configs"].items():
         print("=" * len(header))
         print(f"configuration: {config} (examples shown to: "
-              f"{', '.join(k for k, on in zip(CALL_KINDS, CONFIGS[config]) if on) or 'nothing'})")
+              f"{', '.join(k for k, on in zip(LOOP_STEPS, CONFIGS[config]) if on) or 'nothing'})")
         print(header)
         print("-" * len(header))
         for name, row in block["per_criterion"].items():
@@ -1658,9 +1888,12 @@ def _print_summary(summary: dict) -> None:
             print(f"  FAIL example beside the PASS in {fail_rate:.0%} of the mapped runs "
                   "(the rest: fail_reference_note says why)")
         for kind, cost in block["calls_per_kind"].items():
+            if not cost["calls"]:
+                continue                # the other box mode's kinds
             tokens = cost["mean_prompt_tokens"]
             seconds = cost["mean_seconds"]
-            print(f"  {kind:<7} {cost['calls']:>4} calls ({cost['failed']} failed), "
+            print(f"  {kind:<11} {cost['calls']:>4} calls ({cost['failed']} failed, "
+                  f"finish length {_finish_length(kind, cost['finish_length'])}), "
                   f"prompt tokens {'n/a' if tokens is None else tokens}, "
                   f"{'n/a' if seconds is None else seconds}s each")
     print("=" * len(header))
@@ -1682,7 +1915,631 @@ def _print_summary(summary: dict) -> None:
         )
 
 
-def main() -> None:
+# ---------------------------------------------------------------------------
+# --gate: is boxes.mode "fast" shown no worse than reasoned? (ZT-603 phase 4)
+# ---------------------------------------------------------------------------
+
+# The verdicts, and the exit code each gives.
+GATE_EXIT = {"PASS": 0, "FAIL": 1, "INCONCLUSIVE": 2}
+NOT_MEASURED = "NOT MEASURED"
+# The checks per cell: (name, the pairs it reads — "present" / "absent" truth,
+# None every pair —, whether a higher rate is better, end to end only).
+GATE_CHECKS: tuple[tuple[str, str | None, bool, bool], ...] = (
+    ("hit", "present", True, False),
+    ("wrong box", "present", False, False),
+    ('right "not found"', "absent", True, False),
+    ("error", None, False, True),
+)
+_TOOLS = {"loop": "loop-only (grounding_experiment.py)",
+          "e2e": "end to end (reference_box_assess.py)"}
+# Δ and its bounds are rounded to this many decimals before a verdict reads them: a rate
+# is a ratio of run counts, and a float difference of two lands a hair off the exact
+# value (0.95 − 1.0 is −0.050000000000000044), which would turn a loss of exactly δ —
+# PASS by the rule — into FAIL. Two different Δs (ratios of run counts) differ by far
+# more than 1e-12, so the rounding moves nothing else.
+_DELTA_DECIMALS = 12
+
+
+def _template(fmt: str) -> re.Pattern:
+    """A config sentence's format string as a pattern that matches every
+    sentence formatted from it (each ``{field}`` any text)."""
+    parts = []
+    for literal, field_name, _, _ in string.Formatter().parse(fmt):
+        parts.append(re.escape(literal))
+        if field_name is not None:
+            parts.append(".*?")
+    return re.compile("".join(parts), re.S)
+
+
+# Every sentence a marks attempt's ``marks_fallback`` can hold, by the
+# constant (config.py) or the raise site (llm/boxes.py: parse_marks,
+# _refine_by_marks' cap, marks_lines_in's no-lines) it was formatted from —
+# so ``--gate`` counts fallbacks by template and never prints a filled one.
+MARKS_FALLBACK_TEMPLATES: tuple[tuple[str, re.Pattern], ...] = (
+    ("FAST_MARKS_CEILING", _template(FAST_MARKS_CEILING)),
+    ("FAST_MARKS_EMPTY", _template(FAST_MARKS_EMPTY)),
+    ("FAST_MARKS_NONE", _template(FAST_MARKS_NONE)),
+    ("FAST_MARKS_NOT_NUMBERS", _template(FAST_MARKS_NOT_NUMBERS)),
+    ("MARKS_NO_ANSWER", _template(MARKS_NO_ANSWER)),
+    ("a mark out of range", re.compile(r"mark -?\d+ is not one of the \d+ marks shown")),
+    ("over the marks cap",
+     re.compile(r"\d+ .+? text lines lie inside the refine window, over the cap of \d+")),
+    ("no text line in the window",
+     re.compile(r"no text line lies inside the refine window \(.*\)", re.S)),
+    ("marks: null", re.compile(re.escape(
+        "the model answered marks: null — none of the marked lines is the feature"))),
+    ("no 'marks' key", re.compile(re.escape("the marks answer had no 'marks' key"))),
+    ("not a list of mark numbers",
+     re.compile(r"'marks' was not a list of mark numbers \(.*\)", re.S)),
+)
+# The sentence an attempt is told when a step's model answer was unusable,
+# and the step it belongs to.
+_NO_ANSWER = (("ask", "reject", BOX_ASK_NO_ANSWER),
+              ("refine", "refine_reject", BOX_REFINE_NO_ANSWER),
+              ("marks", "marks_fallback", MARKS_NO_ANSWER))
+# An attempt key any of which says the partial check ran (verify_partial on): its answer,
+# or a fast partial readout's data / error when it could not be read.
+_PARTIAL_RAN = ("verify_partial", "verify_partial_readout", "verify_partial_error")
+
+
+def _fallback_template(sentence: str) -> str:
+    """The name of the template ``sentence`` was formatted from, or "other"."""
+    return next((name for name, pattern in MARKS_FALLBACK_TEMPLATES
+                 if pattern.fullmatch(sentence)), "other")
+
+
+class GateSide:
+    """One side of ``--gate``: its files (one per SET, in order), each set's
+    records (``size_mismatch`` runs left out and counted), the tool that
+    wrote them and each file's own name for its run (an end-to-end
+    ``--label`` / a loop-only file's model). A plain class, not a dataclass:
+    the tests load this script by its path."""
+
+    def __init__(self, mode: str, paths: list[pathlib.Path]) -> None:
+        self.mode = mode
+        self.tool = ""
+        self.paths = paths
+        self.sets: list[list[dict]] = []
+        self.names: list[str] = []
+        self.size_mismatch = 0
+
+
+def _gate_file(path: pathlib.Path) -> tuple[str, dict]:
+    """``(tool, data)`` for an ``--out`` file of either tool, or exit."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"--gate: {path}: cannot be read as JSON ({type(exc).__name__})")
+    if isinstance(data, dict) and isinstance(data.get("records"), list):
+        if isinstance(data.get("config"), dict) and "references" in data:
+            return "e2e", data
+        if isinstance(data.get("summary"), dict) and "configs" in data["summary"]:
+            return "loop", data
+    raise SystemExit(f"--gate: {path} is not an --out file of grounding_experiment.py or "
+                     "reference_box_assess.py")
+
+
+def _run_name(tool: str, data: dict) -> str:
+    if tool == "e2e":
+        config = data["config"]
+        return f"label {config.get('label')!r}, model {config.get('model') or 'the default'}"
+    return f"model {((data.get('summary') or {}).get('config') or {}).get('model')}"
+
+
+def _refine_of(tool: str, record: dict):
+    """The refine mode a run ran under: a loop-only record's ``refine_mode``,
+    an end-to-end record's ``refine`` (what the run sent)."""
+    return record.get("refine_mode") if tool == "loop" else record.get("refine")
+
+
+def _errored(tool: str, record: dict) -> bool:
+    """An end-to-end run that did not finish ``ok`` (a unit error, a failed,
+    cancelled or timed-out job, a missing entry). A loop-only run never
+    errors: a failed call is a rejected attempt."""
+    return tool == "e2e" and record.get("status") != "ok"
+
+
+def gate_side(mode: str, arg: str) -> GateSide:
+    """The ``--gate`` side ``arg`` (a comma list of ``--out`` files, one per
+    set) holding ``mode`` (reasoned | fast), with every refusal checked:
+    a record without ``box_mode`` or its refine mode, a record of the other
+    mode, one criterion under two refine or box modes in a file, a loop-only
+    record whose ``config`` is not ``off``, files from both tools."""
+    paths = [pathlib.Path(p.strip()) for p in arg.split(",") if p.strip()]
+    if not paths:
+        raise SystemExit(f"--gate: the {mode.upper()} side names no file")
+    side = GateSide(mode, paths)
+    for path in paths:
+        tool, data = _gate_file(path)
+        if side.tool and tool != side.tool:
+            raise SystemExit(f"--gate: {path} is {_TOOLS[tool]}, the other files are "
+                             f"{_TOOLS[side.tool]} — compare files of one tool")
+        side.tool = tool
+        side.names.append(_run_name(tool, data))
+        refines: dict[str, set] = {}
+        modes: dict[str, set] = {}
+        kept: list[dict] = []
+        for record in data["records"]:
+            if not isinstance(record, dict):
+                raise SystemExit(f"--gate: {path}: a record is not an object")
+            if "box_mode" not in record:
+                raise SystemExit(
+                    f"--gate: {path}: a record has no box_mode — a file from before ZT-603 "
+                    "phase 4; re-run it on this build (it can only be --context)")
+            if record["box_mode"] != mode:
+                raise SystemExit(
+                    f"--gate: {path} is on the {mode.upper()} side but holds a "
+                    f"{record['box_mode']!r} record — the sides are REASONED FAST, in that "
+                    "order")
+            if tool == "loop" and record.get("config") != "off":
+                raise SystemExit(
+                    f"--gate: {path}: a loop-only record ran configuration "
+                    f"{record.get('config')!r}; the gate compares the unguided loop (--configs off)")
+            if _refine_of(tool, record) is None:
+                raise SystemExit(f"--gate: {path}: a record has no refine mode")
+            criterion = record.get("criterion")
+            refines.setdefault(criterion, set()).add(_refine_of(tool, record))
+            modes.setdefault(criterion, set()).add(record["box_mode"])
+            if record.get("status") == "size_mismatch":
+                side.size_mismatch += 1
+            else:
+                kept.append(record)
+        for criterion, seen in [*refines.items(), *modes.items()]:
+            if len(seen) > 1:
+                raise SystemExit(
+                    f"--gate: {path}: criterion {criterion!r} ran under {sorted(seen)} — one "
+                    "refine mode and one box mode per criterion and file")
+        side.sets.append(kept)
+    return side
+
+
+def _cells(tool: str, sets: list[list[dict]]) -> dict[tuple, dict[tuple, list[dict]]]:
+    """``{cell: {(set, page): [runs]}}`` — a cell is (criterion, refine mode)."""
+    out: dict[tuple, dict[tuple, list[dict]]] = {}
+    for index, records in enumerate(sets):
+        for record in records:
+            cell = (record.get("criterion"), _refine_of(tool, record))
+            out.setdefault(cell, {}).setdefault((index, record.get("image")), []).append(record)
+    return out
+
+
+def _expected(runs: list[dict]) -> str | None:
+    """A pair's truth: present / absent, from any of its runs (a failed job's
+    run has none of its own)."""
+    return next((r["expected"] for r in runs if r.get("expected")), None)
+
+
+def _tally(check: str, tool: str, runs: list[dict]) -> tuple[int, int]:
+    """``(successes, eligible runs)`` of one side of one pair for ``check``:
+    the accuracy checks read the runs that did not error, the error check
+    every run."""
+    if check == "error":
+        return sum(1 for r in runs if _errored(tool, r)), len(runs)
+    ok = [r for r in runs if not _errored(tool, r)]
+    if check == "hit":
+        return sum(1 for r in ok if r.get("hit")), len(ok)
+    if check == "wrong box":
+        return sum(1 for r in ok if r.get("accepted") and not r.get("hit")), len(ok)
+    return sum(1 for r in ok if r.get("correct")), len(ok)
+
+
+def _quantile(values: list[float], q: float) -> float:
+    """The ``q`` quantile of sorted ``values``, linearly interpolated."""
+    position = q * (len(values) - 1)
+    low = math.floor(position)
+    high = min(low + 1, len(values) - 1)
+    return values[low] + (values[high] - values[low]) * (position - low)
+
+
+def _bootstrap(pairs: list[tuple], draws: int, seed: int) -> tuple[float, float]:
+    """The one-sided bounds of Δ (the ``1 − GROUNDING_GATE_BOUND`` and
+    ``GROUNDING_GATE_BOUND`` quantiles): each draw resamples every set's
+    pairs with replacement (a pair keeps both sides' runs) and recomputes
+    Δ = fast's pooled rate − reasoned's (rounded to ``_DELTA_DECIMALS``, as
+    the bounds are). A fresh generator from ``seed`` per check, so a re-run
+    prints the same bounds."""
+    rng = random.Random(seed)
+    strata: dict[int, list[tuple]] = {}
+    for pair in pairs:
+        strata.setdefault(pair[0], []).append(pair[1:])
+    groups = [strata[key] for key in sorted(strata)]
+    deltas: list[float] = []
+    for _ in range(draws):
+        succ_r = runs_r = succ_f = runs_f = 0
+        for members in groups:
+            for s_r, n_r, s_f, n_f in rng.choices(members, k=len(members)):
+                succ_r += s_r
+                runs_r += n_r
+                succ_f += s_f
+                runs_f += n_f
+        deltas.append(round(succ_f / runs_f - succ_r / runs_r, _DELTA_DECIMALS))
+    deltas.sort()
+    return (round(_quantile(deltas, 1 - GROUNDING_GATE_BOUND), _DELTA_DECIMALS),
+            round(_quantile(deltas, GROUNDING_GATE_BOUND), _DELTA_DECIMALS))
+
+
+def _verdict(lower: float, upper: float, higher_better: bool, delta_max: float) -> str:
+    """PASS: the bound on the worse side is within δ; FAIL: the bound on the
+    better side is past δ (shown worse by more than δ); else INCONCLUSIVE."""
+    if higher_better:
+        if lower >= -delta_max:
+            return "PASS"
+        return "FAIL" if upper < -delta_max else "INCONCLUSIVE"
+    if upper <= delta_max:
+        return "PASS"
+    return "FAIL" if lower > delta_max else "INCONCLUSIVE"
+
+
+def _rate_of(pairs: list[tuple], side: int) -> float | None:
+    """A side's pooled run rate over ``pairs`` (``side`` 0 reasoned, 1 fast)."""
+    runs = sum(p[2 + 2 * side] for p in pairs)
+    return sum(p[1 + 2 * side] for p in pairs) / runs if runs else None
+
+
+def _gate_check(name: str, higher_better: bool, pairs: list[tuple], *, max_rate_loss: float,
+                draws: int, seed: int) -> dict:
+    """One check of one cell over its pairs ``(set, s_reasoned, n_reasoned,
+    s_fast, n_fast)``: both sides' pooled rates, Δ, the bounds, the pairs
+    and runs, each set's rates and the verdict."""
+    rate_r, rate_f = _rate_of(pairs, 0), _rate_of(pairs, 1)
+    out: dict[str, Any] = {
+        "check": name, "higher_is_better": higher_better, "pairs": len(pairs),
+        "runs": [sum(p[2] for p in pairs), sum(p[4] for p in pairs)],
+        "reasoned": rate_r, "fast": rate_f,
+        "delta": None if rate_r is None else round(rate_f - rate_r, _DELTA_DECIMALS),
+        "lower": None, "upper": None,
+        "per_set": {
+            index: {"pairs": len(mine), "reasoned": _rate_of(mine, 0), "fast": _rate_of(mine, 1)}
+            for index in sorted({p[0] for p in pairs})
+            for mine in [[p for p in pairs if p[0] == index]]
+        },
+    }
+    if len(pairs) < GROUNDING_GATE_MIN_PAIRS:
+        out["verdict"] = NOT_MEASURED
+        return out
+    out["lower"], out["upper"] = _bootstrap(pairs, draws, seed)
+    out["verdict"] = _verdict(out["lower"], out["upper"], higher_better, max_rate_loss)
+    return out
+
+
+def _overall(verdicts: list[str]) -> str:
+    """FAIL if any check fails; PASS if every measured check passes (and one
+    was measured); INCONCLUSIVE otherwise."""
+    if "FAIL" in verdicts:
+        return "FAIL"
+    measured = [v for v in verdicts if v != NOT_MEASURED]
+    return "PASS" if measured and all(v == "PASS" for v in measured) else "INCONCLUSIVE"
+
+
+def _good(runs_rate: float | None) -> bool:
+    """A pair is good on a side when its rate is at least FAILURE_HIT_RATE —
+    the ``--write-failures`` rule (under it, the pair is a failure)."""
+    return runs_rate is not None and runs_rate >= FAILURE_HIT_RATE
+
+
+def box_mode_gate(
+    reasoned_sets: list[list[dict]],
+    fast_sets: list[list[dict]],
+    *,
+    tool: str,
+    max_rate_loss: float = GROUNDING_GATE_MAX_RATE_LOSS,
+    draws: int = GROUNDING_GATE_BOOTSTRAP_DRAWS,
+    seed: int = GROUNDING_GATE_BOOTSTRAP_SEED,
+) -> dict:
+    """The gate's numbers: per cell (criterion, refine mode) every check of
+    ``GATE_CHECKS`` (``_gate_check``) over the pairs (set, page) with runs
+    on both sides, the pairs on one side only (dropped, counted), the pairs
+    worse / better and mean calls; then the overall verdict. Stdlib only;
+    the sides are lists of sets, each a list of records of ``tool``."""
+    by_side = (_cells(tool, reasoned_sets), _cells(tool, fast_sets))
+    cells_out = []
+    verdicts: list[str] = []
+    for cell in sorted(set(by_side[0]) | set(by_side[1]), key=lambda c: (str(c[0]), str(c[1]))):
+        mine_r, mine_f = by_side[0].get(cell, {}), by_side[1].get(cell, {})
+        keys = sorted(set(mine_r) & set(mine_f), key=lambda k: (k[0], str(k[1])))
+        checks = []
+        moved: dict[str, list[int]] = {}
+        for name, truth, higher, e2e_only in GATE_CHECKS:
+            if e2e_only and tool != "e2e":
+                continue
+            pairs = []
+            for key in keys:
+                if truth is not None and _expected(mine_r[key] + mine_f[key]) != truth:
+                    continue
+                s_r, n_r = _tally(name, tool, mine_r[key])
+                s_f, n_f = _tally(name, tool, mine_f[key])
+                if n_r and n_f:
+                    pairs.append((key[0], s_r, n_r, s_f, n_f))
+            check = _gate_check(name, higher, pairs, max_rate_loss=max_rate_loss,
+                                draws=draws, seed=seed)
+            checks.append(check)
+            verdicts.append(check["verdict"])
+            if name in ("hit", 'right "not found"'):
+                worse = sum(1 for p in pairs if _good(p[1] / p[2]) and not _good(p[3] / p[4]))
+                better = sum(1 for p in pairs if not _good(p[1] / p[2]) and _good(p[3] / p[4]))
+                moved[name] = [worse, better]
+        runs_r = [r for key in keys for r in mine_r[key]]
+        runs_f = [r for key in keys for r in mine_f[key]]
+        cells_out.append({
+            "criterion": cell[0], "refine": cell[1], "checks": checks,
+            "dropped": [len(set(mine_r) - set(mine_f)), len(set(mine_f) - set(mine_r))],
+            "pairs_worse_better": moved,
+            "mean_calls": [_mean([r.get("calls") for r in runs_r], 2),
+                           _mean([r.get("calls") for r in runs_f], 2)],
+        })
+    return {"tool": tool, "max_rate_loss": max_rate_loss, "draws": draws, "seed": seed,
+            "cells": cells_out, "verdict": _overall(verdicts)}
+
+
+def _matched_runs(tool: str, side: list[list[dict]], other: list[list[dict]]) -> list[dict]:
+    """``side``'s runs of the pairs that also have runs on ``other``."""
+    mine, theirs = _cells(tool, side), _cells(tool, other)
+    return [r for cell, pairs in mine.items() for key, runs in pairs.items()
+            if key in theirs.get(cell, {}) for r in runs]
+
+
+def gate_diagnostics(tool: str, runs: list[dict]) -> dict:
+    """One side's never-gating numbers over its matched runs — counts and
+    rates only, never a sentence or model text: model seconds, finish length
+    and failed calls per kind; attempt-1 validity; the verify pass rate
+    (accepted of the valid attempts); bbox null; where wrong boxes landed;
+    the attempts told a step's answer was unusable; loop-only, the unusable
+    answers per kind (``answers[].ok`` false); the marks fallbacks by
+    template; the error kinds; and the partial-yes numbers."""
+    kinds: dict[str, dict] = {}
+
+    def kind_block(kind: str) -> dict:
+        return kinds.setdefault(kind, {"calls": 0, "seconds": 0.0, "finish_length": 0,
+                                       "failed": 0, "unusable": 0})
+
+    for record in runs:
+        if tool == "loop":
+            for row in record.get("call_log") or []:
+                block = kind_block(row.get("kind") or "other")
+                block["calls"] += 1
+                block["seconds"] += float(row.get("seconds") or 0.0)
+                block["finish_length"] += row.get("finish") == "length"
+                block["failed"] += not row.get("ok", True)
+            for answer in record.get("answers") or []:
+                kind_block(answer.get("kind") or "other")["unusable"] += not answer.get("ok", True)
+        else:
+            for kind, counts in (record.get("model_calls") or {}).items():
+                block = kind_block(kind)
+                for key in ("calls", "finish_length", "failed"):
+                    block[key] += int(counts.get(key) or 0)
+                block["seconds"] += float(counts.get("seconds") or 0.0)
+    for block in kinds.values():
+        block["seconds"] = round(block["seconds"], 1)
+    attempts = [a for r in runs for a in r.get("attempt_log") or [] if isinstance(a, dict)]
+    firsts = [(r.get("attempt_log") or [None])[0] for r in runs if r.get("attempt_log")]
+    valid = [a for a in attempts if a.get("valid")]
+    no_answer = {step: sum(1 for a in attempts if a.get(key) == sentence)
+                 for step, key, sentence in _NO_ANSWER}
+    fallbacks = Counter(_fallback_template(str(a["marks_fallback"]))
+                        for a in attempts if a.get("marks_fallback"))
+    landed = Counter(r["landed_on"] for r in runs if r.get("landed_on"))
+    errors = Counter((r.get("error_kind") or r.get("status")) for r in runs
+                     if _errored(tool, r))
+    return {
+        "runs": len(runs),
+        "kinds": {k: kinds[k] for k in sorted(kinds)},
+        "attempt_1_valid_rate": _rate([bool(a and a.get("valid")) for a in firsts]) if firsts else None,
+        "verify_pass_rate": _rate([bool(a.get("accepted")) for a in valid]) if valid else None,
+        "bbox_null_rate": _rate([bool(r.get("bbox_null")) for r in runs]) if runs else None,
+        "landed_on": dict(sorted(landed.items())),
+        "attempts": len(attempts),
+        "no_usable_answer": no_answer,
+        "marks_fallbacks": dict(sorted(fallbacks.items())),
+        "error_kinds": dict(sorted(errors.items())),
+        "partial": _partial_numbers(runs),
+    }
+
+
+def _partial_numbers(runs: list[dict]) -> dict | None:
+    """From the probe's finding (a look-alike crop read partial yes): of the
+    attempts whose verify REJECTED (valid, a verify score, not accepted), how
+    many read ``verify_partial`` yes / no / not at all, and how many
+    partial-yes rejects were followed by an accepted attempt in the same run.
+    None when no attempt shows a partial check RAN — ``verify_partial``, or a
+    fast partial readout that could not be read (``verify_partial_error`` /
+    ``verify_partial_readout`` without ``verify_partial``): verify_partial
+    off. A partial readout that always failed is "not read", never "off"."""
+    logs = [[a for a in r.get("attempt_log") or [] if isinstance(a, dict)] for r in runs]
+    if not any(key in a for log in logs for a in log for key in _PARTIAL_RAN):
+        return None
+    yes = no = absent = followed = 0
+    for log in logs:
+        for index, attempt in enumerate(log):
+            if not (attempt.get("valid") and not attempt.get("accepted")
+                    and attempt.get("verify_score") is not None):
+                continue
+            partial = attempt.get("verify_partial")
+            if partial is True:
+                yes += 1
+                followed += any(a.get("accepted") for a in log[index + 1:])
+            elif partial is False:
+                no += 1
+            else:
+                absent += 1
+    return {"rejected_yes": yes, "rejected_no": no, "rejected_absent": absent,
+            "yes_rate": yes / (yes + no) if yes + no else None,
+            "yes_then_accepted": followed}
+
+
+def _config_order(config: str | None) -> tuple[int, str]:
+    """A ``--context`` cell's configuration in ``CONFIGS`` order (an e2e file's None and
+    an unknown name after them)."""
+    names = list(CONFIGS)
+    return (names.index(config), "") if config in names else (len(names), str(config))
+
+
+def context_rates(path: pathlib.Path) -> dict:
+    """``--context``: one file's per-cell rates (hit, wrong box, right "not
+    found", errors) — any ``--out`` file of either tool, ``box_mode`` or not
+    (the 2026-11-04 ``e2e_guided`` runs have none). A criterion's refine mode
+    is its records' (``refine`` / ``refine_mode`` / an older
+    ``options_used.refine``), the one value the file holds for it. A
+    loop-only file's cell is also keyed by its records' ``config`` (off,
+    ask, …, all): its configurations are different runs — guided and
+    unguided — never pooled into one rate."""
+    tool, data = _gate_file(path)
+    records = [r for r in data["records"] if isinstance(r, dict)
+               and r.get("status") != "size_mismatch"]
+
+    def refine(record: dict):
+        used = record.get("options_used") or {}
+        return (_refine_of(tool, record) or used.get("refine")
+                or (used.get("boxes") or {}).get("refine"))
+
+    per_criterion: dict[str, set] = {}
+    for record in records:
+        if refine(record) is not None:
+            per_criterion.setdefault(record.get("criterion"), set()).add(refine(record))
+    cells: dict[tuple, list[dict]] = {}
+    for record in records:
+        seen = per_criterion.get(record.get("criterion")) or set()
+        mode = next(iter(seen)) if len(seen) == 1 else ("mixed" if seen else "unknown")
+        config = str(record.get("config")) if tool == "loop" else None
+        cells.setdefault((record.get("criterion"), mode, config), []).append(record)
+    out = []
+    for (criterion, mode, config), runs in sorted(
+            cells.items(), key=lambda c: (str(c[0][0]), c[0][1], _config_order(c[0][2]))):
+        ok = [r for r in runs if not _errored(tool, r)]
+        present = [r for r in ok if r.get("expected") == "present"]
+        absent = [r for r in ok if r.get("expected") == "absent"]
+        out.append({
+            "criterion": criterion, "refine": mode, "config": config, "runs": len(runs),
+            "hit": _rate([bool(r.get("hit")) for r in present]) if present else None,
+            "wrong box": _rate([bool(r.get("accepted") and not r.get("hit"))
+                                for r in present]) if present else None,
+            'right "not found"': _rate([bool(r.get("correct")) for r in absent])
+            if absent else None,
+            "error": _rate([_errored(tool, r) for r in runs]) if tool == "e2e" else None,
+            "present_runs": len(present), "absent_runs": len(absent),
+        })
+    return {"path": str(path), "tool": tool, "name": _run_name(tool, data), "cells": out}
+
+
+def _signed(value: float | None) -> str:
+    return "n/a" if value is None else format(value, "+.3f")
+
+
+def print_gate(result: dict, reasoned: GateSide, fast: GateSide,
+               context: list[dict] | None = None) -> None:
+    """``--gate``'s report: rates, bounds, verdicts and counts. Never a
+    record, a page name, a token, a filled sentence or any model text."""
+    tool = result["tool"]
+    print(f"gate    : boxes.mode fast vs reasoned — {_TOOLS[tool]}; δ (--max-rate-loss) "
+          f"{result['max_rate_loss']:g}; paired bootstrap over pairs, stratified by set, "
+          f"{result['draws']} draws (seed {result['seed']}), one-sided "
+          f"{GROUNDING_GATE_BOUND:.0%} bounds; a check under {GROUNDING_GATE_MIN_PAIRS} pairs "
+          "is NOT MEASURED")
+    for side in (reasoned, fast):
+        for index, (path, name) in enumerate(zip(side.paths, side.names), start=1):
+            print(f"  {side.mode:<8} set {index}: {path.parent} ({path.name}; {name})")
+        if side.size_mismatch:
+            print(f"  {side.mode:<8} {side.size_mismatch} size_mismatch run(s) left out of "
+                  "everything")
+    header = (f"    {'check':<20}{'reasoned':>10}{'fast':>9}{'Δ':>9}{'5th':>9}{'95th':>9}"
+              f"{'pairs':>7}{'runs r/f':>12}  verdict")
+    for cell in result["cells"]:
+        print(f"\ncell    : {cell['criterion']!r}, refine {cell['refine']}")
+        dropped = cell["dropped"]
+        if any(dropped):
+            print(f"    pairs on one side only, dropped: reasoned {dropped[0]}, fast {dropped[1]}")
+        print(header)
+        for check in cell["checks"]:
+            runs = f"{check['runs'][0]}/{check['runs'][1]}"
+            print(f"    {check['check']:<20}{_pct(check['reasoned']):>10}{_pct(check['fast']):>9}"
+                  f"{_signed(check['delta']):>9}{_signed(check['lower']):>9}"
+                  f"{_signed(check['upper']):>9}{check['pairs']:>7}{runs:>12}  "
+                  f"{check['verdict']}")
+            if check["per_set"]:
+                print("      " + "; ".join(
+                    f"set {index + 1}: reasoned {_pct(s['reasoned'])}, fast {_pct(s['fast'])} "
+                    f"({s['pairs']} pairs)" for index, s in check["per_set"].items()))
+        moved = cell["pairs_worse_better"]
+        if moved:
+            print("    pairs worse / better under fast (a pair is good in at least "
+                  f"{FAILURE_HIT_RATE:.0%} of its runs — the --write-failures rule): "
+                  + "; ".join(f"{name} {wb[0]} / {wb[1]}" for name, wb in moved.items()))
+        print(f"    mean calls: reasoned {cell['mean_calls'][0]}, fast {cell['mean_calls'][1]}")
+    counts = Counter(c["verdict"] for cell in result["cells"] for c in cell["checks"])
+    print(f"\nverdict : {result['verdict']} ("
+          + ", ".join(f"{v} {counts.get(v, 0)}" for v in (*GATE_EXIT, NOT_MEASURED))
+          + f") — exit {GATE_EXIT[result['verdict']]}")
+    print("\nnever gating, per side (the matched pairs' runs):")
+    for mode, diag in result.get("diagnostics", {}).items():
+        print(f"  {mode}: {diag['runs']} run(s), {diag['attempts']} attempt(s); attempt-1 valid "
+              f"{_pct(diag['attempt_1_valid_rate'])}, verify pass (accepted of valid attempts) "
+              f"{_pct(diag['verify_pass_rate'])}, bbox null {_pct(diag['bbox_null_rate'])}")
+        for kind, block in diag["kinds"].items():
+            unusable = (f", {block['unusable']} unusable answer(s)" if tool == "loop" else "")
+            print(f"    {kind:<15} {block['calls']:>5} call(s), {block['seconds']} s, "
+                  f"finish length {_finish_length(kind, block['finish_length'])}, "
+                  f"failed {block['failed']}{unusable}")
+        print("    attempts told the answer was unusable: "
+              + ", ".join(f"{step} {n}" for step, n in diag["no_usable_answer"].items()))
+        if diag["marks_fallbacks"]:
+            print("    marks fallbacks by template: "
+                  + ", ".join(f"{name} ×{n}" for name, n in diag["marks_fallbacks"].items()))
+        if diag["landed_on"]:
+            print("    wrong boxes landed on: "
+                  + ", ".join(f"{name!r} ×{n}" for name, n in diag["landed_on"].items()))
+        if diag["error_kinds"]:
+            print("    errors: " + ", ".join(f"{kind} ×{n}"
+                                            for kind, n in diag["error_kinds"].items()))
+        partial = diag["partial"]
+        if partial is None:
+            print("    verify_partial: not run (verify_partial off)")
+        else:
+            print(f"    verify_partial on rejected attempts: yes {partial['rejected_yes']}, no "
+                  f"{partial['rejected_no']}, not read {partial['rejected_absent']} — partial-yes "
+                  f"rate {_pct(partial['yes_rate'])}; a partial-yes reject followed by an "
+                  f"accepted attempt in the same run: {partial['yes_then_accepted']} of "
+                  f"{partial['rejected_yes']}")
+    for entry in context or []:
+        print(f"\ncontext — not gated: {entry['path']} ({_TOOLS[entry['tool']]}; {entry['name']})")
+        for cell in entry["cells"]:
+            error = "" if cell["error"] is None else f", errors {_pct(cell['error'])}"
+            right = _pct(cell['right "not found"'])
+            config = "" if cell["config"] is None else f", config {cell['config']}"
+            print(f"    {cell['criterion']!r}, refine {cell['refine']}{config}: "
+                  f"{cell['runs']} run(s); "
+                  f"hit {_pct(cell['hit'])}, wrong box {_pct(cell['wrong box'])} "
+                  f"({cell['present_runs']} present runs), right \"not found\" {right} "
+                  f"({cell['absent_runs']} absent runs){error}")
+
+
+def run_gate(reasoned_arg: str, fast_arg: str, *, max_rate_loss: float,
+             context: str | None = None, draws: int = GROUNDING_GATE_BOOTSTRAP_DRAWS) -> int:
+    """``--gate``: read both sides (and the ``--context`` files), refuse
+    what cannot be compared, print the gate, and return its exit code."""
+    reasoned_paths = [p for p in reasoned_arg.split(",") if p.strip()]
+    fast_paths = [p for p in fast_arg.split(",") if p.strip()]
+    if len(reasoned_paths) != len(fast_paths):
+        raise SystemExit(
+            f"--gate: the REASONED side lists {len(reasoned_paths)} set(s) and the FAST side "
+            f"{len(fast_paths)} — a set is a position in each comma list")
+    reasoned = gate_side("reasoned", reasoned_arg)
+    fast = gate_side("fast", fast_arg)
+    if reasoned.tool != fast.tool:
+        raise SystemExit(f"--gate: the REASONED side is {_TOOLS[reasoned.tool]}, the FAST side "
+                         f"{_TOOLS[fast.tool]} — compare files of one tool")
+    contexts = [context_rates(pathlib.Path(p.strip()))
+                for p in (context or "").split(",") if p.strip()]
+    result = box_mode_gate(reasoned.sets, fast.sets, tool=reasoned.tool,
+                           max_rate_loss=max_rate_loss, draws=draws)
+    result["diagnostics"] = {
+        "reasoned": gate_diagnostics(reasoned.tool,
+                                     _matched_runs(reasoned.tool, reasoned.sets, fast.sets)),
+        "fast": gate_diagnostics(fast.tool, _matched_runs(fast.tool, fast.sets, reasoned.sets)),
+    }
+    print_gate(result, reasoned, fast, contexts)
+    return GATE_EXIT[result["verdict"]]
+
+
+def main(argv: list[str] | None = None) -> None:
     fixtures = _repo_fixture_dir()
     parser = argparse.ArgumentParser(
         description="Measure the vision model's bounding-box grounding quality.",
@@ -1759,9 +2616,32 @@ def main() -> None:
              "(no box) in under that share (needs --truth and the off config)",
     )
     parser.add_argument(
-        "--configs", default=",".join(CONFIGS),
+        "--configs", default=None,
         help="which calls see the examples, comma-separated: "
-             f"{', '.join(CONFIGS)} (default: all five)",
+             f"{', '.join(CONFIGS)} (default: all five; off under --box-mode fast)",
+    )
+    parser.add_argument(
+        "--box-mode", choices=BOX_MODES, default=DEFAULT_BOX_MODE,
+        help="the loop's own mode (options.boxes.mode): reasoned (default), or fast — "
+             "reasoning off on --model, which needs a fast block in models.yaml; fast shows "
+             "the loop no examples (only --configs off)",
+    )
+    parser.add_argument(
+        "--gate", nargs=2, default=None, metavar=("REASONED", "FAST"),
+        help="compare two sides' --out files (comma lists, one file per set, the same order "
+             "on both sides; files of one tool — this one or reference_box_assess.py): is "
+             "boxes.mode fast shown no worse than reasoned? Prints the gate and exits 0 PASS, "
+             "1 FAIL, 2 INCONCLUSIVE; runs no model",
+    )
+    parser.add_argument(
+        "--max-rate-loss", type=float, default=None, metavar="DELTA",
+        help="with --gate: the tolerance δ a fast rate may be worse by "
+             f"(default {GROUNDING_GATE_MAX_RATE_LOSS:g})",
+    )
+    parser.add_argument(
+        "--context", default=None, metavar="FILE[,FILE...]",
+        help="with --gate: --out files printed beside the verdict as 'context — not "
+             "gated' (box_mode not required: the 2026-11-04 e2e_guided runs)",
     )
     parser.add_argument(
         "--verify-images", choices=("crop", "composite"), default="crop",
@@ -1807,7 +2687,18 @@ def main() -> None:
              "registry default). Must be a vision model.",
     )
     parser.add_argument("--out", default=None, help="write the full JSON report here")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if args.gate is None and (args.context or args.max_rate_loss is not None):
+        parser.error("--context and --max-rate-loss only go with --gate")
+    if args.gate is not None:
+        delta = GROUNDING_GATE_MAX_RATE_LOSS if args.max_rate_loss is None else args.max_rate_loss
+        if not 0.0 <= delta < 1.0:
+            parser.error("--max-rate-loss is a rate difference, 0 to under 1")
+        raise SystemExit(run_gate(args.gate[0], args.gate[1], max_rate_loss=delta,
+                                  context=args.context))
+    refused = _box_mode_refusal(args)
+    if refused:
+        parser.error(refused)
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     if not 0.0 <= args.verify_min_span <= 1.0:

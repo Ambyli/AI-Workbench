@@ -9,19 +9,18 @@ JSON caller and a multipart caller take exactly the same path:
                           "criteria": [...]}
                          — or the one-document shorthand {"document": {...}}.
                          Both keys at once is a 400.
-    multipart/form-data  repeated `file` parts (the legacy `image` alias still
-                          works) and/or repeated `text` fields, in form order,
-                          plus a `criteria` field holding the same JSON array
+    multipart/form-data  repeated `file` parts and/or repeated `text` fields,
+                          in form order, plus a `criteria` field holding the same JSON array
                           and an optional `references` field (a JSON array of
                           reference ids, the word ``auto``, or the JSON
                           ``{"auto": true, ...}`` object), and an optional
                           `model` field (a registry id, GET /models).
 
 Either way, an omitted ``criteria`` is genuinely omitted — the multipart path
-no longer fills in the defaults itself — so the model can tell "the caller
+does not fill in the defaults itself — so the model can tell "the caller
 sent none" from "the caller sent these": with explicit ``references`` the
 listed references' criteria are inherited; without, the four default
-quality criteria apply as before.
+quality criteria apply.
 
 Then, before anything is queued — every one of these is a 400 on THIS
 request rather than a job that fails in a worker a minute later:
@@ -69,8 +68,7 @@ request rather than a job that fails in a worker a minute later:
      write the payload, flip the row to "pending", wake a worker —
      ``_enqueue`` — and return 202.
 
-``/locate`` and ``/assess/compare`` no longer exist and answer 404 like any
-unknown route; ``/locate``'s job is now ``score: false`` on a criterion here.
+Geometry without judgement is ``score: false`` on a criterion here.
 
 Process flow position: the top of the stack. Mounted by ``main``; hands work
 to ``jobs.queue``.
@@ -112,16 +110,10 @@ from references.store import reference_registry
 
 router = APIRouter(tags=["assess"])
 
-# Multipart fields this endpoint reads. `file` / `image` / `text` may repeat —
-# each occurrence is one document, in form order. Anything else is refused by
-# name, which is how a caller still sending the removed `ocr` / `regions`
-# fields finds out they now live on each criterion.
-_FORM_FIELDS = {"file", "image", "text", "criteria", "references", "model"}
-_REMOVED_FORM_FIELDS = {
-    "ocr": "each llm / text criterion's options.ocr",
-    "regions": "nothing — regions are always stored now, and layers render on first fetch",
-    "llm_boxes": "each llm criterion's options.boxes",
-}
+# Multipart fields this endpoint reads. `file` / `text` may repeat —
+# each occurrence is one document, in form order. Anything else is an unknown
+# form field (a 400 naming it).
+_FORM_FIELDS = {"file", "text", "criteria", "references", "model"}
 
 # Documented request bodies for the OpenAPI page. The route reads the raw
 # request (it has to, to accept two encodings on one path), so FastAPI
@@ -210,13 +202,6 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     keys = list(form.keys())
     if "mode" in keys:
         raise _bad(f"Invalid request: {MODE_NOT_REQUEST_LEVEL}")
-    removed = [k for k in keys if k in _REMOVED_FORM_FIELDS]
-    if removed:
-        raise _bad(
-            "Removed form field(s): "
-            + "; ".join(f"'{k}' — use {_REMOVED_FORM_FIELDS[k]}" for k in removed)
-            + ". See GET /criterion-types."
-        )
     unknown = sorted({k for k in keys if k not in _FORM_FIELDS})
     if unknown:
         raise _bad(
@@ -233,10 +218,10 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     uploads: list[_Upload] = []
     documents: list[dict] = []
     for key, value in form.multi_items():
-        if key in ("file", "image"):
+        if key == "file":
             if isinstance(value, str):
                 raise _bad(
-                    f"'{key}' must be a file part, not a plain form value "
+                    "'file' must be a file part, not a plain form value "
                     "(use 'text' for inline text)"
                 )
             validate_content_type(value.content_type)
@@ -258,9 +243,8 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
             documents.append({"type": "text", "data": text, "filename": "inline.txt"})
     if not uploads:
         raise _bad(
-            "No document. Send each file as a 'file' multipart part (the legacy "
-            "name 'image' is also accepted), or inline text as a 'text' field; "
-            "either may repeat."
+            "No document. Send each file as a 'file' multipart part, or inline "
+            "text as a 'text' field; either may repeat."
         )
 
     body: dict[str, Any] = {"documents": documents}

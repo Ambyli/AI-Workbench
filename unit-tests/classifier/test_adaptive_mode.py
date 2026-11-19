@@ -480,10 +480,12 @@ def test_adaptive_is_accepted_and_echoed_only_when_sent(registry):
 
 def test_adaptive_skips_the_references_image_rule(registry):
     # quicktext is text-only: a GUIDED criterion on it would be refused with
-    # references on the request; an adaptive one is never guided.
+    # references on the request; an adaptive one is never guided (beside one that
+    # is — a request whose references would guide nothing is REFERENCES_UNUSED).
     AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
                                   "criteria": [{"name": "x", "options": {
-                                      "model": "quicktext", "mode": "adaptive"}}]})
+                                      "model": "quicktext", "mode": "adaptive"}},
+                                               {"name": "y", "options": {"reference": {}}}]})
 
 
 def test_a_text_only_escalation_model_is_refused_on_a_photo_without_ocr(use):

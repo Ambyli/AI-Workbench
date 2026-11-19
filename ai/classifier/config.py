@@ -1,8 +1,7 @@
 """Central configuration for the Document Classifier service.
 
 All tuneable values live here — environment-driven settings AND the
-module-level constants the pipeline used to keep next to the code that used
-them (the 1-10 score scale and its verdict bands, content-type allowlist,
+module-level constants (the 1-10 score scale and its verdict bands, content-type allowlist,
 working image size, fuzzy-credit floor, the LLM hint rubrics, prompt headings
 and the scoring prompt's system sentences, the reference examples' prompt
 wording, the fast readout's scale, defaults and wording, a models.yaml
@@ -45,13 +44,7 @@ def _env_flag(name: str, default: str) -> bool:
 # vision or text-only, images per prompt, reasoning setting, token budgets
 # per call kind, timeout, concurrency, text budget) is an entry in the
 # checked-in registry ai/classifier/models.yaml, validated at startup by
-# llm/models.py and served as GET /models. The env vars that used to set one
-# global model here (VISION_LLM_API, VISION_LLM_MODEL,
-# CLASSIFIER_REASONING_STRENGTH, VISION_LLM_MAX_TOKENS,
-# VISION_LLM_MAX_IMAGES_PER_PROMPT, CLASSIFIER_MAX_LLM_CALLS,
-# CLASSIFIER_HTTP_TIMEOUT_S, CLASSIFIER_LLM_BBOX_MAX_TOKENS,
-# CLASSIFIER_REFERENCE_SELECT_MAX_TOKENS, CLASSIFIER_TEXT_CHAR_BUDGET) were
-# removed with no fallback; startup warns about any still set.
+# llm/models.py and served as GET /models.
 
 # ---------------------------------------------------------------------------
 # The score scale and the verdict bands (utils/verdicts.py verdict_from_score; the
@@ -179,18 +172,9 @@ ANSWER_LIST_MAX_CHARS: int = 12000
 # around a label.
 ANSWER_LABEL_QUOTE_CHARS: str = "\"'`"
 # The largest count a hits answer may name — answer.pass.min (text and llm) and answer.up_to (llm,
-# score: false); the readout's digit ceiling derives from it (HITS_READOUT_MAX_DIGITS). It replaced
-# CLASSIFIER_TEXT_MIN_COUNT_CAP (options.min_count, removed in ZT-603 phase 3b), which is no longer
-# read: RENAMED_ENV maps it to HITS_CAP_ENV (below).
+# score: false); the readout's digit ceiling derives from it (HITS_READOUT_MAX_DIGITS).
 HITS_CAP_ENV: str = "CLASSIFIER_HITS_CAP"
 HITS_CAP: int = max(1, int(os.environ.get(HITS_CAP_ENV, "1000")))
-# Env vars a later name replaced (old -> new). The old name is not read; llm/models.startup_check
-# logs RENAMED_ENV_WARNING once while one is still set ({pairs}: "OLD -> NEW", joined by ", ").
-RENAMED_ENV: dict[str, str] = {"CLASSIFIER_TEXT_MIN_COUNT_CAP": HITS_CAP_ENV}
-RENAMED_ENV_WARNING: str = (
-    "settings: renamed env vars still set under their old name, which is no longer read — "
-    "{pairs}; rename them in .env (the compose file passes only the new name)"
-)
 
 # ---------------------------------------------------------------------------
 # Document loading + OCR
@@ -566,11 +550,17 @@ BOX_CAPTION_TEXT: dict[bool, str] = {
 # examples "the zoomed CANDIDATE image" / "The CANDIDATE image is" / "the
 # CANDIDATE image"), {name} the criterion, {count} the marks, {feedback} the
 # rejections block (MARKS_FEEDBACK_HEADING, or ""), {scaffold} the answer.
-MARKS_SYSTEM_PROMPT: str = (
-    "You pick numbered marks in images. You answer with mark numbers and nothing else. "
-    f"{JSON_ONLY_SENTENCE}"
+#
+# The system prompt's role sentence and the question's head — everything
+# through the "every mark whose line IS part of the feature" rule — are shared
+# with the box loop's FAST marks ask (FAST_MARKS_PROMPT, § The box loop's fast
+# mode below), which ends differently: no JSON, the mark number(s) written
+# out. Pinned by hash (MARKS_GOLDEN, REASONED_BOX_PINS; FAST_BOX_GOLDEN).
+MARKS_SYSTEM_ROLE: str = (
+    "You pick numbered marks in images. You answer with mark numbers and nothing else."
 )
-MARKS_PROMPT: str = (
+MARKS_SYSTEM_PROMPT: str = f"{MARKS_SYSTEM_ROLE} {JSON_ONLY_SENTENCE}"
+MARKS_PROMPT_HEAD: str = (
     "Find this feature in {attached}: {name}\n\n"
     "{crop_is} a zoomed-in crop of a larger document. Every line of text found in it is "
     "outlined and numbered: the number is on a coloured tab at the left end of its line. "
@@ -580,6 +570,8 @@ MARKS_PROMPT: str = (
     "  - Answer with the number of every mark whose line IS part of the feature, and no "
     "others. A feature written over several lines (a label on one line, its value on the "
     "next) is all of those numbers.\n"
+)
+MARKS_PROMPT: str = MARKS_PROMPT_HEAD + (
     "  - If the feature is not one of the marked lines (a logo or a picture with no text, "
     'or it is not in {this_image}), answer "marks": null.\n'
     "  - Write 'reason' first: quote the text of the line(s) you picked, in one "
@@ -604,6 +596,36 @@ MARKS_REFERENCE_GUARD: str = (
     "still the answer."
 )
 
+# ── The verify (build_verify_prompt; llm/boxes.py) ──────────────────────────
+# The sentences the verify's prompts share. The reasoned verify's system
+# prompt is VERIFY_SYSTEM_ROLE + JSON_ONLY_SENTENCE; its unguided question
+# opens with VERIFY_QUESTION + VERIFY_CROP_NOTE (the guided one names the
+# CANDIDATE crop instead, inline in llm/prompts.py); then the scale. The box
+# loop's FAST verify (options.boxes.mode "fast") asks the same question on the
+# same crop with reasoning off: VERIFY_SYSTEM_ROLE + FAST_SYSTEM_LINE, the same
+# opening, the scale on digits and FAST_VERIFY_ANSWER (§ The box loop's fast
+# mode below). {name} is the criterion. Pinned by hash (VERIFY_GOLDEN,
+# VERIFY_PARTIAL_GOLDEN, REASONED_BOX_PINS; FAST_BOX_GOLDEN).
+VERIFY_SYSTEM_ROLE: str = (
+    "You say what is in an image crop. You judge only the crop you are shown."
+)
+VERIFY_QUESTION: str = "Is this visible in the attached image: {name}?\n\n"
+VERIFY_CROP_NOTE: str = (
+    "The image is a close crop of a larger photo or document. Judge only what you can see here.\n\n"
+)
+# The verify's scale, ONE list for both modes (llm/prompts.py assembles them):
+# the reasoned prompt writes "Score 1-10:" and each score right-aligned in two
+# columns ("  10 = …", "   7 = …"); the fast prompt writes "Score 0-9:" and
+# each on its digit, score − FAST_SCORE_OFFSET ("  9 = …", "  6 = …").
+# LLM_BBOX_VERIFY_PASS (§ LLM bounding-box enforcement loop) is the line on
+# this scale a crop has to reach.
+VERIFY_SCALE_ANCHORS: tuple[tuple[int, str], ...] = (
+    (10, "clearly and unmistakably visible"),
+    (7, "visible"),
+    (4, "something that might be it, but you are not sure"),
+    (1, "not visible at all"),
+)
+
 # ── The verify's "cut off" field (LLM_BBOX_VERIFY_PARTIAL;
 #    build_verify_prompt, llm/boxes.py) ────────────────────────────────────
 # The question, after the verify's reason sentence, and the key added to its
@@ -626,6 +648,64 @@ VERIFY_PARTIAL_REJECT: str = (
     "the crop of your previous box {box} showed {name} but cut part of it off (verify "
     "score {score}); box the same place again, larger, so that all of it is inside — its "
     "label and every digit"
+)
+
+# ── The loop's reject sentences (llm/boxes.py locate_criterion, _refine_by_grid,
+#    parse_marks) ──────────────────────────────────────────────────────────
+# What an attempt records when a step had no usable answer or no crop, and
+# when its verify rejected the box — the same in both box modes
+# (options.boxes.mode). An attempt's `reject` is the next ask's feedback, so
+# changing one changes behaviour; a `refine_reject` / `marks_fallback` is
+# recorded only. Pinned by hash on the base's literals (test_box_mode.py
+# SENTENCE_PINS). BOX_VERIFY_REJECT: {box} is the box as the model wrote it,
+# {name} the criterion, {score} the verify score (or "unreadable");
+# VERIFY_PARTIAL_REJECT above replaces it when the verify said partial.
+BOX_ASK_NO_ANSWER: str = "the model did not return a usable answer for this attempt"
+BOX_REFINE_NO_ANSWER: str = "the model did not return a usable answer for the refine pass"
+BOX_REFINE_UNUSABLE: str = "unusable refine answer"
+BOX_REFINE_NO_CROP: str = "the page image was not available to crop for the refine pass"
+BOX_VERIFY_NO_CROP: str = (
+    "the page image was not available to crop, so the box could not be verified"
+)
+BOX_VERIFY_REJECT: str = (
+    "the crop of your previous box {box} did not show {name} (verify score {score}); look elsewhere"
+)
+MARKS_NO_ANSWER: str = "the model did not return a usable answer for the marks pass"
+
+# ── The box loop's fast mode (options.boxes.mode "fast"; build_bbox_prompt /
+#    build_marks_prompt / build_verify_prompt(style="fast"), llm/boxes.py) ──
+# Reasoning off on the criterion's own fast-capable model. The ask and the
+# grid refine send the reasoned prompts byte for byte (only the body turns
+# reasoning off — ModelSpec.body(reasoning=False)). The marks refine keeps
+# MARKS_PROMPT_HEAD and asks for the mark number(s) written out (greedy,
+# posted once, at most LLM_BBOX_FAST_MARKS_MAX_TOKENS tokens), its system
+# prompt MARKS_SYSTEM_ROLE alone. The verify asks VERIFY_QUESTION +
+# VERIFY_CROP_NOTE, then the scale on digits (VERIFY_SCALE_ANCHORS, score −
+# FAST_SCORE_OFFSET) and FAST_VERIFY_ANSWER — a one-digit readout; with
+# verify_partial a second readout of the same crop asks
+# FAST_VERIFY_PARTIAL_QUESTION as a yes / no label answer (LABEL_HEADINGS
+# ["yesno"], one FAST_LABEL_LINE per label with its readout letter,
+# FAST_LABEL_INSTRUCTION — llm.answers.readout_scheme names the letters). Both
+# verify prompts' system prompt is VERIFY_SYSTEM_ROLE + FAST_SYSTEM_LINE. A
+# fast prompt is never shown reference examples, and the entry's
+# fast.strip_markers are removed from the name and every feedback line.
+# Pinned by hash (test_box_mode.py FAST_BOX_GOLDEN): change on purpose.
+FAST_MARKS_PROMPT: str = MARKS_PROMPT_HEAD + (
+    "  - If the feature is not one of the marked lines (a logo or a picture with no text, "
+    "or it is not in {this_image}), answer 0.\n\n"
+    "Answer with the mark number(s) only, separated by commas — e.g. 12, or 12, 13 — and "
+    "nothing else."
+)
+# After the fast verify scale (VERIFY_SCALE_ANCHORS on digits, llm/prompts.py), the
+# one-token answer.
+FAST_VERIFY_ANSWER: str = "Answer with one digit."
+# The partial readout's question (VERIFY_PARTIAL_QUESTION's meaning as a yes / no);
+# LABEL_HEADINGS["yesno"], two FAST_LABEL_LINEs and FAST_LABEL_INSTRUCTION["letters"]
+# follow (llm/prompts.py). {name} is the criterion.
+FAST_VERIFY_PARTIAL_QUESTION: str = (
+    "Does the image show {name}, or part of it, but cut some of it off at an edge — part of its "
+    "label, a digit or its outline outside the image? Yes when some of it is cut off; no when all "
+    "of it is inside, and no when it is not in the image at all."
 )
 
 # ── The fast readout (an llm criterion's options.mode "fast";
@@ -700,9 +780,11 @@ FAST_INSTRUCTION: str = (
 # SCORE_LO) and the verdict bands (SCORE_PASS_MIN / SCORE_MARGINAL_MIN, § The
 # score scale and the verdict bands), and "score = digit + 1" is also written
 # out in FAST_RUBRICS, FAST_INSTRUCTION, FAST_TEXT_ONLY_SENTENCE's "answer 4",
-# the LLMOptions.mode description and criterion_types()'s mode block
-# (api/criterion_options.py), LLM_RESULT's confidence FieldSpec
-# (analysis/llm_eval.py) and API.md § Fast mode — change all of them together.
+# the LLMOptions.mode description (LLM_MODE_FIELD_DESCRIPTION) and
+# criterion_types()'s mode block (MODE_FAST_SUMMARY), LLM_RESULT's confidence
+# FieldSpec (analysis/llm_eval.py), the fast verify scale (llm/prompts.py,
+# from VERIFY_SCALE_ANCHORS) and API.md § Fast mode — change all of them
+# together.
 FAST_DIGITS: tuple[str, ...] = tuple("0123456789")
 FAST_SCORE_OFFSET: int = SCORE_LO
 
@@ -1209,7 +1291,8 @@ MODE_FAST_SUMMARY: str = (
     "a label answer: one letter (or digit / number code) per label; a hits answer: one digit "
     "0-9, or the number written out with its unwritten digit branches resolved by prefilled "
     "continuations (models.yaml fast.prefill); no model-written reason; never guided by "
-    "references; the box loop still runs reasoned"
+    "references; the box loop runs per options.boxes.mode (default reasoned), on the "
+    "criterion's own model"
 )
 MODE_ADAPTIVE_SUMMARY: str = (
     "the fast readout first; when its confidence is under the threshold, or it could not be "
@@ -1217,7 +1300,7 @@ MODE_ADAPTIVE_SUMMARY: str = (
     "model (" + ESCALATION_MODEL_ENV + ", GET /models escalation) answers instead — its "
     "answer, detail.model and detail.confidence; detail.escalation says what happened. A "
     "failed escalation keeps a complete readout's answer. Never guided by references; the "
-    "box loop runs on the criterion's own model, reasoned"
+    "box loop runs per options.boxes.mode (default reasoned), on the criterion's own model"
 )
 ESCALATE_BELOW_RESOLUTION: str = (
     "options.escalate_below (adaptive only), else the criterion's model's models.yaml "
@@ -1227,6 +1310,31 @@ ESCALATE_BELOW_RESOLUTION: str = (
 MODE_IDENTITY_NOTE: str = (
     "options.mode and options.escalate_below are not part of a criterion's identity "
     "('reasoned' equals unset)"
+)
+# LLMOptions.mode's description (api/criterion_options.py; served in GET
+# /criterion-types options_schema). "score = digit + 1" is written out here too
+# (FAST_DIGITS' list).
+LLM_MODE_FIELD_DESCRIPTION: str = (
+    "How the model answers. 'reasoned' (the default; null is the same): the "
+    "model reasons and writes {score, verdict, confidence, reason}. 'fast': "
+    "reasoning off and ONE generated token — a digit 0-9 read from its "
+    "probabilities (score = digit + 1; a label options.answer reads one letter, "
+    "digit or number code per label instead, a hits answer one digit or the "
+    "number written out), ~0.2-0.6 s instead of seconds, no "
+    "model-written reason; only on a model with a models.yaml `fast` block "
+    "(GET /models supports.fast — a 400 otherwise), never guided by "
+    "references. 'adaptive': the fast readout first; when its confidence is "
+    "under escalate_below, or it could not be read, the reasoned call on the "
+    "escalation model (GET /models escalation — it may be an external host) "
+    "answers instead; needs the fast block too and an available escalation "
+    "model, never guided by references. Per criterion only: there is no "
+    "request-level mode. The box loop runs per options.boxes.mode (default "
+    "reasoned), on the criterion's own model."
+)
+# GET /criterion-types mode.box_loop: the box loop's own mode is elsewhere.
+MODE_BOX_LOOP_POINTER: str = (
+    "the box loop has its own mode, options.boxes.mode (GET /criterion-types box_loop.mode); "
+    "it never follows options.mode"
 )
 
 # ── Answers (options.answer: rating / hits / label — llm/answers.py,
@@ -1421,6 +1529,13 @@ REFERENCE_REFUSES_ANSWER: str = (
 FROM_JOB_ANSWER: str = (
     "job {job_id!r} has hits / label criteria {names} (options.answer), and a reference "
     "records reasoned 1-10 answers; send criteria explicitly, without them"
+)
+# 409: POST /references from_job on a completed job whose result records no
+# request — no result.request.criteria, which from_job reads the job's criteria
+# from (api/references.py _resolve_from_job); {job_id} filled in.
+FROM_JOB_NO_REQUEST: str = (
+    "the result of job {job_id!r} records no request (result.request.criteria), so from_job "
+    "cannot read its criteria; send criteria explicitly, with the page as 'document'"
 )
 # A unit error at run time (analysis/llm_eval.py _answer_readout, for a label or a hits
 # readout's scheme — llm/answers.hits_scheme): the scheme
@@ -1701,10 +1816,6 @@ HITS_NEED_WORDING: dict[str, str] = {
     "up_to": "every count under up_to {n}",
     "unjudged": "the count exactly (score: false, no up_to)",
 }
-TEXT_MIN_COUNT_MOVED: str = (
-    "options.min_count moved: a text criterion's threshold is options.answer "
-    '{{"type": "hits", "pass": {{"min": N}}}}; ' + "{accepts}"
-)
 ADAPTIVE_RATING_PASS_THRESHOLD: str = (
     "criterion {name!r}: mode 'adaptive' escalates when the readout's confidence is under a "
     "threshold, and every fitted escalate_below.rating (GET /models) is fitted on the default bands "
@@ -1931,7 +2042,7 @@ JOB_TTL_HOURS: int = int(os.environ.get("JOB_TTL_HOURS", "24"))
 #                         in flight. A unit waiting on its depends_on holds no
 #                         slot. Defaults to the default model's 6
 #                         max_concurrent, so a lone job can fill every slot
-#                         that model has (it was 2, then 4). Lower it to keep
+#                         that model has. Lower it to keep
 #                         one big job from crowding out the others.
 #   model calls           requests in flight to ONE model, across ALL jobs and
 #                         every call type — scoring, box ask, refine, verify,
@@ -2028,6 +2139,25 @@ JOB_WAIT_MAX_S: float = 60.0
 # job — at most CLASSIFIER_MAX_CONCURRENT at once — inside DB_POOL_HEADROOM
 # below. A constant, not an env var: nothing about a deployment changes it.
 CANCEL_CHECK_INTERVAL_S: float = 1.0
+
+# A job's failure when its row's metadata.type is not a type this container runs
+# (jobs/queue.py handle_job, before any runner): {job_type} the row's type,
+# {types} the types it runs (jobs.queue.JOB_TYPES, sorted).
+JOB_TYPE_UNKNOWN: str = (
+    "job type {job_type!r} is not one this classifier runs ({types}); resubmit the request"
+)
+# A job's failure when its payload's schema is not jobs.payloads.PAYLOAD_SCHEMA
+# (jobs/runners.py StalePayloadError): {got} the payload's schema, {expected}
+# PAYLOAD_SCHEMA. STALE_REFERENCE_PAYLOAD is a reference creation job's, whose
+# payload must also say type "reference" ({type} what it says).
+STALE_PAYLOAD: str = (
+    "this job's payload has schema {got!r}, and this classifier runs schema {expected}; "
+    "resubmit the request"
+)
+STALE_REFERENCE_PAYLOAD: str = (
+    "this reference job's payload has schema {got!r} and type {type!r}, and this classifier "
+    "runs schema {expected}, type 'reference'; POST /references again"
+)
 
 # The one asyncpg pool's ceiling is computed in db.py (``pool_max()``):
 # MAX_CONCURRENT + the model registry's Σ max_concurrent + DB_POOL_HEADROOM —
@@ -2257,22 +2387,36 @@ DETECTOR_STRONG_SCORE: float = 0.5
 # attempt is returned, accepted or not — a rejected box is evidence about the
 # model, and the `?attempt=n` artifact filter renders it on its own.
 #
-# The loop runs only for `llm` criteria with `options.boxes: true` and hint
-# presence/auto, and only when the model already
-# scored the criterion at or above ITS PASS line (its rating pass block's min,
-# llm/boxes.wants_boxes) — there is nothing to
+# The loop runs only for `llm` criteria with `options.boxes` (true, or an
+# object of the loop's settings) and hint presence/auto, and only when the
+# model already scored the criterion at or above ITS PASS line (its rating
+# pass block's min, llm/boxes.wants_boxes) — there is nothing to
 # locate about a feature the model just said is absent. It never changes a
 # score or a verdict: it runs AFTER the scoring call and only adds keys.
 #
 # LLM_BBOX_MAX_ATTEMPTS bounds the cost, and is also the server cap on a
-# criterion's `options.max_attempts` (which may lower it, never raise it).
-# Each attempt is one ask plus (when the box validates) one refine and one
-# verify call, so 3 attempts is at most 9 small calls per criterion on top of
-# that criterion's one scoring call.
+# criterion's `options.boxes.max_attempts` (which may lower it, never raise
+# it). Each attempt is one ask plus (when the box validates) one refine and
+# one verify call — a marks refine that falls back to the grid is one more —
+# so at most 4 small calls per attempt (3 attempts: at most 12 per criterion,
+# on top of that criterion's one scoring call); under options.boxes.mode
+# "fast" with verify_partial, one more yes / no readout per read verify: at
+# most 5 per attempt.
 #
 # LLM_BBOX_VERIFY_PASS is the 1-10 score the crop has to earn. Its default is
 # SCORE_PASS_MIN (7), the same line PASS means everywhere else in this
 # service; the value is clamped to SCORE_LO..SCORE_HI.
+# Under options.boxes.mode "fast" the verify is a one-digit readout, rated by
+# llm.confidence.rate_readout under the two-band block {min:
+# LLM_BBOX_VERIFY_PASS, marginal_min: LLM_BBOX_VERIFY_PASS}
+# (llm/boxes._verify_fast_pass): accepted when the scores at or over this
+# line hold more probability than those under it (a tie rejects);
+# verify_score is the likeliest score on the winning side, so the acceptance
+# line `verify_score >= LLM_BBOX_VERIFY_PASS` is the reasoned one. Never the
+# criterion's pass block (the verify judges a location, not the criterion).
+# No calibration. The block is built at call time from the one
+# LLM_BBOX_VERIFY_PASS binding llm/boxes.py reads — never a second constant,
+# so the rule and the acceptance can never split.
 #
 # LLM_BBOX_MIN_AREA / _MAX_AREA are the box's area as a fraction of the page.
 # Under the floor it is a speck the crop cannot confirm; over the ceiling it
@@ -2338,11 +2482,13 @@ LLM_BBOX_REFINE_MIN_SPAN: float = min(
 # ── The loop's per-criterion settings: these env vars are SERVICE DEFAULTS ──
 # LLM_BBOX_REFINE_MODE, LLM_BBOX_VERIFY_PARTIAL, LLM_BBOX_VERIFY_MIN_SPAN and
 # REFERENCE_BOX_ASK / _REFINE / _VERIFY / _TEXT below are each the default for
-# one criterion option — `options.refine`, `options.verify_partial`,
-# `options.verify_min_span`, `options.reference.boxes.{ask,refine,verify}`,
-# `options.reference.text` — used when an llm criterion with `boxes: true`
-# leaves it unset (api.criterion_options resolves them; `options_used` shows
-# the value that ran). A criterion that sets one wins; all off by default.
+# one criterion option — `options.boxes.refine`, `options.boxes.verify_partial`,
+# `options.boxes.verify_min_span`, `options.reference.boxes.{ask,refine,verify}`,
+# `options.reference.boxes.text` — used when an llm criterion with
+# `options.boxes` leaves it unset (api.criterion_options resolves them;
+# `options_used` shows the value that ran). A criterion that sets one wins;
+# all off by default. `options.boxes.mode` (BOX_MODES below) has no env
+# default: unset is "reasoned" on every container.
 # LLM_BBOX_MARKS_MAX is service-wide (no option). bin/grounding_experiment.py
 # defaults its flags to them too.
 #
@@ -2373,13 +2519,34 @@ LLM_BBOX_REFINE_MODE: str = (
 LLM_BBOX_MARKS_MAX: int = max(1, int(os.environ.get("CLASSIFIER_LLM_BBOX_MARKS_MAX", "40")))
 LLM_BBOX_MARKS_MIN_INSIDE: float = 0.5
 
+# options.boxes.mode (api/criterion_options.py BoxMode, whose Literal a test
+# pins to BOX_MODES): how the loop's calls answer. reasoned = every call
+# reasons (unset = this, on every container — no env default); fast =
+# reasoning off on the criterion's own fast-capable model (llm/boxes.py; a
+# models.yaml `fast` block and vision — llm.models.Registry.box_fast_ids).
+BOX_MODES: tuple[str, ...] = ("reasoned", "fast")
+DEFAULT_BOX_MODE: str = "reasoned"
+# The fast marks answer's token ceiling (fast_body max_tokens): a ceiling, not
+# a budget — the model stops after the digits. Sized for the costliest
+# tokenizer: one token per digit (Qwen; a tokenizer that merges digits spends
+# fewer) and ", " as two, so 24 holds six two-digit marks and the end on any
+# model; a truncated answer is never parsed (a grid fallback). Floor 2 (a
+# digit and the end).
+LLM_BBOX_FAST_MARKS_MAX_TOKENS_ENV: str = "CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS"
+LLM_BBOX_FAST_MARKS_MAX_TOKENS: int = max(
+    2, int(os.environ.get(LLM_BBOX_FAST_MARKS_MAX_TOKENS_ENV, "24"))
+)
+
 # LLM_BBOX_VERIFY_PARTIAL adds a `partial` field to the verify answer: the
 # crop shows the right thing but cuts part of it off (its label, a digit).
 # It never moves the score — the 1-10 scale and LLM_BBOX_VERIFY_PASS mean
 # what they always did — but when such an attempt is REJECTED, the retry is
 # told it was on the right thing and to box the same place larger
-# (VERIFY_PARTIAL_REJECT) instead of "look elsewhere". No extra call;
-# recorded as `verify_partial` on the attempt.
+# (VERIFY_PARTIAL_REJECT) instead of "look elsewhere". No extra call in
+# reasoned mode (one more field in the verify's answer); under
+# options.boxes.mode "fast", one yes / no readout per read verify (the
+# visibility readout answers one question). Recorded as `verify_partial` on
+# the attempt.
 #
 # LLM_BBOX_VERIFY_MIN_SPAN grows the verify crop (after LLM_BBOX_CROP_PAD),
 # centred and kept inside the page, to at least this fraction of the page on
@@ -2408,8 +2575,10 @@ LLM_BBOX_VERIFY_MIN_SPAN: float = min(
 # FAIL reference of a look-alike chart the usage history's wrong boxes fell
 # from 98% to 7% on bills without the real chart; VERIFY alone made 5 passing
 # pages worse, so the three go on together. They stay OFF as service
-# defaults: a document opts in per criterion (options.reference.boxes).
-# Numbers: API.md § The LLM enforcement loop.
+# defaults: a document opts in per criterion (options.reference.boxes.{ask,
+# refine,verify}). Never applied under options.boxes.mode "fast" (a sent step
+# is a 400; a default resolves false). Numbers: API.md § The LLM enforcement
+# loop.
 REFERENCE_BOX_ASK: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_ASK", "false")
 REFERENCE_BOX_REFINE: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_REFINE", "false")
 REFERENCE_BOX_VERIFY: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_VERIFY", "false")
@@ -2444,6 +2613,262 @@ LLM_BBOX_PRESENCE_GATE: str = (
 # 0-1 because models emit integers far more reliably than decimals; shared
 # with common.vision.geometry.DEFAULT_GRID, which does the conversion.
 LLM_BBOX_GRID: float = 1000.0
+
+# ── The box loop's options as a caller reads them (api/criterion_options.py,
+#    api/schemas.py, analysis/llm_eval.py, llm/boxes.py) ─────────────────────
+# The request fields' descriptions (served in GET /criterion-types
+# options_schema), the GET /criterion-types `box_loop` strings, the
+# `score: false` locate hint, the box loop's 400s and its reference note, and
+# the fast marks answer's fallback sentences.
+#
+# The fields' descriptions: LLMOptions.boxes, BoxOptions.max_attempts /
+# .refine / .verify_partial / .verify_min_span (BoxOptions.mode:
+# BOX_MODE_FIELD_DESCRIPTION below), ReferenceOptions.boxes, ReferenceBoxes.ask /
+# .refine / .verify / .text / .position / .min_iou.
+LLM_BOXES_FIELD_DESCRIPTION: str = (
+    "Run the bounding-box enforcement loop after scoring: ask for a box "
+    "on a labelled 0-1000 grid, refine on a zoomed crop, verify the "
+    "crop alone, retry with the rejection as feedback. true runs it with every "
+    "default; an object sets the loop's own settings (mode, max_attempts, refine, "
+    "verify_partial, verify_min_span — GET /criterion-types box_loop); false or "
+    "absent: no loop. Only for hint presence / auto (hint quality with boxes is a "
+    "400) or a label yesno answered yes, only when the score reaches the "
+    "criterion's PASS line (answer.pass.min, 7 by default), only on a page image. "
+    "Never changes the score. Costs at most 4 small model calls per attempt (a "
+    "marks refine falling back to the grid), 5 with mode 'fast' and verify_partial."
+)
+BOX_MAX_ATTEMPTS_FIELD_DESCRIPTION: str = (
+    "Attempts the enforcement loop gets. Defaults to, and may not "
+    "exceed, the server's CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS."
+)
+BOX_REFINE_FIELD_DESCRIPTION: str = (
+    "How the loop's refine pass asks. 'grid': the zoomed crop with its own "
+    "grid, a box on it. 'marks': every text line in the window (a digital "
+    "PDF's own, else the OCR layer's, else an OCR pass of the window) outlined "
+    "and numbered, 'which mark(s)?', the box the union of those lines — "
+    "exact on a text field (an amount due), wrong for a chart or a logo "
+    "(it picks text lines); falls back to the grid (one more call) when the "
+    "window holds no lines or more than CLASSIFIER_LLM_BBOX_MARKS_MAX. "
+    "Unset: CLASSIFIER_LLM_BBOX_REFINE_MODE (grid)."
+)
+VERIFY_PARTIAL_FIELD_DESCRIPTION: str = (
+    "The verify also answers whether the crop cuts the feature off; a "
+    "rejected cut-off crop's retry is told 'same place, larger' instead of "
+    "'look elsewhere'. Never moves the score; no extra call in reasoned mode; "
+    "one yes / no readout per read verify under mode fast. Unset: "
+    "CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL (false)."
+)
+BOX_VERIFY_MIN_SPAN_FIELD_DESCRIPTION: str = (
+    "Grow the verify crop, centred and inside the page, to at least this "
+    "share of the page on each axis (0-1; ~0.08 keeps a one-line field's "
+    "label in view). The box itself is unchanged. Unset: "
+    "CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN (0, the padded box)."
+)
+REFERENCE_BOX_ASK_DESCRIPTION: str = (
+    "Show the examples to the ASK call — composites (the reference page with "
+    "the feature outlined), region crops under position 'check'. The fix for "
+    "IDENTIFICATION: the model boxing a look-alike. Unset: "
+    "CLASSIFIER_REFERENCE_BOX_ASK."
+)
+REFERENCE_BOX_REFINE_DESCRIPTION: str = (
+    "Show the examples' region crops to the REFINE call (grid or marks). "
+    "Unset: CLASSIFIER_REFERENCE_BOX_REFINE."
+)
+REFERENCE_BOX_VERIFY_DESCRIPTION: str = (
+    "Show the examples' region crops to the VERIFY call. Unset: "
+    "CLASSIFIER_REFERENCE_BOX_VERIFY."
+)
+REFERENCE_BOX_POSITION_DESCRIPTION: str = (
+    "'check': compare this criterion's located box with the example's "
+    "(each as a fraction of its own page) — a miss caps the score at "
+    "CLASSIFIER_REFERENCE_POSITION_CAP. Needs options.boxes (true or an object) "
+    "and a presence / auto hint; no model call."
+)
+REFERENCE_BOX_MIN_IOU_DESCRIPTION: str = (
+    "Overlap that counts as a position HIT. Defaults to "
+    "CLASSIFIER_REFERENCE_POSITION_MIN_IOU."
+)
+REFERENCE_BOXES_FIELD_DESCRIPTION: str = (
+    "How the request's references guide the box loop, and the position check: "
+    "{\"ask\", \"refine\", \"verify\"} — which box-loop calls are shown the "
+    "examples, each a boolean, each unset = its CLASSIFIER_REFERENCE_BOX_* "
+    "service default (off) — plus \"text\", \"position\" and \"min_iou\". Same "
+    "calls, more images: each guided call carries 1 + examples images. Examples "
+    "with regions only; a FAIL only when its reference criterion's hint is "
+    "presence. Never applied under options.boxes.mode 'fast' (a step sent true "
+    "is a 400; a default resolves false). Needs options.boxes (true or an "
+    "object); refused on cv."
+)
+REFERENCE_BOX_TEXT_DESCRIPTION: str = (
+    "Each box-loop example's caption also quotes the text inside its region "
+    "(OCR'd from the reference page once per job, cut to 80 characters). "
+    "Only matters when an ask / refine / verify step is on. Unset: "
+    "CLASSIFIER_REFERENCE_BOX_TEXT (off). Needs options.boxes (true or an "
+    "object); refused on cv."
+)
+# GET /criterion-types `box_loop` (api/criterion_options.py criterion_types):
+# where the loop's settings apply, one line per setting (keyed by its path
+# under options), how a value resolves, and that the loop never moves a
+# score; `reference.position.requires`.
+BOX_LOOP_APPLIES_TO: str = (
+    "llm criteria with options.boxes (true, or an object of these settings); refused "
+    "with hint quality, and on cv, whose llm fallback never locates"
+)
+BOX_LOOP_OPTION_SUMMARIES: dict[str, str] = {
+    "boxes.mode": "reasoned | fast — fast: reasoning off; the marks written greedily, the "
+                  "verify read from token probabilities (box_loop.mode)",
+    "boxes.max_attempts": "1 to CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS — the attempts the loop "
+                          "gets",
+    "boxes.refine": "grid | marks — how the refine pass asks",
+    "boxes.verify_partial": "bool — the verify also says whether the crop cuts the "
+                            "feature off",
+    "boxes.verify_min_span": "0-1 — grow the verify crop to this share of the page",
+    "reference.boxes.ask": "bool — the ask call is shown the criterion's reference examples",
+    "reference.boxes.refine": "bool — the refine call is shown the criterion's reference "
+                              "examples",
+    "reference.boxes.verify": "bool — the verify call is shown the criterion's reference "
+                              "examples",
+    "reference.boxes.text": "bool — each example's caption quotes its region's text",
+    "reference.boxes.position": "off | check — compare the located box with the examples' "
+                                "(a miss caps the score)",
+    "reference.boxes.min_iou": "0-1 — the overlap the position check counts as a hit",
+}
+BOX_LOOP_PRECEDENCE: str = (
+    "the criterion's value, else this container's service default "
+    "(the env var); options_used shows the value that ran"
+)
+BOX_LOOP_SCORE: str = "never changes a score or a verdict — the loop runs after scoring"
+REFERENCE_POSITION_REQUIRES: str = (
+    "options.reference.boxes.position 'check', options.boxes, the request's references, "
+    "hint presence / auto"
+)
+# The 400 for a `score: false` criterion that can locate nothing
+# (api/schemas.py check_criteria_rules → _locate_hint): what to change, by
+# criterion type (text: "set score: true", inline).
+LOCATE_HINT_LLM: str = (
+    'set options.boxes (true, or an object of loop settings) with options.hint "presence" '
+    'or "auto" (a quality criterion has no location), or give it a hits or label '
+    "options.answer, which reports an answer"
+)
+LOCATE_HINT_CV: str = (
+    "this cv name is a whole-page measurement or falls back to the llm "
+    "without boxes; use a feature detector name, options.fallback "
+    '"detector", or an llm criterion with options.boxes (true, or an object of loop '
+    "settings)"
+)
+# ReferenceOptions' docstring paragraph about `boxes` (part of its JSON
+# schema's description, GET /criterion-types reference.options_schema).
+REFERENCE_OPTIONS_DOC: str = (
+    "`boxes` holds the box loop's reference guidance and the position check (`text`, "
+    "`position` and `min_iou` included); it needs `options.boxes` and is refused on cv"
+)
+# BoxOptions' and ReferenceBoxes' descriptions (set as their __doc__ — pydantic serves a
+# model's __doc__ as its JSON schema's description: GET /criterion-types
+# box_loop.options_schema and the $defs of types.llm.options_schema /
+# reference.options_schema).
+BOX_OPTIONS_DOC: str = (
+    "``options.boxes`` — the bounding-box loop and its own settings. ``{}`` (or ``true``) is "
+    "the loop with every default; each setting unset is its service default."
+)
+REFERENCE_BOXES_DOC: str = (
+    "``options.reference.boxes`` — how the request's references guide the box loop: which of "
+    "its calls are shown the criterion's reference examples (``ask`` / ``refine`` / "
+    "``verify``), whether their captions quote the region's text (``text``), and the opt-in "
+    "position check (``position`` / ``min_iou``). Each unset is the service default (its "
+    "CLASSIFIER_REFERENCE_BOX_* / CLASSIFIER_REFERENCE_POSITION_MIN_IOU knob, the steps off "
+    "unless the deployment turned them on); ``{}`` therefore means \"the defaults\". Needs "
+    "``options.boxes``."
+)
+# options.boxes.mode (BoxOptions.mode's description; GET /criterion-types
+# box_loop.mode — its fast summary and identity note).
+BOX_MODE_FIELD_DESCRIPTION: str = (
+    "How the loop's calls answer. 'reasoned' (unset is the same; no env default): every call "
+    "reasons. 'fast': reasoning off on the criterion's own model — the ask and the grid refine "
+    "write the reasoned loop's JSON box, the marks refine writes the mark number(s), the verify "
+    "is a one-digit readout of the crop (accepted when the scores at "
+    "CLASSIFIER_LLM_BBOX_VERIFY_PASS or above hold more probability than those below), and "
+    "verify_partial adds a yes / no readout — at most 5 calls per attempt with verify_partial; "
+    "needs a vision model with a models.yaml `fast` block (GET /criterion-types "
+    "box_loop.mode.fast_models — a 400 otherwise); never shown reference examples. Never follows "
+    "options.mode."
+)
+BOX_MODE_FAST_SUMMARY: str = (
+    "reasoning off on the criterion's own model: the ask and the grid refine write the reasoned "
+    "loop's JSON box; the marks refine writes the mark number(s) (greedy, at most "
+    "fast_marks_max_tokens tokens); the verify is a one-digit readout of the crop, accepted when "
+    "the scores at CLASSIFIER_LLM_BBOX_VERIFY_PASS or above hold more probability than those "
+    "below; verify_partial adds a yes / no readout; at most 5 calls per attempt; never shown "
+    "reference examples; needs a model in fast_models"
+)
+BOX_MODE_IDENTITY_NOTE: str = (
+    "part of a criterion's identity, like every box-loop setting (resolved: unset = "
+    "'reasoned') — a reference holding a criterion under one box mode does not answer it under "
+    "the other"
+)
+# 400 (api/schemas.py CriterionInput, on its value — every cv dump carries
+# boxes: null): options.reference.boxes on a cv criterion. ReferenceOptions is
+# shared with llm, and a cv criterion's llm fallback never runs the box loop.
+BOX_OPTION_ON_CV: str = (
+    "options.reference.boxes belongs to the bounding-box loop (on an llm criterion with "
+    "options.boxes), and a cv criterion's llm fallback runs without boxes; use an llm "
+    "criterion with options.boxes"
+)
+# 400 (api/criterion_options.py LLMOptions): options.boxes with hint quality.
+BOXES_NEED_LOCATABLE_HINT: str = (
+    "options.boxes locates the feature, and hint 'quality' asks how good the page is, which "
+    "has no location — use hint 'presence' or 'auto', or drop options.boxes"
+)
+# 400 (LLMOptions): options.reference.boxes with the loop off — the one check
+# across the two objects (these settings need the loop and references).
+REFERENCE_BOXES_NEED_BOXES: str = (
+    "options.reference.boxes guides the bounding-box loop, which runs only with options.boxes "
+    "(true, or an object of loop settings); set options.boxes or drop options.reference.boxes"
+)
+# 400 (LLMOptions): boxes.mode 'fast' with a SENT options.reference.boxes step
+# (or text) that is true — {sent} names them.
+BOX_MODE_FAST_GUIDED: str = (
+    "options.boxes.mode 'fast' shows the box loop no reference examples (reasoning off: its "
+    "ask unguided, its marks a greedy answer, its verify a one-token readout); drop {sent} or "
+    "use boxes.mode 'reasoned'"
+)
+# 400 (api/schemas.py check_model_rules): boxes.mode 'fast' on an effective
+# model with no `fast:` block. {name}, {model}, {source}
+# (READOUT_MODEL_SOURCE) and {capable} (Registry.box_fast_ids(), else
+# READOUT_NONE_CAPABLE) filled in.
+BOX_MODE_NO_FAST_BLOCK: str = (
+    "criterion {name!r} has options.boxes.mode 'fast', and its model {model!r} ({source}) has "
+    "no `fast` block in models.yaml — the fast box loop turns its reasoning off; fast-capable "
+    "vision models: {capable} (GET /criterion-types box_loop.mode.fast_models) — set "
+    "options.model to one, or use boxes.mode 'reasoned'"
+)
+# localization.references[].note under boxes.mode 'fast' (analysis/llm_eval.py
+# _box_reference_entry).
+BOX_MODE_FAST_NOT_GUIDED_NOTE: str = (
+    "options.boxes.mode 'fast' shows the box loop no reference examples — use boxes.mode "
+    "'reasoned' for a guided loop"
+)
+# A fast marks answer's grid fallback (llm/boxes.py read_fast_marks;
+# attempt.marks_fallback). Each describes the answer's SHAPE, never its text:
+# the model's words are in marks_tokens, and the bin tools copy
+# marks_fallback off the box as the service's own sentences.
+FAST_MARKS_CEILING: str = (
+    "the fast marks answer hit the " + LLM_BBOX_FAST_MARKS_MAX_TOKENS_ENV
+    + " ceiling ({n} tokens) before it ended — never read"
+)
+FAST_MARKS_EMPTY: str = "the fast marks answer was empty"
+FAST_MARKS_NONE: str = "the model answered 0 — none of the marked lines is the feature"
+FAST_MARKS_NOT_NUMBERS: str = (
+    "the fast marks answer was not mark numbers ({chars} characters, {pieces} piece(s) that are "
+    "not a number)"
+)
+# A fast verify / partial readout the client returned with NO probability on its labels
+# (coverage 0 — only reachable with models.yaml fast.min_coverage 0, which refuses nothing):
+# nothing to rate, so the readout is unreadable (llm/boxes.py; attempt.verify_error /
+# verify_partial_error, the service's own words like a refusal's). {min_coverage} filled in.
+BOX_READOUT_NO_MASS: str = (
+    "readout incomplete: no probability on the labels (coverage 0; models.yaml "
+    "fast.min_coverage {min_coverage} let it through)"
+)
 
 # ── References (references/, api/references.py, analysis/references.py) ────
 # A REFERENCE is a stored, reviewed example: one page, the criteria asked of
@@ -2482,7 +2907,7 @@ LLM_BBOX_GRID: float = 1000.0
 # `max_tokens.select`.
 #
 # REFERENCE_POSITION_* drive the opt-in position check (`options.reference.
-# position: "check"` on an llm criterion with boxes): the candidate's located
+# boxes.position: "check"` on an llm criterion with options.boxes): the candidate's located
 # box and the example's, each as a fraction of its own page, HIT when their
 # IoU reaches POSITION_MIN_IOU (a criterion's `min_iou` overrides it) or
 # their centres are within POSITION_MAX_OFFSET (0-1, centre distance / √2).
@@ -2538,6 +2963,55 @@ REFERENCE_TAG_MAX_CHARS: int = 40
 REFERENCE_REASON_MAX_CHARS: int = 1000
 REFERENCE_JPEG_QUALITY: int = 90
 
+# ── options.reference as a caller reads it (api/criterion_options.py,
+#    api/schemas.py) ─────────────────────────────────────────────────────────
+# A criterion is guided by the request's references only when it has
+# options.reference (ZT-603 phase 4, B21): true or {} is the defaults, false
+# or absent is not guided. The field's description (LLMOptions / CVOptions
+# .reference), the first paragraph of ReferenceOptions' description (its
+# JSON schema's, GET /criterion-types reference.options_schema; the `boxes`
+# paragraph is REFERENCE_OPTIONS_DOC) and GET /criterion-types
+# reference.guided.
+REFERENCE_FIELD_DESCRIPTION: str = (
+    "Guide this criterion with the request's `references`: true or {} for the defaults, an "
+    "object for settings; absent or false = not guided. Only with `references` on the "
+    "request — see GET /criterion-types `reference`."
+)
+# The request's `references` field (api/schemas.py AssessRequest.references; the generated
+# POST /assess request schema).
+REFERENCES_FIELD_DESCRIPTION: str = (
+    "Stored worked examples (POST /references) to show the vision model beside each "
+    "criterion that has options.reference (a criterion is guided only with it): a list of "
+    "reference ids, \"auto\", or {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | "
+    "\"any\"}."
+)
+REFERENCE_OPTIONS_INTRO: str = (
+    "``options.reference`` — how the request's references guide one criterion.\n\n"
+    "A criterion is guided only when it has this block: true or ``{}`` is the defaults, "
+    "false or absent is not guided. Only meaningful when the request lists "
+    "``references``; sending it without them is a 400."
+)
+REFERENCE_GUIDED_ONLY_WITH: str = (
+    "only a criterion with options.reference (true or {} for the defaults, an object for "
+    "settings); absent or false = not guided — a request listing references with no such "
+    "criterion is a 400"
+)
+# 400 (api/schemas.py AssessRequest._reference_rules): references listed, and
+# no criterion of the request has options.reference.
+REFERENCES_UNUSED: str = (
+    "the request lists references, and no criterion has options.reference, so they would "
+    "guide nothing — add options.reference (true or {} for the defaults) to each criterion "
+    "they should guide, or drop references"
+)
+# 400 (api/schemas.py check_model_rules): a guided criterion on a model that
+# cannot carry an example beside the candidate. {where} ("criterion 'x' runs on
+# model 'y'") and {why} ("is text-only" / "takes 1 image per prompt") filled in.
+REFERENCE_NEEDS_PAIR_MODEL: str = (
+    "{where}, which {why}, so a reference example cannot be shown beside the candidate; "
+    "pick a model with max_images_per_prompt >= 2, drop options.reference, or drop "
+    "`references`"
+)
+
 # ── Text aggregation (analysis/aggregate.py) ────────────────────────────────
 # A text hits mean / sum record keeps the first this-many snippets of its members, each tagged with
 # the member it came from (analysis/aggregate.py _hits_level) — the matcher's own MAX_SNIPPETS
@@ -2566,6 +3040,16 @@ GROUNDING_DEFAULT_CRITERIA: dict[str, list[str]] = {
     "text_blocks.png": ["a heading", "a dollar amount", "an email address"],
     "photo_of_letter.png": ["a heading", "a signature", "a printed paragraph"],
 }
+# bin/grounding_experiment.py --gate (ZT-603 phase 4): a paired bootstrap over
+# (set, page, criterion) pairs, stratified by set; per check PASS / FAIL /
+# INCONCLUSIVE against the tolerance δ (--max-rate-loss), NOT MEASURED under
+# GROUNDING_GATE_MIN_PAIRS pairs. δ 0.05 is the user's decision (B11), not a
+# measured value.
+GROUNDING_GATE_MAX_RATE_LOSS: float = 0.05
+GROUNDING_GATE_BOOTSTRAP_DRAWS: int = 10_000
+GROUNDING_GATE_BOOTSTRAP_SEED: int = 603        # fixed: a re-run prints the same bounds
+GROUNDING_GATE_BOUND: float = 0.95              # one-sided: the 5th / 95th percentiles of Δ
+GROUNDING_GATE_MIN_PAIRS: int = 10
 
 # ---------------------------------------------------------------------------
 # SSRF blocklist (analysis/loading.py)

@@ -218,7 +218,7 @@ def test_judge_hits_llm():
 
 
 # ---------------------------------------------------------------------------------------------
-# Combining: each type's rule, the formula it had before 3b
+# Combining: each type's rule
 # ---------------------------------------------------------------------------------------------
 
 
@@ -588,7 +588,7 @@ def test_the_accepted_schema_sentences():
         assert config.CRITERION_ACCEPTS[t] == config.ANSWER_FIXED_RATING[t]
     for name in ("TEXT_ANSWER_TYPE_REFUSED", "ANSWER_KIND_UNKNOWN", "ANSWER_PASS_SHAPE", "ANSWER_PASS_KEY",
                  "RATING_PASS_OUT_OF_RANGE", "RATING_PASS_ORDER", "HITS_OUT_OF_RANGE", "HITS_UP_TO_TEXT",
-                 "HITS_UP_TO_JUDGED", "HITS_NEEDS_PREFILL", "TEXT_MIN_COUNT_MOVED",
+                 "HITS_UP_TO_JUDGED", "HITS_NEEDS_PREFILL",
                  "ADAPTIVE_RATING_PASS_THRESHOLD", "AGGREGATE_RULE_REFUSED"):
         assert "{accepts" in getattr(config, name), name
 

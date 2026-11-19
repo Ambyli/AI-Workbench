@@ -193,12 +193,10 @@ def test_json_and_multipart_produce_the_same_result(client, model):
     assert a["verdict"] == b["verdict"] == "PASS"
 
 
-def test_legacy_image_part_is_still_accepted(client, model):
-    job = _run_form(
-        client, [{"name": "sharpness", "type": "cv"}],
-        files={"image": ("page.png", _png(), "image/png")},
-    )
-    assert _entries(job)["sharpness"]["method"] == "cv"
+def test_a_document_part_named_other_than_file_is_an_unknown_form_field(client):
+    r = client.post("/assess", files={"image": ("page.png", _png(), "image/png")})
+    assert r.status_code == 400, r.text
+    assert r.json()["detail"].startswith("Unknown form field(s) ['image']")
 
 
 def test_inline_text_both_ways(client, model):
@@ -374,8 +372,12 @@ def _submit(client, criteria, *, document=None):
     [
         ([{"name": "x", "type": "llm", "options": {"colour": "red"}}], "options.colour: Extra inputs"),
         ([{"name": "x", "type": "llm", "options": {"boxes": "yes"}}], "options.boxes"),
-        ([{"name": "x", "type": "llm", "options": {"max_attempts": 99}}], "exceeds this server's cap"),
-        ([{"name": "x", "type": "llm", "hint": "presence"}], "moved into 'options'"),
+        ([{"name": "x", "type": "llm", "options": {"hint": "presence", "boxes": {"max_attempts": 99}}}],
+         "options.boxes.max_attempts: max_attempts 99 exceeds this server's cap"),
+        # A key the criterion or its options model does not have: pydantic's unknown-key 400.
+        ([{"name": "x", "type": "llm", "options": {"max_attempts": 2}}],
+         "options.max_attempts: Extra inputs are not permitted"),
+        ([{"name": "x", "type": "llm", "hint": "presence"}], "hint: Extra inputs are not permitted"),
         ([{"name": "x", "type": "text", "options": {"match": "regex", "pattern": "(["}}],
          "options.pattern: Invalid regular expression"),
         ([{"name": "a"}, {"name": "a"}], "duplicate criterion name"),
@@ -406,7 +408,8 @@ def test_detector_criteria_need_a_configured_detector(client):
 def test_form_level_refusals(client):
     png = ("page.png", _png(), "image/png")
     r = client.post("/assess", files={"file": png}, data={"ocr": "always"})
-    assert r.status_code == 400 and "options.ocr" in r.json()["detail"]
+    assert r.status_code == 400
+    assert r.json()["detail"].startswith("Unknown form field(s) ['ocr']")
     r = client.post("/assess", data={"criteria": "[]"})
     assert r.status_code == 400 and "No document" in r.json()["detail"]
     r = client.post("/assess", files={"file": png}, data={"criteria": "not json"})
@@ -425,11 +428,10 @@ def test_criterion_types_describes_every_type(client):
     body = client.get("/criterion-types").json()
     assert set(body["types"]) == {"llm", "text", "cv", "detector"}
     llm = body["types"]["llm"]
-    # The box loop's per-criterion settings resolve to the service defaults
-    # (all off here) — the one change unset options show.
-    # options.answer is always resolved (ZT-603 phase 3b): unset is the rating's default bands.
-    assert llm["defaults"] == {"hint": "auto", "boxes": False, "max_attempts": 3,
-                               "refine": "grid", "verify_partial": False, "verify_min_span": 0.0,
+    # The box loop off: null (its settings, with this container's defaults, are the
+    # box_loop block's). options.answer is always resolved (ZT-603 phase 3b): unset is the
+    # rating's default bands.
+    assert llm["defaults"] == {"hint": "auto", "boxes": None,
                                "ocr": "auto",
                                "aggregate": {"pages": "worst", "documents": "worst"},
                                "answer": {"type": "rating", "pass": {"min": 7, "marginal_min": 4}}}
@@ -438,10 +440,17 @@ def test_criterion_types_describes_every_type(client):
 
     assert llm["caps"] == {"max_attempts": 3, "answer_labels": config.ANSWER_MAX_LABELS}
     assert body["answer"]["catalog"] == "GET /answer-types"
-    for key in ("boxes", "refine", "verify_partial", "verify_min_span"):
-        assert key in llm["options_schema"]["properties"]
+    # The loop's own settings live in the options.boxes object (BoxOptions), its reference
+    # settings in options.reference.boxes.
+    assert "boxes" in llm["options_schema"]["properties"]
+    for key in ("refine", "verify_partial", "verify_min_span", "max_attempts"):
+        assert key not in llm["options_schema"]["properties"]
+        assert key in body["box_loop"]["options_schema"]["properties"]
     assert set(body["box_loop"]["options"]) == {
-        "refine", "verify_partial", "verify_min_span", "reference.boxes", "reference.text"}
+        "boxes.mode", "boxes.max_attempts", "boxes.refine", "boxes.verify_partial",
+        "boxes.verify_min_span", "reference.boxes.ask", "reference.boxes.refine",
+        "reference.boxes.verify", "reference.boxes.text", "reference.boxes.position",
+        "reference.boxes.min_iou"}
     assert body["types"]["cv"]["defaults"]["fallback"] == "llm"  # no DETECTOR_URL here
     assert "aggregate" in body and "rules" in body["aggregate"]
 

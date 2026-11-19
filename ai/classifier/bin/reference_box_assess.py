@@ -6,7 +6,7 @@ around it: not the stored references (``POST /references``), not the key
 matching that finds a criterion's examples (``references.resolve``), not
 ``analysis.references.box_selection`` (a FAIL example reaches the loop only
 when its REFERENCE criterion's hint is ``presence``), and not the
-per-criterion options (``options.refine``, ``options.reference.boxes``, …)
+per-criterion options (``options.boxes.refine``, ``options.reference.boxes``, …)
 that decide how each criterion runs the loop. This script measures the same
 pages and truth the production way — over HTTP, with real references, real
 ``/assess`` jobs and the job result as the only output read:
@@ -19,7 +19,7 @@ pages and truth the production way — over HTTP, with real references, real
                    (expected FAIL, score 1, the region its first decoy box).
                    Each holds one criterion: the production locate criterion
                    as a SCORED copy (same name and ``key``, ``type: llm``,
-                   ``hint: presence``, ``boxes: true``) — a ``score: false``
+                   ``hint: presence``, ``boxes: {}``) — a ``score: false``
                    criterion never becomes a usable example. Fully supplied
                    (answer, region, a GENERIC title and description, tag
                    ``zt527-e2e``), so creating one costs no model call. The
@@ -30,8 +30,11 @@ pages and truth the production way — over HTTP, with real references, real
     2. jobs        ONE ``/assess`` job per (candidate page, repeat): the page,
                    and every criterion the truth asks of it (``absent`` ones
                    included) as the production locate criterion —
-                   ``hint: presence``, ``score: false``, ``boxes: true``, its
-                   ``key`` (``--key``) and its ``--options`` overlay — with
+                   ``hint: presence``, ``score: false``, ``boxes: {}`` (the
+                   loop, every default), its ``key`` (``--key``) and its
+                   ``--options`` overlay (an overlay's ``boxes`` keys merge
+                   into the object), plus ``options.reference`` (``{}``, or
+                   the overlay's — a criterion is guided only with it) — with
                    ``references``: per criterion, ONE PASS reference and (when
                    mapped) ONE FAIL reference, from pages outside the
                    candidate's group (never the candidate), picked exactly as
@@ -95,17 +98,34 @@ summary). A PDF of more than one page is refused before anything is
 created. Run the same flags with and without ``--pdf-dir`` to compare.
 
 **What it never prints or writes**: truth boxes, images, OCR text, model
-reasons (``verify_reason``, the scoring ``reason``), or page content in a
-reference's title, description or breakdown reason. It prints ids, counts
-and rates. ``--out`` holds, per run (candidate page x criterion x repeat):
-the page file name, criterion, key, repeat, config label, job id, whether
-the page went as a PDF or the image (``sent_as``), the reference ids sent
-(and the pages they came from), the outcome (``accepted``, ``bbox_px`` — the
-model's accepted box, ``expected`` / ``hit`` / ``correct`` / ``iou`` /
-``landed_on``), the loop's calls and attempts (boxes, scores, the service's
-own rejection sentences, which tier the marks were — ``marks_lines`` — no
+reasons (``verify_reason``, the scoring ``reason``), the fast marks
+answer's written tokens (``marks_tokens``: only their probabilities are
+copied, as ``marks_token_p``), or page content in a reference's title,
+description or breakdown reason. It prints ids, counts and rates. ``--out``
+holds, per run (candidate page x criterion x repeat): the page file name,
+criterion, key, repeat, config label, job id, whether the page went as a PDF
+or the image (``sent_as``), the reference ids sent (and the pages they came
+from), the outcome (``accepted``, ``bbox_px`` — the model's accepted box,
+``expected`` / ``hit`` / ``correct`` / ``iou`` / ``landed_on``), the loop's
+calls and attempts (boxes, scores, the service's own rejection sentences,
+which tier the marks were — ``marks_lines`` —, a fast attempt's ``mode``,
+its verify readouts' distributions and their errors, ``marks_token_p``; no
 reasons), what the loop and the scoring call were shown (applied, steps,
-polarities), and the box-loop settings that ran (``options_used``).
+polarities), the box-loop settings that ran (``options_used``: the resolved
+``options.boxes`` keys and ``options.reference.boxes``' steps and text), and
+— from what the run SENT, so a job that never produced a result is still
+placed — ``box_mode`` (the criterion's ``--options`` ``boxes.mode``, else
+reasoned) and ``refine`` (its ``boxes.refine``, else the service default
+``GET /criterion-types`` ``box_loop.service_defaults["boxes.refine"]`` read
+once at the start). A finished record whose ``options_used.boxes`` ran
+another mode or refine stops the run, naming the criterion (a tool bug, or a
+service default that changed mid-run). Before each job is deleted its
+``GET /jobs/{id}/usage`` calls give every record ``model_calls``: per call
+kind of its criterion, ``{calls, seconds, finish_length, failed}`` — counts
+and seconds only (``bin/grounding_experiment.py --gate`` prints them, never
+gating). ``--out`` files feed ``grounding_experiment.py --gate`` (ZT-603
+phase 4): a ``boxes.mode`` fast run is ``--model qwen3.8-solo
+--no-references --options '<name>={"boxes":{"mode":"fast"}}'``.
 
 **It runs where the service is**, in the classifier container, against its
 own uvicorn (``--base-url``, default ``http://127.0.0.1:8000``)::
@@ -130,7 +150,7 @@ own uvicorn (``--base-url``, default ``http://127.0.0.1:8000``)::
         --groups /data/grounding_ops/groups.json --repeats 5 \\
         --key "total the customer owes=amount_due_figure" \\
         --key "usage history=usage_history" \\
-        --options 'total the customer owes={"refine":"marks","reference":{"boxes":{"ask":true,"refine":true,"verify":true}}}' \\
+        --options 'total the customer owes={"boxes":{"refine":"marks"},"reference":{"boxes":{"ask":true,"refine":true,"verify":true}}}' \\
         --options 'usage history={"reference":{"boxes":{"ask":true,"refine":true,"verify":true}}}' \\
         --fail-from-decoys "lookalike false usage history=usage history" \\
         --label guided --out /data/grounding_ops/e2e_guided.json
@@ -182,6 +202,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import pathlib
 import sys
 import time
@@ -200,6 +221,7 @@ for _path in (str(_BIN.parent), str(_BIN)):
 import grounding_experiment as ge  # noqa: E402
 from common.net import retry_after_s  # noqa: E402
 from common.vision import PageGeometry  # noqa: E402
+from config import DEFAULT_BOX_MODE  # noqa: E402
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 TAG = "zt527-e2e"
@@ -227,15 +249,18 @@ NO_FAIL_REFERENCE = (
 # The loop's own sentence for "the model answered bbox: null".
 _BBOX_NULL = "you answered bbox: null"
 # GET /jobs/{id} long-polls (``?wait=``, API.md § GET /jobs/{job_id}): the
-# service holds each request until the job ends or JOB_WAIT_S passes (it caps
-# a wait at 60 s; the client's 300 s timeout is far above). Each job in flight
-# is waited on in its own thread, so a job is seen the moment it ends —
-# ``job_seconds`` stays as exact as before — at one or two requests per job
-# instead of one per ``--poll``. A classifier that predates ``wait`` answers
-# at once: a non-terminal answer back in under FAST_ANSWER_S is followed by a
-# ``--poll`` sleep, so a waiter never spins.
+# service holds each request until the job ends or the wait passes (it caps a
+# wait at 60 s; the client's 300 s timeout is far above). Each job in flight is
+# waited on in its own thread, so a job is seen the moment it ends —
+# ``job_seconds`` is exact — at one or two requests per job. The wait is
+# JOB_WAIT_S, cut to what is left of ``--timeout`` and rounded UP to WAIT_STEP_S:
+# a wait of 0 is answered at once, so a job with any time left is never asked
+# with one, and every non-terminal answer comes back only after its full wait
+# — a waiter never spins, and needs no sleep between asks. The last wait ends at
+# ``--timeout``, so the answer to it is the job's last (``run_jobs`` times it
+# out).
 JOB_WAIT_S = 30.0
-FAST_ANSWER_S = 1.0
+WAIT_STEP_S = 0.1
 # Every phase a job ends in — the service's own terminal tuple (a job someone
 # cancels with POST /jobs/{id}/cancel ends "cancelled").
 JOB_TERMINAL = ("completed", "failed", "cancelled")
@@ -339,11 +364,16 @@ def locate_criterion(
     name: str, key: Optional[str], overlay: Optional[dict] = None, *, references: bool = True,
 ) -> dict:
     """The production locate criterion (ZT-526's): ``hint: presence``,
-    ``score: false``, ``boxes: true``, its ``key``, and the ``--options``
-    overlay on its options. Without references on the job the overlay's
-    ``reference`` is left out — ``options.reference`` without
-    ``references`` is a 400."""
-    options = merged({"hint": "presence", "boxes": True}, overlay or {})
+    ``score: false``, ``boxes: {}`` (the loop, every default), its ``key``, and
+    the ``--options`` overlay on its options (``boxes`` keys merge into the
+    object). With references on the job it carries ``options.reference``
+    (``{}``, or the overlay's) — a criterion is guided only with the block;
+    without them the overlay's ``reference`` is left out — ``options.reference``
+    without ``references`` is a 400."""
+    base: dict[str, Any] = {"hint": "presence", "boxes": {}}
+    if references:
+        base["reference"] = {}
+    options = merged(base, overlay or {})
     if not references:
         options.pop("reference", None)
     criterion: dict[str, Any] = {"name": name, "type": "llm", "score": False,
@@ -359,7 +389,7 @@ def reference_criterion(name: str, key: Optional[str]) -> dict:
     candidate's, and a reference's criteria may not carry
     ``options.reference``."""
     criterion: dict[str, Any] = {"name": name, "type": "llm", "score": True,
-                                 "options": {"hint": "presence", "boxes": True}}
+                                 "options": {"hint": "presence", "boxes": {}}}
     if key is not None:
         criterion["key"] = key
     return criterion
@@ -594,12 +624,44 @@ def job_form(
 # ---------------------------------------------------------------------------
 
 
-# The attempt keys copied to --out: everything but `verify_reason` (the
-# model's words).
-_ATTEMPT_KEYS = ("attempt", "bbox_grid", "bbox_px", "valid", "accepted", "verify_score",
-                 "reject", "coarse_bbox_grid", "refined", "refine_reject", "refine_mode",
-                 "marks", "marks_shown", "marks_lines", "marks_fallback", "verify_partial")
-_LOOP_OPTIONS = ("refine", "verify_partial", "verify_min_span")
+# The attempt keys copied to --out: everything but `verify_reason` and
+# `marks_tokens` (the model's words) — a fast attempt's `marks_tokens` is
+# copied as `marks_token_p`, its probabilities only. `reject`, `verify_error`
+# and `verify_partial_error` are the service's own sentences (a refused
+# readout's error is its `service_summary`, which leaves out the token the
+# model wrote). `marks_fallback` is too, with two exceptions from
+# `parse_marks`: the range check repeats the mark number the model wrote,
+# and the "not a list of mark numbers" sentence quotes up to 80 characters
+# of the model's `marks` value. A fast "not mark numbers" fallback describes
+# the answer's shape only.
+_ATTEMPT_KEYS = ("attempt", "bbox_grid", "bbox_px", "valid", "accepted", "mode",
+                 "verify_score", "verify_readout", "verify_error", "reject",
+                 "coarse_bbox_grid", "refined", "refine_reject", "refine_mode", "marks",
+                 "marks_shown", "marks_lines", "marks_fallback", "verify_partial",
+                 "verify_partial_readout", "verify_partial_error")
+# options_used.boxes: the loop's resolved settings (always every key, B13).
+_LOOP_OPTIONS = ("mode", "max_attempts", "refine", "verify_partial", "verify_min_span")
+
+
+def attempt_record(attempt: dict) -> dict:
+    """One ``localization.attempts`` entry as ``--out`` keeps it: the
+    ``_ATTEMPT_KEYS`` it has, and ``marks_token_p`` — each written token's
+    probability, in order — for a fast marks answer's ``marks_tokens``."""
+    out = {key: attempt[key] for key in _ATTEMPT_KEYS if key in attempt}
+    tokens = attempt.get("marks_tokens")
+    if isinstance(tokens, list):
+        out["marks_token_p"] = [t.get("p") for t in tokens if isinstance(t, dict)]
+    return out
+
+
+def sent_loop(overlay: Optional[dict], refine_default: str) -> dict:
+    """What the run SENT for a criterion's loop: ``box_mode`` (its overlay's
+    ``boxes.mode``, else ``DEFAULT_BOX_MODE``) and ``refine`` (its
+    ``boxes.refine``, else the service default ``refine_default``)."""
+    boxes = (overlay or {}).get("boxes")
+    boxes = boxes if isinstance(boxes, dict) else {}
+    return {"box_mode": boxes.get("mode") or DEFAULT_BOX_MODE,
+            "refine": boxes.get("refine") or refine_default}
 
 
 def score_entry(entry: Optional[dict], result: dict, label: str, truth_entry: ge.Truth) -> dict:
@@ -623,7 +685,10 @@ def score_entry(entry: Optional[dict], result: dict, label: str, truth_entry: ge
     steps = {step: bool(shown.get(step)) for step in ("ask", "refine", "verify")}
     detail_reference = (entry.get("detail") or {}).get("reference") or {}
     used = entry.get("options_used") or {}
-    used_reference = used.get("reference") or {}
+    # options_used.boxes: the loop's resolved settings; options_used.reference.boxes
+    # (when reference was sent): its reference settings.
+    used_boxes = used.get("boxes") or {}
+    used_reference_boxes = (used.get("reference") or {}).get("boxes") or {}
     return {
         "status": entry.get("status"),
         "error_kind": error_kind(entry.get("error")),
@@ -651,11 +716,13 @@ def score_entry(entry: Optional[dict], result: dict, label: str, truth_entry: ge
             "calls": len(detail_reference.get("calls") or []),
         } if detail_reference else None,
         "options_used": {
-            **{key: used.get(key) for key in _LOOP_OPTIONS},
-            "reference_boxes": used_reference.get("boxes"),
-            "reference_text": used_reference.get("text"),
+            **{key: used_boxes.get(key) for key in _LOOP_OPTIONS},
+            "reference_boxes": {step: used_reference_boxes.get(step)
+                                for step in ("ask", "refine", "verify")}
+            if used_reference_boxes else None,
+            "reference_text": used_reference_boxes.get("text"),
         },
-        "attempt_log": [{k: a[k] for k in _ATTEMPT_KEYS if k in a} for a in attempts],
+        "attempt_log": [attempt_record(a) for a in attempts],
     }
 
 
@@ -666,10 +733,30 @@ def page_size(result: dict) -> tuple[int, int]:
     return int(geometry.get("width") or 0), int(geometry.get("height") or 0)
 
 
+def _check_ran_as_sent(label: str, entry: Optional[dict], sent: dict) -> None:
+    """A finished criterion's ``options_used.boxes`` against what the run
+    sent: another ``mode`` or ``refine`` stops the run, naming the criterion
+    (a tool bug, or a service whose default changed mid-run)."""
+    used = ((entry or {}).get("options_used") or {}).get("boxes") if isinstance(
+        entry, dict) else None
+    if not isinstance(used, dict):
+        return
+    ran = {"box_mode": used.get("mode"), "refine": used.get("refine")}
+    if ran != {key: sent[key] for key in ran}:
+        raise SystemExit(
+            f"criterion {label!r}: the service ran boxes.mode {ran['box_mode']!r} / refine "
+            f"{ran['refine']!r}, and this run sent {sent['box_mode']!r} / {sent['refine']!r} "
+            "— a tool bug, or a service default that changed mid-run; the records so far are "
+            "in --out")
+
+
 def job_records(job: JobSpec, result: dict, truth: dict[str, ge.Truth],
                 keys: dict[str, str], label_of_config: str,
-                truth_size: Optional[tuple[int, int]] = None) -> list[dict]:
-    """The ``--out`` records of one finished job, one per criterion.
+                truth_size: Optional[tuple[int, int]] = None, *,
+                sent: dict[str, dict]) -> list[dict]:
+    """The ``--out`` records of one finished job, one per criterion, each
+    with the ``box_mode`` / ``refine`` the run SENT for it (``sent``, from
+    ``sent_loop``), cross-checked against its ``options_used.boxes``.
 
     A job ``sent_as: "pdf"`` is checked against ``truth_size``, the JPG's
     size (``image_size``, the frame the truth boxes are in): when the
@@ -679,11 +766,12 @@ def job_records(job: JobSpec, result: dict, truth: dict[str, ge.Truth],
     it; the loop's record is kept, for looking at."""
     per = ((result.get("assessment") or {}).get("per_criterion_scores")) or {}
     truth_entry = truth.get(job.page) or {"criteria": {}, "decoys": {}, "absent": []}
-    sent = page_size(result)
-    mismatch = job.sent_as == "pdf" and truth_size is not None and sent != tuple(truth_size)
+    size = page_size(result)
+    mismatch = job.sent_as == "pdf" and truth_size is not None and size != tuple(truth_size)
     records = []
     for label in job.labels:
         guide = job.guides.get(label) or Guide()
+        _check_ran_as_sent(label, per.get(label), sent[label])
         record = {
             "image": job.page,
             "page_id": page_id(job.page),
@@ -693,6 +781,7 @@ def job_records(job: JobSpec, result: dict, truth: dict[str, ge.Truth],
             "config": label_of_config,
             "job_id": job.job_id,
             "sent_as": job.sent_as,
+            **sent[label],
             "references": job.reference_ids(),
             "pass_reference": {"id": guide.pass_id, "page": guide.pass_page},
             "fail_reference": {"id": guide.fail_id, "page": guide.fail_page},
@@ -702,22 +791,55 @@ def job_records(job: JobSpec, result: dict, truth: dict[str, ge.Truth],
         }
         if mismatch:
             record.update(ge._scored(None))
-            record.update({"status": "size_mismatch", "page_size": list(sent),
+            record.update({"status": "size_mismatch", "page_size": list(size),
                            "truth_size": list(truth_size)})
         records.append(record)
     return records
 
 
-def failed_job_records(job: JobSpec, why: str, keys: dict[str, str], config: str) -> list[dict]:
+def failed_job_records(job: JobSpec, why: str, keys: dict[str, str], config: str, *,
+                       sent: dict[str, dict]) -> list[dict]:
     """The records of a job that never produced a result (failed, cancelled,
-    timed out): every criterion ``status: job_<why>``, nothing accepted."""
+    timed out): every criterion ``status: job_<why>``, nothing accepted —
+    still with the ``box_mode`` / ``refine`` the run SENT, so the gate can
+    place it in its cell (and count it as an error there)."""
     return [{
         "image": job.page, "page_id": page_id(job.page), "criterion": label,
         "key": keys.get(label), "repeat": job.repeat, "config": config, "job_id": job.job_id,
-        "sent_as": job.sent_as, "references": job.reference_ids(), "status": f"job_{why}",
-        "loop_ran": False, "accepted": False, "calls": 0, "fail_reached": False,
-        **ge._scored(None),
+        "sent_as": job.sent_as, **sent[label], "references": job.reference_ids(),
+        "status": f"job_{why}", "loop_ran": False, "accepted": False, "calls": 0,
+        "fail_reached": False, **ge._scored(None),
     } for label in job.labels]
+
+
+def job_model_calls(client: Any, job_id: Optional[str]) -> Optional[dict[str, dict]]:
+    """``GET /jobs/{id}/usage``'s calls, per criterion and call kind:
+    ``{criterion: {kind: {calls, seconds, finish_length, failed}}}`` — counts
+    and seconds only (a row's ``finish_reason`` "length" and its ``error``
+    are counted, never kept). None when the usage cannot be read (never
+    fatal); calls that belong to no criterion (selection, describe) are
+    left out."""
+    if not job_id:
+        return None
+    try:
+        response = client.get(f"/jobs/{job_id}/usage")
+        rows = response.json().get("calls") if response.status_code == 200 else None
+    except Exception:  # noqa: BLE001 — a usage read must not cost the run
+        return None
+    if not isinstance(rows, list):
+        return None
+    out: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("criterion") is None:
+            continue
+        block = out.setdefault(row["criterion"], {}).setdefault(
+            row.get("kind") or "other", {"calls": 0, "seconds": 0.0, "finish_length": 0,
+                                         "failed": 0})
+        block["calls"] += 1
+        block["seconds"] = round(block["seconds"] + float(row.get("seconds") or 0.0), 3)
+        block["finish_length"] += row.get("finish_reason") == "length"
+        block["failed"] += row.get("error") is not None
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -886,9 +1008,13 @@ def _post_admitted(client: Any, path: str, what: str, **kwargs: Any):
         time.sleep(delay)
 
 
-def _validate_criteria(criteria: list[dict], references: bool) -> None:
+def _validate_criteria(criteria: list[dict], references: bool,
+                       model: Optional[str] = None) -> None:
     """The locate criteria checked against this build's request model before
-    anything is created (the service checks again on every submit)."""
+    anything is created (the service checks again on every submit) — on the
+    job's ``model`` (``--model``) when one is given, so the model rules (a
+    ``boxes.mode`` fast loop needs a ``fast`` block) judge the model the jobs
+    will run on."""
     try:
         from pydantic import ValidationError
 
@@ -898,6 +1024,8 @@ def _validate_criteria(criteria: list[dict], references: bool) -> None:
     body: dict[str, Any] = {"document": {"type": "text", "data": "x"}, "criteria": criteria}
     if references:
         body["references"] = ["r000000000000"]
+    if model:
+        body["model"] = model
     try:
         AssessRequest.model_validate(body)
     except ValidationError as exc:
@@ -968,9 +1096,19 @@ def run(args: argparse.Namespace, client: Any, state: Run) -> dict:
     if not references and any("reference" in o for o in overlays.values()):
         print("note    : --no-references: each overlay's `reference` is left out")
     _validate_criteria([locate_criterion(n, keys.get(n), overlays.get(n),
-                                         references=references) for n in names], references)
+                                         references=references) for n in names], references,
+                       args.model)
 
     limits = _check(client.get("/document-kinds"), "GET /document-kinds").get("references") or {}
+    # The service's refine default, read ONCE: a record's `refine` is what the
+    # run sent (its overlay's boxes.refine), else this.
+    loop_defaults = ((_check(client.get("/criterion-types"), "GET /criterion-types")
+                      .get("box_loop") or {}).get("service_defaults") or {})
+    refine_default = loop_defaults.get("boxes.refine")
+    if not refine_default:
+        raise SystemExit("GET /criterion-types has no box_loop.service_defaults "
+                         "['boxes.refine']: this tool needs a classifier with the options.boxes "
+                         "object (ZT-603 phase 4)")
     registry = _check(client.get("/models"), "GET /models")
     model_id = args.model or registry.get("default")
     spec = next((m for m in registry.get("models") or [] if m.get("id") == model_id), None)
@@ -980,7 +1118,11 @@ def run(args: argparse.Namespace, client: Any, state: Run) -> dict:
     config = args.label or ("baseline" if not references else "guided")
     pdfs = pdf_pages(pathlib.Path(args.pdf_dir).resolve(), sorted(candidates)) \
         if args.pdf_dir else {}
-    print(f"service : {args.base_url}  model {model_id} ({max_images} image(s) per prompt)")
+    print(f"service : {args.base_url}  model {model_id} ({max_images} image(s) per prompt), "
+          f"refine default {refine_default}")
+    for label in names:
+        loop = sent_loop(overlays.get(label), refine_default)
+        print(f"loop    : {label[:60]!r} boxes.mode {loop['box_mode']}, refine {loop['refine']}")
     print(f"config  : {config}; {len(candidates)} page(s), {sum(map(len, candidates.values()))} "
           f"pair(s), {args.repeats} repeat(s), {args.concurrency} job(s) in flight")
     if args.pdf_dir:
@@ -1018,7 +1160,8 @@ def run(args: argparse.Namespace, client: Any, state: Run) -> dict:
     )
     for job in state.jobs:
         job.sent_as = "pdf" if job.page in pdfs else "image"
-    run_jobs(client, state, args, images, truth, keys, overlays, config, pdfs=pdfs)
+    run_jobs(client, state, args, images, truth, keys, overlays, config, pdfs=pdfs,
+             refine_default=refine_default)
 
     # Step 3 — the summary (the records were scored as each job finished).
     state.summary = summarise(state.records)
@@ -1077,13 +1220,19 @@ def wait_for_references(client: Any, state: Run, args: argparse.Namespace) -> No
 def run_jobs(client: Any, state: Run, args: argparse.Namespace,
              images: dict[str, pathlib.Path], truth: dict[str, ge.Truth],
              keys: dict[str, str], overlays: dict[str, dict], config: str,
-             *, pdfs: Optional[dict[str, pathlib.Path]] = None) -> None:
+             *, pdfs: Optional[dict[str, pathlib.Path]] = None,
+             refine_default: str) -> None:
     """At most ``--concurrency`` jobs in flight: submit, wait (one waiter
-    thread per job, ``wait_for_job``), and as each finishes score it, write
-    ``--out``, then delete the job — all on this thread. A job
-    ``sent_as: "pdf"`` uploads ``pdfs[page]`` instead of the image, and is
-    scored against the image's size (``image_size``, read once per page)."""
+    thread per job, ``wait_for_job``), and as each finishes score it, read
+    its calls (``job_model_calls``), write ``--out``, then delete the job —
+    all on this thread. Every record carries the ``box_mode`` / ``refine``
+    sent (``sent_loop``, the service's ``refine_default`` where the overlay
+    sets none). A job ``sent_as: "pdf"`` uploads ``pdfs[page]`` instead of
+    the image, and is scored against the image's size (``image_size``, read
+    once per page)."""
     pdfs = pdfs or {}
+    sent = {label: sent_loop(overlays.get(label), refine_default)
+            for job in state.jobs for label in job.labels}
     truth_sizes: dict[str, tuple[int, int]] = {}
     queue = list(state.jobs)
     flying: dict[Future, JobSpec] = {}
@@ -1116,19 +1265,24 @@ def run_jobs(client: Any, state: Run, args: argparse.Namespace,
                 seconds = round(answered - (job.submitted_at or 0), 1)
                 if phase == "completed":
                     records = job_records(job, body.get("result") or {}, truth, keys, config,
-                                          truth_size=truth_sizes.get(job.page))
+                                          truth_size=truth_sizes.get(job.page), sent=sent)
                 elif phase in ("failed", "cancelled"):
                     # cancelled: someone stopped it (POST /jobs/{id}/cancel).
                     # Terminal — a wait on it answers at once, so it is never
                     # waited on again.
-                    records = failed_job_records(job, phase, keys, config)
-                elif seconds > args.timeout:
-                    records = failed_job_records(job, "timed_out", keys, config)
+                    records = failed_job_records(job, phase, keys, config, sent=sent)
+                elif answered - (job.submitted_at or 0) >= args.timeout:
+                    # Unrounded: the last wait ended at --timeout (wait_for_job), so
+                    # its answer is the job's last.
+                    records = failed_job_records(job, "timed_out", keys, config, sent=sent)
                 else:
                     flying[waiters.submit(wait_for_job, client, job, args)] = job
                     continue
+                calls = job_model_calls(client, job.job_id)
                 for record in records:
                     record["job_seconds"] = seconds
+                    record["model_calls"] = (
+                        None if calls is None else calls.get(record.get("criterion"), {}))
                 state.records.extend(records)
                 done += 1
                 write_out(args, state, config)
@@ -1144,16 +1298,12 @@ def run_jobs(client: Any, state: Run, args: argparse.Namespace,
 def wait_for_job(client: Any, job: JobSpec, args: argparse.Namespace) -> tuple[dict, float]:
     """One long-poll of ``GET /jobs/{id}``, on a waiter thread: the body and
     when it came back (``time.monotonic``). The wait is cut to what is left of
-    ``--timeout``; see JOB_WAIT_S for the fallback sleep."""
+    ``--timeout`` and rounded up (see JOB_WAIT_S)."""
     left = args.timeout - (time.monotonic() - (job.submitted_at or 0))
-    asked = time.monotonic()
-    body = _check(client.get(f"/jobs/{job.job_id}",
-                             params={"wait": round(min(JOB_WAIT_S, max(0.0, left)), 1)}),
+    wait = math.ceil(min(JOB_WAIT_S, max(0.0, left)) / WAIT_STEP_S) * WAIT_STEP_S
+    body = _check(client.get(f"/jobs/{job.job_id}", params={"wait": round(wait, 1)}),
                   f"GET /jobs/{job.job_id}")
-    answered = time.monotonic()
-    if body.get("phase") not in JOB_TERMINAL and answered - asked < FAST_ANSWER_S:
-        time.sleep(args.poll)
-    return body, answered
+    return body, time.monotonic()
 
 
 def _content_type(name: str) -> str:
@@ -1281,7 +1431,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--options", action="append", default=[],
                         metavar="CRITERION_SUBSTRING=JSON",
                         help="an overlay merged into that criterion's options on its locate "
-                             "job, e.g. '...={\"refine\":\"marks\"}' (repeatable)")
+                             "job, e.g. '...={\"boxes\":{\"refine\":\"marks\"}}' (repeatable)")
     parser.add_argument("--fail-from-decoys", action="append", default=None,
                         metavar="DECOY=CRITERION_SUBSTRING",
                         help="FAIL references from that decoy's boxes, one per job beside the "
@@ -1298,9 +1448,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="the job's registry model (default: the service's default)")
     parser.add_argument("--concurrency", type=int, default=4, help="jobs in flight (default 4)")
     parser.add_argument("--poll", type=float, default=2.0,
-                        help="seconds between job polls when the classifier answers a "
-                             "GET /jobs/{id}?wait= at once (one older than the long-poll); "
-                             "also the references' poll interval (default 2)")
+                        help="seconds between polls of the references while they are "
+                             "created (default 2); jobs are long-polled")
     parser.add_argument("--timeout", type=float, default=1800.0,
                         help="seconds one job (or the references) may take (default 1800)")
     parser.add_argument("--out", default=None, help="write the records and summary here")

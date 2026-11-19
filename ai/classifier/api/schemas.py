@@ -12,7 +12,7 @@ caller and a multipart caller can never be treated differently:
     JSON body:  {"documents": [{...}, ...], "criteria": [...]}, or
                 {"document": {...}, "criteria": [...]} — a single document is
                 a one-item list; sending both keys is a 400.
-    multipart:  repeated `file` parts (the legacy `image` alias too) and/or
+    multipart:  repeated `file` parts and/or
                 repeated `text` fields, plus a `criteria` field holding the
                 same JSON array. ``api.assess`` turns each upload into a
                 base64 DocumentInput and validates the SAME AssessRequest.
@@ -26,19 +26,22 @@ criterion, are each a named 400, and ``options.mode: "fast"`` /
 ``"adaptive"`` on a model without a ``fast:`` block (and adaptive with an
 unavailable escalation model) is ``check_model_rules``'. So is
 ``options.answer`` on a cv / detector criterion (``config.ANSWER_FIXED_RATING``,
-their fixed rating), and ``options.min_count`` on a text criterion — at the top
-level too (``config.TEXT_MIN_COUNT_MOVED``: the threshold is
-``options.answer.pass.min``). An answer's rules that need the criterion (an llm
+their fixed rating). An answer's rules that need the criterion (an llm
 hits or label answer never guided, the labels maximum, ``pass`` never with
 ``score: false``, ``up_to`` only with it, an unjudged choice by ``mean`` only,
 adaptive on a non-default rating pass block only with ``escalate_below``) are
 ``CriterionInput``'s, a hits or label readout's scheme on the effective model
-``check_model_rules``'. Five questions are kept apart:
+``check_model_rules``'. ``options.reference.boxes`` on a cv criterion is a named
+400 on its value (``config.BOX_OPTION_ON_CV``: its llm fallback never runs the box
+loop); any other key a criterion's options model does not have is pydantic's
+unknown-key 400. Six questions are kept apart:
 ``answered_by_model()`` (the model rules apply), ``is_fast()`` /
 ``is_adaptive()`` (the one-token readout alone / with escalation;
 ``reads_out()`` either), ``reports_answer()`` (an llm hits or label answer —
-reported even under ``score: false``), and ``guided_by_llm()`` (references can
-guide it — a fast or adaptive criterion, or a hits / label answer, cannot);
+reported even under ``score: false``), ``guided_by_llm()`` (references CAN
+guide it — a fast or adaptive criterion, or a hits / label answer, cannot), and
+``uses_references()`` (they DO, in this request: it can be guided and has
+``options.reference`` — a criterion is guided only on request);
 ``answer_type()`` is the unit it is judged in. The optional
 ``key`` is a caller's label used ONLY to match reference examples
 (``references.resolve``): never shown to the model, never a file name, and
@@ -76,7 +79,6 @@ from pydantic import (
 from common.documents import Document, InvalidPatternError, match_text
 
 from api.criterion_options import (
-    LEGACY_TOP_LEVEL_KEYS,
     NAME_MAX_CHARS,
     NOT_GUIDED,
     OPTIONS_MODELS,
@@ -97,7 +99,6 @@ from config import (
     # The labels maximum, a module-level name read at CALL time
     # (CriterionInput._typed_options) so a test can patch it here.
     ANSWER_MAX_LABELS,
-    ANSWER_ACCEPTS,
     ANSWER_CRITERION_TYPES,
     ANSWER_FIXED_RATING,
     ANSWER_NOT_GUIDED,
@@ -106,11 +107,15 @@ from config import (
     ANSWER_PASS_WITH_SCORE_FALSE,
     ANSWER_TOO_MANY_LABELS,
     ANSWER_UNJUDGED_CHOICE_MEAN_ONLY,
+    BOX_MODE_NO_FAST_BLOCK,
+    BOX_OPTION_ON_CV,
     HITS_UP_TO_JUDGED,
     DEFAULT_CRITERIA,
     DEFAULT_RATING_PASS,
     ESCALATE_BELOW_NOT_LLM,
     FAST_NOT_GUIDED,
+    LOCATE_HINT_CV,
+    LOCATE_HINT_LLM,
     MODE_IN_OPTIONS,
     MODE_NOT_REQUEST_LEVEL,
     MODE_REFUSED_BY_TYPE,
@@ -120,8 +125,10 @@ from config import (
     READOUT_NONE_CAPABLE,
     REFERENCE_MAX_PER_REQUEST,
     REFERENCE_MAX_TAGS,
+    REFERENCE_NEEDS_PAIR_MODEL,
     REFERENCE_TAG_MAX_CHARS,
-    TEXT_MIN_COUNT_MOVED,
+    REFERENCES_FIELD_DESCRIPTION,
+    REFERENCES_UNUSED,
 )
 from cv import get_detector
 import units
@@ -137,14 +144,14 @@ class ClassifierMetadata(BaseModel):
     """Per-job metadata for the classifier, stored in ``jobs.metadata``.
 
     ``type`` is "assess" (POST /assess) or "reference" (the creation job
-    POST /references queues); rows written by an older container may still
-    say "compare" or "locate", and the worker refuses those by name.
+    POST /references queues); the worker fails a row of any other type
+    (``config.JOB_TYPE_UNKNOWN``).
 
     ``reference_id`` is set on a "reference" job — the reference it builds.
     ``references`` lists the reference ids an "assess" job reads, which is
     what lets DELETE /references/{id} refuse (409) while one is queued or
-    running. Both are left out of the stored JSON when unset, so an assess
-    job's metadata is exactly ``{type, request_id}`` as before.
+    running. Both are left out of the stored JSON when unset, so a plain
+    assess job's metadata is exactly ``{type, request_id}``.
     """
 
     type: str
@@ -259,24 +266,11 @@ class CriterionInput(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _legacy_keys(cls, data: Any) -> Any:
-        """Name the old top-level keys instead of a bare 'extra inputs' error
-        — and ``mode``, which was never top-level but belongs in options, and
-        ``min_count``, which is a text answer's ``pass.min`` now."""
-        if isinstance(data, dict):
-            if "mode" in data:
-                raise ValueError(MODE_IN_OPTIONS)
-            if "min_count" in data:
-                raise ValueError(TEXT_MIN_COUNT_MOVED.format(accepts=ANSWER_ACCEPTS["hits"]))
-            stray = [k for k in data if k in LEGACY_TOP_LEVEL_KEYS]
-            if stray:
-                raise ValueError(
-                    "these keys moved into 'options': "
-                    + ", ".join(
-                        f"{k} (options.{k} on a {LEGACY_TOP_LEVEL_KEYS[k]} criterion)"
-                        for k in stray
-                    )
-                )
+    def _mode_in_options(cls, data: Any) -> Any:
+        """``mode`` at a criterion's top level is a named 400 (``config.MODE_IN_OPTIONS``),
+        not a bare "extra inputs": it is per criterion, in ``options``."""
+        if isinstance(data, dict) and "mode" in data:
+            raise ValueError(MODE_IN_OPTIONS)
         return data
 
     @field_validator("key", mode="before")
@@ -306,9 +300,13 @@ class CriterionInput(BaseModel):
             # cv / detector: their fixed rating (config.ANSWER_FIXED_RATING), not
             # "extra inputs".
             raise ValueError(f"options.answer: {ANSWER_FIXED_RATING[self.type]}")
-        if "min_count" in raw and self.type == "text":
-            # Moved, not an extra input: the threshold is answer.pass.min.
-            raise ValueError(TEXT_MIN_COUNT_MOVED.format(accepts=ANSWER_ACCEPTS["hits"]))
+        if self.type == "cv":
+            reference = raw.get("reference")
+            if isinstance(reference, dict) and reference.get("boxes") is not None:
+                # ReferenceOptions (with its boxes) is shared with llm, and a cv
+                # criterion's llm fallback never runs the box loop. On the VALUE:
+                # every cv dump carries boxes: null.
+                raise ValueError(BOX_OPTION_ON_CV)
         try:
             self.options = model.model_validate(raw)
         except ValidationError as exc:
@@ -441,12 +439,21 @@ class CriterionInput(BaseModel):
         return units.answer_type_of(self.type, self.resolved_options().get("answer"))
 
     def guided_by_llm(self) -> bool:
-        """Whether references can guide it: the model answers it
+        """Whether references CAN guide it: the model answers it
         (:meth:`answered_by_model`) by its REASONED 1-10 scoring call. A fast
-        or adaptive criterion, or a hits or label answer, is not guided — explicit and
-        ``auto`` references skip it with a note, and it is never a
-        reference's example."""
+        or adaptive criterion, or a hits or label answer, cannot — explicit and
+        ``auto`` references skip it with a note, ``options.reference`` on it is
+        a 400, and it is never a reference's example. Whether it IS guided in
+        this request is :meth:`uses_references`."""
         return guided_by_references(self.type, self.name, self.resolved_options())
+
+    def uses_references(self) -> bool:
+        """Whether the request's references guide it — it can be guided
+        (:meth:`guided_by_llm`) AND it has ``options.reference`` (ZT-603 phase 4,
+        B21: absent or false = not guided). The test at every "will be guided"
+        site: the plan's entries, the ``auto`` selection, the two-image model
+        rule, ``analysis.references``."""
+        return self.guided_by_llm() and self.reference_options() is not None
 
     def reference_options(self) -> Optional[dict[str, Any]]:
         """The resolved ``options.reference``, or None when it was not sent."""
@@ -559,12 +566,7 @@ class AssessRequest(BaseModel):
         ),
     )
     references: Optional[Union[list[str], Literal["auto"], AutoReferences]] = Field(
-        default=None,
-        description=(
-            "Stored worked examples (POST /references) to show the vision model beside "
-            "each llm-answered criterion: a list of reference ids, \"auto\", or "
-            "{\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}."
-        ),
+        default=None, description=REFERENCES_FIELD_DESCRIPTION,
     )
     model: Optional[str] = Field(
         default=None,
@@ -648,7 +650,12 @@ class AssessRequest(BaseModel):
     @model_validator(mode="after")
     def _reference_rules(self) -> "AssessRequest":
         """The reference rules that need no store lookup (``references.resolve``
-        does the rest, at submit)."""
+        does the rest, at submit): ``options.reference`` needs ``references``, and
+        ``references`` with ``criteria`` needs a criterion that uses them
+        (``config.REFERENCES_UNUSED`` — a criterion is guided only with
+        ``options.reference``). A request with no ``criteria`` is the inheritance
+        path: ``references.resolve._inherit`` rebuilds it, and this rule runs on the
+        rebuilt request."""
         guided = [c.name for c in self.criteria if c.reference_options() is not None]
         if self.references is None:
             if guided:
@@ -656,6 +663,8 @@ class AssessRequest(BaseModel):
                     f"options.reference on {guided} but the request lists no `references`"
                 )
             return self
+        if self.criteria_given() and not any(c.uses_references() for c in self.criteria):
+            raise ValueError(REFERENCES_UNUSED)
         return self
 
     @model_validator(mode="after")
@@ -769,8 +778,8 @@ def check_model_rules(
         cv name is a visual question;
       * with ``references`` on the request, a model that cannot carry an
         example beside the candidate (not vision, or ``max_images_per_prompt``
-        < 2) on a criterion that uses them (``options.reference.use`` not
-        false);
+        < 2) on a criterion that uses them (``uses_references``: it has
+        ``options.reference``) — ``config.REFERENCE_NEEDS_PAIR_MODEL``;
       * ``references: "auto"`` with a text-only JOB model — its per-item
         selection call sends the page image;
       * ``require_vision`` (POST /references): any text-only model at all —
@@ -780,6 +789,12 @@ def check_model_rules(
         ``models.yaml`` — named with where the model came from
         (``options.model``, the request's ``model``, the registry default)
         and the fast-capable ids;
+      * ``options.boxes.mode: "fast"`` (the box loop with its reasoning off)
+        on an effective model with no ``fast:`` block —
+        ``config.BOX_MODE_NO_FAST_BLOCK``, naming the source and the
+        fast-capable vision ids (``Registry.box_fast_ids()``); a text-only
+        model with a ``fast:`` block is refused by the boxes rule above
+        instead, after it;
       * a label ``options.answer`` read out (fast / adaptive) whose labels
         the readout cannot name on the effective model
         (``llm.answers.readout_scheme``: a label that is a readout letter
@@ -794,8 +809,9 @@ def check_model_rules(
         box loop stays on the criterion's own model and references never
         guide an adaptive criterion, so no other rule applies to it.
 
-    A fast or adaptive criterion, or a hits or label answer, is never guided, so the
-    references rule skips it.
+    A fast or adaptive criterion, or a hits or label answer, is never guided, and a
+    criterion without ``options.reference`` is not guided, so the references rule
+    skips both.
 
     The one rule that needs the uploaded documents (a text-only model on an
     image-only document with no OCR) is ``api.assess._check_documents``'s.
@@ -819,14 +835,22 @@ def check_model_rules(
         spec = registry.resolve(c.model_id(job_model))
         opts = c.resolved_options()
         where = f"criterion {c.name!r} runs on model {spec.id!r}"
+        # Where the effective model came from, for the fast-block 400s.
+        source = READOUT_MODEL_SOURCE[
+            "option" if opts.get("model") else "request" if job_model else "default"
+        ]
         if c.reads_out() and spec.fast is None:
-            source = READOUT_MODEL_SOURCE[
-                "option" if opts.get("model") else "request" if job_model else "default"
-            ]
             raise ValueError(READOUT_NO_FAST_BLOCK.format(
                 name=c.name, mode=opts.get("mode"), model=spec.id, source=source,
                 starts=READOUT_ADAPTIVE_STARTS if c.is_adaptive() else "",
                 capable=registry.fast_ids() or READOUT_NONE_CAPABLE,
+            ))
+        boxes = opts.get("boxes")
+        if boxes is not None and boxes["mode"] == "fast" and spec.fast is None:
+            # The fast box loop turns the criterion's own model's reasoning off.
+            raise ValueError(BOX_MODE_NO_FAST_BLOCK.format(
+                name=c.name, model=spec.id, source=source,
+                capable=registry.box_fast_ids() or READOUT_NONE_CAPABLE,
             ))
         if c.reads_out() and c.reports_answer() and spec.fast is not None:
             # How the readout names the labels on THIS model — letters,
@@ -865,17 +889,12 @@ def check_model_rules(
                     f"{where}, which is text-only, so it cannot locate (options.boxes "
                     "sends page crops); drop boxes or pick a vision model"
                 )
-        if references and c.guided_by_llm() and (opts.get("reference") or {}).get("use", True):
-            if not spec.supports_references:
-                why = (
-                    "is text-only" if not spec.vision
-                    else f"takes {spec.max_images_per_prompt} image per prompt"
-                )
-                raise ValueError(
-                    f"{where}, which {why}, so a reference example cannot be shown beside "
-                    "the candidate; pick a model with max_images_per_prompt >= 2, set "
-                    "options.reference.use false, or drop `references`"
-                )
+        if references and c.uses_references() and not spec.supports_references:
+            why = (
+                "is text-only" if not spec.vision
+                else f"takes {spec.max_images_per_prompt} image per prompt"
+            )
+            raise ValueError(REFERENCE_NEEDS_PAIR_MODEL.format(where=where, why=why))
 
 
 def _check_pattern(name: str, options: TextOptions, judged: bool) -> None:
@@ -906,17 +925,9 @@ def _check_pattern(name: str, options: TextOptions, judged: bool) -> None:
 def _locate_hint(c: CriterionInput) -> str:
     """What to change so a ``score: false`` criterion can locate something."""
     if c.type == "llm":
-        return (
-            'set options.boxes: true with options.hint "presence" or "auto" '
-            "(a quality criterion has no location), or give it a hits or label "
-            "options.answer, which reports an answer"
-        )
+        return LOCATE_HINT_LLM
     if c.type == "cv":
-        return (
-            "this cv name is a whole-page measurement or falls back to the llm "
-            "without boxes; use a feature detector name, options.fallback "
-            '"detector", or an llm criterion with options.boxes: true'
-        )
+        return LOCATE_HINT_CV
     return "set score: true"
 
 

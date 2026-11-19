@@ -46,8 +46,12 @@ How ``run_reference`` treats the pipeline:
   2. Strip ``depends_on`` from the rest, so every one is evaluated on the
      example — a dependency gate would otherwise SKIP what the reference
      exists to record. The stored criteria keep theirs.
-  3. Force ``boxes: true`` on presence / auto ``llm`` criteria that have no
-     supplied regions, so the example is located when the model sees it.
+  3. Force the box loop on presence / auto ``llm`` criteria that have no
+     supplied regions, so the example is located when the model sees it: a
+     sent ``options.boxes`` object is kept (a reference criterion with
+     ``boxes.mode: "fast"`` locates with the fast loop, on a fast-capable
+     model), an unset one becomes ``{}`` — every default. Never on hint
+     quality (it has no location).
   4. ``analyze_document`` with the creation job's id, so the run writes an
      ordinary artifact directory a reviewer can open while the job lives.
      The reference copies what it needs; when the job expires on
@@ -74,8 +78,9 @@ from common.vision import PageGeometry, Region
 from analysis import analyze_document, load_document_bytes, load_document_page
 from analysis.geometry import page_geometry, working_image_of
 from analysis.references import describe_page
+from api.criterion_options import BoxOptions
 from api.schemas import CriterionInput
-from config import MAX_ITEMS, REFERENCE_DESCRIBE
+from config import MAX_ITEMS, REFERENCE_DESCRIBE, STALE_PAYLOAD, STALE_REFERENCE_PAYLOAD
 from jobs.payloads import PAYLOAD_SCHEMA
 # A module, not names: tests script the model at `llm.client._send`.
 from llm import client as llm_client
@@ -90,7 +95,8 @@ from regions.store import store as artifact_store
 
 
 class StalePayloadError(RuntimeError):
-    """The payload was written by a container with an older request shape."""
+    """The payload's schema is not ``PAYLOAD_SCHEMA`` (``config.STALE_PAYLOAD``):
+    the job is refused, never half-run — resubmit it."""
 
 
 async def run_assess(payload: dict[str, Any]) -> dict:
@@ -100,13 +106,8 @@ async def run_assess(payload: dict[str, Any]) -> dict:
         StalePayloadError: The payload is not PAYLOAD_SCHEMA — resubmit.
     """
     if payload.get("schema") != PAYLOAD_SCHEMA:
-        raise StalePayloadError(
-            "this job was queued by an older classifier with a request shape "
-            "that no longer exists (payload schema "
-            f"{payload.get('schema')!r}; this container reads {PAYLOAD_SCHEMA}: "
-            "a list of documents, every page an item, criteria in the units shape — "
-            "options.answer); resubmit it"
-        )
+        raise StalePayloadError(STALE_PAYLOAD.format(
+            got=payload.get("schema"), expected=PAYLOAD_SCHEMA))
     criteria = [CriterionInput.model_validate(c) for c in payload["criteria"]]
     # One "load" step per document, credited from the worker thread as each
     # finishes (the thread inherits the job's gauge with its context).
@@ -163,11 +164,8 @@ async def run_reference(payload: dict[str, Any]) -> dict:
         the reference failed with it.
     """
     if payload.get("schema") != PAYLOAD_SCHEMA or payload.get("type") != "reference":
-        raise StalePayloadError(
-            "this reference job's payload is not the shape this container reads "
-            f"(schema {payload.get('schema')!r}, type {payload.get('type')!r}); "
-            "POST /references again"
-        )
+        raise StalePayloadError(STALE_REFERENCE_PAYLOAD.format(
+            got=payload.get("schema"), type=payload.get("type"), expected=PAYLOAD_SCHEMA))
     reference_id = payload["reference_id"]
     job_id: Optional[str] = payload.get("job_id")
     ref = await reference_registry.get(reference_id)
@@ -300,8 +298,9 @@ def _criteria_to_run(
             continue
         copy = c.model_copy(update={"depends_on": None})
         if c.type == "llm" and not has_regions and c.options.hint in ("presence", "auto"):
+            boxes = c.options.boxes or BoxOptions()
             copy = copy.model_copy(
-                update={"options": c.options.model_copy(update={"boxes": True})}
+                update={"options": c.options.model_copy(update={"boxes": boxes})}
             )
         run.append(copy)
     return run

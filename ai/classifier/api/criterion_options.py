@@ -6,36 +6,51 @@ A criterion's top level holds only what every type shares — ``name``,
 something to one evaluation path lives in ``options``, validated by the model
 for that path:
 
-    llm       LLMOptions       hint, boxes, max_attempts, refine,
-                               verify_partial, verify_min_span, ocr,
-                               reference, model, mode, escalate_below,
+    llm       LLMOptions       hint, boxes (BoxOptions: mode, max_attempts,
+                               refine, verify_partial, verify_min_span), ocr,
+                               reference (ReferenceOptions: criterion,
+                               combine, boxes), model, mode, escalate_below,
                                answer, aggregate
     text      TextOptions      pattern, match, case_sensitive, fuzzy_threshold,
                                ocr, scope, answer, aggregate
     cv        CVOptions        fallback, reference, model, aggregate
     detector  DetectorOptions  threshold, aggregate
 
-**The box loop's settings, per criterion** (ZT-527). ``refine``,
-``verify_partial`` and ``verify_min_span`` on ``llm`` options, and
-``reference.boxes`` (``{ask, refine, verify}``) and ``reference.text``,
-tune the bounding-box loop (``llm.boxes``) for THIS criterion: the refine
-pass by numbered OCR-line marks, the verify's "cut off" field, a taller
-verify crop, and which of the loop's calls are shown the criterion's
-reference examples (and whether their captions quote the region's text).
-Each is optional; unset (None) is the SERVICE DEFAULT, the env var of the
-same meaning (``CLASSIFIER_LLM_BBOX_REFINE_MODE``, ``_VERIFY_PARTIAL``,
-``_VERIFY_MIN_SPAN``, ``CLASSIFIER_REFERENCE_BOX_ASK`` / ``_REFINE`` /
-``_VERIFY``, ``CLASSIFIER_REFERENCE_BOX_TEXT`` — all off by default). Set,
-the criterion's value wins. ``resolve()`` fills the default in, so
-``options_used`` shows what actually ran, and ``box_loop_settings`` turns
-the resolved options into the keywords ``analysis.llm_eval`` hands the loop
-— the one place the service reads those env vars (``llm.boxes`` keeps its
-own defaults only for a direct caller, ``bin/grounding_experiment.py``).
-They tune the loop, so they are refused unless ``boxes`` is true, and on a
-``cv`` criterion (its llm fallback never locates); on ``text`` /
-``detector`` they are unknown keys. The marks cap
-(``CLASSIFIER_LLM_BBOX_MARKS_MAX``) stays service-wide. None of them ever
-moves a score or a verdict: the loop runs after scoring.
+**The box loop's settings, per criterion** (ZT-527; ZT-603 phase 4).
+``options.boxes`` IS the bounding-box loop (``llm.boxes``): ``true`` (≡
+``{}``, every default) or a ``BoxOptions`` object of the loop's own settings
+— ``mode`` (``reasoned`` | ``fast``; unset = reasoned on every container, no
+env default), ``max_attempts``, ``refine`` (the refine pass by numbered
+OCR-line marks), ``verify_partial`` (the verify's "cut off" answer),
+``verify_min_span`` (a taller verify crop) — while ``false`` / absent is no
+loop. A before-validator turns ``true`` into ``{}`` and ``false`` into None,
+so everything downstream sees a ``BoxOptions`` or None. The loop's
+REFERENCE settings live in ``options.reference.boxes`` (``ReferenceBoxes``:
+``ask`` / ``refine`` / ``verify`` — which of the loop's calls are shown the
+criterion's reference examples — ``text`` — whether their captions quote the
+region's text — and the opt-in position check's ``position`` / ``min_iou``),
+which needs ``options.boxes`` (``config.REFERENCE_BOXES_NEED_BOXES``). Each
+setting is optional; unset (None) is the SERVICE DEFAULT, the env var of the
+same meaning (``CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS``, ``_REFINE_MODE``,
+``_VERIFY_PARTIAL``, ``_VERIFY_MIN_SPAN``, ``CLASSIFIER_REFERENCE_BOX_ASK`` /
+``_REFINE`` / ``_VERIFY`` / ``_TEXT``, ``CLASSIFIER_REFERENCE_POSITION_MIN_IOU``
+— the opt-in aids off by default). Set, the criterion's value wins. Under
+``boxes.mode: "fast"`` the loop is never shown examples: a
+``reference.boxes`` step (or ``text``) SENT true is a 400
+(``config.BOX_MODE_FAST_GUIDED``), and an env default resolves false
+(``ReferenceBoxes.resolve(fast=True)`` — the one place the forcing
+happens). ``resolve()`` fills the defaults in, so ``options_used.boxes`` is
+the full object the loop ran with (``mode`` included) or null, and
+``box_loop_settings`` turns the resolved options into the keywords
+``analysis.llm_eval`` hands the loop — the one place the service reads those
+env vars (``llm.boxes`` keeps its own defaults only for a direct caller,
+``bin/grounding_experiment.py``). On a ``cv`` criterion (its llm fallback
+never locates) ``options.reference.boxes`` is ``config.BOX_OPTION_ON_CV``
+(``api.schemas.CriterionInput``), and ``boxes`` on ``text`` / ``detector`` /
+``cv`` is an unknown key. Hint ``quality`` with ``boxes`` is
+``config.BOXES_NEED_LOCATABLE_HINT`` (a quality rubric has no location).
+The marks cap (``CLASSIFIER_LLM_BBOX_MARKS_MAX``) stays service-wide. None
+of them ever moves a score or a verdict: the loop runs after scoring.
 
 ``model`` picks the registry model (``models.yaml``, GET /models) that
 answers the criterion — on ``llm``, and on a ``cv`` name answered by its llm
@@ -87,17 +102,23 @@ labels cleaned, ``pass.labels`` in label order), last; it is part of a
 criterion's identity unless it equals the type's null resolution
 (``identity``).
 
-``reference`` (``ReferenceOptions``) says how the request's ``references`` —
-stored worked examples, see ``references/`` — guide THIS criterion: whether
-at all, which reference criterion is its example, how several examples'
-answers combine, and the opt-in position check. It exists only where the
-vision model answers: ``llm``, and a ``cv`` name that falls back to the llm.
-On ``text`` / ``detector`` it is refused by name ("references guide the
-vision model; ...") rather than as an unknown key, and on a ``cv`` name an
-OpenCV detector or the detector service answers it is refused the same way
-(``api.schemas``). It appears in ``resolve()`` — and so in ``options_used`` —
-only when the caller sent it, so a criterion without it resolves exactly as
-before.
+``reference`` (``ReferenceOptions``: ``criterion``, ``combine``, ``boxes``)
+says how the request's ``references`` — stored worked examples, see
+``references/`` — guide THIS criterion: which reference criterion is its
+example, how several examples' answers combine, and (``boxes``, llm only)
+how they guide the box loop and the opt-in position check — the place
+references hook into each feature. A criterion is guided ONLY when it has
+the block (ZT-603 phase 4, B21): ``true`` (≡ ``{}``, the defaults) or an
+object; ``false`` / absent is not guided (a before-validator, the ``boxes``
+pattern). It exists only where the vision model
+answers: ``llm``, and a ``cv`` name that falls back to the llm. On ``text``
+/ ``detector`` it is refused by name ("references guide the vision model;
+...") rather than as an unknown key, and on a ``cv`` name an OpenCV detector
+or the detector service answers it is refused the same way
+(``api.schemas``). It appears in ``resolve()`` — and so in ``options_used``
+— exactly when it was sent, i.e. when the criterion is guided; on llm its
+``boxes`` is the full resolved ``ReferenceBoxes`` while the loop is on, null
+while it is off.
 
 ``aggregate`` is on every type: how a criterion's per-ITEM results (one per
 page of every document) collapse into one answer — pages into a per-document
@@ -166,8 +187,23 @@ from config import (
     ANSWER_RULE_WHY,
     ANSWER_RULES,
     ANSWER_TYPES_BY_CRITERION,
+    BOX_LOOP_APPLIES_TO,
+    BOX_LOOP_OPTION_SUMMARIES,
+    BOX_LOOP_PRECEDENCE,
+    BOX_LOOP_SCORE,
+    BOX_MAX_ATTEMPTS_FIELD_DESCRIPTION,
+    BOX_MODE_FAST_GUIDED,
+    BOX_MODE_FAST_SUMMARY,
+    BOX_MODE_FIELD_DESCRIPTION,
+    BOX_MODE_IDENTITY_NOTE,
+    BOX_MODES,
+    BOX_OPTIONS_DOC,
+    BOX_REFINE_FIELD_DESCRIPTION,
+    BOX_VERIFY_MIN_SPAN_FIELD_DESCRIPTION,
+    BOXES_NEED_LOCATABLE_HINT,
     CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS,
     DEFAULT_ANSWER_TYPE_BY_CRITERION,
+    DEFAULT_BOX_MODE,
     DEFAULT_MODE,
     DETECTOR_MIN_SCORE,
     ESCALATE_BELOW_MAX,
@@ -180,6 +216,9 @@ from config import (
     HITS_AGGREGATE,
     HITS_CAP,
     LABEL_KINDS,
+    LLM_BOXES_FIELD_DESCRIPTION,
+    LLM_MODE_FIELD_DESCRIPTION,
+    LLM_BBOX_FAST_MARKS_MAX_TOKENS,
     LLM_BBOX_MARKS_MAX,
     LLM_BBOX_MAX_ATTEMPTS,
     LLM_BBOX_REFINE_MODE,
@@ -187,24 +226,40 @@ from config import (
     LLM_BBOX_VERIFY_PARTIAL,
     MODE_ADAPTIVE_SUMMARY,
     MODE_APPLIES_TO,
+    MODE_BOX_LOOP_POINTER,
     MODE_FAST_SUMMARY,
     MODE_IDENTITY_NOTE,
     MODES,
     READOUT_MODES,
     REFERENCE_BOX_ASK,
+    REFERENCE_BOX_ASK_DESCRIPTION,
+    REFERENCE_BOX_MIN_IOU_DESCRIPTION,
+    REFERENCE_BOX_POSITION_DESCRIPTION,
     REFERENCE_BOX_REFINE,
+    REFERENCE_BOX_REFINE_DESCRIPTION,
     REFERENCE_BOX_TEXT,
+    REFERENCE_BOX_TEXT_DESCRIPTION,
     REFERENCE_BOX_VERIFY,
+    REFERENCE_BOX_VERIFY_DESCRIPTION,
+    REFERENCE_BOXES_DOC,
+    REFERENCE_BOXES_FIELD_DESCRIPTION,
+    REFERENCE_BOXES_NEED_BOXES,
+    REFERENCE_FIELD_DESCRIPTION,
+    REFERENCE_GUIDED_ONLY_WITH,
     REFERENCE_MAX_PER_CRITERION,
     REFERENCE_MAX_PER_REQUEST,
     REFERENCE_POSITION_CAP,
     REFERENCE_POSITION_MAX_OFFSET,
+    REFERENCE_OPTIONS_DOC,
+    REFERENCE_OPTIONS_INTRO,
     REFERENCE_POSITION_MIN_IOU,
+    REFERENCE_POSITION_REQUIRES,
     TEXT_ANSWER_FIELD_DESCRIPTION,
     TEXT_RATING_AGGREGATE,
     LABEL_AGGREGATE_NOTE,
     LABEL_AGGREGATE,
     UNIT_NOTE,
+    VERIFY_PARTIAL_FIELD_DESCRIPTION,
 )
 # config.ANSWER_MAX_LABELS read at call time (caps(), the `answer` block), as
 # llm.answers.answer_types_payload reads it, so the three cannot disagree.
@@ -225,6 +280,9 @@ RefineMode = Literal["grid", "marks"]
 # Written out for type checkers (a Literal cannot take a variable); a test
 # pins typing.get_args(Mode) == config.MODES.
 Mode = Literal["reasoned", "fast", "adaptive"]
+# How the box loop's calls answer (options.boxes.mode), null = config.DEFAULT_BOX_MODE —
+# written out like Mode; a test pins typing.get_args(BoxMode) == config.BOX_MODES.
+BoxMode = Literal["reasoned", "fast"]
 
 # Server caps a caller cannot exceed — NAME_MAX_CHARS is the config env knob
 # under its local name (api.schemas imports it here).
@@ -370,66 +428,127 @@ class _Options(BaseModel):
 
 
 def service_refine_mode() -> str:
-    """The service default for ``options.refine`` — CLASSIFIER_LLM_BBOX_REFINE_
+    """The service default for ``options.boxes.refine`` — CLASSIFIER_LLM_BBOX_REFINE_
     MODE, read as ``llm.boxes`` reads it: ``marks``, or anything else is
     ``grid``."""
     return "marks" if LLM_BBOX_REFINE_MODE == "marks" else "grid"
 
 
-class ReferenceBoxes(BaseModel):
-    """``options.reference.boxes`` — which of the box loop's calls are shown
-    the criterion's reference examples. Each step unset is the service
-    default (its CLASSIFIER_REFERENCE_BOX_* knob, off unless the deployment
-    turned it on); ``{}`` therefore means "the defaults"."""
+def _shorthand(value: Any) -> Any:
+    """The ``true`` / ``false`` shorthand of an optional settings object
+    (``options.boxes``, ``options.reference``): ``true`` is ``{}`` (every
+    default), ``false`` is None (off) — the identity checks, so ``1`` / ``0``
+    stay pydantic's type 400. Anything else goes to pydantic as sent."""
+    if value is True:
+        return {}
+    if value is False:
+        return None
+    return value
+
+
+def _shorthand_schema(schema: dict[str, Any]) -> None:
+    """The JSON schema of a field :func:`_shorthand` reads: pydantic writes the field's own
+    type (the object, or null) and cannot see the before-validator, so the served schema
+    (GET /criterion-types ``options_schema``) adds the boolean — a caller checking a request
+    against it is told what ``/assess`` accepts (``boxes: true`` included)."""
+    schema["anyOf"] = [{"type": "boolean"}, *schema["anyOf"]]
+
+
+class BoxOptions(BaseModel):
+    # options.boxes — the loop's own settings. The description (its JSON schema's) is config
+    # wording, set as __doc__ below.
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    ask: Optional[bool] = Field(
-        default=None,
-        description="Show the examples to the ASK call — composites (the reference page with "
-                    "the feature outlined), region crops under position 'check'. The fix for "
-                    "IDENTIFICATION: the model boxing a look-alike. Unset: "
-                    "CLASSIFIER_REFERENCE_BOX_ASK.",
+    mode: Optional[BoxMode] = Field(default=None, description=BOX_MODE_FIELD_DESCRIPTION)
+    max_attempts: Optional[int] = Field(
+        default=None, ge=1, description=BOX_MAX_ATTEMPTS_FIELD_DESCRIPTION,
     )
-    refine: Optional[bool] = Field(
-        default=None,
-        description="Show the examples' region crops to the REFINE call (grid or marks). "
-                    "Unset: CLASSIFIER_REFERENCE_BOX_REFINE.",
+    refine: Optional[RefineMode] = Field(default=None, description=BOX_REFINE_FIELD_DESCRIPTION)
+    verify_partial: Optional[bool] = Field(
+        default=None, description=VERIFY_PARTIAL_FIELD_DESCRIPTION,
     )
-    verify: Optional[bool] = Field(
-        default=None,
-        description="Show the examples' region crops to the VERIFY call. Unset: "
-                    "CLASSIFIER_REFERENCE_BOX_VERIFY.",
+    verify_min_span: Optional[float] = Field(
+        default=None, ge=0.0, le=1.0, description=BOX_VERIFY_MIN_SPAN_FIELD_DESCRIPTION,
     )
 
-    def resolve(self) -> dict[str, bool]:
-        """``{ask, refine, verify}`` — each the value sent, else its knob."""
+    @field_validator("max_attempts")
+    @classmethod
+    def _cap_attempts(cls, value: Optional[int]) -> Optional[int]:
+        if value is not None and value > LLM_BBOX_MAX_ATTEMPTS:
+            raise ValueError(
+                f"max_attempts {value} exceeds this server's cap "
+                f"(CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS={LLM_BBOX_MAX_ATTEMPTS}); "
+                f"send {LLM_BBOX_MAX_ATTEMPTS} or less, or omit it for the cap"
+            )
+        return value
+
+    def resolve(self) -> dict[str, Any]:
+        """``{mode, max_attempts, refine, verify_partial, verify_min_span}`` — each the value
+        sent, else its default: ``mode`` ``DEFAULT_BOX_MODE`` (no env default), the rest
+        this container's service default (read here, at resolve time)."""
         return {
-            "ask": REFERENCE_BOX_ASK if self.ask is None else self.ask,
-            "refine": REFERENCE_BOX_REFINE if self.refine is None else self.refine,
-            "verify": REFERENCE_BOX_VERIFY if self.verify is None else self.verify,
+            "mode": self.mode or DEFAULT_BOX_MODE,
+            "max_attempts": self.max_attempts or LLM_BBOX_MAX_ATTEMPTS,
+            "refine": self.refine or service_refine_mode(),
+            "verify_partial": (
+                LLM_BBOX_VERIFY_PARTIAL if self.verify_partial is None else self.verify_partial
+            ),
+            "verify_min_span": (
+                LLM_BBOX_VERIFY_MIN_SPAN if self.verify_min_span is None
+                else self.verify_min_span
+            ),
         }
 
 
-class ReferenceOptions(BaseModel):
-    """``options.reference`` — how the request's references guide one criterion.
+BoxOptions.__doc__ = BOX_OPTIONS_DOC
 
-    Only meaningful when the request lists ``references``; sending it without
-    them is a 400. Every field has a default, so ``{}`` means "guided, the
-    defaults" — the same as omitting it on a request that has references.
 
-    ``boxes`` and ``text`` guide the BOX LOOP rather than the scoring call
-    (the module docstring's per-criterion loop settings): they need
-    ``options.boxes: true`` (``LLMOptions``) and are refused on ``cv``.
-    """
+class ReferenceBoxes(BaseModel):
+    # options.reference.boxes — the box loop's reference settings and the position check.
+    # The description (its JSON schema's) is config wording, set as __doc__ below.
 
     model_config = ConfigDict(extra="forbid", strict=True)
 
-    use: bool = Field(
-        default=True,
-        description="false = score this criterion without examples even though the "
-                    "request lists references.",
+    ask: Optional[bool] = Field(default=None, description=REFERENCE_BOX_ASK_DESCRIPTION)
+    refine: Optional[bool] = Field(default=None, description=REFERENCE_BOX_REFINE_DESCRIPTION)
+    verify: Optional[bool] = Field(default=None, description=REFERENCE_BOX_VERIFY_DESCRIPTION)
+    text: Optional[bool] = Field(default=None, description=REFERENCE_BOX_TEXT_DESCRIPTION)
+    position: Literal["off", "check"] = Field(
+        default="off", description=REFERENCE_BOX_POSITION_DESCRIPTION,
     )
+    min_iou: Optional[float] = Field(
+        default=None, ge=0.0, le=1.0, description=REFERENCE_BOX_MIN_IOU_DESCRIPTION,
+    )
+
+    def resolve(self, *, fast: bool) -> dict[str, Any]:
+        """``{ask, refine, verify, text, position, min_iou}`` — each the value sent, else its
+        knob. With ``fast`` (``options.boxes.mode: "fast"``, which is never shown
+        examples) ``ask`` / ``refine`` / ``verify`` / ``text`` resolve False: an env-default
+        step is not applied, and one sent true never got here
+        (``LLMOptions._fast_loop_unguided``). The one place that forcing happens."""
+        def step(sent: Optional[bool], default: bool) -> bool:
+            return False if fast else (default if sent is None else sent)
+
+        return {
+            "ask": step(self.ask, REFERENCE_BOX_ASK),
+            "refine": step(self.refine, REFERENCE_BOX_REFINE),
+            "verify": step(self.verify, REFERENCE_BOX_VERIFY),
+            "text": step(self.text, REFERENCE_BOX_TEXT),
+            "position": self.position,
+            "min_iou": REFERENCE_POSITION_MIN_IOU if self.min_iou is None else self.min_iou,
+        }
+
+
+ReferenceBoxes.__doc__ = REFERENCE_BOXES_DOC
+
+
+class ReferenceOptions(BaseModel):
+    # The description (its JSON schema's, GET /criterion-types
+    # reference.options_schema) is config wording, set as __doc__ below.
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
     criterion: Optional[str] = Field(
         default=None,
         min_length=1,
@@ -440,70 +559,30 @@ class ReferenceOptions(BaseModel):
                     "the matching order is criterion → key → name. Named but in no "
                     "listed reference: a 400.",
     )
-    position: Literal["off", "check"] = Field(
-        default="off",
-        description="'check': compare this criterion's located box with the example's "
-                    "(each as a fraction of its own page) — a miss caps the score at "
-                    "CLASSIFIER_REFERENCE_POSITION_CAP. Needs options.boxes: true and a "
-                    "presence / auto hint; no model call.",
-    )
-    min_iou: Optional[float] = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description="Overlap that counts as a position HIT. Defaults to "
-                    "CLASSIFIER_REFERENCE_POSITION_MIN_IOU.",
-    )
     combine: Literal["any", "all", "mean"] = Field(
         default="any",
         description="How several examples' answers become one score: 'any' the best "
                     "(with its reason), 'all' the lowest, 'mean' the rounded mean.",
     )
     boxes: Optional[ReferenceBoxes] = Field(
-        default=None,
-        description="Which box-loop calls are shown the examples: {\"ask\", \"refine\", "
-                    "\"verify\"}, each a boolean, each unset = its "
-                    "CLASSIFIER_REFERENCE_BOX_* service default (off). Same calls, more "
-                    "images: each guided call carries 1 + examples images. Examples with "
-                    "regions only; a FAIL only when its reference criterion's hint is "
-                    "presence. Needs options.boxes: true; refused on cv.",
-    )
-    text: Optional[bool] = Field(
-        default=None,
-        description="Each box-loop example's caption also quotes the text inside its region "
-                    "(OCR'd from the reference page once per job, cut to 80 characters). "
-                    "Only matters when a `boxes` step is on. Unset: "
-                    "CLASSIFIER_REFERENCE_BOX_TEXT (off). Needs options.boxes: true; refused "
-                    "on cv.",
+        default=None, description=REFERENCE_BOXES_FIELD_DESCRIPTION,
     )
 
     def resolve(self, name: str) -> dict[str, Any]:
+        """``{criterion, combine}`` — shared with cv; an llm criterion's resolve adds
+        ``boxes`` (``LLMOptions._resolved_reference``: it needs the loop's state)."""
         return {
-            "use": self.use,
             "criterion": self.criterion or name,
-            "position": self.position,
-            "min_iou": REFERENCE_POSITION_MIN_IOU if self.min_iou is None else self.min_iou,
             "combine": self.combine,
-            # The box loop's: what will run, the service defaults filled in.
-            "boxes": (self.boxes or ReferenceBoxes()).resolve(),
-            "text": REFERENCE_BOX_TEXT if self.text is None else self.text,
         }
 
-    def loop_keys_sent(self) -> list[str]:
-        """The box-loop keys the caller set (``reference.boxes`` /
-        ``reference.text``), for the refusals that need ``boxes``."""
-        return [
-            f"reference.{key}" for key, value in (("boxes", self.boxes), ("text", self.text))
-            if value is not None
-        ]
+
+ReferenceOptions.__doc__ = f"{REFERENCE_OPTIONS_INTRO}\n\n{REFERENCE_OPTIONS_DOC}."
 
 
 def _reference_field() -> Any:
-    return Field(
-        default=None,
-        description="How the request's `references` guide this criterion — see GET "
-                    "/criterion-types `reference`. Only with `references` on the request.",
-    )
+    return Field(default=None, description=REFERENCE_FIELD_DESCRIPTION,
+                 json_schema_extra=_shorthand_schema)
 
 
 def _model_field(what: str) -> Any:
@@ -541,59 +620,11 @@ class LLMOptions(_Options):
             "the name. See GET /hints."
         ),
     )
-    boxes: bool = Field(
-        default=False,
-        description=(
-            "Run the bounding-box enforcement loop after scoring: ask for a box "
-            "on a labelled 0-1000 grid, refine on a zoomed crop, verify the "
-            "crop alone, retry with the rejection as feedback. Only for hint "
-            "presence/auto, only when the presence score is 7+, only on a page "
-            "image. Never changes the score. Costs up to 3 small model calls "
-            "per attempt."
-        ),
-    )
-    max_attempts: Optional[int] = Field(
-        default=None,
-        ge=1,
-        description=(
-            "Attempts the enforcement loop gets. Defaults to, and may not "
-            "exceed, the server's CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS."
-        ),
-    )
-    # The box loop's per-criterion settings (module docstring). Unset = the
-    # service default; each needs `boxes: true` (_loop_options_need_boxes).
-    refine: Optional[RefineMode] = Field(
-        default=None,
-        description=(
-            "How the loop's refine pass asks. 'grid': the zoomed crop with its own "
-            "grid, a box on it. 'marks': every text line in the window (a digital "
-            "PDF's own, else the OCR layer's, else an OCR pass of the window) outlined "
-            "and numbered, 'which mark(s)?', the box the union of those lines — "
-            "exact on a text field (an amount due), wrong for a chart or a logo "
-            "(it picks text lines); falls back to the grid (one more call) when the "
-            "window holds no lines or more than CLASSIFIER_LLM_BBOX_MARKS_MAX. "
-            "Unset: CLASSIFIER_LLM_BBOX_REFINE_MODE (grid). Needs boxes: true."
-        ),
-    )
-    verify_partial: Optional[bool] = Field(
-        default=None,
-        description=(
-            "The verify also answers whether the crop cuts the feature off; a "
-            "rejected cut-off crop's retry is told 'same place, larger' instead of "
-            "'look elsewhere'. Never moves the score; no extra call. Unset: "
-            "CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL (false). Needs boxes: true."
-        ),
-    )
-    verify_min_span: Optional[float] = Field(
-        default=None,
-        ge=0.0,
-        le=1.0,
-        description=(
-            "Grow the verify crop, centred and inside the page, to at least this "
-            "share of the page on each axis (0-1; ~0.08 keeps a one-line field's "
-            "label in view). The box itself is unchanged. Unset: "
-            "CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN (0, the padded box). Needs boxes: true."
-        ),
+    # The box loop and its own settings (module docstring): true is {}, false
+    # is None (_shorthands) — a BoxOptions or None everywhere downstream; its served
+    # schema lists the boolean too (_shorthand_schema).
+    boxes: Optional[BoxOptions] = Field(
+        default=None, description=LLM_BOXES_FIELD_DESCRIPTION, json_schema_extra=_shorthand_schema,
     )
     ocr: OcrMode = Field(
         default="auto",
@@ -609,26 +640,7 @@ class LLMOptions(_Options):
 
     model: Optional[str] = _model_field("scores this criterion (and runs its box loop)")
 
-    mode: Optional[Mode] = Field(
-        default=None,
-        description=(
-            "How the model answers. 'reasoned' (the default; null is the same): the "
-            "model reasons and writes {score, verdict, confidence, reason}. 'fast': "
-            "reasoning off and ONE generated token — a digit 0-9 read from its "
-            "probabilities (score = digit + 1; a label options.answer reads one letter, "
-            "digit or number code per label instead, a hits answer one digit or the "
-            "number written out), ~0.2-0.6 s instead of seconds, no "
-            "model-written reason; only on a model with a models.yaml `fast` block "
-            "(GET /models supports.fast — a 400 otherwise), never guided by "
-            "references. 'adaptive': the fast readout first; when its confidence is "
-            "under escalate_below, or it could not be read, the reasoned call on the "
-            "escalation model (GET /models escalation — it may be an external host) "
-            "answers instead; needs the fast block too and an available escalation "
-            "model, never guided by references. Per criterion only: there is no "
-            "request-level mode. The box loop (boxes: true) still runs reasoned, on "
-            "the criterion's own model."
-        ),
-    )
+    mode: Optional[Mode] = Field(default=None, description=LLM_MODE_FIELD_DESCRIPTION)
     escalate_below: Optional[int] = Field(
         default=None,
         ge=ESCALATE_BELOW_MIN,
@@ -650,6 +662,12 @@ class LLMOptions(_Options):
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
         return check_model_id(value)
+
+    @field_validator("boxes", "reference", mode="before")
+    @classmethod
+    def _shorthands(cls, value: Any) -> Any:
+        """``true`` → ``{}`` (every default), ``false`` → None (off)."""
+        return _shorthand(value)
 
     @field_validator("answer", mode="before")
     @classmethod
@@ -679,8 +697,44 @@ class LLMOptions(_Options):
         what = self.answer.type if kind is None else f"{self.answer.type} {kind}"
         if self.hint != "auto":
             raise ValueError(ANSWER_HINT_REFUSED.format(hint=self.hint, type=what))
-        if self.boxes and kind != "yesno":
+        if self.boxes is not None and kind != "yesno":
             raise ValueError(ANSWER_BOXES_REFUSED.format(type=what))
+        return self
+
+    @model_validator(mode="after")
+    def _boxes_need_a_location(self) -> "LLMOptions":
+        """Hint ``quality`` asks how good the page is, which has no location: the loop
+        could never run on it (``can_locate``, ``llm.boxes.wants_boxes``), so a loop sent
+        with it — true or a whole configuration — is refused, never silently skipped."""
+        if self.boxes is not None and self.hint == "quality":
+            raise ValueError(BOXES_NEED_LOCATABLE_HINT)
+        return self
+
+    @model_validator(mode="after")
+    def _reference_boxes_need_boxes(self) -> "LLMOptions":
+        """``options.reference.boxes`` guides the loop (and holds the position check, which
+        compares the loop's box): without ``options.boxes`` it would do nothing — the one
+        check across the two objects."""
+        if (self.reference is not None and self.reference.boxes is not None
+                and self.boxes is None):
+            raise ValueError(REFERENCE_BOXES_NEED_BOXES)
+        return self
+
+    @model_validator(mode="after")
+    def _fast_loop_unguided(self) -> "LLMOptions":
+        """``boxes.mode: "fast"`` is never shown reference examples: a SENT
+        ``reference.boxes`` step or ``text`` that is true is refused, naming each; one sent
+        false is accepted, and an env default resolves false (``ReferenceBoxes.resolve``)
+        — a refusal never flips with a service default (B8)."""
+        if self.boxes is None or self.boxes.mode != "fast" or self.reference is None:
+            return self
+        steps = self.reference.boxes
+        sent = [] if steps is None else [
+            f"options.reference.boxes.{key}" for key in ("ask", "refine", "verify", "text")
+            if getattr(steps, key) is True
+        ]
+        if sent:
+            raise ValueError(BOX_MODE_FAST_GUIDED.format(sent=", ".join(sent)))
         return self
 
     @model_validator(mode="after")
@@ -692,49 +746,18 @@ class LLMOptions(_Options):
             raise ValueError(ESCALATE_BELOW_NEEDS_ADAPTIVE)
         return self
 
-    @model_validator(mode="after")
-    def _position_needs_boxes(self) -> "LLMOptions":
-        if self.reference is not None and self.reference.position == "check":
-            if not self.boxes or self.hint == "quality":
-                raise ValueError(
-                    "reference.position 'check' compares the LOCATED box with the "
-                    "example's, so it needs options.boxes: true and hint presence or "
-                    "auto (a quality criterion has no location)"
-                )
-        return self
-
-    @model_validator(mode="after")
-    def _loop_options_need_boxes(self) -> "LLMOptions":
-        """The loop's settings without the loop would silently do nothing —
-        refused, as ``position: "check"`` is, naming every one sent."""
-        if self.boxes:
-            return self
-        sent = [
-            key for key, value in (
-                ("refine", self.refine), ("verify_partial", self.verify_partial),
-                ("verify_min_span", self.verify_min_span),
-            ) if value is not None
-        ]
-        if self.reference is not None:
-            sent += self.reference.loop_keys_sent()
-        if sent:
-            raise ValueError(
-                f"{', '.join(sent)} {'tunes' if len(sent) == 1 else 'tune'} the "
-                "bounding-box loop, which runs only with options.boxes: true; set "
-                f"boxes: true or drop {'it' if len(sent) == 1 else 'them'}"
-            )
-        return self
-
-    @field_validator("max_attempts")
-    @classmethod
-    def _cap_attempts(cls, value: Optional[int]) -> Optional[int]:
-        if value is not None and value > LLM_BBOX_MAX_ATTEMPTS:
-            raise ValueError(
-                f"max_attempts {value} exceeds this server's cap "
-                f"(CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS={LLM_BBOX_MAX_ATTEMPTS}); "
-                f"send {LLM_BBOX_MAX_ATTEMPTS} or less, or omit it for the cap"
-            )
-        return value
+    def _resolved_reference(self, name: str) -> Optional[dict[str, Any]]:
+        """``options.reference`` as it runs, or None when it was not sent (the criterion is
+        not guided): ``{criterion, combine, boxes}``, ``boxes`` the full
+        ``ReferenceBoxes`` resolution (the fast forcing applied) while the loop is on and
+        None while it is off."""
+        if self.reference is None:
+            return None
+        boxes = None
+        if self.boxes is not None:
+            steps = self.reference.boxes or ReferenceBoxes()
+            boxes = steps.resolve(fast=(self.boxes.mode or DEFAULT_BOX_MODE) == "fast")
+        return {**self.reference.resolve(name), "boxes": boxes}
 
     def resolve(self, name: str, *, judged: bool = True) -> dict[str, Any]:
         """The options as they will run. ``judged`` is the criterion's
@@ -748,22 +771,16 @@ class LLMOptions(_Options):
         )
         resolved = {
             "hint": self.hint,
-            "boxes": self.boxes,
-            "max_attempts": self.max_attempts or LLM_BBOX_MAX_ATTEMPTS,
-            # The loop's settings as they will run: the criterion's value, else
-            # the service default — present whether or not boxes is on.
-            "refine": self.refine or service_refine_mode(),
-            "verify_partial": (
-                LLM_BBOX_VERIFY_PARTIAL if self.verify_partial is None else self.verify_partial
-            ),
-            "verify_min_span": (
-                LLM_BBOX_VERIFY_MIN_SPAN if self.verify_min_span is None
-                else self.verify_min_span
-            ),
+            # The loop as it will run — ALWAYS the full object (mode included,
+            # "reasoned" when unset), each unset setting its service default —
+            # or None when it is off.
+            "boxes": None if self.boxes is None else self.boxes.resolve(),
             "ocr": self.ocr,
             "aggregate": self.resolved_aggregate(defaults),
         }
-        resolved = _with_model(_with_reference(resolved, self.reference, name), self.model)
+        resolved = _with_model(
+            _with_reference(resolved, self._resolved_reference(name)), self.model,
+        )
         # Like `model`: present only when sent, so a criterion without them
         # resolves (and echoes options_used) exactly as it always did.
         if self.mode is not None:
@@ -901,26 +918,13 @@ class CVOptions(_Options):
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
         return check_model_id(value)
 
-    @model_validator(mode="after")
-    def _no_position_on_cv(self) -> "CVOptions":
-        if self.reference is not None and self.reference.position == "check":
-            raise ValueError(
-                "reference.position 'check' needs a located box, and a cv criterion's "
-                "llm fallback runs without boxes; use an llm criterion with "
-                "options.boxes: true"
-            )
-        return self
-
-    @model_validator(mode="after")
-    def _no_loop_options_on_cv(self) -> "CVOptions":
-        sent = self.reference.loop_keys_sent() if self.reference is not None else []
-        if sent:
-            raise ValueError(
-                f"{', '.join(sent)} {'tunes' if len(sent) == 1 else 'tune'} the "
-                "bounding-box loop, and a cv criterion's llm fallback runs without boxes; "
-                "use an llm criterion with options.boxes: true"
-            )
-        return self
+    @field_validator("reference", mode="before")
+    @classmethod
+    def _shorthands(cls, value: Any) -> Any:
+        """``true`` → ``{}`` (guided, the defaults), ``false`` → None (not guided). The
+        loop's reference settings (``reference.boxes``) never reach here:
+        ``api.schemas.CriterionInput`` refuses them on cv (``config.BOX_OPTION_ON_CV``)."""
+        return _shorthand(value)
 
     def resolve(self, name: str) -> dict[str, Any]:
         default = "detector" if detector_client.is_configured() else "llm"
@@ -928,7 +932,8 @@ class CVOptions(_Options):
             "fallback": self.fallback or default,
             "aggregate": self.resolved_aggregate(default_aggregate("cv")),
         }
-        return _with_model(_with_reference(resolved, self.reference, name), self.model)
+        reference = None if self.reference is None else self.reference.resolve(name)
+        return _with_model(_with_reference(resolved, reference), self.model)
 
 
 class DetectorOptions(_Options):
@@ -954,14 +959,14 @@ class DetectorOptions(_Options):
 
 
 def _with_reference(
-    resolved: dict[str, Any], reference: Optional[ReferenceOptions], name: str
+    resolved: dict[str, Any], reference: Optional[dict[str, Any]]
 ) -> dict[str, Any]:
-    """``resolved`` plus ``reference`` — only when the caller sent one, so a
-    criterion without it resolves (and echoes ``options_used``) exactly as
-    it always did."""
+    """``resolved`` plus the RESOLVED ``reference`` — only when the caller sent one, i.e.
+    exactly when the criterion is guided (a criterion without it is not, and its
+    ``options_used`` has no ``reference``)."""
     if reference is None:
         return resolved
-    return {**resolved, "reference": reference.resolve(name)}
+    return {**resolved, "reference": reference}
 
 
 def _with_model(resolved: dict[str, Any], model: Optional[str]) -> dict[str, Any]:
@@ -996,7 +1001,12 @@ def identity(resolved: dict[str, Any], type_: str) -> dict[str, Any]:
     (``llm.answers.resolve``): ``" PG&E"`` = ``"PG&E"``, a string label =
     ``{label, means: null}``, yesno's explicit default ``pass`` = unset, and
     ``pass.labels`` in label order whatever order it was sent in
-    (``config.ANSWER_IDENTITY_NOTE``)."""
+    (``config.ANSWER_IDENTITY_NOTE``).
+
+    So is the resolved box loop, ``boxes`` — every setting, ``mode`` included
+    (unset = ``"reasoned"``, ``config.BOX_MODE_IDENTITY_NOTE``): a reference
+    holding a criterion under one box mode does not answer it under the other —
+    and ``reference`` (its ``boxes`` included) when it was sent."""
     out = {k: v for k, v in resolved.items() if k not in _NOT_IDENTITY}
     if "answer" in out and type_ in ANSWER_TYPES_BY_CRITERION and out["answer"] in (
             llm_answers.resolve(None, True, criterion_type=type_),
@@ -1009,28 +1019,42 @@ def box_loop_settings(resolved: dict[str, Any]) -> dict[str, Any]:
     """What the box loop runs with for one criterion, from its RESOLVED llm
     options — keyed by the keywords that take them:
 
-        refine_mode, verify_partial, verify_min_span   llm.boxes.locate_criterion
+        box_mode, max_attempts, refine_mode,           llm.boxes.locate_criterion
+        verify_partial, verify_min_span                (options.boxes)
         guide_ask, guide_refine, guide_verify          (reference.boxes)
         reference_text                                 JobReferences.box_examples
-                                                       (``with_text``; reference.text)
+                                                       (``with_text``; reference.boxes.text)
+        position_check, min_iou                        the position check
+                                                       (reference.boxes.position / .min_iou)
 
-    ``resolve()`` already put the service default under every key the
-    caller left unset. A key missing altogether — ``reference`` is in the
-    resolved options only when sent, and a dict resolved elsewhere may lack
-    the loop's keys — takes the service default here, from the same
-    ``resolve()``, so the two can never disagree. Called by
-    ``analysis.llm_eval`` once the loop's gate has passed."""
-    defaults = LLMOptions().resolve("")
-    reference = {**ReferenceOptions().resolve(""), **(resolved.get("reference") or {})}
-    steps = reference["boxes"]
+    The loop's own settings come from ``resolved["boxes"]``; its reference
+    settings from ``resolved["reference"]["boxes"]`` when ``reference`` was sent
+    (the criterion is guided), else from ``ReferenceBoxes().resolve(fast=…)`` —
+    the service defaults, through the same ``resolve()``, so the two can never
+    disagree (no position check: that needs ``reference``). ``resolve()`` already
+    put the default under every key the caller left unset. A resolved dict whose
+    ``boxes`` is null — the loop off — is a ``ValueError``: the caller checks
+    ``opts["boxes"]`` first. The one reader of the loop's settings: called by
+    ``analysis.llm_eval`` once the loop's gate has passed, and by the position check
+    (``analysis.references.JobReferences.finish``)."""
+    boxes = resolved.get("boxes")
+    if boxes is None:
+        raise ValueError("box_loop_settings: the loop is off (options.boxes is null)")
+    fast = boxes["mode"] == "fast"
+    reference = resolved.get("reference")
+    steps = reference["boxes"] if reference is not None else ReferenceBoxes().resolve(fast=fast)
     return {
-        "refine_mode": resolved.get("refine", defaults["refine"]),
-        "verify_partial": bool(resolved.get("verify_partial", defaults["verify_partial"])),
-        "verify_min_span": float(resolved.get("verify_min_span", defaults["verify_min_span"])),
+        "box_mode": boxes["mode"],
+        "max_attempts": boxes["max_attempts"],
+        "refine_mode": boxes["refine"],
+        "verify_partial": bool(boxes["verify_partial"]),
+        "verify_min_span": float(boxes["verify_min_span"]),
         "guide_ask": bool(steps["ask"]),
         "guide_refine": bool(steps["refine"]),
         "guide_verify": bool(steps["verify"]),
-        "reference_text": bool(reference["text"]),
+        "reference_text": bool(steps["text"]),
+        "position_check": steps["position"] == "check",
+        "min_iou": float(steps["min_iou"]),
     }
 
 
@@ -1097,17 +1121,6 @@ OPTIONS_MODELS: dict[str, type[_Options]] = {
     "detector": DetectorOptions,
 }
 
-# Keys that used to live at the top level of a criterion. Named in the 400 so
-# a caller porting an old request is told where each one went. (A top-level
-# `min_count` is config.TEXT_MIN_COUNT_MOVED: the threshold is answer.pass.min.)
-LEGACY_TOP_LEVEL_KEYS: dict[str, str] = {
-    "hint": "llm",
-    "pattern": "text",
-    "match": "text",
-    "case_sensitive": "text",
-    "fuzzy_threshold": "text",
-}
-
 
 def can_locate(type_: str, name: str, resolved: dict[str, Any]) -> bool:
     """Whether a criterion can produce ANY geometry, given its resolved options.
@@ -1115,8 +1128,9 @@ def can_locate(type_: str, name: str, resolved: dict[str, Any]) -> bool:
     ``score: false`` means "locate without judging"; a criterion that cannot
     locate anything would then do nothing at all, so it is refused at submit.
 
-      * llm       — only with ``boxes`` and a presence/auto hint (the loop
-                    never boxes a quality criterion: sharpness is not a place).
+      * llm       — only with ``boxes`` (true or an object) and a presence/auto
+                    hint (the loop never boxes a quality criterion: sharpness is
+                    not a place — and quality with boxes is refused anyway).
       * text      — yes (OCR line polygons, or native-PDF rectangles).
       * detector  — yes.
       * cv        — a feature detector yes; the two whole-page measurements
@@ -1125,7 +1139,7 @@ def can_locate(type_: str, name: str, resolved: dict[str, Any]) -> bool:
                     fallback runs with default llm options, boxes off).
     """
     if type_ == "llm":
-        return bool(resolved.get("boxes")) and resolved.get("hint") in ("presence", "auto")
+        return resolved.get("boxes") is not None and resolved.get("hint") in ("presence", "auto")
     if type_ in ("text", "detector"):
         return True
     if type_ == "cv":
@@ -1170,6 +1184,8 @@ def _mode_block() -> dict[str, Any]:
             "resolution": ESCALATE_BELOW_RESOLUTION,
         },
         "identity": MODE_IDENTITY_NOTE,
+        # The box loop's own mode is options.boxes.mode (box_loop.mode).
+        "box_loop": MODE_BOX_LOOP_POINTER,
     }
 
 
@@ -1235,8 +1251,13 @@ def criterion_types() -> dict[str, Any]:
         # the llm only. The live caps and knobs of THIS container.
         "reference": {
             "options_schema": ReferenceOptions.model_json_schema(),
-            "defaults": ReferenceOptions().resolve("<name>"),
+            # `{}` resolved for an llm criterion with the loop on (its `boxes` the
+            # service defaults; null with the loop off, absent on cv).
+            "defaults": {**ReferenceOptions().resolve("<name>"),
+                         "boxes": ReferenceBoxes().resolve(fast=False)},
             "applies_to": "llm criteria, and cv criteria answered by the llm fallback",
+            # Which criteria the references guide: only those with the block.
+            "guided": REFERENCE_GUIDED_ONLY_WITH,
             "requires": "a `references` list on the request",
             # The one matching order (references.resolve.match_target).
             "match": "options.reference.criterion (a reference criterion NAME), else the "
@@ -1256,36 +1277,47 @@ def criterion_types() -> dict[str, Any]:
                 "min_iou": REFERENCE_POSITION_MIN_IOU,
                 "max_offset": REFERENCE_POSITION_MAX_OFFSET,
                 "cap": REFERENCE_POSITION_CAP,
-                "requires": "options.boxes: true and hint presence / auto",
+                "requires": REFERENCE_POSITION_REQUIRES,
             },
         },
         # The bounding-box loop's per-criterion settings (llm criteria with
-        # options.boxes: true). Unset = this container's service default.
+        # options.boxes, true or an object; its reference settings in
+        # options.reference.boxes). Unset = this container's service default.
         "box_loop": {
-            "applies_to": "llm criteria with options.boxes: true (refused without it, and on "
-                          "cv, whose llm fallback never locates)",
-            "options": {
-                "refine": "grid | marks — how the refine pass asks",
-                "verify_partial": "bool — the verify also says whether the crop cuts the "
-                                  "feature off",
-                "verify_min_span": "0-1 — grow the verify crop to this share of the page",
-                "reference.boxes": "{ask, refine, verify} bools — which calls are shown the "
-                                   "criterion's reference examples",
-                "reference.text": "bool — each example's caption quotes its region's text",
-            },
-            "precedence": "the criterion's value, else this container's service default "
-                          "(the env var); options_used shows the value that ran",
+            "applies_to": BOX_LOOP_APPLIES_TO,
+            "options": dict(BOX_LOOP_OPTION_SUMMARIES),
+            "options_schema": BoxOptions.model_json_schema(),
+            "precedence": BOX_LOOP_PRECEDENCE,
+            # The env-var defaults, by path; boxes.mode has none (unset is
+            # box_loop.mode.default on every container), nor does
+            # reference.boxes.position ("off").
             "service_defaults": {
-                "refine": service_refine_mode(),
-                "verify_partial": LLM_BBOX_VERIFY_PARTIAL,
-                "verify_min_span": LLM_BBOX_VERIFY_MIN_SPAN,
-                "reference.boxes": ReferenceBoxes().resolve(),
-                "reference.text": REFERENCE_BOX_TEXT,
+                "boxes.max_attempts": LLM_BBOX_MAX_ATTEMPTS,
+                "boxes.refine": service_refine_mode(),
+                "boxes.verify_partial": LLM_BBOX_VERIFY_PARTIAL,
+                "boxes.verify_min_span": LLM_BBOX_VERIFY_MIN_SPAN,
+                "reference.boxes": {
+                    key: value for key, value in ReferenceBoxes().resolve(fast=False).items()
+                    if key != "position"
+                },
             },
+            # options.boxes.mode: its values, default, where "fast" may run on
+            # THIS container (Registry.box_fast_ids: a models.yaml `fast` block
+            # and vision), what it does, and that it is identity.
+            "mode": {
+                "values": list(BOX_MODES),
+                "default": DEFAULT_BOX_MODE,
+                "fast_models": llm_models.get_registry().box_fast_ids(),
+                "fast": BOX_MODE_FAST_SUMMARY,
+                "identity": BOX_MODE_IDENTITY_NOTE,
+            },
+            # The fast marks answer's token ceiling
+            # (CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS).
+            "fast_marks_max_tokens": LLM_BBOX_FAST_MARKS_MAX_TOKENS,
             # Service-wide on purpose: a window with more text lines than this
             # (in the marks tier it reached) refines on the grid instead.
             "marks_max": LLM_BBOX_MARKS_MAX,
-            "score": "never changes a score or a verdict — the loop runs after scoring",
+            "score": BOX_LOOP_SCORE,
         },
         # options.model on llm criteria (and a cv criterion's llm fallback);
         # the request-level `model` sets the default for the job.

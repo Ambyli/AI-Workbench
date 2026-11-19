@@ -26,7 +26,9 @@ Pinned here:
   ``limits.queue_limit: null``;
 * ``retry_after_estimate``: the default with no history, the median × excess
   ÷ busy arithmetic, rounding up, both clamps; ``_on_finish`` feeds it
-  completed and failed run times, never a cancel's.
+  completed and failed run times, never a cancel's;
+* the in-repo batch tools sleep Retry-After and resubmit, and
+  ``regions_report.poll`` long-polls with a rounded-up wait and no sleep.
 
 The app tests need the classifier's Postgres (they use ``need_postgres`` and
 skip without ``TEST_POSTGRES_DSN`` — conftest.py). Each runs the app with
@@ -233,6 +235,45 @@ def test_the_batch_tools_sleep_retry_after_and_resubmit(monkeypatch, capsys):
     client = Client([_Answer(429, "5")])
     assert rba._post_admitted(client, "/assess", "x").status_code == 429
     assert len(client.posts) == 1
+
+
+def test_regions_report_long_polls_with_a_rounded_up_wait(monkeypatch):
+    """regions_report.poll: each GET /jobs/{id} sends POLL_WAIT_S cut to the time left and
+    rounded UP to WAIT_STEP_S (never 0 while time is left — a wait of 0 is answered at once),
+    never sleeps between asks, and stops on the unrounded deadline."""
+    import json as _json
+
+    import regions_report
+
+    real_sleep = time.sleep
+    slept: list[float] = []
+    monkeypatch.setattr(time, "sleep", slept.append)
+
+    class Transport:
+        """A long-polling service: a non-terminal answer is held for the request's wait."""
+
+        def __init__(self, phases):
+            self.phases, self.waits = list(phases), []
+
+        def request(self, method, path, params=None, **kwargs):
+            self.waits.append(params["wait"])
+            phase = self.phases.pop(0) if len(self.phases) > 1 else self.phases[0]
+            if phase not in regions_report.TERMINAL_PHASES:
+                real_sleep(params["wait"])
+            body = {"job_id": "j", "phase": phase}
+            return type("R", (), {"status_code": 200, "json": lambda self: body,
+                                  "text": _json.dumps(body)})()
+
+    done = Transport(["completed"])
+    assert regions_report.poll(done, "j", 100.0)["phase"] == "completed"
+    assert done.waits == [regions_report.POLL_WAIT_S]
+
+    # 0.25 s left: one ask of 0.3 s (rounded up), held to past the deadline, then a timeout.
+    held = Transport(["processing"])
+    job = regions_report.poll(held, "j", 0.25)
+    assert job["phase"] == "processing" and job["error"] == "still processing after 0s"
+    assert held.waits == [0.3]
+    assert slept == []
 
 
 # ---------------------------------------------------------------------------

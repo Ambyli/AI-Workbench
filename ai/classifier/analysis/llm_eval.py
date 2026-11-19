@@ -23,8 +23,9 @@ incomplete or capped readout
 fails the unit, naming mode ``reasoned``. A fast criterion is never guided by
 references (its ``detail.reference``, in a request with references, is
 ``applied: false`` with the reason). ``detail.mode`` echoes ``options.mode``
-only when it was sent. The box loop after a fast score runs reasoned,
-exactly as it does after a reasoned one.
+only when it was sent. The box loop after a fast score runs per
+``options.boxes.mode`` (default reasoned), exactly as it does after a
+reasoned one — the box mode never follows ``options.mode``.
 
 **``options.mode: "adaptive"``** (``_adaptive``) runs that readout, then —
 when its confidence is under the threshold (``options.escalate_below``, else
@@ -39,7 +40,8 @@ readout's (``detail.mode`` ``fast``); ``detail.escalation`` records whether,
 why, the threshold and signal, a failure and — when it escalated — the
 readout it replaced. A failed escalation keeps a complete readout's answer;
 only an unreadable readout whose escalation failed errors the unit. The box
-loop stays on the criterion's own model, reasoned. ``detail.escalations`` is
+loop stays on the criterion's own model, per ``options.boxes.mode``.
+``detail.escalations`` is
 the page's tally (units 1: escalated, failed, why — ``_unit_escalations``);
 its declaration's ``rebuild`` (``combine_escalations``) sums the members'
 at every aggregate level, so a criterion over five pages reads "escalated on
@@ -85,8 +87,9 @@ an item with no text at all fails the unit ("no text available for a
 text-only model"), and the box loop never runs for it (the submit refuses
 boxes on such a model; the gate below is the second line).
 
-When the request lists ``references`` and they hold examples for this
-criterion (``analysis.references.JobReferences.guide``), the one scoring
+When the request lists ``references``, the criterion has ``options.reference``
+(a criterion is guided only with it) and they hold examples for it
+(``analysis.references.JobReferences.guide``), the one scoring
 call becomes one call PER example group: ``plan_calls`` pairs a PASS-side
 example with a FAIL example in one contrastive call (three images: positive,
 counter-example, candidate) when the model admits three images, else one
@@ -95,42 +98,52 @@ own slot of the model's ``max_concurrent``, and their answers combine by
 ``options.reference.combine`` (``any`` by default: the best, with its
 reason). A call that fails is left out and noted; when EVERY call fails the
 unit fails, exactly as a plain scoring call's failure does. What was shown
-and answered is ``detail.reference`` — on every llm-answered criterion of a
-request with references, ``applied: false`` (with a note) when no example
+and answered is ``detail.reference`` — on every criterion with
+``options.reference`` (and every fast / adaptive / typed-answer one, never
+guided) of a request with references, ``applied: false`` (with a note) when no example
 matched.
 
-With ``options.boxes`` the bounding-box enforcement loop (``llm.boxes``)
-runs right after, gated on the (combined) presence score — hint
-presence/auto, a score at or over the criterion's PASS line (its rating pass
-block's ``min``), a page image to crop — for at most ``options.max_attempts``
-attempts. It never changes the score.
+With ``options.boxes`` (true, or an object of the loop's settings) the
+bounding-box enforcement loop (``llm.boxes``) runs right after, gated on the
+(combined) presence score — hint presence/auto, a score at or over the
+criterion's PASS line (its rating pass block's ``min``), a page image to
+crop — for at most ``options.boxes.max_attempts`` attempts, per
+``options.boxes.mode``: ``reasoned`` (unset) or ``fast`` (reasoning off on
+the criterion's own fast-capable model — ``llm.boxes``' FAST MODE). It never
+changes the score.
 
 **The loop runs with the CRITERION's settings**
 (``api.criterion_options.box_loop_settings`` over its resolved options):
-``options.refine``, ``options.verify_partial``, ``options.verify_min_span``,
-``options.reference.boxes`` and ``options.reference.text``, each already
-resolved to the criterion's value or, unset, the service default (the
-CLASSIFIER_LLM_BBOX_* / CLASSIFIER_REFERENCE_BOX_* env vars), and passed to
-the loop and the example builder EXPLICITLY — so two criteria on one page
-can run the loop two ways, and ``options_used`` says how each ran. The loop's
-own env defaults are for direct callers only. With nothing set and the env
-defaults off, every keyword is today's value and every prompt is today's.
+``options.boxes.mode`` / ``.max_attempts`` / ``.refine`` /
+``.verify_partial`` / ``.verify_min_span`` and ``options.reference.boxes``
+(its ``ask`` / ``refine`` / ``verify`` steps, ``text`` and the position
+check), each already resolved to the criterion's value or, unset, the
+service default (the CLASSIFIER_LLM_BBOX_* / CLASSIFIER_REFERENCE_BOX_* env
+vars; ``boxes.mode`` has none — unset is reasoned), and passed to the loop and
+the example builder EXPLICITLY — so two criteria on one page can run the loop
+two ways, and ``options_used`` says how each ran. The loop's own env defaults
+are for direct callers only. With nothing set and the env defaults off,
+every keyword is today's value and every prompt is today's. A fast loop
+whose model lost its ``fast`` block after submit (the registry changed) is
+skipped with a WARNING — never a unit error, never a silent reasoned run.
 
 When the guide applied and the criterion's ``reference.boxes`` turns a step
 on, the examples the loop may show are built AFTER the gate passed
 (``JobReferences.box_examples``: regions only, FAIL only under a presence
 hint, composites for the ask — region crops under the position check — and
-region crops for refine and verify; with ``reference.text`` each one's region
-text) and handed to the loop, which shows each step its examples when that
-step is on. Every unit of a criterion with a guide records what the loop was
+region crops for refine and verify; with ``reference.boxes.text`` each one's
+region text) and handed to the loop, which shows each step its examples when
+that step is on. A fast loop is never shown examples (its steps resolve
+false). Every unit of a criterion with a guide records what the loop was
 shown as ONE ``localization.references`` entry tagged with its ``item``
-(``applied: false`` with a note when nothing was shown — every step off, no
-example with a region, a load failure), each call that carried examples in
-``references.json`` (``kind: box_ask | box_refine | box_verify``) and in
-``classifier_reference_calls_total``. Without references in the request the
-key is absent and the loop sends one image, exactly as before.
+(``applied: false`` with a note when nothing was shown — every step off, the
+fast loop, no example with a region, a load failure), each call that carried
+examples in ``references.json`` (``kind: box_ask | box_refine | box_verify``)
+and in ``classifier_reference_calls_total``. Without references in the
+request — or without ``options.reference`` on the criterion — the key is
+absent and the loop sends one image, exactly as before.
 
-The loop is also handed the marks refine's (``options.refine: "marks"``)
+The loop is also handed the marks refine's (``options.boxes.refine: "marks"``)
 three tiers of text lines, ORIGINAL page pixels each, and numbers the first
 that has one in its window: the page's own PDF / SVG lines
 (``TextLayer.native_lines`` — exact, so a digital PDF needs no OCR at all),
@@ -194,10 +207,11 @@ from analysis.result_specs import (
     with_metric,
 )
 from analysis.outcome import EvaluationError
-from api.criterion_options import box_loop_settings
+from api.criterion_options import ReferenceBoxes, box_loop_settings
 from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_BOTH_FAILED,
+    BOX_MODE_FAST_NOT_GUIDED_NOTE,
     DETAIL_FLOAT_DECIMALS,
     ESCALATION_NO_TEXT,
     ESCALATION_UNAVAILABLE_AT_RUN,
@@ -749,7 +763,7 @@ async def evaluate_with(
         unit=unit,
     )
 
-    if not opts["boxes"]:
+    if opts["boxes"] is None:
         return outcome
     if not spec.supports_boxes:
         # Refused at submit; the second line, should the registry have
@@ -780,16 +794,24 @@ async def evaluate_with(
     # The loop's settings for THIS criterion: its own values, else the
     # service defaults (resolve() filled them in), passed explicitly.
     loop = box_loop_settings(opts)
+    if loop["box_mode"] == "fast" and spec.fast is None:
+        # Refused at submit (BOX_MODE_NO_FAST_BLOCK); the registry changed
+        # since — the loop is skipped, never run reasoned, never a unit error.
+        logger.warning(
+            "llm_eval: '%s' not located — options.boxes.mode fast needs a fast block, "
+            "and model %s has none (the registry changed since submit)", name, spec.id,
+        )
+        return outcome
     # The loop's reference examples: built only now (the gate passed) and
     # only when a step would show them, so a page that is not located — or a
-    # criterion whose reference.boxes leaves every step off — never decodes
-    # a reference page.
+    # criterion whose reference.boxes leaves every step off, or a fast loop
+    # (its steps resolve false) — never decodes a reference page.
     box_guide: Optional[BoxGuide] = None
     knobs_on = loop["guide_ask"] or loop["guide_refine"] or loop["guide_verify"]
     if reference is not None and reference.applied and knobs_on:
         box_guide = await ctx.references.box_examples(
             reference, spec,
-            position_check=(opts.get("reference") or {}).get("position") == "check",
+            position_check=loop["position_check"],
             with_text=loop["reference_text"],
         )
 
@@ -798,7 +820,7 @@ async def evaluate_with(
         image_b64=image_b64,
         original_image=ctx.page.image_bgr,
         geometry=ctx.geometry,
-        max_attempts=opts["max_attempts"],
+        max_attempts=loop["max_attempts"],
         working_image=ctx.working_image,
         ask_b64=await ctx.ask_image_b64(),
         model=spec,
@@ -818,12 +840,14 @@ async def evaluate_with(
         refine_mode=loop["refine_mode"],
         verify_partial=loop["verify_partial"],
         verify_min_span=loop["verify_min_span"],
+        box_mode=loop["box_mode"],
     )
     outcome.regions = regions
     outcome.localization = loc.as_dict()
     if reference is not None:
         outcome.localization["references"] = [
-            _box_reference_entry(name, ctx, reference, box_guide, loc, knobs_on)
+            _box_reference_entry(name, ctx, reference, box_guide, loc, knobs_on,
+                                 loop["box_mode"])
         ]
     return outcome
 
@@ -1366,6 +1390,7 @@ def _box_reference_entry(
     box_guide: Optional[BoxGuide],
     loc: llm_boxes.Localization,
     knobs_on: bool,
+    box_mode: str,
 ) -> dict:
     """One unit's ``localization.references`` entry — what the box loop was
     shown — after recording each call that carried examples in
@@ -1373,11 +1398,13 @@ def _box_reference_entry(
 
     Tagged with its ``item`` here, so the aggregate merge is plain
     concatenation. ``applied`` is whether any step carried examples; when
-    none did, the ``note`` says why (the guide's own note, every step off —
-    ``knobs_on`` is the criterion's resolved ``reference.boxes`` — or
-    ``box_examples``'). Every step off reads as it always did while the
-    service defaults are off too; with a default on, the criterion's own
-    ``reference.boxes`` is what turned them off, and the note says so."""
+    none did, the ``note`` says why, in order: the guide's own note when the
+    guide did not apply; ``config.BOX_MODE_FAST_NOT_GUIDED_NOTE`` under
+    ``box_mode`` fast (never shown examples); every step off — ``knobs_on``
+    is the criterion's resolved ``reference.boxes`` — or ``box_examples``'.
+    Every step off reads as it always did while the service defaults are off
+    too; with a default on, the criterion's own ``reference.boxes`` is what
+    turned them off, and the note says so."""
     examples = box_guide.records if box_guide else []
     for call in loc.guided_calls:
         reference_calls_total.labels(
@@ -1400,11 +1427,14 @@ def _box_reference_entry(
     applied = any(loc.guided.values())
     if not guide.applied:
         note = guide.note
+    elif box_mode == "fast":
+        note = BOX_MODE_FAST_NOT_GUIDED_NOTE
     elif not knobs_on:
-        defaults = box_loop_settings({})
+        # The service defaults of the steps (a reasoned loop's).
+        defaults = ReferenceBoxes().resolve(fast=False)
         note = (
             "options.reference.boxes turns every step off for this criterion"
-            if defaults["guide_ask"] or defaults["guide_refine"] or defaults["guide_verify"]
+            if defaults["ask"] or defaults["refine"] or defaults["verify"]
             else "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
         )
     else:

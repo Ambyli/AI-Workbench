@@ -19,6 +19,7 @@ Pinned:
   * sampling: ``n_param`` sends ``n`` in ONE request holding n slots, reports
     the first parseable choice and drops unparseable ones; ``repeat`` sends
     n plain requests;
+  * the scoring validator reads only the flat answer object;
   * fallback: no logprobs, coverage under ``min_coverage``, or a test that
     replaces ``call_model`` → source ``stated`` with a note, never an error;
   * the headline: stated in shadow mode; the calibrated number when the entry
@@ -253,6 +254,17 @@ def test_clamp_answer_says_when_the_confidence_was_made_up():
     # The client's private keys survive clamping.
     out = clamp_answer({"score": 8, "_score_dist": "d", "_confidence_note": "n"}, DEFAULT_RATING_PASS)
     assert (out["_score_dist"], out["_confidence_note"]) == ("d", "n")
+
+
+def test_the_scoring_validator_reads_only_the_flat_answer():
+    """The scoring answer is the flat object SCORING_SCAFFOLD asks for; any other shape — a
+    multi-criterion block included — is the ValueError call_model retries."""
+    validate = answer_validator("q", DEFAULT_RATING_PASS)
+    assert validate({"score": 8, "confidence": 70, "reason": "r"})["score"] == 8
+    for other in ({"assessment": {"per_criterion_scores": {"q": {"score": 8}}}},
+                  {"per_criterion_scores": {"q": {"score": 8}}}, {"verdict": "PASS"}, [8], "8"):
+        with pytest.raises(ValueError):
+            validate(other)
 
 
 # ---------------------------------------------------------------------------

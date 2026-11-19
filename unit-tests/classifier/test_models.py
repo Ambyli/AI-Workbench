@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 
 import numpy as np
 import pytest
@@ -409,35 +408,6 @@ def test_keys_reach_the_headers_and_never_get_models():
     assert by_id["a"]["supports"]["fast"] is False and by_id["a"]["fast"] is None
 
 
-def test_the_startup_warning_names_removed_env_vars(monkeypatch, caplog):
-    monkeypatch.setenv("VISION_LLM_API", "http://old:8000")
-    monkeypatch.setenv("CLASSIFIER_MAX_LLM_CALLS", "4")
-    with caplog.at_level(logging.WARNING, logger="classifier"):
-        llm_models.startup_check()
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "VISION_LLM_API" in warnings[0] and "CLASSIFIER_MAX_LLM_CALLS" in warnings[0]
-
-
-def test_the_startup_warning_names_a_renamed_env_var_and_its_new_name(monkeypatch, caplog):
-    """CLASSIFIER_TEXT_MIN_COUNT_CAP is CLASSIFIER_HITS_CAP (ZT-603 phase 3b): the old
-    name is not read, and startup says so once, naming the new one."""
-    import config
-
-    monkeypatch.delenv("CLASSIFIER_HITS_CAP", raising=False)
-    monkeypatch.setenv("CLASSIFIER_TEXT_MIN_COUNT_CAP", "50")
-    assert llm_models.renamed_env_set() == {"CLASSIFIER_TEXT_MIN_COUNT_CAP": "CLASSIFIER_HITS_CAP"}
-    assert llm_models.removed_env_set() == []
-    with caplog.at_level(logging.WARNING, logger="classifier"):
-        llm_models.startup_check()
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == [config.RENAMED_ENV_WARNING.format(
-        pairs="CLASSIFIER_TEXT_MIN_COUNT_CAP -> CLASSIFIER_HITS_CAP")]
-    # Read only under its new name: the old one moves nothing.
-    assert config.HITS_CAP_ENV == "CLASSIFIER_HITS_CAP"
-    assert llm_models.renamed_env_set({"CLASSIFIER_HITS_CAP": "50"}) == {}
-
-
 # ---------------------------------------------------------------------------
 # Precedence: criterion > job > default
 # ---------------------------------------------------------------------------
@@ -546,18 +516,20 @@ def test_text_only_refusals(registry):
         "criteria": [{**boxes, "options": {**boxes["options"], "model": "gpu"}}]})
 
     assert "example cannot be shown" in _refusal({
-        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q"}],
+        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q", "options": {"reference": {}}}],
         "references": ["r000000000000"]})
-    # ...unless that criterion opts out of the references.
+    # ...only on a criterion that uses them: one without options.reference is not guided.
     AssessRequest.model_validate({
         "documents": [TXT], "model": "cpu", "references": ["r000000000000"],
-        "criteria": [{"name": "q", "options": {"reference": {"use": False}}}]})
+        "criteria": [{"name": "q"},
+                     {"name": "r", "options": {"model": "gpu", "reference": {}}}]})
 
     assert "question about the image" in _refusal({
         "documents": [TXT], "model": "cpu",
         "criteria": [{"name": "has a bicycle", "type": "cv", "options": {"fallback": "llm"}}]})
     assert "sends the page image" in _refusal({
-        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q"}], "references": "auto"})
+        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q", "options": {"reference": {}}}],
+        "references": "auto"})
     # A cv name an OpenCV detector answers takes no options.model.
     assert "options.model" in _refusal({
         "documents": [TXT],
@@ -569,7 +541,8 @@ def test_a_one_image_model_refuses_references(registry):
     previous = llm_models.use_registry(parse_registry(data, env={}))
     try:
         assert "takes 1 image per prompt" in _refusal({
-            "documents": [TXT], "criteria": [{"name": "q"}], "references": ["r000000000000"]})
+            "documents": [TXT], "criteria": [{"name": "q", "options": {"reference": {}}}],
+            "references": ["r000000000000"]})
     finally:
         llm_models.use_registry(previous)
 

@@ -112,6 +112,15 @@ And a NUMBER answer — a count written out (ZT-603 phase 3b), read over one or 
                      ``first_token``, ``lead``, ``sampled``, ``tokens``; ``buckets()`` every
                      mass as ``(lo, hi, p)`` over coverage — an open branch ``(lo, None)``.
 
+And a WRITTEN answer (ZT-603 phase 4) — what a greedy model wrote, token by token:
+
+    written_tokens(entries)
+                     → [(token, p), ...] | None — each generated entry's text and
+                       ``exp(logprob)``, in order, the end token included where the
+                       server lists it (``written`` explains how); ``[]`` for an empty
+                       stream, None for one that is not a list or holds a garbled entry.
+                       No product and no aggregate: a caller that wants one computes it.
+
 Measured on the box (2026-10-22): vLLM (muse-glimmer — ``10`` is ONE token;
 qwen3.8-solo — digits split, and its stream includes the reasoning tokens)
 and llama.cpp (qwen3.5-4b — digits split) all answer the request. Claude and
@@ -130,7 +139,8 @@ token, and ``[B``-style variants carry 0.5-12% of the mass.
 Used by: ``classifier`` (``ai/classifier/llm/client.py`` → ``llm/confidence.py``;
 ``call_readout`` → ``option_distribution``, or ``code_distribution`` for a
 typed answer over more labels than its model's one-token label cap;
-``llm/answers.py`` trims label text with ``TRIM_CHARS``).
+``llm/answers.py`` trims label text with ``TRIM_CHARS``; ``llm/client.py``
+``call_written`` → ``written_tokens``, the box loop's fast marks answer).
 """
 
 from common.logprobs.codes import (
@@ -158,6 +168,7 @@ from common.logprobs.options import (
     platt,
     softmax_temperature,
 )
+from common.logprobs.written import written_tokens
 
 __all__ = [
     "NUMBER_TOKEN_MODES",
@@ -179,4 +190,5 @@ __all__ = [
     "platt",
     "resolve_path",
     "softmax_temperature",
+    "written_tokens",
 ]

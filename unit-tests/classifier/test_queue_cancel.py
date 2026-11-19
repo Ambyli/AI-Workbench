@@ -8,11 +8,10 @@ the worker tasks, and the row is left in "processing" for the next start's
 when the requeued row is claimed — so a cancelled ``handle_job`` must NOT
 delete the payload, while a completed or failed one still must.
 
-Also pinned: the queue runs exactly one job type ("assess"); a row of a
-removed type ("compare" / "locate", queued by an older container) fails with
-a message naming it, and a payload without ``schema: 3`` (a list of
-documents) is refused by the runner rather than half-run — schema 2's single
-document included.
+Also pinned: a row of a type the queue does not run fails with
+``config.JOB_TYPE_UNKNOWN``, and a payload whose ``schema`` is not
+``PAYLOAD_SCHEMA`` is stale — refused by the runner ("resubmit") rather than
+half-run.
 
 ``POST /jobs/{id}/cancel`` (jobs/queue.py § Cancel): a pending job cancelled
 is never claimed and is finished by the router's hook (payload gone, progress
@@ -102,7 +101,7 @@ def _payload(job_id=None) -> dict:
 
 def test_the_payload_shape():
     payload = _payload("abc")
-    assert payload["schema"] == PAYLOAD_SCHEMA == 4
+    assert payload["schema"] == PAYLOAD_SCHEMA == 5
     assert set(payload) == {"schema", "documents", "criteria", "job_id"}
     (doc,) = payload["documents"]
     assert set(doc) == {"file_b64", "filename", "content_type", "kind", "pages"}
@@ -141,7 +140,7 @@ async def test_cancelled_job_keeps_its_payload(monkeypatch):
     result = await q.handle_job(job)
     # handle_job adds the job's model-usage totals (none here: no model call).
     assert result.pop("usage")["calls"] == 0
-    assert result == {"ok": True, "schema": 4}           # PAYLOAD_SCHEMA (ZT-603 phase 3b)
+    assert result == {"ok": True, "schema": 5}           # PAYLOAD_SCHEMA (ZT-603 phase 4)
     assert await q.payloads.read(job_id) is None  # consumed on completion
 
 
@@ -170,8 +169,8 @@ async def test_completed_and_failed_jobs_delete_their_payload(monkeypatch):
 
 @pytest.mark.postgres
 @pytest.mark.asyncio
-@pytest.mark.parametrize("job_type", ["compare", "locate"])
-async def test_removed_job_types_fail_by_name(monkeypatch, job_type):
+async def test_an_unknown_job_type_fails(monkeypatch):
+    job_type = "nonesuch"
     q, registry = await _make_queue()
     called = []
 
@@ -181,26 +180,34 @@ async def test_removed_job_types_fail_by_name(monkeypatch, job_type):
 
     monkeypatch.setattr(queue_module, "run_assess", runner)
     job_id = await _enqueue(q, registry, {"request": {}}, job_type=job_type)
-    with pytest.raises(RuntimeError, match=f"job type '{job_type}' no longer exists"):
+    with pytest.raises(RuntimeError) as raised:
         await q.handle_job(await registry.get(job_id))
+    assert str(raised.value) == config.JOB_TYPE_UNKNOWN.format(
+        job_type=job_type, types=", ".join(sorted(queue_module.JOB_TYPES)))
     assert called == []
     assert await q.payloads.read(job_id) is None
 
 
 @pytest.mark.asyncio
 async def test_a_stale_payload_is_refused_by_the_runner():
-    """An old-shape payload (no schema, or schema 2) must not be run against new code."""
+    """A payload whose schema is not PAYLOAD_SCHEMA (none, or 2) is refused, never run."""
     with pytest.raises(runners.StalePayloadError, match="resubmit"):
         await runners.run_assess({"file_b64": "", "criteria": [], "ocr": "auto"})
-    with pytest.raises(runners.StalePayloadError, match="payload schema 2"):
+    with pytest.raises(runners.StalePayloadError) as raised:
         await runners.run_assess({"schema": 2, "file_b64": "", "criteria": []})
+    assert str(raised.value) == config.STALE_PAYLOAD.format(
+        got=2, expected=runners.PAYLOAD_SCHEMA)
+    with pytest.raises(runners.StalePayloadError) as raised:
+        await runners.run_reference({"schema": 2, "type": "reference"})
+    assert str(raised.value) == config.STALE_REFERENCE_PAYLOAD.format(
+        got=2, type="reference", expected=runners.PAYLOAD_SCHEMA)
 
 
 @pytest.mark.asyncio
-async def test_a_53d9c41_payload_with_a_text_criterion_is_stale_not_moved():
+async def test_a_53d9c41_payload_with_a_text_criterion_is_stale():
     """A schema-3 payload (the box's 53d9c41) stores every text criterion's dump with
     ``"min_count": 1`` — never sent by its caller. It fails as stale ("resubmit"), never as
-    config.TEXT_MIN_COUNT_MOVED."""
+    an options error on that key."""
     stored = {
         "schema": 3,
         "job_id": "abc",
@@ -215,7 +222,8 @@ async def test_a_53d9c41_payload_with_a_text_criterion_is_stale_not_moved():
     with pytest.raises(runners.StalePayloadError, match="resubmit") as raised:
         await runners.run_assess(stored)
     assert "min_count" not in str(raised.value)
-    assert "payload schema 3" in str(raised.value)
+    assert str(raised.value) == config.STALE_PAYLOAD.format(
+        got=3, expected=runners.PAYLOAD_SCHEMA)
 
 
 @pytest.mark.asyncio

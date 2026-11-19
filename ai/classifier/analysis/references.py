@@ -9,13 +9,14 @@ reference up by id.
                      plan (``analysis.pipeline.analyze_document``) and hung
                      on every item's ``DocumentContext.references``:
         guide(c, item) which examples guide criterion ``c`` on an item (a
-                       ``CriterionGuide``), or None for a criterion the model
-                       does not answer. Explicit ids: the plan's examples.
+                       ``CriterionGuide``), or None for a criterion that does
+                       not use references (``CriterionInput.uses_references``:
+                       guided only with ``options.reference``). Explicit ids:
+                       the plan's examples.
                        ``auto``: that item's SELECTION, filtered per criterion
                        by the plan's ``matched_by`` / ``matched`` — the
                        reference criterion with that name, or (``key``) with
-                       that key. A plan without ``matched_by`` (written
-                       before keys) matches by name, as it always did.
+                       that key.
         needs_selection(c) / select(ctx)
                        ``references: "auto"``: ONE selection call per item —
                        the candidate page (the one image) and the pool's text
@@ -36,7 +37,7 @@ reference up by id.
                        (``llm.boxes.example_crop``), cached; None when the
                        page is gone or unreadable.
         text_of()      what the text inside an example's region says —
-                       ``options.reference.text``: a reference keeps no
+                       ``options.reference.boxes.text``: a reference keeps no
                        text layer, so its ORIGINAL page is OCR'd around the
                        first region (``region_text``) once per job, under
                        the process-wide OCR limit, and cached beside the
@@ -46,7 +47,7 @@ reference up by id.
                        ``box_selection``'s examples, loaded — composites for
                        the ask (crops under the position check), crops for
                        refine and verify; with ``with_text`` (the
-                       criterion's ``options.reference.text``) each one's
+                       criterion's ``options.reference.boxes.text``) each one's
                        region text too, for its caption. Never raises: an
                        example that cannot be loaded is dropped from every
                        step, noted. Built by ``analysis.llm_eval`` only when
@@ -85,8 +86,10 @@ reference up by id.
                      sent no description and CLASSIFIER_REFERENCE_DESCRIBE is
                      on.
 
-The position check (``options.reference.position: "check"``, llm criteria
-with boxes only): the unit's ACCEPTED box-loop regions and the PASS-side
+The position check (``options.reference.boxes.position: "check"``, llm
+criteria with ``options.boxes`` only — read through
+``api.criterion_options.box_loop_settings``, with its ``min_iou``): the unit's
+ACCEPTED box-loop regions — a fast loop's as a reasoned one's — and the PASS-side
 examples' regions are each normalised to their own page
 (``common.vision.normalize_region``) and compared pair by pair — the best
 IoU, and the smallest centre distance / √2. A HIT is IoU ≥ ``min_iou`` or
@@ -130,6 +133,7 @@ from analysis.context import OCR_PASSES
 from analysis.ocr import get_ocr_engine
 from analysis.outcome import EvaluationError, Outcome
 import units
+from api.criterion_options import box_loop_settings
 from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_NOT_GUIDED_NOTE,
@@ -143,7 +147,6 @@ from config import (
     REFERENCE_MAX_PER_CRITERION,
     REFERENCE_POSITION_CAP,
     REFERENCE_POSITION_MAX_OFFSET,
-    REFERENCE_POSITION_MIN_IOU,
     SCORE_LO,
 )
 # A module, not names: tests script the model at `llm.client._send`, under
@@ -270,8 +273,8 @@ def box_selection(
     ``presence`` — there FAIL means "not there", so whatever is outlined is
     NOT the feature; under ``quality`` / ``auto`` FAIL can mean "there, but
     bad" (an illegible signature) and showing it as "do not box this" would
-    steer the model off the right object. A plan queued before ``hint``
-    existed has none: not presence.
+    steer the model off the right object. A reference criterion with no
+    hint (``hint`` None) is not presence.
 
     The order is PASS, then MARGINAL, then FAIL, each in list order —
     deliberately unlike ``plan_calls``, which keeps PASS and MARGINAL
@@ -305,7 +308,7 @@ def box_selection(
         [e for e in framed if e["polarity"] == "pass"]
         + [e for e in framed if e["polarity"] == "marginal"]
     )
-    negative = [e for e in framed if e["polarity"] == "fail" and e.get("hint") == "presence"]
+    negative = [e for e in framed if e["polarity"] == "fail" and e["hint"] == "presence"]
     chosen = positive[:1] + (negative[:1] if max_images >= 3 else [])
     if chosen:
         return chosen, None
@@ -426,7 +429,7 @@ class BoxGuide:
         crops:      The same examples as region crops, for refine and verify.
         records:    ``{reference_id, criterion, polarity, composite}`` per
                     example in them (plus ``text`` with ``with_text``,
-                    ``options.reference.text``), for
+                    ``options.reference.boxes.text``), for
                     ``localization.references`` and ``references.json``.
         ask_images: ``"composite"`` | ``"crop"`` — what the ask is shown.
         note:       Why there are none, or which were dropped; None when
@@ -447,7 +450,7 @@ class JobReferences:
     plan: dict[str, Any]
     _images: dict[tuple[str, str], str] = field(default_factory=dict)
     _crops: dict[tuple[str, str], str] = field(default_factory=dict)
-    # options.reference.text: each example's region text, None
+    # options.reference.boxes.text: each example's region text, None
     # included (a logo has none; asking again would OCR it again).
     _texts: dict[tuple[str, str], Optional[str]] = field(default_factory=dict)
     _calls: list[dict[str, Any]] = field(default_factory=list)
@@ -461,15 +464,19 @@ class JobReferences:
 
     # ── Guidance ──────────────────────────────────────────────────────────
     def _options(self, c: CriterionInput) -> dict[str, Any]:
+        """The criterion's resolved ``options.reference`` as the plan holds it, else as
+        it resolves, else — a criterion answered but never guided (fast, adaptive, a
+        typed answer), which cannot send the block — the scoring defaults."""
         entry = (self.plan.get("criteria") or {}).get(c.name)
         return (entry or {}).get("options") or c.reference_options() or {
-            "use": True, "criterion": c.name, "position": "off",
-            "min_iou": REFERENCE_POSITION_MIN_IOU, "combine": "any",
+            "criterion": c.name, "combine": "any",
         }
 
     def guide(self, c: CriterionInput, item: Optional[int] = None) -> Optional[CriterionGuide]:
-        """The guidance for ``c`` (on ``item``, for ``auto``); None when the
-        model does not answer it. A fast or adaptive criterion
+        """The guidance for ``c`` (on ``item``, for ``auto``); None when it does
+        not use references — the model does not answer it, or it has no
+        ``options.reference`` (``uses_references``: guided only on request, so
+        it gets no ``detail.reference``). A fast or adaptive criterion
         (``options.mode: "fast"`` / ``"adaptive"``) is answered but never
         guided: an empty guide whose note says so
         (``config.FAST_NOT_GUIDED_NOTE`` / ``ADAPTIVE_NOT_GUIDED_NOTE``), so
@@ -482,23 +489,20 @@ class JobReferences:
         if c.answered_by_model() and c.reports_answer():
             note = ANSWER_NOT_GUIDED_NOTE.format(type=c.resolved_options()["answer"]["type"])
             return CriterionGuide(c.name, self.mode, self._options(c), [], note=note)
-        if not c.guided_by_llm():
+        if not c.uses_references():
             return None
         entry = (self.plan.get("criteria") or {}).get(c.name)
         options = self._options(c)
-        if self.mode == "auto":
-            return self._auto_guide(c, options, item)
         if entry is None:
             return CriterionGuide(c.name, self.mode, options, [],
                                   note="this criterion was not in the submitted plan")
-        if not options.get("use", True):
-            return CriterionGuide(c.name, self.mode, options, [],
-                                  note="options.reference.use is false")
+        if self.mode == "auto":
+            return self._auto_guide(c, entry, options, item)
         block = units.rating_pass(c.type, c.resolved_options(), c.score)
         examples = [rejudged(e, block) for e in entry.get("examples") or []]
-        matched = entry.get("matched")
+        matched = entry["matched"]
         rule = (
-            f"with key {matched!r}" if entry.get("matched_by", "name") == "key"
+            f"with key {matched!r}" if entry["matched_by"] == "key"
             else f"named {matched!r}"
         )
         note = None if examples else f"no listed reference has a usable criterion {rule}"
@@ -507,10 +511,7 @@ class JobReferences:
     # ── auto: the per-item selection ──────────────────────────────────────
     def needs_selection(self, c: CriterionInput) -> bool:
         """Whether a unit of ``c`` waits for its item's selection call."""
-        return (
-            self.mode == "auto" and c.guided_by_llm()
-            and bool(self._options(c).get("use", True))
-        )
+        return self.mode == "auto" and c.uses_references()
 
     async def select(self, ctx: Any) -> Optional[list[dict]]:
         """This item's ranked matches, from ONE call made at most once per
@@ -546,10 +547,9 @@ class JobReferences:
         if image is None:
             record["reason"] = "the item has no page image to select examples for"
             return None
-        names = [
-            name for name, entry in (self.plan.get("criteria") or {}).items()
-            if (entry.get("options") or {}).get("use", True)
-        ]
+        # The plan holds an entry for every criterion that uses references, and
+        # for no other.
+        names = list(self.plan.get("criteria") or {})
         # The JOB's model makes the selection: it serves every criterion on
         # the item, so no one criterion's options.model can speak for it.
         spec = get_registry().resolve(getattr(ctx, "default_model", None))
@@ -577,20 +577,17 @@ class JobReferences:
         return answer["matches"]
 
     def _auto_guide(
-        self, c: CriterionInput, options: dict[str, Any], item: Optional[int]
+        self, c: CriterionInput, entry: dict[str, Any], options: dict[str, Any],
+        item: Optional[int],
     ) -> CriterionGuide:
-        """The examples ``item``'s selection gives ``c``: matches that HAVE the
-        criterion, at or above CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE, in
-        rank order, at most CLASSIFIER_REFERENCE_MAX_PER_CRITERION.
+        """The examples ``item``'s selection gives ``c`` (its plan ``entry``):
+        matches that HAVE the criterion, at or above
+        CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE, in rank order, at most
+        CLASSIFIER_REFERENCE_MAX_PER_CRITERION.
 
         "Have the criterion" follows the plan entry's ``matched_by``: ``key``
         looks the folded ``matched`` up in ``examples_by_key``, anything else
-        in ``examples`` (by folded name). A plan written before keys has
-        neither field: ``name``, and ``options.criterion`` or the name — what
-        it always did."""
-        if not options.get("use", True):
-            return CriterionGuide(c.name, "auto", options, [],
-                                  note="options.reference.use is false")
+        in ``examples`` (by folded name)."""
         record = self._selections.get(item) if item is not None else None
         if record is None:
             return CriterionGuide(c.name, "auto", options, [],
@@ -600,9 +597,7 @@ class JobReferences:
         if record["status"] == "failed":
             return CriterionGuide(c.name, "auto", options, [],
                                   note=f"the selection call failed: {record['error']}")
-        entry = (self.plan.get("criteria") or {}).get(c.name) or {}
-        by = entry.get("matched_by", "name")
-        value = entry.get("matched") or options.get("criterion") or c.name
+        by, value = entry["matched_by"], entry["matched"]
         target = value.casefold().strip()
         by_ref = self.plan.get("examples_by_key" if by == "key" else "examples") or {}
         block = units.rating_pass(c.type, c.resolved_options(), c.score)
@@ -687,7 +682,7 @@ class JobReferences:
 
     async def text_of(self, example: dict[str, Any]) -> Optional[str]:
         """What the text inside an example's FIRST region says
-        (``options.reference.text``), as its caption quotes it — the region
+        (``options.reference.boxes.text``), as its caption quotes it — the region
         of the reference's ORIGINAL page (``page.jpg``, the frame its regions
         are in) recognised by ``region_text`` with this process's OCR engine
         (``analysis.ocr``), in a worker thread under the process-wide OCR
@@ -742,7 +737,7 @@ class JobReferences:
         Chosen by ``box_selection`` (regions only, FAIL only under a
         presence hint, one PASS-side + one FAIL at most), then loaded: the
         ask's composites through the ``image_b64`` cache — or, under the
-        position check (``options.reference.position: "check"``), the region
+        position check (``options.reference.boxes.position: "check"``), the region
         crops, so the ask is shown the feature without the page around it
         and cannot be nudged toward the example's spot, which is exactly what
         the check then compares against — and every example's region crop
@@ -758,7 +753,7 @@ class JobReferences:
         located never decodes a reference page.
 
         ``with_text`` — the service passes the criterion's resolved
-        ``options.reference.text``; left out (a direct caller), the
+        ``options.reference.boxes.text``; left out (a direct caller), the
         CLASSIFIER_REFERENCE_BOX_TEXT default — also reads each
         shown example's region text (``text_of``) onto its ``BoxExample``s —
         ask and crop alike, so every step's caption quotes it — and into its
@@ -816,9 +811,15 @@ class JobReferences:
 
     # ── The position check ────────────────────────────────────────────────
     def finish(self, c: CriterionInput, ctx: Any, outcome: Outcome) -> Outcome:
-        """Run the position check on a finished unit when ``c`` asked for it."""
-        opts = c.reference_options()
-        if not opts or opts.get("position") != "check" or outcome.status != "ok":
+        """Run the position check on a finished unit when ``c`` asked for it
+        (``options.reference.boxes.position: "check"``, which needs the loop): its
+        ``position_check`` and ``min_iou`` come from ``box_loop_settings``, the one
+        reader of the loop's settings."""
+        resolved = c.resolved_options()
+        if c.type != "llm" or resolved.get("boxes") is None or outcome.status != "ok":
+            return outcome
+        loop = box_loop_settings(resolved)
+        if not loop["position_check"]:
             return outcome
         detail = outcome.detail if isinstance(outcome.detail, dict) else None
         ref = (detail or {}).get("reference")
@@ -829,7 +830,7 @@ class JobReferences:
             e for e in (guide.examples if guide else [])
             if e["polarity"] != "fail" and e.get("regions") and e.get("geometry")
         ]
-        min_iou = float(opts.get("min_iou", REFERENCE_POSITION_MIN_IOU))
+        min_iou = loop["min_iou"]
         position: dict[str, Any] = {
             "status": "unlocated", "iou": None, "center_offset": None,
             "min_iou": min_iou, "max_offset": REFERENCE_POSITION_MAX_OFFSET,
@@ -896,12 +897,13 @@ class JobReferences:
         """The result's top-level ``references`` block."""
         criteria = {
             name: {
-                "matched": entry.get("matched"),
+                "matched": entry["matched"],
                 # name | key | criterion — which rule found the examples.
-                "matched_by": entry.get("matched_by", "name"),
-                "use": (entry.get("options") or {}).get("use", True),
+                "matched_by": entry["matched_by"],
                 "combine": (entry.get("options") or {}).get("combine", "any"),
-                "position": (entry.get("options") or {}).get("position", "off"),
+                # options.reference.boxes.position — null boxes (the loop off) is "off".
+                "position": ((entry.get("options") or {}).get("boxes") or {}).get(
+                    "position", "off"),
                 "examples": [
                     {"reference_id": e["reference_id"], "criterion": e["criterion"],
                      "polarity": e["polarity"], "expected": e["expected"]}

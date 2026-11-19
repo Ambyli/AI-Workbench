@@ -28,9 +28,6 @@ Every endpoint handler lives in ``api/``:
                        (build_progress_router) — how far along a job is, and
                        its checkpoint history
 
-/locate and /assess/compare were removed and answer 404 like any unknown
-route; /locate's job is ``score: false`` on a criterion of /assess.
-
 Overall request flow for /assess:
   1. HTTP request arrives → CorrelationIDMiddleware assigns [request_id].
   2. ``api.assess.assess`` first asks the queue for room

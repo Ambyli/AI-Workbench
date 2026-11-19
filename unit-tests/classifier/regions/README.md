@@ -10,11 +10,11 @@ than hand-editing a binary:
 uv run --package classifier python unit-tests/classifier/regions/make_fixtures.py
 ```
 
-Regions are no longer opt-in: **every** `/assess` job stores `regions.json`,
+**Every** `/assess` job stores `regions.json`,
 its text layers (`text.p<n>.<key>.json`, one per item and setting), each item's base image and a manifest.
 The SVG / PNG / preview layers are rendered on **first fetch** and cached
-into the job directory. There is no `regions` request option any more, and no
-`/locate` — a criterion with `"score": false` is "locate without judging".
+into the job directory. There is no `regions` request option; a criterion
+with `"score": false` is "locate without judging".
 
 The Postman collection mirrors this folder: `ai/classifier/classifier.postman_collection.json`
 has a **Regions** subfolder with one ready-to-run request per fixture and an
@@ -48,9 +48,6 @@ fixture is how two copies drift apart.
 | [`../Neighborhood.jpeg`](../Neighborhood.jpeg) | image | A **real** photo — the only honest input for `has faces`, and a realistic sky/vegetation mix |
 | [`../documents/photo_of_letter.png`](../documents/photo_of_letter.png) | image | `source="ocr"` regions: a photographed letter whose text hits map back to OCR line polygons |
 | [`../documents/invoice_native.pdf`](../documents/invoice_native.pdf) | pdf | `source="pdf-text"` regions: native PDF rectangles via `search_for` (literal modes) and word-span reconstruction (regex/fuzzy), with `attrs.pdf_rect` in points |
-
-The `scene_before.png` / `scene_after.png` change-detection pair was removed
-with `/assess/compare`.
 
 ### Why there is no synthetic face fixture
 
@@ -210,7 +207,7 @@ criterion** (`status: "error"`), and the job reports `complete: false`.
 
 ```json
 [{"name": "solar panels", "type": "llm", "options": {"hint": "presence", "boxes": true}},
- {"name": "a parked car", "type": "llm", "options": {"hint": "presence", "boxes": true, "max_attempts": 2}}]
+ {"name": "a parked car", "type": "llm", "options": {"hint": "presence", "boxes": {"max_attempts": 2}}}]
 ```
 
 This is the one fixture row whose numbers are **not** reproducible — it
@@ -221,7 +218,7 @@ depends on the model. What IS invariant, and worth asserting:
 | The `score` and `verdict` are identical to the same request with `boxes: false` | The loop runs after scoring and only adds keys |
 | `localization.attempts` has ≥ 1 entry, each with `valid`, `accepted`, and a `reject` when rejected | Every attempt comes back, which is the point |
 | `localization.calls` = asks + refines + verifies actually made | The cost is visible |
-| `a parked car` never has more than 2 attempts | `options.max_attempts` bounds it (and may never exceed `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`) |
+| `a parked car` never has more than 2 attempts | `options.boxes.max_attempts` bounds it (and may never exceed `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`) |
 | An accepted attempt's box is inside the page and under 95% of its area | Validation actually ran |
 | `artifacts.attempts[n].svg` renders THAT attempt's box, even a rejected one | `?attempt=n` is how a bad box gets looked at |
 | With no `attempt`, `?criterion=<slug>` renders the ACCEPTED box only | The filtered and combined views must agree |

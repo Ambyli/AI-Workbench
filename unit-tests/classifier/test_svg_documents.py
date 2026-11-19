@@ -1,7 +1,6 @@
 """SVG documents end to end: the svg kind, its warnings, and the opt-in fetch.
 
-An SVG used to be detected as plain text and searched as markup. It is now a
-document kind of its own — one item, rendered by MuPDF like a one-page PDF,
+An SVG is a document kind of its own — one item, rendered by MuPDF like a one-page PDF,
 its ``<text>`` the native text layer — and what MuPDF does not draw (every
 external reference: it fetches nothing) is reported in the result's
 ``documents[].warnings``. With CLASSIFIER_SVG_FETCH_IMAGES on, the submit

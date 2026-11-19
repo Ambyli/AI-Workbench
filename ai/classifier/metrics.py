@@ -144,10 +144,15 @@ llm_usage_write_errors = Counter(
 )
 llm_bbox_attempts = Counter(
     "classifier_llm_bbox_attempts_total",
-    "LLM enforcement-loop attempts by outcome",
-    # accepted         — the box validated AND the crop confirmed it
-    # rejected_invalid — the numbers were not a usable box
-    # rejected_verify  — the box was usable but the crop did not show it
-    # exhausted        — counted once per criterion that ran out of attempts
-    ["outcome"],
+    "LLM enforcement-loop attempts by outcome and box mode",
+    # outcome:
+    #   accepted         — the box validated AND the crop confirmed it
+    #   rejected_invalid — the numbers were not a usable box
+    #   rejected_verify  — the box was usable but the crop did not show it (or
+    #                      could not be read — a fast verify readout refused)
+    #   exhausted        — counted once per criterion that ran out of attempts
+    # mode: reasoned | fast — the box mode the attempt ran under
+    #   (config.BOX_MODES; a criterion's options.boxes.mode, unset = reasoned).
+    #   A Prometheus label, separate from the request field.
+    ["outcome", "mode"],
 )

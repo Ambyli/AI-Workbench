@@ -67,21 +67,8 @@ from llm.validate import description_validator
 
 # sha256 of json.dumps(build_llm_prompt(*args, **kwargs), sort_keys=True,
 # ensure_ascii=False), on the registry DEFAULT model (models.yaml
-# muse-glimmer). History: the two calls WITHOUT document text kept their
-# hashes from before references were added; the two WITH text were
-# regenerated when the DOCUMENT TEXT block moved ahead of the rubric and the
-# criterion for vLLM prefix caching (and the presence rubric's "provided
-# below" became "provided above").
-#
-# REGENERATED DELIBERATELY with the model registry (models.yaml): Muse
-# Glimmer's reasoning depth moved from a "\nReasoning strength: low" line at
-# the end of the system prompt to `chat_template_kwargs: {"reasoning_strength":
-# "low"}` in the body. Its stock chat template reads that variable and writes
-# "Reasoning strength: low." into the system text itself — and a reasoning
-# line already IN the system prompt overrides the variable, so the line had
-# to go. Nothing else changed: LEGACY below holds the previous hashes, and
-# test_the_only_change_is_the_reasoning_mechanism rebuilds each old prompt
-# from the new one (line put back, kwargs removed) and matches it exactly.
+# muse-glimmer, whose reasoning depth rides as `chat_template_kwargs` in the
+# body — never a system-prompt line). Regenerate on purpose only.
 GOLDEN = [
     ((("ZmFrZQ==", "has a house"), {}),
      "727dd5d757b738fc128706a7cdaea3cbec2a057c2a36a945973a1c68822e037f"),
@@ -92,14 +79,6 @@ GOLDEN = [
      "6d27054ae72627a9d310b81e7542cadef95d55762bee850cd23df5a3503dda10"),
     ((("ZmFrZQ==", "image sharpness", "quality"), {}),
      "13cf4c1d61fb86423140e47d2e20139c40e8c58b21ff2da3ab5308cc3c4d8433"),
-]
-
-# The hashes before the registry (system-prompt reasoning line, no kwargs).
-LEGACY = [
-    "e577ab6fc567d7a15314ea972227b3d4c4066d1fb19964f14f74ac2b524c2249",
-    "ff79fee2611e44ddcd6c16030c944c64c3bc3d67763b7a3cae1613d83a682f6e",
-    "096e85e3692b0d506ccb57ae9fa89d190dda1edbb9b4f8cbfde00cafc038af1f",
-    "08766fcc8c87747f99262f29aa162eae3c5b03755e370df3a291622c3810c20c",
 ]
 
 # The box loop's two prompts, pinned the same way and generated from the
@@ -152,8 +131,7 @@ def _without_confidence(prompt: dict) -> dict:
     """The prompt minus the keys the default model's ``confidence`` block adds
     to every SCORE body (models.yaml muse-glimmer: ``logprobs: true,
     top_logprobs: 20``), after checking they are exactly those. The hashes
-    above predate the measured confidence and still pin everything else:
-    the messages did not change, only the request asks for logprobs."""
+    above pin everything else: the messages and the rest of the body."""
     from llm.models import get_registry
 
     added = get_registry().default.confidence.score_body()
@@ -168,19 +146,6 @@ def test_no_references_is_byte_identical_to_before(call, digest, references):
     if references != "omitted":
         kwargs = {**kwargs, "references": references}
     assert _hash(_without_confidence(build_llm_prompt(*args, **kwargs))) == digest
-
-
-@pytest.mark.parametrize("call, legacy", list(zip([c for c, _ in GOLDEN], LEGACY)))
-def test_the_only_change_is_the_reasoning_mechanism(call, legacy):
-    """The default model's prompt is the pre-registry prompt with exactly one
-    change: no reasoning line in the system prompt, chat_template_kwargs in
-    the body instead."""
-    args, kwargs = call
-    prompt = _without_confidence(build_llm_prompt(*args, **kwargs))
-    assert "Reasoning strength" not in json.dumps(prompt)
-    assert prompt.pop("chat_template_kwargs") == {"reasoning_strength": "low"}
-    prompt["messages"][0]["content"] += "\nReasoning strength: low"
-    assert _hash(prompt) == legacy
 
 
 @pytest.mark.parametrize("call, digest", BBOX_GOLDEN)
@@ -599,10 +564,10 @@ def test_combine_rules():
     worst, chosen = combine(answers, "all", DEFAULT_RATING_PASS)
     assert (worst["score"], worst["reason"], chosen) == (4, "low", 0)
     mean, _ = combine(answers[:2], "mean", DEFAULT_RATING_PASS)
-    # The exact mean, unrounded and judged unrounded (was round(6.5) == 6).
+    # The exact mean, unrounded and judged unrounded.
     assert mean["score"] == 6.5 and mean["verdict"] == "MARGINAL"
     assert mean["confidence"] == 65
-    # 6.67 MARGINAL — a mean of (6, 7, 7) was 7 PASS before 3b.
+    # 6.67 MARGINAL — a mean of (6, 7, 7).
     three = [(0, _answer(6, "a")), (1, _answer(7, "b")), (2, _answer(7, "c"))]
     mean, _ = combine(three, "mean", DEFAULT_RATING_PASS)
     assert (mean["score"], mean["verdict"]) == (6.6667, "MARGINAL")
@@ -671,10 +636,8 @@ def test_a_fail_is_shown_only_under_a_presence_hint():
     assert _ids(chosen) == ["r-pass"]
     chosen, _ = box_selection([_framed("pass"), _framed("fail", hint="quality")], 3)
     assert _ids(chosen) == ["r-pass"]
-    # A plan queued before `hint` existed has no key at all: not presence.
-    old = _framed("fail")
-    del old["hint"]
-    chosen, note = box_selection([old], 3)
+    # A reference criterion with no hint (None) is not presence.
+    chosen, note = box_selection([_framed("fail", hint=None)], 3)
     assert chosen == [] and "hint is presence" in note
 
 

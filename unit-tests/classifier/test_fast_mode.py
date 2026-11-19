@@ -1163,10 +1163,12 @@ def test_a_reference_on_a_fast_criterion_is_named(registry):
 
 def test_a_fast_criterion_skips_the_references_image_rule(registry):
     # quicktext is text-only: a GUIDED criterion on it would be refused with
-    # references on the request; a fast one is never guided.
+    # references on the request; a fast one is never guided (beside one that is —
+    # a request whose references would guide nothing is REFERENCES_UNUSED).
     AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
                                   "criteria": [{"name": "x", "options": {
-                                      "model": "quicktext", "mode": "fast"}}]})
+                                      "model": "quicktext", "mode": "fast"}},
+                                               {"name": "y", "options": {"reference": {}}}]})
 
 
 def test_explicit_fast_criteria_on_post_references_are_refused(registry):
@@ -1262,14 +1264,17 @@ def test_explicit_and_auto_references_skip_a_fast_criterion(registry):
     req = AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
                                         "criteria": [
         {"name": "has a house", "options": {"model": "quick", "mode": "fast"}},
-        {"name": "has a roof", "options": {"model": "quick"}},
+        {"name": "has a roof", "options": {"model": "quick", "reference": {}}},
     ]})
     plan = asyncio.run(resolve_references(req, store)).plan
     assert list(plan["criteria"]) == ["has a roof"]
 
+    # The fast criterion's name matches the reference; it admits nothing to the pool
+    # (the guided criterion beside it matches no stored criterion).
     only_fast = AssessRequest.model_validate({"documents": [TXT], "references": "auto",
                                               "model": "quick", "criteria": [
-        {"name": "has a house", "options": {"mode": "fast"}}]})
+        {"name": "has a house", "options": {"mode": "fast"}},
+        {"name": "a barn", "options": {"reference": {}}}]})
     pool, _ = asyncio.run(auto_pool(only_fast, store))
     assert pool == []
 

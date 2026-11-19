@@ -13,7 +13,8 @@ is refused on the POST:
                           order below, as ``(matched_by, value)``.
     auto_pool()           ``references: "auto"``: the ready references with a
                           usable criterion that one of the request's
-                          llm-answered criteria matches (the same order),
+                          criteria that use references (``options.reference``)
+                          matches (the same order),
                           filtered by tags, newest first, capped at
                           CLASSIFIER_REFERENCE_AUTO_POOL_MAX. The plan then
                           carries, for the worker's per-item selection call,
@@ -41,8 +42,8 @@ The store-checked rules (the static ones are on ``api.schemas.AssessRequest``):
     unguided, with a note);
   * more examples for one criterion than CLASSIFIER_REFERENCE_MAX_PER_CRITERION
     — 400;
-  * ``position: "check"`` against an example that is the whole page (no box to
-    compare with) — 400.
+  * ``reference.boxes.position: "check"`` against an example that is the whole
+    page (no box to compare with) — 400.
 
 The matching order (``match_target``; API.md § How a criterion finds its
 examples), the first that is set deciding, every comparison case-folded:
@@ -54,15 +55,23 @@ examples), the first that is set deciding, every comparison case-folded:
   3. its own ``name`` → the reference criteria with that NAME (``"name"``).
 
 Only reference criteria that are ``usable`` (they guide the llm and have an
-expected answer) are examples. A criterion the model does not answer is
-never guided — nor is a fast or adaptive one (``options.mode: "fast"`` /
-``"adaptive"``, which start with a one-token readout:
-``CriterionInput.guided_by_llm`` is false, so it gets no plan entry
-and no ``auto`` pool target; the worker notes why on its
-``detail.reference``) — and one with no matching example simply scores
-without one (``detail.reference.applied: false`` says why). The plan records the rule
-per criterion (``matched_by``); a plan written before keys has none, and the
-worker reads that as ``"name"``.
+expected answer) are examples. A criterion is guided only when it asks:
+``CriterionInput.uses_references`` — it has ``options.reference`` (ZT-603
+phase 4, B21) and references CAN guide it (``guided_by_llm``: the model
+answers it by its reasoned rating call; a fast or adaptive one, which starts
+with a one-token readout, or a hits / label answer, cannot — the worker notes
+why on its ``detail.reference``). Every other criterion gets no plan entry, no
+``auto`` pool target and no selection. One with no matching example simply
+scores without one (``detail.reference.applied: false`` says why). The plan
+records the rule and the value per criterion (``matched_by``, ``matched`` —
+both always written), and the worker reads them.
+
+Inheriting (``criteria`` omitted, explicit ids) adds ``options.reference: {}``
+to each copied criterion references can guide (``_inherit``): a stored
+reference criterion never holds the block (``api.references.
+_as_reference_criterion`` strips it), so without it the inherited request
+would guide nothing — and when none can be guided, the rebuilt request is
+``config.REFERENCES_UNUSED``.
 
 Process flow position: called by ``api.assess`` between validating the
 request and checking its documents. Imports the store and the request
@@ -76,7 +85,7 @@ from typing import Any, Optional
 
 from pydantic import ValidationError
 
-from api.criterion_options import ReferenceOptions, identity
+from api.criterion_options import identity
 from api.schemas import AssessRequest, CriterionInput, validation_message
 from config import REFERENCE_AUTO_POOL_MAX, REFERENCE_MAX_PER_CRITERION
 from references.model import Reference
@@ -119,7 +128,7 @@ def _block_for(request: AssessRequest):
     resolved rating pass block of the first request criterion a reference criterion matches
     (``match_target`` / ``_matches``: by key, else name), None when none does (its
     stored verdict stands)."""
-    targets = [(c, *match_target(c)) for c in request.criteria if c.guided_by_llm()]
+    targets = [(c, *match_target(c)) for c in request.criteria if c.uses_references()]
 
     def block_for(name: str, entry: dict[str, Any]) -> Optional[dict]:
         for c, by, value in targets:
@@ -152,7 +161,7 @@ def match_target(c: CriterionInput) -> tuple[str, str]:
 def _matches(by: str, value: str, ref_name: str, entry: dict[str, Any]) -> bool:
     """Whether the reference criterion ``ref_name`` (its record ``entry``) is
     what ``(by, value)`` asks for: its KEY for ``key``, its NAME otherwise.
-    A record written before keys has no ``key`` in its input — key-less."""
+    ``key`` is optional: a reference criterion without one is matched by name only."""
     if by == "key":
         return _fold_key((entry.get("input") or {}).get("key")) == _fold(value)
     return _fold(ref_name) == _fold(value)
@@ -165,14 +174,16 @@ def _same(a: CriterionInput, b: CriterionInput) -> bool:
     reference's options (model included) are the ones inherited. The ``key`` is part of it
     (compared case-folded): one name keyed two ways would be found two ways.
 
-    The box loop's per-criterion settings (``refine``, ``verify_partial``,
-    ``verify_min_span``, ``reference.boxes`` / ``.text``) ARE compared, as
-    resolved: a stored ``input`` holds what its creator sent (``null`` when
-    unset, nothing at all in a record written before the settings existed),
-    and both sides resolve an unset one to THIS container's service default.
-    So "unset" and "set to the current default" are the same criterion (the
-    first reference's input is inherited, unset staying unset), while two
-    references that would run the loop differently today are a conflict."""
+    The box loop's settings ARE compared, as resolved: ``options.boxes`` — every
+    setting, ``boxes.mode`` included (unset = ``"reasoned"``), ``boxes.refine``,
+    ``boxes.verify_partial``, ``boxes.verify_min_span``, ``boxes.max_attempts`` —
+    and ``options.reference.boxes.*`` when ``options.reference`` is there (a
+    stored input never holds it). A stored ``input`` holds what its creator sent
+    (``null`` when unset), and both sides resolve an unset one to THIS
+    container's service default. So "unset" and "set to the current default" are
+    the same criterion (the first reference's input is inherited, unset staying
+    unset), while two references that would run the loop differently today — a
+    fast loop and a reasoned one included — are a conflict."""
     return (
         a.type == b.type
         and identity(a.resolved_options(), a.type) == identity(b.resolved_options(), b.type)
@@ -184,7 +195,11 @@ def _same(a: CriterionInput, b: CriterionInput) -> bool:
 
 
 def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
-    """The request with the references' criteria, merged by name."""
+    """The request with the references' criteria, merged by name — each one
+    references can guide (``guided_by_llm``) with ``options.reference: {}`` added,
+    since a criterion is guided only with the block and a stored reference
+    criterion never holds one. The rest (a typed answer) stay unguided; when none
+    can be guided the rebuilt request fails as ``config.REFERENCES_UNUSED``."""
     merged: dict[str, tuple[CriterionInput, str]] = {}
     for ref in refs:
         for name, entry in ((ref.record or {}).get("criteria") or {}).items():
@@ -200,9 +215,15 @@ def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
                     )
                 continue
             merged[name] = (c, ref.id)
+    criteria = []
+    for c, _ in merged.values():
+        dump = c.model_dump()
+        if c.guided_by_llm() and dump["options"].get("reference") is None:
+            dump["options"]["reference"] = {}
+        criteria.append(dump)
     body = {
         "documents": [d.model_dump() for d in request.documents or []],
-        "criteria": [c.model_dump() for c, _ in merged.values()],
+        "criteria": criteria,
         "references": request.reference_ids(),
     }
     # The job's model rides through the rebuild (only when sent, so an
@@ -221,12 +242,10 @@ def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
 def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]:
     """One example as the worker needs it — plain data, no store handle.
 
-    ``hint`` is the REFERENCE criterion's own ``options.hint`` (None when its
-    input has none): the box loop shows a FAIL example only when it is
-    ``presence``, where FAIL means "not there" (``analysis.references.
-    box_selection``). It is optional on purpose — the runner checks only the
-    payload's ``schema``, so a plan queued before it reads as None and the
-    loop is shown PASS-side examples only; no schema bump, no drain."""
+    ``hint`` is the REFERENCE criterion's own ``options.hint``, always written
+    (None when its input has none): the box loop shows a FAIL example only
+    when it is ``presence``, where FAIL means "not there"
+    (``analysis.references.box_selection``)."""
     expected = entry["expected"]
     verdict = expected["verdict"]
     page = (ref.record or {}).get("page") or {}
@@ -262,11 +281,12 @@ async def auto_pool(
     request: AssessRequest, registry: ReferenceRegistry
 ) -> tuple[list[Reference], bool]:
     """The ``auto`` pool, fixed at submit: ``(references, truncated)``. A
-    reference joins when one of its usable criteria is what some
-    llm-answered criterion's ``match_target`` asks for — by name, or by key."""
+    reference joins when one of its usable criteria is what some criterion that
+    uses references (``uses_references``) asks for (``match_target``) — by name,
+    or by key."""
     auto = request.auto_references()
     assert auto is not None
-    targets = [match_target(c) for c in request.criteria if c.guided_by_llm()]
+    targets = [match_target(c) for c in request.criteria if c.uses_references()]
     wanted_names = {_fold(value) for by, value in targets if by != "key"}
     wanted_keys = {_fold(value) for by, value in targets if by == "key"}
     ready, _ = await registry.list(status="ready", limit=100_000)
@@ -310,11 +330,12 @@ async def resolve_references(
         pool, truncated = await auto_pool(request, registry)
         criteria_plan = {}
         for c in request.criteria:
-            if not c.guided_by_llm():
+            if not c.uses_references():
                 continue
             by, value = match_target(c)
-            opts = c.reference_options() or ReferenceOptions().resolve(c.name)
-            criteria_plan[c.name] = {"matched": value, "matched_by": by, "options": opts}
+            criteria_plan[c.name] = {
+                "matched": value, "matched_by": by, "options": c.reference_options(),
+            }
         examples = {
             ref.id: {
                 _fold(name): _example(ref, name, entry)
@@ -373,7 +394,7 @@ async def resolve_references(
 
     criteria_plan: dict[str, Any] = {}
     for c in request.criteria:
-        if not c.guided_by_llm():
+        if not c.uses_references():
             continue
         opts = c.reference_options()
         examples, by, value = _examples_for(c, refs)
@@ -392,7 +413,7 @@ async def resolve_references(
                 f"references; CLASSIFIER_REFERENCE_MAX_PER_CRITERION is "
                 f"{REFERENCE_MAX_PER_CRITERION} — list fewer references",
             )
-        if opts and opts["position"] == "check":
+        if (opts.get("boxes") or {}).get("position") == "check":
             whole = [e["reference_id"] for e in examples if e["region_source"] == "whole_page"]
             if whole:
                 raise ReferenceResolutionError(
@@ -403,7 +424,7 @@ async def resolve_references(
         criteria_plan[c.name] = {
             "matched": value,
             "matched_by": by,
-            "options": opts or ReferenceOptions().resolve(c.name),
+            "options": opts,
             "examples": examples,
         }
     return Resolved(

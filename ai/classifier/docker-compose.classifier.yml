@@ -67,9 +67,7 @@ services:
       # may select (endpoint, served name, vision or text-only, images per
       # prompt, reasoning setting, token budgets, timeout, concurrency, text
       # budget) is an entry in ai/classifier/models.yaml, bind-mounted below
-      # and served as GET /models. The VISION_LLM_* / CLASSIFIER_MAX_LLM_CALLS
-      # / CLASSIFIER_HTTP_TIMEOUT_S / … variables it replaced are not read any
-      # more (startup logs one WARNING if any is still set).
+      # and served as GET /models.
       #
       # API KEYS: an entry with `api_key_env: SOME_KEY` reads that variable
       # from THIS container's environment, so it must be listed here as
@@ -127,9 +125,8 @@ services:
       - CLASSIFIER_MIN_IMAGE_WIDTH=${CLASSIFIER_MIN_IMAGE_WIDTH:-32}
       - CLASSIFIER_MIN_IMAGE_HEIGHT=${CLASSIFIER_MIN_IMAGE_HEIGHT:-32}
       # Criterion input caps: longest criterion name, largest hits count
-      # (options.answer pass.min / up_to on text and llm — it replaced
-      # CLASSIFIER_TEXT_MIN_COUNT_CAP, which is no longer read), most
-      # label-answer labels.
+      # (options.answer pass.min / up_to on text and llm), most label-answer
+      # labels.
       - CLASSIFIER_CRITERION_NAME_MAX_CHARS=${CLASSIFIER_CRITERION_NAME_MAX_CHARS:-200}
       - CLASSIFIER_HITS_CAP=${CLASSIFIER_HITS_CAP:-1000}
       - CLASSIFIER_ANSWER_MAX_LABELS=${CLASSIFIER_ANSWER_MAX_LABELS:-200}
@@ -167,17 +164,20 @@ services:
       # the refine pass by numbered OCR-line marks (grid | marks) and its cap
       # on lines, the verify's "cut off" field, and a minimum verify-crop
       # span (fraction of the page; 0 = the padded box). Each but the marks
-      # cap is a SERVICE DEFAULT: an llm criterion overrides it with
-      # options.refine / options.verify_partial / options.verify_min_span.
+      # cap and the fast marks ceiling is a SERVICE DEFAULT: an llm criterion
+      # overrides it with options.boxes.refine / .verify_partial /
+      # .verify_min_span. The fast marks ceiling bounds an options.boxes.mode
+      # "fast" marks answer (tokens; floor 2).
       - CLASSIFIER_LLM_BBOX_REFINE_MODE=${CLASSIFIER_LLM_BBOX_REFINE_MODE:-grid}
       - CLASSIFIER_LLM_BBOX_MARKS_MAX=${CLASSIFIER_LLM_BBOX_MARKS_MAX:-40}
+      - CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS=${CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS:-24}
       - CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL=${CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL:-false}
       - CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN=${CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN:-0}
       # Show a criterion's reference examples to the loop's ask, refine and
       # verify calls (each its own knob; off until measured with
       # bin/grounding_experiment.py), and quote each example's region text
       # in its caption. Service defaults: a criterion overrides them with
-      # options.reference.boxes.{ask,refine,verify} / options.reference.text.
+      # options.reference.boxes.{ask,refine,verify,text}.
       # See API.md § The box loop's options — per criterion.
       - CLASSIFIER_REFERENCE_BOX_ASK=${CLASSIFIER_REFERENCE_BOX_ASK:-false}
       - CLASSIFIER_REFERENCE_BOX_REFINE=${CLASSIFIER_REFERENCE_BOX_REFINE:-false}

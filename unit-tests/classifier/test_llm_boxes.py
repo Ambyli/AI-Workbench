@@ -14,8 +14,9 @@ What is asserted here, in the order the loop does it:
     still returned, ``accepted_attempt: null``, and the SCORE AND VERDICT
     untouched (the property the whole design rests on);
   * a presence score under the floor skips the loop entirely — no calls at all;
-  * ``options.boxes`` is off by default, ``options.max_attempts`` bounds the
-    loop and can never exceed CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS, and
+  * ``options.boxes`` is off by default (null), ``options.boxes.max_attempts`` bounds
+    the loop and can never exceed CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS, hint quality with
+    the loop is refused, and
     ``score: false`` keeps the geometry while dropping the judgement;
   * the 0-1000 grid converts through a NON-SQUARE page correctly (the axis
     bug that a square fixture would hide);
@@ -828,11 +829,11 @@ def _entry(result):
 
 
 def test_boxes_default_off_means_no_loop_calls(monkeypatch):
-    """options.boxes defaults to false: a presence 10 is scored, never boxed."""
+    """options.boxes defaults to off (null): a presence 10 is scored, never boxed."""
     result, model = _analyze(monkeypatch, _criterion(), answers=[{"bbox": GOOD_BOX}])
     entry = _entry(result)
     assert model.calls == []
-    assert entry["options_used"]["boxes"] is False
+    assert entry["options_used"]["boxes"] is None
     assert entry["localization"] == {"attempts": [], "accepted_attempt": None, "calls": 0}
     assert entry["regions"] == []
 
@@ -862,23 +863,26 @@ def test_the_loop_runs_from_the_criterions_pass_line(monkeypatch, score, block, 
     assert (_entry(result)["localization"]["calls"] > 0) is located
 
 
-def test_quality_hint_is_never_boxed(monkeypatch):
-    result, model = _analyze(
-        monkeypatch,
+def test_quality_hint_with_the_loop_is_refused():
+    """Quality is not a place: the loop could never run on it, so options.boxes with hint
+    quality is a 400 (config.BOXES_NEED_LOCATABLE_HINT), not a loop silently skipped."""
+    from pydantic import ValidationError
+
+    from config import BOXES_NEED_LOCATABLE_HINT
+
+    with pytest.raises(ValidationError) as exc:
         CriterionInput(name="has solar panels", type="llm",
-                       options={"hint": "quality", "boxes": True}),
-        answers=[{"bbox": GOOD_BOX}],
-    )
-    assert model.calls == []
+                       options={"hint": "quality", "boxes": True})
+    assert BOXES_NEED_LOCATABLE_HINT in str(exc.value)
 
 
 def test_max_attempts_option_bounds_the_pipeline_loop(monkeypatch):
     result, model = _analyze(
-        monkeypatch, _criterion(boxes=True, max_attempts=1),
+        monkeypatch, _criterion(boxes={"max_attempts": 1}),
         answers=[{"bbox": FULL_FRAME}, {"bbox": FULL_FRAME}, {"bbox": FULL_FRAME}],
     )
     entry = _entry(result)
-    assert entry["options_used"]["max_attempts"] == 1
+    assert entry["options_used"]["boxes"]["max_attempts"] == 1
     assert len(entry["localization"]["attempts"]) == 1
     assert len(model.calls) == 1
 
@@ -887,7 +891,7 @@ def test_max_attempts_past_the_cap_is_refused_at_validation():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError) as exc:
-        _criterion(boxes=True, max_attempts=llm_boxes.LLM_BBOX_MAX_ATTEMPTS + 1)
+        _criterion(boxes={"max_attempts": llm_boxes.LLM_BBOX_MAX_ATTEMPTS + 1})
     assert "exceeds this server's cap" in str(exc.value)
 
 

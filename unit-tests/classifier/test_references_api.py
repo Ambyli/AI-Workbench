@@ -17,8 +17,12 @@ What is pinned here:
   * the refusals at submit — .txt, a page that is not there, a region off
     the page, a verdict that disagrees with its score, the count cap;
   * the description — generated only when none was sent;
-  * ``from_job`` — 404 / 409 / 410, the job's answers and accepted regions,
-    and the legacy rebuild for a job without ``result.request``;
+  * ``from_job`` — 404 / 409 / 410 (a result that records no request
+    included), the job's answers and accepted regions;
+  * the fast box loop (``options.boxes.mode: "fast"``, ZT-603 phase 4 B9) —
+    ``POST /references`` locates with it on a fast-capable model (and refuses it
+    on one without a fast block), and ``from_job`` copies its accepted regions as
+    a reasoned loop's, with no warning;
   * criterion keys — unique (case-folded) within a reference, a ``from_job``
     inheriting the job's keys (and refusing a repeated one unless
     ``criteria`` is sent), ``key`` in the summary;
@@ -40,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import pathlib
 import time
 
@@ -79,6 +84,9 @@ class FakeModel:
         self.bbox = bbox
         self.verify = verify
         self.fail_scoring = fail_scoring
+        # A fast verify's one-digit readout of the crop (options.boxes.mode fast):
+        # its top tokens, digit 8 = score 9.
+        self.readout = {"8": 0.95, "7": 0.05}
         self.calls: list[tuple[str, dict]] = []
 
     @staticmethod
@@ -114,6 +122,14 @@ class FakeModel:
             body = {"description": self.describe}
         elif kind == "bbox":
             body = {"bbox": self.bbox, "confidence": 90, "reason": "a house"}
+        elif kind == "verify" and prompt.get("logprobs"):
+            # The fast verify: one token, read from its probabilities.
+            token = max(self.readout, key=self.readout.get)
+            entry = {"token": token, "logprob": math.log(self.readout[token]),
+                     "top_logprobs": [{"token": t, "logprob": math.log(p)}
+                                      for t, p in self.readout.items()]}
+            return {"choices": [{"message": {"content": token}, "finish_reason": "length",
+                                 "logprobs": {"content": [entry]}}]}
         elif kind == "verify":
             body = {"score": self.verify, "reason": "a house"}
         else:
@@ -250,9 +266,12 @@ def test_lifecycle_pending_then_ready_with_record_and_files(client, model):
     assert job["metadata"]["reference_id"] == ref["reference_id"]
     assert job["result"]["reference_id"] == ref["reference_id"]
     assert job["result"]["pipeline"]["schema_version"] == 3
-    # Boxes were forced on for the presence criterion (no regions supplied).
+    # The loop was forced on for the presence criterion (no regions supplied): every
+    # default, the object an unset options.boxes becomes.
     run = {c["name"]: c for c in job["result"]["pipeline"]["request"]["criteria"]}
-    assert run[HOUSE]["options"]["boxes"] is True
+    assert run[HOUSE]["options"]["boxes"] == {
+        "mode": None, "max_attempts": None, "refine": None, "verify_partial": None,
+        "verify_min_span": None}
     assert model.kinds().count("bbox") == 1 and model.kinds().count("verify") == 1
 
 
@@ -499,18 +518,57 @@ def test_from_job_refusals(client, model):
     assert r.status_code == 410 and "artifacts are gone" in r.json()["detail"]
 
 
-def test_from_job_rebuilds_a_legacy_job_with_a_warning(client, model):
+def test_from_job_on_a_result_that_records_no_request_is_a_409(client, model):
+    from config import FROM_JOB_NO_REQUEST
     from jobs.queue import jobs_registry
 
     job = _assess(client, [_house(boxes=True)])
-    legacy = dict(job["result"])
-    legacy.pop("request")
-    _run(jobs_registry.set_result(job["job_id"], legacy))
-    ref = _create(client, {"from_job": job["job_id"], "description": "x"})
-    assert any("predates result.request" in w for w in ref["record"]["warnings"])
+    result = dict(job["result"])
+    result.pop("request")
+    _run(jobs_registry.set_result(job["job_id"], result))
+    r = client.post("/references", json={"from_job": job["job_id"], "description": "x"})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == FROM_JOB_NO_REQUEST.format(job_id=job["job_id"])
+
+
+def test_from_job_copies_a_fast_loops_accepted_regions(client, model):
+    """B9: a job whose criterion located with options.boxes.mode fast — its accepted region
+    is copied exactly as a reasoned loop's, with no warning; the reference's criterion keeps
+    its loop (boxes.mode is part of its identity)."""
+    job = _assess(client, [_house(boxes={"mode": "fast"}, model="qwen3.8-solo")])
+    entry = job["result"]["assessment"]["per_criterion_scores"][HOUSE]
+    attempt = entry["localization"]["attempts"][0]
+    assert attempt["mode"] == "fast" and attempt["accepted"] is True
+    assert entry["options_used"]["boxes"]["mode"] == "fast"
+    model.calls.clear()
+    ref = _create(client, {"from_job": job["job_id"], "description": "from a fast loop"})
     house = ref["record"]["criteria"][HOUSE]
-    assert house["input"]["options"]["boxes"] is True
-    assert house["expected"]["source"] == "pipeline"
+    assert house["region_source"] == "pipeline"
+    assert house["regions"][0]["points"] == [[40.0, 60.0], [120.0, 120.0]]
+    assert house["expected"]["source"] == "pipeline" and house["expected"]["score"] == 9
+    assert house["input"]["options"]["boxes"]["mode"] == "fast"
+    assert not any("fast" in w for w in ref["record"].get("warnings") or [])
+    assert model.calls == []
+
+
+def test_post_references_locates_with_a_fast_loop(client, model):
+    """B9: the creation job keeps a sent options.boxes object, so a fast loop locates the
+    regions it was not given — on a fast-capable model; the registry default has no fast
+    block (BOX_MODE_NO_FAST_BLOCK at submit)."""
+    body = {"document": _doc(), "criteria": [_house(boxes={"mode": "fast"})],
+            "breakdown": {HOUSE: {"score": 10, "reason": "a house"}}, "description": "fast"}
+    r = client.post("/references", json=body)
+    assert r.status_code == 400 and "has options.boxes.mode 'fast'" in r.json()["detail"]
+    ref = _create(client, {**body, "model": "qwen3.8-solo"})
+    house = ref["record"]["criteria"][HOUSE]
+    assert house["region_source"] == "pipeline"
+    assert house["regions"][0]["points"] == [[40.0, 60.0], [120.0, 120.0]]
+    job = _wait_job(client, ref["job_id"])
+    run = {c["name"]: c for c in job["result"]["pipeline"]["request"]["criteria"]}
+    assert run[HOUSE]["options"]["boxes"]["mode"] == "fast"
+    assert [k for k, _ in model.calls if k in ("bbox", "verify")] == ["bbox", "verify"]
+    (verify,) = [p for k, p in model.calls if k == "verify"]
+    assert verify["logprobs"] is True and verify["max_tokens"] == 1
 
 
 def _roof(**extra) -> dict:

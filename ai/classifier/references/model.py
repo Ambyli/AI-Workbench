@@ -32,8 +32,8 @@ The record, once ready::
 
 ``input`` is the criterion as validated (``CriterionInput.model_dump``) —
 including its ``key``, the label ``references.resolve`` matches keyed
-criteria by; a record written before keys has none (key-less, matched by
-name). ``input.key`` is the ONE part of a ready record that changes: PATCH
+criteria by; ``key`` is optional, and a criterion without one is matched by
+name. ``input.key`` is the ONE part of a ready record that changes: PATCH
 ``criteria_keys`` sets or clears it, since a key changes how the reference is
 found, not what it teaches.
 
@@ -135,8 +135,7 @@ class Reference:
     def criteria_summary(self) -> list[dict[str, Any]]:
         """``[{name, key, type, expected verdict / score, region_source,
         guides_llm}]`` — what the list endpoint (and, later, the ``auto``
-        catalogue) shows without the full record. ``key`` is None when unset
-        (and on a record written before keys)."""
+        catalogue) shows without the full record. ``key`` is None when unset."""
         entries = ((self.record or {}).get("criteria") or {})
         out = []
         for name, entry in entries.items():

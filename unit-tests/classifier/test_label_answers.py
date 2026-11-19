@@ -1394,8 +1394,8 @@ def test_typed_criteria_round_trip_through_the_payload(checked_in):
     assert dumped[2]["options"]["answer"]["pass"] == {"labels": ["sce", "pg&e"]} and "pass_" not in json.dumps(dumped)
     assert [c["options"]["answer"] for c in dumped][4:] == [{"type": "rating", "pass": None}, None]
     assert all("answer" in c["options"] for c in dumped)
-    # options_used.answer is itself a valid input, resolving to itself (a
-    # legacy job's rebuild re-validates options_used).
+    # options_used.answer is itself a valid input, resolving to itself (resolve() is the
+    # canonical valid-input form).
     for c in again:
         used = c.resolved_options()
         if "answer" not in used:

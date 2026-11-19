@@ -302,13 +302,6 @@ answered; `request.model` in the result is the job's model, resolved. Every
 `model` (see [§ Model usage](#model-usage)). The `classifier_llm_*` metrics
 carry a `model` label (registry ids only).
 
-**Replaced settings, removed with no fallback**: `VISION_LLM_API`,
-`VISION_LLM_MODEL`, `CLASSIFIER_REASONING_STRENGTH`, `VISION_LLM_MAX_TOKENS`,
-`VISION_LLM_MAX_IMAGES_PER_PROMPT`, `CLASSIFIER_MAX_LLM_CALLS`,
-`CLASSIFIER_HTTP_TIMEOUT_S`, `CLASSIFIER_LLM_BBOX_MAX_TOKENS`,
-`CLASSIFIER_REFERENCE_SELECT_MAX_TOKENS`, `CLASSIFIER_TEXT_CHAR_BUDGET`.
-Startup logs one WARNING naming any still set.
-
 Base URL (direct): `http://<host>:8005` — `PORT_CLASSIFIER`, published by the
 [`ai/edge`](../edge/EDGE.md) HAProxy (limited to `EDGE_ALLOWED_CIDRS`). The
 classifier is recreated, not swapped, on `make up`; while it restarts the edge
@@ -317,10 +310,8 @@ Base URL (via LiteLLM passthrough): `http://<host>:4001/v1/classifier`
 
 All passthrough requests require `Authorization: Bearer <master-key>`.
 
-**One analysis endpoint.** `POST /assess` is the only one. `/locate` and
-`/assess/compare` were removed and answer **404** like any unknown route.
-`/locate`'s job — geometry without a judgement — is now `"score": false` on a
-criterion of `/assess` (see [§ Locate without judging](#locate-without-judging--score-false)).
+**One analysis endpoint.** `POST /assess` is the only one. Geometry
+without a judgement is `"score": false` on a criterion of `/assess` (see [§ Locate without judging](#locate-without-judging--score-false)).
 
 ---
 
@@ -450,7 +441,7 @@ ai/classifier/
   detector/
     client.py          the ai/detector HTTP client (transport only)
   jobs/
-    payloads.py        the one payload shape (schema 4: a list of documents)
+    payloads.py        the one payload shape (schema 5: a list of documents)
     runners.py         run_assess, run_reference (the job POST /references queues)
     queue.py           ClassifierQueue + the registry / queue / sweeper singletons, each
                        job type's progress STAGES, the cancel cleanup (finish_cancelled)
@@ -684,8 +675,9 @@ one-token readout, `options.mode: "fast"` and the start of `"adaptive"`),
 `escalate` (an adaptive criterion's reasoned scoring call on the escalation
 model — measured like `score`), `score` (a
 scoring call, reference-guided ones included), `ask` / `refine` / `verify`
-(the box loop), `select` (`references: "auto"`), `describe` (a reference's
-description), `other`:
+(the box loop), `fast_ask` / `fast_refine` / `fast_verify` (the box loop under
+`options.boxes.mode: "fast"`), `select` (`references: "auto"`), `describe` (a
+reference's description), `other`:
 
 | Metric | What |
 |---|---|
@@ -694,13 +686,17 @@ description), `other`:
 | `classifier_llm_cached_prompt_tokens_total{kind, model}` | `usage.prompt_tokens_details.cached_tokens` — prompt tokens vLLM's prefix cache served. Zero unless `muse-glimmer` runs `--enable-prompt-tokens-details` |
 | `classifier_llm_completion_tokens_total{kind, model}` | `usage.completion_tokens` (reasoning included) |
 | `classifier_llm_reasoning_tokens_total{kind, model}` | `usage.completion_tokens_details.reasoning_tokens` (reported because the server runs a reasoning parser) |
-| `classifier_readout_incomplete_total{model, kind, reason}` | One-token readouts that answered but were not believed — each failing its unit in mode `fast`, escalating it in mode `adaptive`: `reason` `coverage` (under `fast.min_coverage` of the answer position's probability on the labels, or no logprobs in the response) or `cap` (the probability cap, `fast.max_unseen_mass`) — [§ Fast mode](#fast-mode--a-one-token-readout) |
+| `classifier_readout_incomplete_total{model, kind, reason}` | One-token readouts that answered but were not believed — each failing its unit in mode `fast`, escalating it in mode `adaptive`; a box-loop verify readout (kind `fast_verify`) rejects its attempt: `reason` `coverage` (under `fast.min_coverage` of the answer position's probability on the labels, or no logprobs in the response) or `cap` (the probability cap, `fast.max_unseen_mass`) — [§ Fast mode](#fast-mode--a-one-token-readout) |
+| `classifier_llm_bbox_attempts_total{outcome, mode}` | Box-loop attempts by `outcome` (`accepted` \| `rejected_invalid` \| `rejected_verify` \| `exhausted`) and `mode` (`reasoned` \| `fast` — the attempt's `options.boxes.mode`; a Prometheus label, not the request field) — [§ The LLM enforcement loop](#the-llm-enforcement-loop) |
 | `classifier_escalations_total{model, why, outcome}` | Adaptive units whose readout escalated: `model` the escalation model's registry id, `why` `confidence` (under the threshold) \| `incomplete` \| `cap`, `outcome` `ok` (the reasoned answer is the result) \| `failed` (a complete readout's answer stood; after an unreadable one the unit errored). The escalation rate is this over the adaptive units' readouts (kind `fast` counts the fast criteria's readouts too) — [§ Adaptive mode](#adaptive-mode--escalate-when-unsure) |
 
 The kind is derived from the label each call site already passes (`fast/…`,
-`escalate/…`, `score/…`, `bbox/…`, `refine/…`, `verify/…`, `reference/select…`,
-`reference/describe`), never from a criterion name, so the label set stays
-small. Every request also writes one INFO log line — `llm call job=<id>
+`escalate/…`, `score/…`, `bbox/…`, `refine/…`, `verify/…`, `bbox_fast/…`,
+`refine_fast/…`, `refine_marks_fast/…`, `verify_fast/…`,
+`verify_partial_fast/…`, `reference/select…`, `reference/describe`), never
+from a criterion name, so the label set stays small — and a fast box-loop
+prefix is its own first segment, so a reasoned criterion NAMED `fast/x` never
+reads as a fast call. Every request also writes one INFO log line — `llm call job=<id>
 model=muse-glimmer kind=score label=score/<name> attempt=1 12.34s prompt=… cached=… completion=…
 reasoning=…` — so one slow job can be read call by call, and one row in the
 `llm_calls` table, which outlives the log (see [§ Model usage](#model-usage)). Prefill vs reasoning vs retries:
@@ -816,7 +812,7 @@ The new tables and directories are created at startup; nothing to migrate.
 `VISION_LLM_*` / `CLASSIFIER_MAX_LLM_CALLS` / `CLASSIFIER_HTTP_TIMEOUT_S` /
 `CLASSIFIER_REASONING_STRENGTH` / … env vars with
 [`models.yaml`](models.yaml) (see [§ Models](#models)) — remove them from the
-box's `.env` (startup warns while any is set; none is read). `make build
+box's `.env` (none is read). `make build
 classifier && make up classifier` (the compose file gains the read-only
 bind mount), then check `GET /models`. Muse Glimmer's reasoning now rides as
 `chat_template_kwargs` instead of a system-prompt line; same `low` depth. The
@@ -850,14 +846,14 @@ any more. `CLASSIFIER_MAX_ITEMS` (20) is new, and
 
 **Criterion `key`** ([§ matching order](#how-a-criterion-finds-its-examples--the-matching-order))
 is code only: no env var, no `models.yaml` edit, no queue drain — `key` is
-optional, so a payload, a stored reference or an `auto` plan from the
-previous container runs unchanged (matched by name). `make build classifier &&
+optional, and a criterion without one is matched by name. `make build classifier &&
 make up classifier`; `GET /criterion-types` → `shared_fields.key` confirms the
 new build is live.
 
 **The box loop's per-criterion options** (`refine`, `verify_partial`,
-`verify_min_span`, `reference.boxes`, `reference.text` —
-[§ The box loop's options](#the-box-loops-options--per-criterion)) are code
+`verify_min_span`, `reference.boxes`, `reference.text` — since moved into
+`options.boxes` / `options.reference.boxes` by ZT-603 phase 4, below;
+[§ The box loop's options](#the-box-loops-options--per-criterion)) were code
 only too: the `CLASSIFIER_LLM_BBOX_REFINE_MODE` / `_VERIFY_PARTIAL` /
 `_VERIFY_MIN_SPAN` and `CLASSIFIER_REFERENCE_BOX_*` env vars keep their
 names and their (off) defaults and become the service defaults; no drain —
@@ -956,8 +952,8 @@ image and the classifier's pydantic floor is 2.11 (`serialize_by_alias`), so
   and llm criteria (default 1000). If `CLASSIFIER_REFERENCE_POSITION_CAP` is 7 or more there, a position
   miss now caps at 6 ([§ The position check](#the-position-check)).
 * **The queue.** Payloads are now `schema: 4`. Every job still queued (or
-  retried) when the new container starts fails as a stale payload ("queued by
-  an older classifier … resubmit it") — without the bump, every queued job
+  retried) when the new container starts fails as a stale payload ("this
+  job's payload has schema 3, … resubmit the request") — without the bump, every queued job
   with a text criterion would fail on the `min_count` its stored criteria
   carry, which its caller never sent. Deploy with the queue empty or near it
   (`classifier_job_queue_depth`, `GET /jobs?phase=pending`), and tell the
@@ -1019,6 +1015,128 @@ container cannot inherit it — a `POST /assess` that names it and sends no
 `criteria` fails with a 500; send `criteria` explicitly, or re-create the
 reference on the old build. `from_job` on a job made by this build answers
 409 on the older one until the TTL sweeps it.
+
+**Box loop object and fast mode** (`options.boxes` as an object,
+`options.boxes.mode: "fast"`, guidance only with `options.reference` — ZT-603
+phase 4; [§ The box loop's options](#the-box-loops-options--per-criterion),
+[§ The LLM enforcement loop](#the-llm-enforcement-loop),
+[§ References](#references)). No vLLM change and no `models.yaml` value
+change (the probe settled that `json_object` works with reasoning off, so
+there is no `fast.json_mode` knob). Before `make build classifier && make up
+classifier` (a recreate — the code is baked into the image):
+
+* **Drain the queue first.** Payloads are now `schema: 5`: every llm
+  criterion's dump changed shape (`boxes` an object or null, no top-level loop
+  keys, `reference.text` / `.position` / `.min_iou` inside `reference.boxes`,
+  no `reference.use`). Pause the Operations Assistant during the restart, let
+  queued and running jobs finish (`classifier_job_queue_depth`, `GET
+  /jobs?phase=pending`), then recreate. A `schema: 4` job left in the queue
+  fails with "stale payload — resubmit".
+* **The box's `.env`.** Add `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS=24` with
+  its comment (optional — the compose default is 24 — but keep the box `.env`
+  in step with `.env.example`), and reword the comments that changed: the
+  block's opening comment (`options.boxes` true or an object; a criterion
+  that reached its PASS line gets a box), the
+  `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS` cost (at most 4 calls per attempt, 5 with
+  `boxes.mode` fast and `verify_partial`), `CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL`
+  (no extra call in reasoned mode; one yes / no readout per read verify under
+  `boxes.mode` fast), and every comment naming `options.refine`,
+  `options.verify_partial`, `options.verify_min_span`, `options.max_attempts`,
+  `options.reference.text` / `.position` / `.min_iou` (now `options.boxes.*`
+  and `options.reference.boxes.*`). The `CLASSIFIER_LLM_BBOX_MARKS_MAX=80`
+  override stays.
+* **The 2 stored references break** (both `ready`, created 2026-11-05): their
+  criteria inputs are full dumps holding `max_attempts: null` (all three) and
+  `refine` / `verify_partial` / `verify_min_span: null` (two) — keys that moved
+  into `options.boxes` — so inheriting one (a request with `references` and no
+  `criteria`) is a 500, and `PATCH` a 409 ("does not validate … save a new
+  reference"). A request that sends its own `criteria` still matches them.
+  Delete them (`DELETE /references/{id}`) and re-create new ones on this build.
+* **Confirm:** `GET /criterion-types` → `box_loop.mode.fast_models` is
+  `["qwen3.8-solo"]` and `box_loop.fast_marks_max_tokens` is 24; an `/assess`
+  with `"boxes": {"mode": "fast"}` on `muse-glimmer` answers the 400 naming
+  the missing `fast` block; one with `"refine": "marks"` at the top of
+  `options` answers the plain unknown-key 400 (*criteria.0: options.refine:
+  Extra inputs are not permitted*); the Operations Assistant's `boxes: true` criterion still locates, with
+  `options_used.boxes.mode` `"reasoned"`.
+* **Route-policy** needs nothing: it sends no loop setting and lists no
+  references.
+
+**What changes for callers** (tell the Operations Assistant owner): its
+`boxes: true` keeps working, and it sends none of the moved keys and no hint
+quality with boxes. **Deploy the classifier before any caller sends an
+object `boxes`** — an older build answers 400. Then:
+
+* `options.boxes` takes an object (the loop's own settings inside it, its
+  reference settings in `options.reference.boxes`; `true` still works); a
+  setting at its old path is the plain unknown-key 400 (below); hint `quality`
+  with `boxes` is a 400.
+* `options_used.boxes` is the full resolved object (or null), and
+  `result.request.criteria[].options.boxes` echoes the validated object
+  (`true` comes back as `{mode: null, …}`).
+* A request that lists `references` now guides only the criteria with
+  `options.reference`; one with none is a 400 (`references` with no guided
+  criterion); `options.reference.use` is an unknown-key 400. `result.references.criteria[*]`
+  (and `references.json`'s `summary.criteria[*]`) no longer carry `use`; their
+  `position` is `options.reference.boxes.position`. Known callers listing
+  references: none in the last 14 days.
+* New `llm_calls.kind` values (`fast_ask`, `fast_refine`, `fast_verify`)
+  appear only for `boxes.mode: "fast"` criteria;
+  `classifier_llm_bbox_attempts_total` gains a `mode` label (queries summing
+  by `outcome` keep working); `classifier_readout_incomplete_total` gains
+  `kind="fast_verify"`.
+* The closed `box_attempt` schema gains `mode`, `verify_readout`,
+  `verify_partial_readout`, `verify_error`, `verify_partial_error` and
+  `marks_tokens` — a consumer validating with the old schema fails on fast
+  attempts only.
+* **Do not send `boxes.mode: "fast"`** before the gate
+  ([§ The LLM enforcement loop](#the-llm-enforcement-loop), "Measured —
+  boxes.mode fast") recommends it.
+* **No named 400 for a removed name.** A key the request model does not have
+  is pydantic's plain unknown-key 400 (*criteria.0: options.refine: Extra
+  inputs are not permitted*), never a sentence naming where it went: the box
+  loop's settings at their old paths (`options.max_attempts` / `.refine` /
+  `.verify_partial` / `.verify_min_span`, `options.reference.text` /
+  `.position` / `.min_iou`), `options.reference.use`, `min_count` (in
+  `options` or at a criterion's top level) and a top-level `hint` /
+  `pattern` / `match` / `case_sensitive` / `fuzzy_threshold`. A `cv`
+  criterion's `options.reference.boxes` is still refused by name (its llm
+  fallback never runs the box loop).
+* **Multipart takes `file` only** (`POST /assess`, `POST /references`): a
+  part named `image` is an unknown form field, a 400.
+* **`from_job`** on a job whose result records no `request` is a 409 (*the
+  result of job '…' records no request (result.request.criteria), so
+  from_job cannot read its criteria; …*) — its criteria are never rebuilt
+  from `options_used`.
+* **A queued job of a type this build does not run** fails with *job type
+  '…' is not one this classifier runs (assess, reference); resubmit the
+  request*.
+* **`CLASSIFIER_TEXT_MIN_COUNT_CAP`** draws no startup warning any more —
+  only `CLASSIFIER_HITS_CAP` is read; check the box `.env` by hand. Nor do the
+  env vars `models.yaml` replaced (`VISION_LLM_*`, `CLASSIFIER_MAX_LLM_CALLS`,
+  …): startup does not name them; none is read.
+* **The multipart form fields `ocr`, `regions` and `llm_boxes`** are plain
+  unknown form fields (*Unknown form field(s) […]*), not named with where
+  each went.
+* **A scoring answer must be the flat object the prompt asks for**
+  (`{"score", "verdict", "confidence", "reason"}`): a model answer in the
+  multi-criterion `{"assessment": {"per_criterion_scores": …}}` shape is a
+  parse failure, retried like any other.
+* **A stale payload's message** is *this job's payload has schema N, and this
+  classifier runs schema 5; resubmit the request* (a reference job's names
+  its type too).
+
+Callers sending a removed name now get plain 400s. The Operations Assistant
+is unaffected: it sends `file`, and none of the removed keys.
+
+**Rolling BACK** (revert on the box checkout, then `make build classifier &&
+make up classifier`): queued phase-4 jobs fail on the older runner (schema 5
+≠ 4: "stale payload — resubmit"), so roll back with the queue empty;
+`from_job` on a phase-4 job answers 409 there until the 24 h TTL (its stored
+`request.criteria` carry the object shape); a reference created on this
+build stores the object shape, which the older build cannot inherit (a 500 —
+send `criteria`, or re-create the reference); stored results keep the
+phase-4 shapes until the TTL sweeps them.
 
 ---
 
@@ -1151,7 +1269,7 @@ the check), and the body must be a PNG or JPEG by its bytes — not a nested SVG
 not an HTML error page, and not a HEIC / AVIF either (MuPDF draws only JPEG
 and PNG `data:` images, though the same file uploaded as a document of its
 own is fine). A link that fails any of that is **blanked** (drawn as
-nothing, as before) and becomes a warning naming why; it never fails the
+nothing) and becomes a warning naming why; it never fails the
 request:
 
 ```json
@@ -1619,9 +1737,10 @@ criterion. A request has a `model` default because job-wide calls (the
 references "auto" selection) need one; nothing job-wide has a mode*.
 
 `references` is optional — stored worked examples to show the vision model
-beside each llm-answered criterion: a list of reference ids, `"auto"`, or
-`{"auto": true, "tags": [...], "tags_match": "all" | "any"}`. See
-[§ References](#references).
+beside each criterion that has `options.reference` (a criterion without it is
+not guided, and a request listing references with no such criterion is a
+400): a list of reference ids, `"auto"`, or `{"auto": true, "tags": [...],
+"tags_match": "all" | "any"}`. See [§ References](#references).
 
 `documents` is the list, in order; every page of every document is one
 [item](#documents-pages-and-items). `{"document": {…}}` is still accepted as
@@ -1641,21 +1760,20 @@ sending neither.
 
 | Field | Required | Description |
 |---|---|---|
-| `file` | at least one `file` or `text` | A document. **Repeat the part** for more documents. The legacy name `image` is still accepted, and repeats too |
+| `file` | at least one `file` or `text` | A document. **Repeat the part** for more documents |
 | `text` | at least one `file` or `text` | Inline text, same as the JSON `type: "text"`. Repeatable; an empty one is a 400 |
-| `criteria` | no | The same JSON array as the JSON body's `criteria`, as a string, **once** — it covers every document. Omitted: with explicit `references`, the references' criteria ([inherited](#inheritance-auto-and-optionsreference)); otherwise the four default quality criteria. The form parser no longer fills the defaults in itself, so the model can tell "omitted" from "sent" |
+| `criteria` | no | The same JSON array as the JSON body's `criteria`, as a string, **once** — it covers every document. Omitted: with explicit `references`, the references' criteria ([inherited](#inheritance-auto-and-optionsreference)); otherwise the four default quality criteria. The form parser does not fill the defaults in itself, so the model can tell "omitted" from "sent" |
 | `references` | no | **Once**: a JSON array of reference ids, the word `auto`, or the JSON `{"auto": true, …}` object |
 | `model` | no | **Once**: the job's model, a plain registry id (`muse-glimmer`) — same as the JSON `model` |
 
-The documents are taken in **form order**, `file`, `image` and `text` parts
+The documents are taken in **form order**, `file` and `text` parts
 interleaved exactly as sent (note that a client building the form from
 separate "files" and "fields" maps — httpx's `files=` / `data=`, for one —
 may put every plain field first).
 
-Any other form field is a 400 — the removed `ocr` and `regions` fields are
-named, with where each went (`options.ocr` on each criterion; regions are
-always stored). A `Content-Type` that is neither JSON nor multipart is
-**415**.
+Any other form field is a 400 (*Unknown form field(s) ['ocr']; expected
+'file' parts and/or 'text' fields, and 'criteria'*). A `Content-Type` that is
+neither JSON nor multipart is **415**.
 
 ### `CriterionInput`
 
@@ -1674,8 +1792,8 @@ in `options`:
 
 | `type` | `options`, with defaults |
 |---|---|
-| `llm` | `hint` (`quality` \| `presence` \| `auto`, default `auto`), `boxes` (default **`false`** — the [bounding-box loop](#the-llm-enforcement-loop)), `max_attempts` (default and cap `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`; may be lowered, never raised), the box loop's per-criterion settings `refine` (`grid` \| `marks`), `verify_partial` (bool) and `verify_min_span` (0–1) — each only with `boxes: true`, each unset = the service default (off), see [§ The box loop's options](#the-box-loops-options--per-criterion) — `ocr` (`auto` \| `always` \| `never`, default `auto` — the text layer sent with the prompt), `reference` (how the request's references guide it, its `boxes` / `text` the loop — [§ References](#references); only with `references`), `model` (a registry id from `GET /models`; default: the request's `model`, else the registry default — [§ Models](#models)), `mode` (`reasoned` \| `fast` \| `adaptive`; default `null` = `reasoned` — `fast` is a one-token readout on a model with a `fast` block, [§ Fast mode](#fast-mode--a-one-token-readout); `adaptive` is that readout, escalated to the escalation model's reasoned call when unsure, [§ Adaptive mode](#adaptive-mode--escalate-when-unsure)), `escalate_below` (0–100, `adaptive` only; default `null` = the model's `fast.escalate_below.<answer type>[.<label kind>]`), `answer` (default `null` = the 1-10 rating at the default bands; or `{"type": "rating", "pass": {"min", "marginal_min"}}` — its own PASS / MARGINAL lines; `{"type": "hits", …}` — a count; `{"type": "label", "kind": "yesno" \| "choice" \| "levels", …}` — one label; judged by its pass block or reported under `score: false`, in any mode — [§ Answers](#answers--optionsanswer)), `aggregate` |
-| `text` | `pattern` (default: the name; max 500 characters), `match` (`contains` default \| `exact` \| `regex` \| `fuzzy`), `case_sensitive` (`false`), `fuzzy_threshold` (`0.85`, 0–1), `ocr` (`auto`), `scope` (`page` default \| `document` — [text across pages](#text-across-pages--scope-document)), `aggregate`, `answer` (default `null` = hits, `pass.min` 1; or `{"type": "hits", "pass": {"min": N}}` — N 1 to `CLASSIFIER_HITS_CAP` (1000), the matches it needs to PASS, which `min_count` used to be; or `{"type": "rating"}` — how close its best match comes, 1-10 — [§ `text` criteria](#text-criteria)) |
+| `llm` | `hint` (`quality` \| `presence` \| `auto`, default `auto`), `boxes` (default off — the [bounding-box loop](#the-llm-enforcement-loop): `true` ≡ `{}`, every default, or an object of the loop's own settings — `mode` (`reasoned` \| `fast`, unset = `reasoned`), `max_attempts` (default and cap `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`; may be lowered, never raised), `refine` (`grid` \| `marks`), `verify_partial` (bool), `verify_min_span` (0–1), each unset = the service default (off); `false` / absent = no loop; refused with hint `quality` — see [§ The box loop's options](#the-box-loops-options--per-criterion)), `ocr` (`auto` \| `always` \| `never`, default `auto` — the text layer sent with the prompt), `reference` (the criterion is guided by the request's references only with it: `true` ≡ `{}` the defaults, or `{criterion, combine, boxes}` — its `boxes` the loop's reference settings — [§ References](#references); only with `references`), `model` (a registry id from `GET /models`; default: the request's `model`, else the registry default — [§ Models](#models)), `mode` (`reasoned` \| `fast` \| `adaptive`; default `null` = `reasoned` — `fast` is a one-token readout on a model with a `fast` block, [§ Fast mode](#fast-mode--a-one-token-readout); `adaptive` is that readout, escalated to the escalation model's reasoned call when unsure, [§ Adaptive mode](#adaptive-mode--escalate-when-unsure)), `escalate_below` (0–100, `adaptive` only; default `null` = the model's `fast.escalate_below.<answer type>[.<label kind>]`), `answer` (default `null` = the 1-10 rating at the default bands; or `{"type": "rating", "pass": {"min", "marginal_min"}}` — its own PASS / MARGINAL lines; `{"type": "hits", …}` — a count; `{"type": "label", "kind": "yesno" \| "choice" \| "levels", …}` — one label; judged by its pass block or reported under `score: false`, in any mode — [§ Answers](#answers--optionsanswer)), `aggregate` |
+| `text` | `pattern` (default: the name; max 500 characters), `match` (`contains` default \| `exact` \| `regex` \| `fuzzy`), `case_sensitive` (`false`), `fuzzy_threshold` (`0.85`, 0–1), `ocr` (`auto`), `scope` (`page` default \| `document` — [text across pages](#text-across-pages--scope-document)), `aggregate`, `answer` (default `null` = hits, `pass.min` 1; or `{"type": "hits", "pass": {"min": N}}` — N 1 to `CLASSIFIER_HITS_CAP` (1000), the matches it needs to PASS; or `{"type": "rating"}` — how close its best match comes, 1-10 — [§ `text` criteria](#text-criteria)) |
 | `cv` | `fallback` (`detector` \| `llm`) — what answers when no OpenCV detector matches the name. Default: `detector` when `DETECTOR_URL` is configured on this container, `llm` otherwise. `reference` and `model` (only when the llm fallback is what answers — `model` picks the fallback's registry model). `aggregate` |
 | `detector` | `threshold` (0–1, default `DETECTOR_MIN_SCORE`), `aggregate` |
 
@@ -1687,27 +1805,31 @@ it takes are its answer type's (`sum` adds hits only). Defaults and meanings:
 **Validation** — every one is a **400 at submit**, naming the field, and
 nothing is queued:
 
-* an unknown option key, a value of the wrong type (options are strict: `"2"`
-  is not an integer, `"yes"` is not a boolean), an `aggregate` that is not a
+* an unknown key, at a criterion's top level or in its `options` (a box-loop
+  setting outside `options.boxes` / `options.reference.boxes` included:
+  `criteria.0: options.refine: Extra inputs are not permitted`), a value of
+  the wrong type (options are strict: `"2"` is not an integer, `"yes"` is not a boolean), an `aggregate` that is not a
   rule or a `{pages, documents}` object, a rule its answer type does not
   take (`options: aggregate 'sum' is not a rating rule (scores do not add): a
   rating answer is …`), or a value past a cap
-  (`criteria.0: options.max_attempts: max_attempts 9 exceeds this server's cap
-  (CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS=3)…`);
-* a box-loop setting (`refine`, `verify_partial`, `verify_min_span`,
-  `reference.boxes`, `reference.text`) without `options.boxes: true`
-  (`criteria.0: options: refine tunes the bounding-box loop, which runs only
-  with options.boxes: true; set boxes: true or drop it` — every one sent is
-  named), `verify_min_span` outside 0–1, a `refine` other than `grid` /
-  `marks`; on a `text` / `detector` / `cv` criterion they are unknown keys
-  (`options.refine: Extra inputs are not permitted`), and `reference.boxes`
-  / `reference.text` on a `cv` criterion are refused by name (its llm
+  (`criteria.0: options.boxes.max_attempts: max_attempts 9 exceeds this
+  server's cap (CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS=3)…`);
+* `options.reference.boxes` with the loop off
+  (*options.reference.boxes guides the bounding-box loop, which runs only with
+  options.boxes …*); hint `quality` with `options.boxes` (*options.boxes
+  locates the feature, and hint 'quality' asks how good the page is, which has
+  no location …*); `boxes.verify_min_span` outside 0–1, a `boxes.refine`
+  other than `grid` / `marks`, a `boxes.mode` other than `reasoned` / `fast`;
+  `boxes` on a `text` / `detector` / `cv` criterion is an unknown key, and
+  `options.reference.boxes` on a `cv` criterion is refused by name (its llm
   fallback never locates) — [§ The box loop's options](#the-box-loops-options--per-criterion);
-* an old top-level key (`hint`, `pattern`, `match`, `case_sensitive`,
-  `fuzzy_threshold`) — "these keys moved into 'options'"; `min_count`, at the
-  top level or in a text criterion's `options` — *options.min_count moved: a
-  text criterion's threshold is options.answer {"type": "hits", "pass":
-  {"min": N}}; …*;
+* `options.boxes.mode: "fast"` on an effective model with no `fast` block
+  (*criterion 'X' has options.boxes.mode 'fast', and its model 'muse-glimmer'
+  (the registry default) has no `fast` block in models.yaml — the fast box
+  loop turns its reasoning off; fast-capable vision models: ['qwen3.8-solo'] …*),
+  or with a SENT `options.reference.boxes` step or `text` that is `true`
+  (*options.boxes.mode 'fast' shows the box loop no reference examples …*) —
+  [§ The LLM enforcement loop](#the-llm-enforcement-loop);
 * an unusable text pattern (empty, over 500 characters, an invalid regex),
   compiled through the matcher's own path;
 * duplicate names; a `depends_on` naming an unknown criterion, itself, or a
@@ -1721,7 +1843,9 @@ nothing is queued:
 * a `detector` criterion (or a `cv` one with an explicit `fallback:
   "detector"` and no OpenCV match) when `DETECTOR_URL` is empty;
 * every reference rule — `options.reference` on a criterion the model does
-  not answer, or with no `references`; a bad `references` list; and the
+  not answer, or with no `references`; `references` with no criterion that
+  has `options.reference`; a bad
+  `references` list; and the
   store-checked ones (unknown ids, a reference not ready — **409**, an
   inheritance conflict). The full table is in
   [§ References](#refusals-at-submit);
@@ -1779,10 +1903,14 @@ nothing is queued:
   count that needs more than one digit on a model without `fast.prefill`.
 
 Each result echoes `options_used`: the options after defaults and caps, so
-`pattern` shows the name it defaulted to and `max_attempts` the cap it was
-held to. An `llm` criterion's `refine`, `verify_partial` and
-`verify_min_span` are always there, and `reference.boxes` / `reference.text`
-whenever `reference` is: each the criterion's value, else this container's
+`pattern` shows the name it defaulted to. An `llm` criterion's `boxes` is
+always there: the full resolved loop object `{mode, max_attempts, refine,
+verify_partial, verify_min_span}` (`mode` `"reasoned"` when unset,
+`max_attempts` the cap it was held to) with the loop on, `null` with it off;
+and `reference` exactly when the criterion is guided — `{criterion, combine,
+boxes}`, its `boxes` the resolved `{ask, refine, verify, text, position,
+min_iou}` (the steps and `text` `false` under `boxes.mode` fast) with the loop
+on, `null` with it off: each the criterion's value, else this container's
 service default — the value the loop ran with (or would have, had it run).
 `options.model` appears there only when sent; the model that
 actually answered is `detail.model`. `options.mode` too appears there (and as
@@ -1804,7 +1932,7 @@ part of the identity in that form; the criterion type's null resolution
 
 | `type` | Answered by | Cost |
 |---|---|---|
-| `llm` | One vision-model call per item — that page's image + its text layer, the rubric for its `hint`. With `options.boxes` the enforcement loop runs after, on that page. Guided by [references](#references), one call per example group instead. With `options.mode: "fast"`, one one-token readout per item instead ([§ Fast mode](#fast-mode--a-one-token-readout)); with `"adaptive"`, that readout and — only when it is unsure — one reasoned call on the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)). With a hits or label `options.answer`, a count or one label instead of a 1-10 score ([§ Answers](#answers--optionsanswer)) | 1 call per item (adaptive: 1, or 2 when it escalates; a fast hits count on a model with `fast.prefill`: + up to `fast.prefill.max_calls` short continuations; + up to 3 per loop attempt; guided: `max(#PASS-side, #FAIL)` examples) |
+| `llm` | One vision-model call per item — that page's image + its text layer, the rubric for its `hint`. With `options.boxes` the enforcement loop runs after, on that page. Guided by [references](#references), one call per example group instead. With `options.mode: "fast"`, one one-token readout per item instead ([§ Fast mode](#fast-mode--a-one-token-readout)); with `"adaptive"`, that readout and — only when it is unsure — one reasoned call on the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)). With a hits or label `options.answer`, a count or one label instead of a 1-10 score ([§ Answers](#answers--optionsanswer)) | 1 call per item (adaptive: 1, or 2 when it escalates; a fast hits count on a model with `fast.prefill`: + up to `fast.prefill.max_calls` short continuations; + up to 4 per loop attempt (5 with `boxes.mode` fast and `verify_partial`); guided: `max(#PASS-side, #FAIL)` examples) |
 | `text` | `common.documents.match_text` over its text layer (native or OCR'd) — its hits, or how close its best match comes ([§ `text` criteria](#text-criteria)) | none |
 | `cv` | A registered OpenCV detector on the working image (in a worker thread). With no match, its `fallback`: the detector (scored from boxes) or the llm (default llm options: hint `auto`, no boxes, ocr `auto`). `method` says which answered, and `reason` says a fallback was used | none, or the fallback's |
 | `detector` | The open-vocabulary detector service, one call per item with the name as the label, scored from the boxes | one detector call per item |
@@ -1823,10 +1951,7 @@ Deterministic, free (no tokens), and exact about *where* a phrase was found.
 A text criterion answers in **hits** — the default: its matches, counted
 exactly and judged against `options.answer.pass.min` (default 1) — or in a
 **rating**, how close its best match comes, 1-10 (`options.answer: {"type":
-"rating"}`; [§ Answers](#answers--optionsanswer)). `options.min_count` moved:
-the threshold is `options.answer {"type": "hits", "pass": {"min": N}}`, and
-`min_count` (in `options` or at the criterion's top level) is a 400 saying
-so. `label` and `up_to` are 400s on text (a search has no label distribution,
+"rating"}`; [§ Answers](#answers--optionsanswer)). `label` and `up_to` are 400s on text (a search has no label distribution,
 and counts every match exactly).
 
 **Hits** — the rubric (its scores are the scale's, so a near miss of 4-6 is
@@ -2000,8 +2125,11 @@ rating under `score: false`
 A `cv` criterion answered by its `fallback` has the `llm` or `detector`
 shape; `method` says which. An errored or skipped criterion has `detail: null`.
 
-**`detail.reference`** — on every llm-answered unit of a request that listed
-`references`, declared once as `REFERENCE_FIELD` on the llm type's spec
+**`detail.reference`** — on every llm-answered unit with `options.reference`
+in a request that listed `references` (and on a fast, adaptive, hits or label
+one, which references never guide: `applied: false` with a note; a criterion
+without `options.reference` has none), declared once as `REFERENCE_FIELD` on
+the llm type's spec
 (`analysis/result_specs.py`); a `cv` criterion answered by the llm fallback
 has it too, through the llm shape:
 
@@ -2023,11 +2151,11 @@ has it too, through the llm shape:
 ```
 
 `applied: false` (empty `examples` / `calls`, a `note` saying why — no matching
-reference, `use: false`, an empty `auto` pool, a failed selection, or a fast,
-adaptive, hits or label criterion, which references never guide) when the criterion scored without
-an example. `examples[].call` is the call it was
+reference, an empty `auto` pool, a failed selection, or a fast, adaptive,
+hits or label criterion, which references never guide) when the criterion
+scored without an example. `examples[].call` is the call it was
 shown in (`null` past the call cap); `calls[].images` counts the candidate;
-`position` is `null` unless `options.reference.position` is `check`. It is
+`position` is `null` unless `options.reference.boxes.position` is `check`. It is
 **not** a stable key: under `mean` it is only in `items[]`.
 `calls[].verdict_probability` is that call's measured probability of its own
 verdict (`null` when its model measures nothing — see `detail.confidence`).
@@ -2182,7 +2310,6 @@ a scored one would and returns what it found — its `regions`, and a hits
 or label answer's count or label ([§ Answers](#answers--optionsanswer)) — but its
 `score`, `verdict` and `confidence` are `null`, it is excluded from the
 weighted score and the overall verdict, and no criterion may depend on it.
-This is what `/locate` used to be:
 
 ```json
 "criteria": [
@@ -2221,6 +2348,17 @@ the criterion — an example is guidance, never the answer. Which stored
 criterion is an example for which requested one is ONE rule —
 `options.reference.criterion`, else the criterion's `key`, else its `name`
 ([§ How a criterion finds its examples](#how-a-criterion-finds-its-examples--the-matching-order)).
+
+**A criterion is guided only when it has `options.reference`.** `true` or
+`{}` takes the defaults, an object sets them, and `false` or absent leaves the
+criterion unguided — no plan entry, no `auto` selection, no examples, no
+`options_used.reference`, no `detail.reference`. A request that lists
+`references` and has criteria, none of which has `options.reference`, is a
+400: *the request lists references, and no criterion has options.reference,
+so they would guide nothing — add options.reference (true or {} for the
+defaults) to each criterion they should guide, or drop references*.
+(Inheriting — `references` and no `criteria` — adds the block
+for you, [below](#inheritance-auto-and-optionsreference).)
 
 **References guide the vision model only.** They apply to `llm` criteria and
 to `cv` names that fall back to the llm (no OpenCV detector, `fallback`
@@ -2295,7 +2433,7 @@ JSON, or multipart parsed into the same model (`api.reference_schemas.ReferenceR
 | `model` | Optional: the creation job's registry model (`GET /models`) — scoring, the box loop and the description. Must be a **vision** model (400 otherwise), and so must every criterion's own `options.model`: a reference is an image example. Default: the registry default |
 | `title` / `description` / `tags` | Catalogue metadata, the only editable part (`PATCH`). Title ≤ 120 characters; description ≤ `CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS` (500) — **omitted, it is generated** from the page by one model call when `CLASSIFIER_REFERENCE_DESCRIBE` is on; tags are lowercased, stripped and de-duplicated, at most 20 of ≤ 40 characters |
 
-Multipart: ONE `file` part (or the legacy `image`), and the other keys as
+Multipart: ONE `file` part, and the other keys as
 form fields — `criteria`, `breakdown` and `regions` holding JSON, `page` /
 `from_job_item` integers, `tags` a JSON array or repeated once per tag. A
 `text` field, a second file, or any unknown field is a 400.
@@ -2309,10 +2447,11 @@ The job's payload is gone by then (it is deleted when the job finishes), so the
 page is the job's `p{item}.base.jpg` — its ORIGINAL pixels, so the job's
 regions apply unchanged (a PDF page is rasterised: its native text is lost and
 a `text` criterion on the reference relies on OCR). The criteria are the job's
-`result.request.criteria`; a job that predates that block has them rebuilt from
-each criterion's `options_used`, with a warning on the reference (`depends_on`
-is not recorded there and is dropped; `weight` is recovered only where the
-breakdown kept it). Inherited criteria keep their `key`s; two of them sharing
+`result.request.criteria`; a result without them is a 409 (*the result of
+job 'j' records no request (result.request.criteria), so from_job cannot read
+its criteria; send criteria explicitly, with the page as 'document'*), and so is
+one whose criteria do not validate on this container. Inherited criteria keep
+their `key`s; two of them sharing
 one is a 400 — send `criteria` explicitly to choose. They lose
 `options.reference`, `options.mode` and `options.escalate_below` (a
 reference's criteria are never guided, and it records reasoned answers).
@@ -2332,7 +2471,9 @@ would become a caption in later prompts — so the creation job scores that
 criterion reasoned, and a warning on the reference says so (*'X': job 'j'
 ran it as a fast readout …* / *ran it adaptive … and has no reasoned answer
 for it …*; send `breakdown[name]` to set it yourself). Its accepted regions
-are still copied. An adaptive unit that escalated (and is `ok`) answered by
+are still copied — and so are a `boxes.mode: "fast"` loop's, exactly as a
+reasoned loop's: a fast box is a location like any other (it then guides
+later REASONED loops — a fast loop is never shown examples). An adaptive unit that escalated (and is `ok`) answered by
 the escalation model's reasoned call, and is copied like any reasoned answer.
 **A job with hits or label criteria** (`options.answer` hits / label) cannot
 hand its criteria down: `from_job` without `criteria` is a 400 (*job 'j' has
@@ -2344,13 +2485,21 @@ are two ratings with different pass blocks. A copied `expected.score` is the
 job's number as stored (a mean's or a text closeness's may be a decimal), and
 agrees with its verdict at the stored precision.
 
+**A reference criterion may carry `options.boxes`**, `mode: "fast"`
+included: the creation job then locates the regions it was not given with
+that loop, on the criterion's model — which for a fast loop needs a `fast`
+block (the request's `model` defaults to the registry default, `muse-glimmer`,
+which has none: a 400). `options.boxes` (its `mode` included) is part of the
+question's identity, so two references holding one criterion under different
+box modes conflict when inherited together.
+
 **Refused at submit**, nothing queued:
 
 | Status | When |
 |---|---|
 | 400 | Any malformed input — both or neither of `document` / `from_job`; `page` with `from_job` or `from_job_item` with `document`; `criteria` missing with `document`; a criterion rule; a top-level `mode` (JSON or a multipart field — as on `/assess`); an explicit criterion with `options.mode: "fast"` or `"adaptive"` (*options.mode 'fast' on ['X']: a reference records reasoned 1-10 answers …*) or with a hits or label `options.answer` (*options.answer hits / label on ['X']: a reference records reasoned 1-10 answers …*); `from_job` without `criteria` on a job with hits or label criteria; two criteria with the same `key` (case-insensitive — a `from_job`'s inherited criteria too); a verdict that disagrees with its score; a breakdown for a `score: false` criterion; a `breakdown` / `regions` key naming no criterion; a malformed box (`x1 < x2`, `y1 < y2`) or polygon (≥ 3 vertices); negative coordinates; grid coordinates past 1000; a pixel region outside the page; a `.txt` / `.docx`; a page the PDF does not have; a page image under the 32 × 32 floor; an item of `from_job` that does not exist or has no page image |
 | 404 | `from_job`: no such job |
-| 409 | `from_job`: the job is not a completed `/assess` job (still running, failed, or a reference job); its criteria no longer validate on this container. **And** `CLASSIFIER_REFERENCE_MAX_COUNT` (500) references already exist |
+| 409 | `from_job`: the job is not a completed `/assess` job (still running, failed, or a reference job); its result records no `request`; its criteria do not validate on this container. **And** `CLASSIFIER_REFERENCE_MAX_COUNT` (500) references already exist |
 | 410 | `from_job`: the job's artifacts are gone — the TTL sweeper or a `DELETE` took the directory, or the byte cap dropped `p{item}.base.jpg` |
 | 429 | The queue is full: `CLASSIFIER_QUEUE_LIMIT` jobs are already waiting or running. Checked before the body is read, and again when the creation job is registered — before the reference row, so nothing is left behind. `Retry-After` says how long to wait ([§ Concurrency and durability](#concurrency-and-durability)) |
 
@@ -2365,8 +2514,10 @@ agrees with its verdict at the stored precision.
    AND a `regions` key;
 3. strips `depends_on` from the rest, so every one is evaluated on the example
    (the stored criteria keep theirs);
-4. forces `boxes: true` on presence / auto `llm` criteria that have no
-   supplied regions, so the example is located;
+4. forces the loop on presence / auto `llm` criteria that have no
+   supplied regions, so the example is located: a sent `options.boxes`
+   object is kept (a `boxes.mode: "fast"` criterion locates with the fast
+   loop), an unset one becomes `{}`;
 5. runs the pipeline on what is left;
 6. merges (`references.finalize`): **the caller beats the pipeline**. The
    expected answer is the breakdown (`source: "caller"`), else the pipeline's
@@ -2396,7 +2547,7 @@ is gone, or finished without readying it, is failed at the next startup.
 After `ready` its content never changes — PATCH edits only `title`,
 `description` and `tags`, and the one exception inside the record: each
 criterion's `key` (`criteria_keys`), because a key changes how the reference
-is FOUND, not what it teaches — so a reference saved before keys existed can
+is FOUND, not what it teaches — so a reference saved without keys can
 be keyed without being re-created. The answers, regions and page stay
 immutable; a new answer key is a new reference.
 
@@ -2408,8 +2559,8 @@ immutable; a new answer key is a new reference.
 | `"references": "auto"` | Let the service pick, per page, from every ready reference |
 | `"references": {"auto": true, "tags": ["houses"], "tags_match": "all" \| "any"}` | The same, from references carrying all / any of these tags (default `any`) |
 
-**Matching.** Each llm-answered criterion finds its examples among the
-references' usable criteria by one order — `options.reference.criterion`,
+**Matching.** Each criterion with `options.reference` finds its examples
+among the references' usable criteria by one order — `options.reference.criterion`,
 else its `key`, else its `name` — set out in full in the next section. More
 than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` (3) matching examples for one
 criterion is a 400.
@@ -2420,8 +2571,8 @@ This is the one rule that decides which stored reference criteria are the
 examples for a criterion of an `/assess` request. It is the same for
 explicit reference ids, for the `auto` pool (which references are candidates,
 fixed at submit) and for each item's `auto` pick (which criterion of a
-selected reference is the example). For each llm-answered criterion, the
-**first** of these that is set decides:
+selected reference is the example). For each criterion with
+`options.reference`, the **first** of these that is set decides:
 
 1. **`options.reference.criterion`** → the reference criterion with that
    **name** (`matched_by: "criterion"`).
@@ -2479,8 +2630,8 @@ Worked example — one reference, saved once:
 
 ```json
 {"references": ["r1a2b3c4d5e6f"],
- "criteria": [{"name": "is this rectangle", "key": "shape"},
-              {"name": "is this square",    "key": "shape"}],
+ "criteria": [{"name": "is this rectangle", "key": "shape", "options": {"reference": {}}},
+              {"name": "is this square",    "key": "shape", "options": {"reference": {}}}],
  "documents": [{"type": "base64", "data": "<base64>"}]}
 ```
 
@@ -2490,8 +2641,8 @@ square` would match by name and `is this rectangle` would find nothing.
 Whether a square's example suits "is this rectangle" is the caller's design
 choice; the caption still says what the example answered.
 
-**Keying existing references.** A reference saved before keys (or saved
-without one) is keyed in place with
+**Keying existing references.** A reference saved without keys is keyed in
+place with
 [`PATCH /references/{id}`](#patch-referencesreference_id) `criteria_keys` —
 nothing else in it changes, and a job already queued keeps the examples its
 submit resolved.
@@ -2502,15 +2653,21 @@ submit resolved.
 criteria are the request's — merged by name in list order. The same name with
 a different type, options, weight, `score`, `depends_on` or `key` in two
 references is a 400 naming both; the merged list goes back through every
-request rule.
-This is why an omitted multipart `criteria` field is no longer filled with the
-four default quality criteria by the form parser: with explicit references it
-means "inherit", without references the defaults still apply exactly as
-before.
+request rule. A stored reference criterion never holds `options.reference`
+(its own criteria are never guided), so each inherited criterion references
+can guide gets `options.reference: {}` — the inherited request is guided with
+the defaults; the others (hits / label answers) stay unguided, and if none can
+be guided the rebuilt request is refused (references with no guided
+criterion), inside the "the criteria inherited from the references are not a
+valid request" 400.
+An omitted multipart `criteria` field is therefore not filled in by the form
+parser: with explicit references it means "inherit", without references the
+four default quality criteria apply.
 
 **`auto`.** Needs `criteria` (an omitted list is a 400 — there is nothing to
 match on). The **pool** is fixed at submit: ready references with a usable
-criterion that one of the request's llm-answered criteria matches (by the
+criterion that one of the request's criteria with `options.reference`
+matches (by the
 same [matching order](#how-a-criterion-finds-its-examples--the-matching-order)
 — a keyed criterion admits references by key only), filtered by tags, newest
 first, capped at `CLASSIFIER_REFERENCE_AUTO_POOL_MAX` (20; `pool_truncated`
@@ -2521,8 +2678,8 @@ tags, each usable criterion with its expected verdict and score) — answered
 with a ranked `{"matches": [{"id", "confidence", "reason"}]}`; ids outside
 the pool are dropped and confidences clamped 0–100. It is memoised per item
 and shared by every criterion on it, and it runs before a unit takes its slot.
-Each criterion then keeps the matches that HAVE a criterion it matches (the
-same order) with confidence ≥ `CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE`
+Each criterion with `options.reference` (only those are selected for) then
+keeps the matches that HAVE a criterion it matches (the same order) with confidence ≥ `CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE`
 (60), best first, at most
 `CLASSIFIER_REFERENCE_MAX_PER_CRITERION`. No call is made when the pool is
 empty or the item has no page image. **A failed selection is not fatal**: the
@@ -2531,21 +2688,33 @@ result's `references.selection`. The selection is only as good as the
 descriptions it reads — give references real titles and descriptions.
 
 **`options.reference`** — on `llm` criteria, and `cv` criteria answered by the
-llm fallback; only with `references` on the request (a 400 otherwise):
+llm fallback; only with `references` on the request (a 400 otherwise). The
+criterion is guided only with it: `true` ≡ `{}` (every default), `false` ≡
+absent (not guided). It is `{criterion, combine, boxes}` — where references
+hook into each feature: the scoring call (`criterion`, `combine`) and the box
+loop (`boxes`):
 
 | Field | Default | Meaning |
 |---|---|---|
-| `use` | `true` | `false` = score this criterion without examples |
 | `criterion` | unset — then the `key`, else the name, decides (`options_used` shows the name) | Which reference criterion is the example, by NAME (case-insensitive); it **wins over `key`** — rule 1 of the [matching order](#how-a-criterion-finds-its-examples--the-matching-order). Named but in no listed reference: a 400 |
-| `position` | `off` | `check` = the position check below. Needs `options.boxes: true` and hint `presence` / `auto`; refused on `cv` (its llm fallback runs without boxes) |
-| `min_iou` | `CLASSIFIER_REFERENCE_POSITION_MIN_IOU` (0.3) | Overlap that counts as a position hit |
 | `combine` | `any` | How several examples' answers become one: `any` the best (with its reason), `all` the lowest, `mean` the rounded mean (verdict from it; Python rounding, so 6.5 → 6) |
-| `boxes` | unset: each step its service default — `{"ask": CLASSIFIER_REFERENCE_BOX_ASK, "refine": …_REFINE, "verify": …_VERIFY}`, all `false` | Which of the [box loop](#the-llm-enforcement-loop)'s calls are shown the examples: `{"ask": bool, "refine": bool, "verify": bool}`, each optional (a step left out keeps its default). `ask` sees the composites (region crops under `position: "check"`), `refine` and `verify` the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`. **Same calls, more images**: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL), and a guided ask loses the prefix cache it shares with the page's other criteria. Needs `options.boxes: true` (400 otherwise); refused on `cv`. [§ What the model is shown](#what-the-model-is-shown-and-what-it-costs) |
-| `text` | unset: `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region (*"The outlined area reads: "Amount due $193.33"."*), OCR'd from the reference's page once per job (no model call; one OCR pass per example under `CLASSIFIER_OCR_WORKERS`), cut to 80 characters. Only matters when a `boxes` step is on. Needs `options.boxes: true`; refused on `cv` |
+| `boxes` | unset: each key its service default (below) | The [box loop](#the-llm-enforcement-loop)'s reference settings, an object of the six keys below, each optional. Needs `options.boxes` (true or an object; a 400 otherwise — *options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); refused on `cv` (its llm fallback never locates). Under `options.boxes.mode: "fast"` the loop is never shown examples: a step or `text` SENT `true` is a 400, and an env-default step resolves `false` |
 
-It is in `options_used` only when sent, so an unguided criterion's result is
-unchanged. When it is, `boxes` and `text` there are the values that ran — the
-criterion's, else the service defaults.
+**`options.reference.boxes`** — `{ask, refine, verify, text, position,
+min_iou}`:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `ask` / `refine` / `verify` | `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the examples (a step left out keeps its default). `ask` sees the composites (region crops under `position: "check"`), `refine` and `verify` the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`. **Same calls, more images**: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL), and a guided ask loses the prefix cache it shares with the page's other criteria. [§ What the model is shown](#what-the-model-is-shown-and-what-it-costs) |
+| `text` | `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region (*"The outlined area reads: "Amount due $193.33"."*), OCR'd from the reference's page once per job (no model call; one OCR pass per example under `CLASSIFIER_OCR_WORKERS`), cut to 80 characters. Only matters when a step is on |
+| `position` | `off` | `check` = [the position check](#the-position-check) below, with hint `presence` / `auto`. Allowed under `boxes.mode: "fast"` — it shows the model nothing; it compares the ACCEPTED box with the examples' regions |
+| `min_iou` | `CLASSIFIER_REFERENCE_POSITION_MIN_IOU` (0.3) | Overlap that counts as a position hit |
+
+`options_used.reference` appears exactly when the criterion is guided:
+`{criterion, combine, boxes}`, its `boxes` the full resolved six-key object
+with the loop on — the criterion's values, else the service defaults, so the
+env-default steps that ran are visible on every guided criterion (`false`
+under `boxes.mode: "fast"`) — and `null` with the loop off.
 
 ### What the model is shown, and what it costs
 
@@ -2597,8 +2766,8 @@ What the loop may be shown is chosen once per unit, after the gate passed:
   outlined is NOT the feature (*"… was FAIL here — the outlined thing is NOT
   the utility's logo; do not box it."*). Under `quality` / `auto`, FAIL can
   mean "there, but bad", and showing it as "do not box this" would steer the
-  model off the right object. A plan queued before this change carries no
-  hint, so it is shown PASS-side examples only.
+  model off the right object. A reference criterion with no hint is not
+  `presence`.
 * **At most one PASS-side example (PASS before MARGINAL), plus one FAIL at
   three images.** With no PASS-side example, an eligible FAIL is shown alone
   at three images. At two images only a PASS-side example is shown. Every
@@ -2611,7 +2780,7 @@ What the loop may be shown is chosen once per unit, after the gate passed:
 * **Loading an example never fails the unit.** A reference deleted after
   submit, or a `page.jpg` that is missing or does not decode, drops that
   example from every step, with a note. The score is final by then.
-* **Its text, opt-in** (`options.reference.text`; service default
+* **Its text, opt-in** (`options.reference.boxes.text`; service default
   `CLASSIFIER_REFERENCE_BOX_TEXT`, off). Every step's
   caption of an example then quotes what its region says: *"… the coloured
   box outlines it. The outlined area reads: "Meter #: 4471 0923"."* on a
@@ -2693,15 +2862,17 @@ the first attempt saves the retries (the hard amount-due pages fell from
 ### The position check
 
 For layouts — bills, forms — where WHERE the feature is matters as much as
-whether it is there. `options.reference.position: "check"` on an `llm`
-criterion with `options.boxes: true`: after the box loop, the unit's ACCEPTED
+whether it is there. `options.reference.boxes.position: "check"` on an
+`llm` criterion with `options.boxes` (either box mode — the check shows the
+model nothing, so a `boxes.mode: "fast"` loop's accepted box is checked
+exactly as a reasoned one's): after the box loop, the unit's ACCEPTED
 box and each PASS-side example's regions are normalised to their own page
 (`common.vision.normalize_region`) and compared pair by pair — the best IoU,
 and the smallest centre distance / √2. No model call.
 
 | `status` | When | Effect |
 |---|---|---|
-| `hit` | IoU ≥ `min_iou`, **or** offset ≤ `CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET` (0.15) | None |
+| `hit` | IoU ≥ `options.reference.boxes.min_iou`, **or** offset ≤ `CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET` (0.15) | None |
 | `miss` | Neither | The score is capped at `min(CLASSIFIER_REFERENCE_POSITION_CAP (5), the criterion's pass.min − 1)`, at least 1 — always under the criterion's own PASS line — as `min(score, cap)`, so **a cap never raises a score**; the verdict recomputed under the criterion's pass block, `capped_from` set, the reason extended, and `detail.unit` the capped score (a point). A block whose `min` is 1 PASSes every score, so its cap cannot demote |
 | `unlocated` | The loop accepted no box | None |
 | `no_reference_region` | No PASS-side example has a region | None |
@@ -2718,7 +2889,7 @@ example's position. The check reads only the examples' stored regions.
 
 | Status | Rule |
 |---|---|
-| 400 | `options.reference` with no `references`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits or label answer (`options.answer` — a reference records reasoned 1-10 answers); `position: "check"` without `boxes` or with hint `quality`, or on `cv`; an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `position: "check"` against a whole-page example; `reference.boxes` or `reference.text` without `options.boxes: true` (with the loop's other settings sent, all named), or on a `cv` criterion — [§ The box loop's options](#the-box-loops-options--per-criterion) |
+| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits or label answer (`options.answer` — a reference records reasoned 1-10 answers); `reference.boxes.position: "check"` with hint `quality`; an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `position: "check"` against a whole-page example; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
 | 409 | A listed reference is not `ready` (`pending` or `failed`) |
 
 ### Retention
@@ -2768,7 +2939,7 @@ model's time goes across the process; these rows say what **one job** cost.
 | `job_id` / `job_type` | The job that made the call (`assess` \| `reference`); `null` for a call made outside a job (none today) |
 | `request_id` | The correlation id of the HTTP request that queued the job (`X-Request-ID`) |
 | `started_at` | When the request went out (`TIMESTAMPTZ`; the API returns it as a UTC ISO string) (after its model's `max_concurrent` slot was granted) |
-| `label` / `kind` | The call site's label (`fast/<name>`, `resolve/<name>#1`, `escalate/<name>`, `escalate_answer/<name>`, `score/<name>`, `answer/<name>`, `bbox/<name>#2`, `reference/select#3`, …) and its kind — the same `fast` / `resolve` / `escalate` / `escalate_answer` / `score` / `answer` / `ask` / `refine` / `verify` / `select` / `describe` / `other` the metrics use. A `fast` row is one readout: `max_tokens` 1 (a label answer's number code: its digits + 1; a hits readout: 3 on the one-digit path, the digits + 2 on the number path), `attempt` 1 (never retried), `finish_reason` usually `length` (the budget is the one token). A `resolve` row (`resolve/<name>#<k>`) is one continuation readout of a fast hits count on the number path — the readout's prompt plus the prefilled branch — never retried, never measured. An `escalate` row is an adaptive criterion's reasoned scoring call on the escalation model (`model_id` is that model's), retried on a parse failure like any scoring call. An `answer` row is a hits or label answer's reasoned call ([§ Answers](#answers--optionsanswer)) and an `escalate_answer` row its adaptive escalation: the scoring call's budget, retried on a parse failure, never measured (no logprobs / samples) |
+| `label` / `kind` | The call site's label (`fast/<name>`, `resolve/<name>#1`, `escalate/<name>`, `escalate_answer/<name>`, `score/<name>`, `answer/<name>`, `bbox/<name>#2`, `bbox_fast/<name>#1`, `refine_marks_fast/<name>#1`, `verify_partial_fast/<name>#1`, `reference/select#3`, …) and its kind — the same `fast` / `resolve` / `escalate` / `escalate_answer` / `score` / `answer` / `ask` / `refine` / `verify` / `fast_ask` / `fast_refine` / `fast_verify` / `select` / `describe` / `other` the metrics use. The box loop under `options.boxes.mode: "fast"` writes `bbox_fast/` (kind `fast_ask`), `refine_fast/` and `refine_marks_fast/` (kind `fast_refine`), `verify_fast/` and `verify_partial_fast/` (kind `fast_verify`): a `fast_ask` or grid `refine_fast` row is the reasoned loop's JSON call with reasoning off (parse retries kept); a `refine_marks_fast` row is the marks number(s), greedy, posted once, `max_tokens` the `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS` ceiling, `finish_reason` `stop`, or `length` when it hit the ceiling (never read); a `fast_verify` row is a readout, `max_tokens` 1, never retried. A `fast` row is one readout: `max_tokens` 1 (a label answer's number code: its digits + 1; a hits readout: 3 on the one-digit path, the digits + 2 on the number path), `attempt` 1 (never retried), `finish_reason` usually `length` (the budget is the one token). A `resolve` row (`resolve/<name>#<k>`) is one continuation readout of a fast hits count on the number path — the readout's prompt plus the prefilled branch — never retried, never measured. An `escalate` row is an adaptive criterion's reasoned scoring call on the escalation model (`model_id` is that model's), retried on a parse failure like any scoring call. An `answer` row is a hits or label answer's reasoned call ([§ Answers](#answers--optionsanswer)) and an `escalate_answer` row its adaptive escalation: the scoring call's budget, retried on a parse failure, never measured (no logprobs / samples) |
 | `criterion` / `item` / `document` | The unit it was for. A selection call has its `item` and `document` but **no** `criterion` — it is made once per item on behalf of every criterion there; a `scope: "document"` unit has `item` `null`; a reference's describe call has none of them |
 | `attempt` | 1-based parse-retry number (`MAX_LLM_RETRIES`) |
 | `model_id` | The registry id (`models.yaml`) the request was addressed to; `null` on rows written before the registry |
@@ -3099,7 +3270,8 @@ digit." The classifier does not parse what the model wrote. It reads that one
 position's top alternatives and their probabilities (`logprobs`), so the
 answer is how likely each digit was — a distribution, not a single number. No
 JSON, no stated confidence, no reason: prefill plus one token. It answers the
-1-10 rating (score = digit + 1); the box loop after it stays reasoned. A
+1-10 rating (score = digit + 1); the box loop after it runs per its own
+`options.boxes.mode` (default reasoned), on the criterion's own model. A
 label answer (`options.answer` `{"type": "label"}`) is read the same way, from
 one letter per label — or a digit, or above the model's `label_cap` a 2-3
 digit number code — and a hits answer from its count's digits: one digit 0-9
@@ -3163,9 +3335,10 @@ it is not ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)).
   criterion only — a request-level `mode` is a 400
   ([§ Request](#request)). `llm` criteria only: on `text` / `detector` / `cv`
   it is a 400 (a `cv` name's llm fallback always runs reasoned).
-* It combines with `boxes: true` (the box loop runs after the readout,
-  reasoned, exactly as it does after a reasoned score — the readout's score
-  gates it), `score: false` (the readout runs and its judgement is dropped —
+* It combines with `boxes` (the box loop runs after the readout per its own
+  `options.boxes.mode` — default reasoned; it never follows `options.mode`
+  ([§ The LLM enforcement loop](#the-llm-enforcement-loop)) — exactly as it
+  does after a reasoned score: the readout's score gates it), `score: false` (the readout runs and its judgement is dropped —
   the band probabilities too: the `reason` is just `Fast readout (no
   reasoning).`), `depends_on`, `aggregate`, `ocr` and `weight`, as any `llm`
   criterion.
@@ -3400,9 +3573,10 @@ on the box. route-policy never sends adaptive criteria.
    "reasoned"`, `detail.model` the escalation model's id, its own
    `detail.confidence`, `image_sent` / `text_sent` and model-written
    `reason`), else the readout's (`detail.mode: "fast"`, the readout's
-   service-written reason). The box loop (`boxes: true`) then runs on the
-   criterion's OWN model, reasoned, gated by that answer's score — exactly as
-   after a reasoned score.
+   service-written reason). The box loop (`options.boxes`) then runs on the
+   criterion's OWN model, per its own `options.boxes.mode` (default
+   reasoned), gated by that answer's score — exactly as after a reasoned
+   score. The escalation model never locates.
 
 **`detail.escalation`** — on every adaptive unit:
 
@@ -3881,9 +4055,7 @@ stated number.
 
 A **`text`** criterion's hits are its matches: the matcher counts them
 exactly, judged against `pass.min` by the text rubric
-([§ `text` criteria](#text-criteria)). This is every text criterion's default
-(`options.min_count` moved to `options.answer.pass.min` — sending
-`min_count`, in `options` or at the top level, is a 400 naming the new key).
+([§ `text` criteria](#text-criteria)). This is every text criterion's default.
 
 An **`llm`** criterion answers a count with `{"type": "hits"}` — "how many
 solar panels are on the roof" — judged PASS (10) iff the count reaches
@@ -4132,7 +4304,7 @@ the type's accepted schema — nothing queued:
 |---|---|
 | The shape | `answer must be null (the 1-10 rating, default bands) or an object; …; got …`; `answer.type must be one of rating, hits or label: an llm criterion answers in rating (the default), hits or label (GET /answer-types); got 'yesno'`; `a label answer names its kind: answer.kind must be yesno, choice or levels; got …`; a key the type or kind does not take (`answer.labels is not a label yesno field: yesno's labels are fixed (yes, no) — describe them with yes_means / no_means`, `pass_` included — the key is `pass`); `answer.pass must be an object or null; got a list of 1` (phase 3's list); `answer.pass.labels is not a rating pass key`; a value of the wrong JSON type |
 | Numbers | `answer.pass.min 11 is out of range: a rating line is a number 1-10`; `answer.pass.marginal_min 8 is above min 7 (the default): MARGINAL starts at marginal_min and PASS at min, so marginal_min <= min (equal = no MARGINAL band); send both`; `answer.pass.min 0 is out of range: a hits count is a whole number 1-1000 (CLASSIFIER_HITS_CAP)` (and `up_to`); a bool or a float where a count goes |
-| Per criterion type | `answer.type 'label' is not a text answer (a deterministic search has no label distribution): …` (text); `answer.up_to is the range a model's count must resolve; a text search counts every match exactly — drop it` (text); `options.answer` on `cv` / `detector` (`ANSWER_FIXED_RATING`, above); `options.min_count moved: a text criterion's threshold is options.answer {"type": "hits", "pass": {"min": N}}` (in `options` or at the top level — never "extra inputs") |
+| Per criterion type | `answer.type 'label' is not a text answer (a deterministic search has no label distribution): …` (text); `answer.up_to is the range a model's count must resolve; a text search counts every match exactly — drop it` (text); `options.answer` on `cv` / `detector` (`ANSWER_FIXED_RATING`, above) |
 | `pass` and `score` | `criterion 'X': a label choice needs pass.labels (the labels that PASS), or set score: false to classify without judging` (missing, `null` or `{}`); `… score: false reports without judging; drop pass`; `… pass.labels is empty, so nothing could PASS …`; `criterion 'X': a judged hits answer's range is its pass.min (every count under a mean); up_to is for score: false — drop it` |
 | A label | not a string or `{"label", "means"}`; blank; over 100 characters; a control or invisible format character; a meaning over 500 characters; fewer than 2 labels; over 12 000 characters together; a repeated label (by its key); `pass.labels` naming an unknown label, one twice, or every label; more than `CLASSIFIER_ANSWER_MAX_LABELS` |
 | Rules | `options: aggregate 'sum' is not a rating rule (scores do not add): a rating answer is …` (and label: *labels do not add*); on cv / detector with their fixed-rating sentence; `options.aggregate: criterion 'X': an unjudged choice (score: false) has no best or worst label to pick; aggregate it by mean (the default) — levels and yesno can take any / worst` |
@@ -4419,9 +4591,9 @@ Inside `job.result`, `schema_version: 3` — here for a two-page invoice plus a
 | `assessment` | The overall score, verdict, `complete` and breakdown — weighed over the AGGREGATED criterion results — and `per_criterion_scores` |
 | `verdict` | `assessment.overall_verdict` |
 | `page_geometry` | One entry per item, each with its `item`; `page` equals `item` (the global index the layers are drawn on). An item with no page image (.txt / .docx) has `width` / `height` / `working_scale` / `pdf_points` `null`; `pdf_points` is also `null` for an image or an SVG page |
-| `detector` | What the open-vocabulary detector did for the whole job (was `document_info.detector`) |
+| `detector` | What the open-vocabulary detector did for the whole job |
 | `artifacts` | The job's files — each [labelled](#file-labels) with `kind`, `format`, `item`, `document`, `criteria`, exactly as the manifest endpoint labels them — and, under `items`, each item's combined layer URLs (items with a page image only) |
-| `references` | `null` when the request listed none. Otherwise `{mode: explicit \| auto, requested, pool (auto: the ids fixed at submit; else null), pool_truncated, resolved (the ids used — auto: those some item's selection kept), inherited, criteria: {name: {matched, matched_by: criterion \| key \| name, use, combine, position, examples: [{reference_id, criterion, polarity, expected}]}}, selection: [{item, status: ok \| failed \| skipped, matches: [{id, confidence, reason}], dropped, error, reason}], calls (guided scoring calls — the box loop's guided calls are in `references.json`, not counted here), selection_calls}`. Under `auto`, `criteria[*].examples` is empty — each item's picks are in `selection` and each unit's `detail.reference`. `matched_by` is the [matching order](#how-a-criterion-finds-its-examples--the-matching-order) rule that applied and `matched` its value (a reference criterion's name, or the key) |
+| `references` | `null` when the request listed none. Otherwise `{mode: explicit \| auto, requested, pool (auto: the ids fixed at submit; else null), pool_truncated, resolved (the ids used — auto: those some item's selection kept), inherited, criteria: {name: {matched, matched_by: criterion \| key \| name, combine, position (its `options.reference.boxes.position`; `off` with the loop off), examples: [{reference_id, criterion, polarity, expected}]}}, selection: [{item, status: ok \| failed \| skipped, matches: [{id, confidence, reason}], dropped, error, reason}], calls (guided scoring calls — the box loop's guided calls are in `references.json`, not counted here), selection_calls}`. Under `auto`, `criteria[*].examples` is empty — each item's picks are in `selection` and each unit's `detail.reference`. `matched_by` is the [matching order](#how-a-criterion-finds-its-examples--the-matching-order) rule that applied and `matched` its value (a reference criterion's name, or the key) |
 | `request` | `{"criteria": [...], "model": "<id>"}` — `model` is the job's model, resolved (the request's `model`, else the registry default); the criteria exactly as validated (`key`, null when unset; `depends_on`, `weight`, every option as sent; inherited ones when `criteria` was omitted). What `POST /references` `from_job` rebuilds a job's criteria from |
 | `usage` | What the job's vision-model requests cost — the `totals` block of [`GET /jobs/{job_id}/usage`](#get-jobsjob_idusage): `calls` (every HTTP request, parse retries included), `errors`, `seconds`, `prompt_tokens` / `cached_tokens` / `completion_tokens` / `reasoning_tokens` / `total_tokens` (`null` when no call reported one), `models`, `first_call_at` / `last_call_at`, and `usage_url` for the per-call rows. `calls: 0` when nothing asked the model (`text` / `cv` criteria only). Added by the queue after the runner returns, so a `reference` job's result carries it too. See [§ Model usage](#model-usage) |
 
@@ -4468,14 +4640,6 @@ completes. If any **scored** criterion errored the assessment is incomplete:
 `weighted_score_breakdown` with `partial: true`. `complete` is `true`
 otherwise — including when nothing was scored at all (every criterion `score:
 false`), where the breakdown is `null`.
-
-**From schema 2.** `document_info` moved into `documents[i].document_info`
-(one per document; `kind` and `filename` are on the document entry, and
-`width` / `height` are in `page_geometry`), its `detector` block to the top
-level `detector`; `page_geometry` became a list; each criterion gained
-`complete`, `aggregate_used` and `items`, and its `artifacts` block became
-per item (`items` instead of `layers` / `attempts`; `text` a list). A single
-single-page document gives the same scores, verdicts and reasons as schema 2.
 
 **Skipped by a dependency:**
 
@@ -4812,22 +4976,29 @@ attempt 1 ── ask ────── one criterion, the page image its scorin
    │                    the grid on the crop, ask again, map the answer back
    │                    into the page frame. An unusable second answer keeps
    │                    the coarse box; both are recorded
-   │                    ◄ options.refine: "marks" (default
+   │                    ◄ options.boxes.refine: "marks" (default
    │                    _REFINE_MODE, grid): number the text lines in the
    │                    crop instead of the grid (the PDF's own, else the
    │                    OCR layer's, else OCR of the window), "which
    │                    mark(s)?", the box = their union; the grid pass is
    │                    the fallback
+   │                    ◄ options.boxes.mode: "fast": reasoning off — the
+   │                    grid refine's JSON box, or the mark number(s)
+   │                    written greedily
    ├── verify ───────── crop that box out of the ORIGINAL page (+25% padding,
    │                    CLASSIFIER_LLM_BBOX_CROP_PAD), send the CROP ALONE:
    │                    "is <criterion> visible in this? 1–10". Accept at
    │                    CLASSIFIER_LLM_BBOX_VERIFY_PASS (7)
-   │                    ◄ options.verify_min_span (default _VERIFY_MIN_SPAN,
-   │                    0): grow the crop to a share of the page;
-   │                    options.verify_partial (default _VERIFY_PARTIAL,
-   │                    off): also "is it cut off?"
+   │                    ◄ options.boxes.verify_min_span (default
+   │                    _VERIFY_MIN_SPAN, 0): grow the crop to a share of
+   │                    the page; options.boxes.verify_partial (default
+   │                    _VERIFY_PARTIAL, off): also "is it cut off?"
+   │                    ◄ options.boxes.mode: "fast": a one-digit readout
+   │                    of the crop, accepted when the scores at
+   │                    VERIFY_PASS or above hold more probability;
+   │                    verify_partial a second, yes / no readout
    └── retry ────────── re-ask with the rejection as feedback, up to the
-                        criterion's options.max_attempts (default and cap
+                        criterion's options.boxes.max_attempts (default and cap
                         CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS, 3) — "same place,
                         larger" for a partial crop (verify_partial)
 
@@ -4843,7 +5014,8 @@ same calls, more images:
               region crops, then the CANDIDATE crop
 
 every ◄ is per criterion: the criterion's value, else the service default
-(the env var named); all off by default
+(the env var named); all off by default; options.boxes.mode has no env
+default (unset = reasoned), and a fast loop is never shown examples
 ```
 
 The verify call is what makes a box mean something: the page is deliberately
@@ -4903,7 +5075,7 @@ right answer is no box. Every example came from ANOTHER project's page.
   | `reference.boxes` (all three) | 74% | 0% | 4.4 |
   | + `refine: "marks"` | 71% | 3% | 5.5 |
   | + marks, `verify_partial`, `verify_min_span: 0.08` | 80% | 0% | 4.7 |
-  | + all four (adds `reference.text`) | 91% | 0% | 3.9 |
+  | + all four (adds `reference.boxes.text`) | 91% | 0% | 3.9 |
 
   On the 84 pairs that already passed, the three reference steps together
   made no page worse (amount due 95.6 → 98.9%, wrong boxes 3.3 → 0%);
@@ -4936,8 +5108,8 @@ right answer is no box. Every example came from ANOTHER project's page.
 criterion. The measured setup: a one-line text field (the amount due) with
 `refine: "marks"` + `reference.boxes` (all three); a chart (the usage
 history) with `reference.boxes` (all three, no marks) + a FAIL reference of
-each look-alike. `verify_partial`, `verify_min_span` and `reference.text`
-stay off: no consistent gain end to end (`reference.text` lifted the
+each look-alike. `verify_partial`, `verify_min_span` and
+`reference.boxes.text` stay off: no consistent gain end to end (it lifted the
 hardest pages, 80 → 91%, but cost a little on pages that already worked).
 Small sets: read a few points either way as noise; the large moves (wrong
 usage boxes, look-alike landings, the hard amount-due pages) held in every
@@ -4952,7 +5124,7 @@ per-criterion option whose service default is an env var
 ([§ The box loop's options](#the-box-loops-options--per-criterion)), each
 OFF by default and each byte-identical to the loop without it when off:
 
-* **Refine by numbered marks** — `options.refine: "marks"` (service default
+* **Refine by numbered marks** — `options.boxes.refine: "marks"` (service default
   `CLASSIFIER_LLM_BBOX_REFINE_MODE`, `grid`). Made for text fields (an amount
   due, an account number); a chart or a logo has no text line to mark, or
   only its labels, so leave those on the grid
@@ -5011,7 +5183,7 @@ OFF by default and each byte-identical to the loop without it when off:
   union stays in original pixels (`bbox_px`, clamped) and is converted to the
   page grid (`bbox_grid`, `pixels_to_grid`) — so a marks-refined `bbox_grid`
   is derived, not a number the model wrote.
-* **"Cut off" verify** — `options.verify_partial: true` (service default
+* **"Cut off" verify** — `options.boxes.verify_partial: true` (service default
   `CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL`, `false`). The verify
   answer gains `"partial": true|false`: the crop shows the feature, or part
   of it, but cuts some of it off at an edge. It does not move the score —
@@ -5020,8 +5192,9 @@ OFF by default and each byte-identical to the loop without it when off:
   crop of your previous box […] showed <criterion> but cut part of it off
   (verify score n); box the same place again, larger, so that all of it is
   inside — its label and every digit"* instead of *"…; look elsewhere"*. No
-  extra calls. Recorded as `verify_partial`.
-* **Minimum verify-crop span** — `options.verify_min_span`, 0–1 (service
+  extra call in reasoned mode (under `boxes.mode: "fast"` it is one yes / no
+  readout per read verify, below). Recorded as `verify_partial`.
+* **Minimum verify-crop span** — `options.boxes.verify_min_span`, 0–1 (service
   default `CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN`, 0).
   Above 0, the verify crop (after `CLASSIFIER_LLM_BBOX_CROP_PAD`) is grown,
   centred on the box, to at least that fraction of the page on EACH axis,
@@ -5031,7 +5204,7 @@ OFF by default and each byte-identical to the loop without it when off:
   window's minimum does. Only the crop the verify sees grows: the box,
   `bbox_px`, the regions and the reference crops are unchanged, and nothing
   new is recorded.
-* **An example's text** — `options.reference.text: true` (service default
+* **An example's text** — `options.reference.boxes.text: true` (service default
   `CLASSIFIER_REFERENCE_BOX_TEXT`, `false`)
   ([§ What the model is shown](#what-the-model-is-shown-and-what-it-costs)):
   each box-loop example's caption quotes the text inside its region.
@@ -5039,6 +5212,121 @@ OFF by default and each byte-identical to the loop without it when off:
 The whole-page marks ask (marks instead of the grid on the coarse ask) is not
 built: a bill page holds 60–150 OCR lines, and one text line is under the
 page-level area floor the ask is validated against.
+
+**`options.boxes.mode: "fast"` — reasoning off** (ZT-603 phase 4). An `llm`
+criterion with `"boxes": {"mode": "fast"}` (hint presence or auto) runs the
+same loop — ask, validate, refine, verify, retry — on the criterion's OWN
+model with its reasoning turned off. That model needs a `fast` block in
+`models.yaml` (`GET /criterion-types` → `box_loop.mode.fast_models`; today
+`qwen3.8-solo`); on any other it is a 400. Unset is `reasoned` on every
+container (there is no env default), and it never follows `options.mode`: a
+fast or adaptive score is followed by a reasoned loop unless `boxes.mode`
+says fast, and a reasoned score by a fast loop when it does.
+
+| Step | `boxes.mode` reasoned (unset) | `boxes.mode: "fast"` |
+|---|---|---|
+| ask | the gridded page, a JSON box with a reason; label `bbox/<name>#<n>`, kind `ask` | the same prompt (markers stripped), reasoning off in the body — the entry's own sampling, `response_format`, `max_tokens.box` and the parse retries kept; label `bbox_fast/<name>#<n>`, kind `fast_ask` |
+| grid refine | the zoomed crop with its own grid; `refine/<name>#<n>` | the same, reasoning off; `refine_fast/<name>#<n>`, kind `fast_refine` |
+| marks refine | JSON `{"reason", "marks"}`; `refine/marks/<name>#<n>` | the mark number(s) only (*"12"*, *"12, 13"*) — greedy, posted once, at most `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS` (24) tokens; `refine_marks_fast/<name>#<n>`, kind `fast_refine` |
+| verify | JSON 1–10 with a reason; `verify/<name>#<n>`; accepted at `verify_score ≥ CLASSIFIER_LLM_BBOX_VERIFY_PASS` | a one-digit readout of the crop (0–9, score = digit + 1); `verify_fast/<name>#<n>`, kind `fast_verify`; accepted by the band rule below |
+| `verify_partial` | a `partial` key in the same answer | a second readout of the same crop (encoded once), yes / no in the default yesno label scheme's letters; `verify_partial_fast/<name>#<n>`, kind `fast_verify` |
+| validation, the areas, the refine window, the marks tiers and cap, the crop, the retry and its sentences, the attempts cap, the regions | | unchanged |
+
+* **The verify rule.** The readout is rated by the fast rating's own band rule
+  (`llm.confidence.rate_readout`) under a two-band block whose both lines are
+  `CLASSIFIER_LLM_BBOX_VERIFY_PASS`, built at call time from that one value —
+  never the criterion's pass block (the verify judges a location, not the
+  criterion), and with no calibration. The attempt is accepted when the scores
+  at or over the line hold more probability than those under it (a tie
+  rejects), and `verify_score` is the likeliest score on the winning side, so
+  the acceptance line `verify_score ≥ VERIFY_PASS` is the reasoned one. At the
+  default 7: digit 6 (score 7) at 0.32, digit 8 (score 9) at 0.30 and digit 0
+  (score 1) at 0.38 — P(score ≥ 7) = 0.62 — is accepted with `verify_score` 7,
+  the likeliest of 7–10, though the likeliest digit is 0; digit 9 at 0.35 with
+  the rest below digit 6 is rejected, though its likeliest digit is 9.
+* **`verify_partial`** adds a yes / no readout after every verify that was READ
+  (accepted or rejected); its yes is the label rule (the rounded P(yes) over
+  `0.5`). A rejected attempt with a partial yes is retried "same place,
+  larger", as in reasoned mode. So a fast attempt makes at most 5 calls: ask,
+  marks, the grid fallback, verify, partial.
+* **The marks answer** is read as text, first rule wins: no answer →
+  `MARKS_NO_ANSWER`'s sentence; cut off at the ceiling (`finish_reason:
+  length`) → never parsed (*"12, 13, 1"* would pick a wrong line); empty;
+  `0` alone (none of the lines is the feature); a piece that is not a number
+  (*"Amount 12"*, *"12-14"*); else the numbers go through the reasoned range
+  check (*"mark 45 is not one of the 40 marks shown"*), de-duplicated and
+  sorted. Every fallback refines on the (fast) grid, and `marks_fallback`
+  describes the answer's SHAPE, never its words (*"the fast marks answer was
+  not mark numbers (9 characters, 1 piece(s) that are not a number)"*).
+* **Markers.** A marker such as `<|think_on|>` in the criterion's name, or in a
+  feedback line that quotes it, would turn thinking back on: every fast
+  prompt strips them (`fast.strip_markers`). Labels and logs keep the real
+  name.
+* **Never shown reference examples.** A SENT `options.reference.boxes` step or
+  `text` that is `true` is a 400 (*options.boxes.mode 'fast' shows the box
+  loop no reference examples …*); an env-default step resolves `false`
+  (`options_used.reference.boxes` shows it, and `localization.references[]
+  .note` says why). `options.reference.boxes.position: "check"` is allowed —
+  it compares the accepted box with the examples' regions and shows the
+  model nothing — and the scoring call may still be guided (mode reasoned).
+  A reference may hold fast-located regions (`POST /references`, `from_job`);
+  they then guide later REASONED loops.
+* **A readout never fails the unit.** A verify readout that cannot be read
+  (coverage under `fast.min_coverage`, no probability on the labels at all —
+  which `fast.min_coverage` 0 lets through —, the probability cap, a server
+  that refuses `top_logprobs`, a failed request) rejects its attempt as
+  "verify score unreadable" — the sentence an unreadable reasoned verify
+  gets — and the attempt records why, in the service's words; a refused
+  partial leaves `verify_partial` unset (never a "no" read off nothing).
+  Counted in `classifier_readout_incomplete_total{kind="fast_verify"}`. The
+  score and the verdict never move. If the model has lost its `fast` block
+  since submit (the registry changed), the loop is skipped with a WARNING.
+
+What a fast attempt records — each step's own data, never a derived number;
+each key absent on a reasoned attempt, so a reasoned record is unchanged:
+
+| Key | When | What |
+|---|---|---|
+| `mode` | every fast attempt | `"fast"` |
+| `verify_readout` | the visibility readout was read, or refused with a readout | `{"distribution": {"1": p, …, "10": p}, "coverage", "unseen_bound"}` — every score present, keyed as a fast rating's `detail.confidence.distribution` |
+| `verify_partial_readout` | the partial readout was read, or refused with a readout | `{"distribution": {"yes": p, "no": p}, "coverage", "unseen_bound"}` |
+| `verify_error` / `verify_partial_error` | that readout was refused, read with no probability on its labels, or its call failed | the service's sentence, never model words: the refusal's summary without the token the model wrote (*readout incomplete: coverage 0.31 < 0.5 (models.yaml fast.min_coverage)*), *readout incomplete: no probability on the labels (coverage 0; models.yaml fast.min_coverage 0.0 let it through)*, or the call error's message |
+| `marks_tokens` | a fast marks call answered with logprobs (fallbacks included) | `[{"token", "p"}, …]` — the answer as written, end token included where listed; the model's own words, so the bin tools copy only the `p` list |
+
+`verify_score` is the rated score (1–10) and `verify_partial` the partial's
+yes; a fast attempt has no `verify_reason` (a readout writes none).
+`classifier_llm_bbox_attempts_total{outcome, mode}` labels each attempt with
+its mode.
+
+**Probed on the box (2026-11-18)** — qwen3.8-solo on vLLM 0.27.1, five
+synthetic utility bills drawn with OpenCV (no customer data), one request at
+a time: GO. The fast ask answered in `content`, parsed and finished `stop`
+on 5/5 pages WITH `json_object` and 5/5 without, so the body keeps the
+entry's `response_format` (no `fast.json_mode` knob); the reasoned ask
+finished 3/3 within `max_tokens.box` (245–351 tokens). Fast marks were 12/12
+right in 8- and 30-mark windows, bare numbers, including two-line `12, 13`
+answers and `0` for the logo; windows of up to 80 marks (two-digit numbers
+— the box runs `CLASSIFIER_LLM_BBOX_MARKS_MAX=80`) were not tested. The
+deployed `rate_readout` / `judge_label` agreed with the rules above 20/20.
+On these pages fast and reasoned boxed alike (both boxed only the amount
+figure on page 2, IoU 0.28 against the full line). Medians: fast ask 1.8 s
+(~77 tokens) against 6.0 s reasoned; fast grid refine 1.6 s; fast marks
+0.49 s (0.35 s at 8 marks, 0.64 s at 30); fast verify 0.19 s; partial
+0.17 s warm, 0.19 s cold — about 2.5–4 s per fast attempt, against about
+29 s per attempt on muse-glimmer's reasoned loop (production p50s: ask
+12.2 s, refine 11.2 s, verify 6.5 s). One finding for the gate: on a
+look-alike crop (`PREVIOUS BALANCE $98.10`) the partial readout read P(yes)
+0.593, so that reject would say "same place, larger" instead of "look
+elsewhere" (a cut-off crop read 0.95–0.97 yes, the wrong and blank crops
+0.02–0.06; effectively one look-alike). `verify_partial` defaults off.
+
+**Measured — `boxes.mode` fast (ZT-603 phase 4).** **Not recommended; not
+yet measured.** The gate ([below](#the-box-mode-gate)) compares qwen3.8-solo
+fast with qwen3.8-solo reasoned (B vs C — whether fast is no worse than
+reasoned on the same model) and today's muse-glimmer loop with qwen3.8-solo
+fast end to end (A vs D — whether it is recommended); its numbers go here.
+Until then the reasoned loop is the default and the Operations Assistant
+sends no `boxes.mode`.
 
 **The grid step.** `CLASSIFIER_LLM_BBOX_GRID_STEP` (100 grid units) spaces the
 lines on the ask image and on the refine crop (which gets its own grid in its
@@ -5056,8 +5344,8 @@ a prompt that does not mention a grid.
 
 | Condition | Why |
 |---|---|
-| `options.boxes: true` | Off by default — up to 3 extra calls per attempt (4 with `refine: "marks"` when the marks pass falls back to the grid refine) |
-| hint `presence` or `auto` | "image sharpness" is a property of the whole page; boxing it would be a fabrication |
+| `options.boxes` (`true`, or an object of the loop's settings) | Off by default — up to 4 extra calls per attempt (an ask, a refine — a marks call that falls back adds the grid refine — and a verify), 5 with `boxes.mode: "fast"` and `verify_partial` |
+| hint `presence` or `auto` | "image sharpness" is a property of the whole page; boxing it would be a fabrication — hint `quality` with `options.boxes` is a 400 |
 | the criterion's scoring call reached its PASS line — `options.answer.pass.min`, **7** by default (and under `score: false`) | Below it the score is not a PASS for this criterion: the loop never locates a MARGINAL or FAIL, and never leaves a PASS unlocated |
 | the document has a page image | `.txt` / `.docx` have no pixel space for a box |
 
@@ -5110,8 +5398,9 @@ about the model, and it is renderable on its own:
       ]
     }]
   },
-  "options_used": {"hint": "presence", "boxes": true, "max_attempts": 3,
-                   "refine": "grid", "verify_partial": false, "verify_min_span": 0.0,
+  "options_used": {"hint": "presence",
+                   "boxes": {"mode": "reasoned", "max_attempts": 3, "refine": "grid",
+                             "verify_partial": false, "verify_min_span": 0.0},
                    "ocr": "auto", "aggregate": {"pages": "any", "documents": "all"}},
   "…": "…"
 }
@@ -5130,12 +5419,12 @@ setting is off, so the record is otherwise exactly the one above):
 
 | Key | When | What |
 |---|---|---|
-| `refine_mode` | `refine: "marks"` (the criterion's, or its service default) and a refine ran | `marks` when the marks pass produced the box, `grid` when it fell back |
+| `refine_mode` | `boxes.refine: "marks"` (the criterion's, or its service default) and a refine ran | `marks` when the marks pass produced the box, `grid` when it fell back |
 | `marks` | the marks pass produced the box | the chosen mark numbers (1-based, as drawn), sorted — ids only, never the lines' text |
 | `marks_shown` | a marks call was made | how many lines were numbered |
 | `marks_lines` | a marks call was made | which tier those lines came from: `native` (the PDF / SVG page's own lines), `ocr` (the criterion's OCR text layer) or `window` (an OCR pass of the refine window) |
 | `marks_fallback` | `refine_mode: "grid"` | why the grid refine ran (one sentence, naming the tiers tried when none reached the window) |
-| `verify_partial` | `verify_partial: true` (the criterion's, or its service default) and the verify said | the verify's `partial` — the crop cut the feature off |
+| `verify_partial` | `boxes.verify_partial: true` (the criterion's, or its service default) and the verify said | the verify's `partial` — the crop cut the feature off |
 
 ```json
 {"attempt": 1, "bbox_grid": [50.0, 116.7, 412.5, 142.5], "bbox_px": [40, 140, 330, 171],
@@ -5148,7 +5437,7 @@ setting is off, so the record is otherwise exactly the one above):
 `attrs.detector_iou` (the IoU against the detector's best box for the same
 criterion) is still computed by `llm.boxes.locate_criterion` when it is handed
 detector regions — `bin/grounding_experiment.py` does — but an `/assess` job
-no longer runs the detector alongside an `llm` criterion, so it does not
+does not run the detector alongside an `llm` criterion, so it does not
 appear in job results.
 
 **Attempts are per item.** Each item's unit runs its own loop, so attempt
@@ -5166,16 +5455,19 @@ read by the model on the next attempt. Changing them changes the retry
 behaviour, not just the log.
 
 **Cost.** One ask per attempt, plus one refine and one verify per attempt
-whose coarse box validated — at most `3 × max_attempts` small calls per
-located criterion (`2 ×` with `CLASSIFIER_LLM_BBOX_REFINE=false`; in marks
-mode a marks call that falls back to the grid adds the grid refine, so at most
-`4 ×`), each capped
-at the criterion's model's `max_tokens.box` (muse-glimmer: 1024) and each
-counted against that model's `max_concurrent`. Every call goes to the same
-model the criterion was scored on; a text-only model never runs the loop
-(boxes are refused at submit). Reference examples add images to these calls,
-never calls. Metric:
-`classifier_llm_bbox_attempts_total{outcome=accepted|rejected_invalid|rejected_verify|exhausted}`.
+whose coarse box validated; a marks call that falls back to the grid adds the
+grid refine — so at most 4 calls per attempt, `4 × max_attempts` per located
+criterion (`2 ×` with `CLASSIFIER_LLM_BBOX_REFINE=false`). Under
+`boxes.mode: "fast"` with `verify_partial`, the partial readout is a fifth:
+at most 5 per attempt. A reasoned call is capped at the criterion's model's
+`max_tokens.box` (muse-glimmer: 1024); a fast marks call at
+`CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS`, a fast readout at 1 token. Each
+counts against that model's `max_concurrent`. Every call goes to the
+criterion's own model (the one it was scored on — under `mode: "adaptive"`
+never the escalation model); a text-only model never runs the loop (boxes
+are refused at submit). Reference examples add images to these calls, never
+calls. Metric:
+`classifier_llm_bbox_attempts_total{outcome=accepted|rejected_invalid|rejected_verify|exhausted, mode=reasoned|fast}`.
 
 **Before trusting it on a new model**, run the grounding experiment:
 
@@ -5246,9 +5538,10 @@ crops. The run header and `summary.config` print the choice, and every
 record carries it.
 
 The placement aids are flags too — the script has no criteria, so its flags
-stand in for the per-criterion options (`options.refine`,
-`options.reference.text`, `options.verify_partial`,
-`options.verify_min_span`) — each defaulting to the container's own service
+stand in for the per-criterion options (`options.boxes.refine`,
+`options.reference.boxes.text`, `options.boxes.verify_partial`,
+`options.boxes.verify_min_span`; `--box-mode` for `options.boxes.mode`,
+[below](#the-box-mode-gate)) — each defaulting to the container's own service
 default and passed to the loop explicitly: `--refine-mode grid|marks`,
 `--reference-text` / `--no-reference-text`, `--verify-partial` /
 `--no-verify-partial`, `--verify-min-span F`. In marks mode the script OCRs
@@ -5272,11 +5565,15 @@ The `--out` JSON records each run's reasons as well as its numbers:
 
 * `attempt_log` is each attempt as `localization.attempts` has it: its box,
   `verify_score`, `verify_reason`, and the `reject` sentence the retry is
-  told.
+  told; a fast attempt's `marks_tokens` is kept as `marks_token_p` (the
+  probabilities only, as every bin tool keeps it — the written text is the
+  answer's `text`).
 * `answers` is every model request in call order: `{kind: ask | refine |
-  verify, attempt, request, bbox | marks | score, reason, ok}` — `marks` for
-  a marks refine (label `refine/marks/…`), and `partial` beside a verify's
-  `score` when it answered one.
+  verify | fast_ask | fast_refine | fast_verify, attempt, request, bbox |
+  marks | score | text | token, reason, ok}` — `marks` for a marks refine
+  (label `refine/marks/…`), `partial` beside a verify's `score` when it
+  answered one, `text` for a fast marks refine (its written content, 80
+  characters) and `token` for a fast verify readout (the token written).
   * `attempt` is the loop attempt, taken from the call label; `request` > 1
     is a parse retry.
   * `score` is the model's own number, before clamping.
@@ -5356,15 +5653,17 @@ container's own uvicorn (`--base-url`, default `http://127.0.0.1:8000`):
   polarity) that can teach something: PASS from the criterion's first truth
   box (score 10), FAIL from the first box of its `--fail-from-decoys` decoy
   (score 1). Each holds ONE scored copy of the locate criterion (same name
-  and `--key`, hint `presence`, `boxes: true`), so key matching hands each
+  and `--key`, hint `presence`, `boxes: {}`), so key matching hands each
   candidate criterion exactly its own examples. Fully supplied, with a
   generic title and description and the tag `zt527-e2e`: no model call. The
   run refuses to start past `CLASSIFIER_REFERENCE_MAX_COUNT`, waits for
   `ready`, and leaves a `failed` one out.
 * **Jobs** — one `/assess` per (candidate page, repeat), every criterion the
   truth asks of it (`absent` ones included) as the production locate
-  criterion (`hint: presence`, `score: false`, `boxes: true`, its `key`, its
-  `--options` overlay), with one PASS and (mapped, at 3 images per prompt)
+  criterion (`hint: presence`, `score: false`, `boxes: {}` — an overlay's
+  `boxes` keys merge into it —, `options.reference` `{}` or the overlay's,
+  its `key`, its `--options` overlay), with one PASS and (mapped, at 3 images
+  per prompt)
   one FAIL reference per criterion — picked like the experiment's examples:
   outside the candidate's group, rotated across repeats, PASS and FAIL
   independently. `--no-references` is the baseline through the same path.
@@ -5372,8 +5671,11 @@ container's own uvicorn (`--base-url`, default `http://127.0.0.1:8000`):
 * **Scoring** — from the job result only: the accepted attempt against the
   truth exactly as the experiment scores it (hit, `absent` correct,
   `landed_on`), the loop's calls, and from `localization.references` whether
-  the PASS and FAIL examples reached the loop. `--out` keeps ids, outcomes and
-  the box-loop settings that ran — never a reason. With marks, each
+  the PASS and FAIL examples reached the loop. `--out` keeps ids, outcomes,
+  the box-loop settings that ran (`options_used.boxes`, the reference steps)
+  and what was sent (`box_mode`, `refine`), each criterion's `model_calls`
+  per kind, and a fast attempt's readouts — never a reason or a written
+  token (`marks_token_p` holds the probabilities only). With marks, each
   criterion's summary adds `marks_refined_rate`, `marks_over_cap` and
   `marks_lines` (how many marks calls numbered `native` / `ocr` / `window`
   lines).
@@ -5406,35 +5708,158 @@ docker exec classifier uv run --no-sync python bin/reference_box_assess.py \
   --images /data/grounding_ops/images --truth /data/grounding_ops/truth.json \
   --groups /data/grounding_ops/groups.json --repeats 5 \
   --key "total the customer owes=amount_due_figure" --key "usage history=usage_history" \
-  --options 'total the customer owes={"refine":"marks","reference":{"boxes":{"ask":true,"refine":true,"verify":true}}}' \
+  --options 'total the customer owes={"boxes":{"refine":"marks"},"reference":{"boxes":{"ask":true,"refine":true,"verify":true}}}' \
   --options 'usage history={"reference":{"boxes":{"ask":true,"refine":true,"verify":true}}}' \
   --fail-from-decoys "lookalike false usage history=usage history" \
   --label guided --out /data/grounding_ops/e2e_guided.json
 ```
 
+#### The box-mode gate
+
+`--box-mode`, `--gate` and `--context` (ZT-603 phase 4) measure
+`options.boxes.mode: "fast"` against the reasoned loop before it is
+recommended. `grounding_experiment.py --box-mode reasoned|fast` (default
+reasoned) runs the loop in that mode; `fast` needs a `--model` with a
+`fast` block (else the run exits naming the fast-capable entries) and takes
+no examples — `--configs` defaults to `off`, and another config or an
+examples flag is refused, quoting the 400. Every record carries `box_mode`
+(and `summary.config.box_mode`), each call row its `finish`, and `answers`
+reads the fast kinds (a fast marks answer's written `text`, a fast verify's
+`token`). End to end, `reference_box_assess.py` records carry `box_mode` and
+`refine` as SENT (a failed job's too — the criterion's `--options` `boxes`
+keys, else reasoned and the service's refine default; a finished record
+whose `options_used.boxes` disagrees stops the run), `model_calls` (per call
+kind of the criterion: calls, seconds, `finish_reason: length`, failed —
+from `GET /jobs/{id}/usage`, read before the job is deleted) and a fast
+attempt's keys, with `marks_token_p` (the probabilities only) in place of
+`marks_tokens`. A fast run end to end: `--model qwen3.8-solo --no-references
+--options '<name>={"boxes":{"mode":"fast"}}'`.
+
+`grounding_experiment.py --gate REASONED[,…] FAST[,…] [--max-rate-loss δ]
+[--context FILE[,…]]` reads `--out` files of either tool (one tool per gate)
+— a comma list per side, one file per test set, in the same order on both
+sides — prints the gate, and exits 0 PASS, 1 FAIL, 2 INCONCLUSIVE. It runs
+no model.
+
+* **Cells and pairs.** A cell is (criterion, the refine mode that ran); a
+  pair is (set, page, criterion) with runs on both sides (a pair on one side
+  only is dropped and counted). An end-to-end run whose `status` is not `ok`
+  — a unit error, a failed, cancelled or timed-out job, a missing entry — is
+  ERRORED: out of the accuracy rates, counted in the error rate. A loop-only
+  run never errors (a failed call is a rejected attempt).
+* **The checks**, per cell: **hit** (pages with the feature; higher is
+  better), **wrong box** (pages with the feature: accepted and not a hit;
+  lower), **right "not found"** (pages without it: nothing accepted;
+  higher), **error** (end to end only; lower).
+* **The rule** (δ = `--max-rate-loss`, default 0.05 — a decision, not a
+  measured value): Δ = fast's pooled run rate − reasoned's over the cell's
+  pairs, with one-sided 95% bounds (the 5th and 95th percentiles) from a
+  paired bootstrap over the pairs, stratified by set — 10,000 draws from a
+  fixed seed, so a re-run prints the same bounds. **PASS** when the bound on
+  the worse side is within δ (hit and right "not found": the 5th percentile
+  ≥ −δ; wrong box and error: the 95th ≤ +δ); **FAIL** when the bound on the
+  better side is past δ — shown worse by more than δ; **INCONCLUSIVE**
+  otherwise — the sets cannot tell; **NOT MEASURED** under 10 pairs with runs
+  on both sides (printed, never gating). The gate FAILS if any check fails,
+  PASSES if every measured check passes, and is INCONCLUSIVE otherwise. Δ
+  and its bounds are rounded to 12 decimals first, so a loss of exactly δ
+  (2 of 40 runs at δ 0.05) PASSES as the rule says, never FAILS on float
+  noise. The constants are `config.py`'s `GROUNDING_GATE_*` (§ Grounding
+  experiment).
+* **Refused** before any number: a record without `box_mode` (a file from an
+  older build — it can only be `--context`), a side holding the other mode,
+  one criterion under two refine or box modes in a file, a loop-only record
+  whose `config` is not `off`, files of both tools, comma lists of different
+  lengths.
+* **Printed, never gating:** each cell's pairs worse / better (a pair is good
+  in at least half its runs — the `--write-failures` rule) and mean calls;
+  per side the model seconds, `finish_reason: length` (n/a for
+  `fast_verify`, a one-token readout that always ends `length`) and failed
+  calls per kind, attempt-1 validity, the verify pass rate (accepted of the valid
+  attempts), bbox null, where wrong boxes landed, the attempts told a step's
+  answer was unusable, the marks fallbacks counted by the sentence they came
+  from, the error kinds, and — when any attempt shows the partial check ran
+  (`verify_partial`, or a fast partial readout's error or data) — the
+  partial-yes rate on rejected attempts and how often a partial-yes
+  reject was followed by an accepted attempt in the same run. It prints
+  rates, counts, criterion names and file paths: never a record, a page
+  name, a token, a filled sentence or model text, so its output can be
+  pasted back.
+* **`--context FILE[,…]`** prints those files' per-cell rates beside the
+  verdict as "context — not gated" (the 2026-11-04 `e2e_guided` runs, which
+  have no `box_mode`); a loop-only file's cells are also split by `config`
+  (its guided and unguided runs are never pooled).
+
+The comparisons: **B vs C** (qwen3.8-solo reasoned vs fast — loop-only and
+end to end, grid and marks) gates the feature; **A vs D** (today's
+muse-glimmer loop vs qwen3.8-solo with `mode` fast and `boxes.mode` fast,
+end to end, grid) gates recommending it, with A vs C printed beside it and
+the guided muse runs as `--context`. The compared qwen runs go back to back
+in one off-hours window (qwen3.8-solo's 3 slots are shared with chat, and
+load moves errors and timeouts):
+
+```bash
+GE=(docker exec classifier uv run --no-sync python bin/grounding_experiment.py
+    --images /data/grounding_ops/images --truth /data/grounding_ops/truth.json --repeats 3
+    --model qwen3.8-solo --configs off)
+"${GE[@]}" --box-mode reasoned --out /data/grounding_ops/p4_ge_B_grid.json
+"${GE[@]}" --box-mode fast     --out /data/grounding_ops/p4_ge_C_grid.json
+# … the holdout set the same way (--repeats 5), then the verdict:
+docker exec classifier uv run --no-sync python bin/grounding_experiment.py --max-rate-loss 0.05 \
+  --gate /data/grounding_ops/p4_ge_B_grid.json,/data/grounding_holdout/p4_ge_B_grid.json \
+         /data/grounding_ops/p4_ge_C_grid.json,/data/grounding_holdout/p4_ge_C_grid.json
+```
+
 ### The box loop's options — per criterion
 
-The loop's opt-in settings are options on each `llm` criterion, so a request
-can turn on what helps one field and leave the next field alone: the marks
-refine for an amount due, reference examples for a chart, nothing for a
-signature. Each is optional, and each needs `options.boxes: true`. **Unset,
-it is the service default** — the env var named below, which ships off — so
-a request that sets none of them runs the loop exactly as before.
+The loop is `options.boxes` on an `llm` criterion, and its settings are per
+criterion, so a request can turn on what helps one field and leave the next
+alone: the marks refine for an amount due, reference examples for a chart,
+nothing for a signature. The loop's OWN settings live inside `options.boxes`;
+its REFERENCE settings live in `options.reference.boxes` — `options.reference`
+is where references hook into each feature — which needs the loop. **Unset,
+a setting is the service default** — the env var named below, which ships
+off — so a criterion that sets none of them runs the loop exactly as
+`boxes: true` always has.
 
-On an `llm` criterion's `options`, beside `boxes` and `max_attempts`:
+**`options.boxes`** is `true` ≡ `{}` (the loop, every default), or an object
+of the keys below (any subset); `false`, `null` or absent is no loop. Any
+other value is a type 400 (`"yes"`, `1`). It is refused with hint `quality`
+(*options.boxes locates the feature, and hint 'quality' asks how good the page
+is, which has no location — use hint 'presence' or 'auto', or drop
+options.boxes*), with a hits answer or a `choice` / `levels` label, and it is
+an unknown key on `text` / `detector` / `cv` criteria.
 
-| Option | Values | Unset = service default | What it does | What it costs | Refused (400) when |
+| Key | Values | Unset = | What it does | What it costs | Refused (400) when |
 |---|---|---|---|---|---|
-| `refine` | `"grid"` \| `"marks"` | `CLASSIFIER_LLM_BBOX_REFINE_MODE` (`grid`) | How the refine pass asks. `grid`: the zoomed crop with its own grid, a box on it. `marks`: every text line in the zoomed window outlined and numbered, *"which mark(s)?"*, the refined box the union of the chosen lines — so it fits the text exactly. The lines are a digital PDF's own (exact, no OCR), else the OCR lines of the criterion's own text layer (`options.ocr`), else an OCR pass of the window alone (not under `ocr: "never"`) — recorded as `marks_lines`; falls back to the grid when no tier has a line in the window, the tier it reached holds more than `CLASSIFIER_LLM_BBOX_MARKS_MAX` (40, service-wide) there, or the answer is unusable | No extra call and no extra image: the refine call shows the marked crop instead of the gridded one. A marks answer that falls back to the grid adds that call (at most `4 × max_attempts` calls). No extra OCR pass of the page; an OCR pass of the refine window only when neither the PDF's lines nor the layer's reach it | `boxes` not `true`; any other value (`"Marks"` too); on `text` / `detector` / `cv` (an unknown key) |
-| `verify_partial` | `true` \| `false` | `CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL` (`false`) | The verify also answers `"partial"`: the crop shows the feature but cuts some of it off. Never moves the score or `CLASSIFIER_LLM_BBOX_VERIFY_PASS`; a REJECTED attempt that was partial is retried with *"box the same place again, larger"* instead of *"look elsewhere"*. Recorded as `verify_partial` on the attempt | Nothing: one more field in the verify's answer | `boxes` not `true`; not a boolean; on `text` / `detector` / `cv` |
-| `verify_min_span` | `0`–`1` | `CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN` (`0`) | Grows the verify crop, centred on the box and kept inside the page, to at least this share of the page on each axis (after the 25% padding) — a one-line field's crop then keeps its label beside it. Try `0.08`. Only what the verify SEES grows: the box, `bbox_px` and the regions are unchanged | No extra call; a larger verify crop (more image pixels in that one call) | `boxes` not `true`; below 0 or above 1; not a number; on `text` / `detector` / `cv` |
+| `mode` | `"reasoned"` \| `"fast"` | `"reasoned"` — no env default, on every container | How the loop's calls answer. `fast`: reasoning off on the criterion's own model — the ask and the grid refine write the JSON box, the marks refine writes the number(s), the verify (and `verify_partial`) are readouts ([§ The LLM enforcement loop](#the-llm-enforcement-loop)). Never follows `options.mode`; never shown reference examples. **Not recommended until measured** (the gate) | No reasoning tokens: about 2.5–4 s per attempt on qwen3.8-solo (probed) against ~29 s on muse-glimmer's reasoned loop; at most 5 calls per attempt with `verify_partial`; each call holds one of qwen3.8-solo's 3 slots, which chat shares | any other value; `fast` on an effective model with no `fast` block (*… fast-capable vision models: ['qwen3.8-solo'] (GET /criterion-types box_loop.mode.fast_models) — set options.model to one, or use boxes.mode 'reasoned'*); `fast` with a SENT `options.reference.boxes` step or `text` that is `true` |
+| `max_attempts` | integer ≥ 1 | `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS` (3) — also the cap | Loop rounds: each rejection is the next ask's feedback | Each round at most 4 calls (5 under `fast` with `verify_partial`) | over the cap (*max_attempts 9 exceeds this server's cap (CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS=3) …*) |
+| `refine` | `"grid"` \| `"marks"` | `CLASSIFIER_LLM_BBOX_REFINE_MODE` (`grid`) | How the refine pass asks. `grid`: the zoomed crop with its own grid, a box on it. `marks`: every text line in the zoomed window outlined and numbered, *"which mark(s)?"*, the refined box the union of the chosen lines — so it fits the text exactly. The lines are a digital PDF's own (exact, no OCR), else the OCR lines of the criterion's own text layer (`options.ocr`), else an OCR pass of the window alone (not under `ocr: "never"`) — recorded as `marks_lines`; falls back to the grid when no tier has a line in the window, the tier it reached holds more than `CLASSIFIER_LLM_BBOX_MARKS_MAX` (40, service-wide) there, or the answer is unusable | No extra call and no extra image: the refine call shows the marked crop instead of the gridded one. A marks answer that falls back to the grid adds that call (at most 4 calls per attempt). No extra OCR pass of the page; an OCR pass of the refine window only when neither the PDF's lines nor the layer's reach it | any other value (`"Marks"` too) |
+| `verify_partial` | `true` \| `false` | `CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL` (`false`) | The verify also answers `"partial"`: the crop shows the feature but cuts some of it off. Never moves the score or `CLASSIFIER_LLM_BBOX_VERIFY_PASS`; a REJECTED attempt that was partial is retried with *"box the same place again, larger"* instead of *"look elsewhere"*. Recorded as `verify_partial` on the attempt | Reasoned: nothing — one more field in the verify's answer. Under `mode: "fast"`: one yes / no readout per read verify (the same crop, a cached prompt prefix; ~0.17 s probed) | not a boolean |
+| `verify_min_span` | `0`–`1` | `CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN` (`0`) | Grows the verify crop, centred on the box and kept inside the page, to at least this share of the page on each axis (after the 25% padding) — a one-line field's crop then keeps its label beside it. Try `0.08`. Only what the verify SEES grows: the box, `bbox_px` and the regions are unchanged | No extra call; a larger verify crop (more image pixels in that one call) | below 0 or above 1; not a number |
 
-Under `options.reference` (with `references` on the request — [§ References](#inheritance-auto-and-optionsreference)):
+**`options.reference.boxes`** — the loop's reference settings, with
+`references` on the request (the criterion is then guided —
+[§ References](#inheritance-auto-and-optionsreference)):
 
-| Option | Values | Unset = service default | What it does | What it costs | Refused (400) when |
+| Key | Values | Unset = service default | What it does | What it costs | Refused (400) when |
 |---|---|---|---|---|---|
-| `reference.boxes` | `{"ask": bool, "refine": bool, "verify": bool}`, each optional | each step its knob: `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the criterion's examples, before the candidate: the ask the composites (region crops under `position: "check"`), refine and verify the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`; at most one PASS-side and one FAIL. The fix for IDENTIFICATION — the loop boxing a look-alike | No extra calls: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL — the model's `max_images_per_prompt`), holds its `max_concurrent` slot longer, and a guided ask loses the prefix cache the page's other criteria share | `boxes` not `true`; no `references` on the request; an unknown step or a non-boolean; on `cv` (its llm fallback never locates); on `text` / `detector` (`options.reference` itself) |
-| `reference.text` | `true` \| `false` | `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region — *"The outlined area reads: "Amount due $193.33"."* — so the model knows the wording to look for. Only matters when a `reference.boxes` step is on; a region with no legible text (a logo) gets no sentence | No model call: one OCR pass per example per job (under `CLASSIFIER_OCR_WORKERS`), a sentence in each caption | as `reference.boxes` |
+| `ask` / `refine` / `verify` | `true` \| `false` each | each step its knob: `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the criterion's examples, before the candidate: the ask the composites (region crops under `position: "check"`), refine and verify the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`; at most one PASS-side and one FAIL. The fix for IDENTIFICATION — the loop boxing a look-alike | No extra calls: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL — the model's `max_images_per_prompt`), holds its `max_concurrent` slot longer, and a guided ask loses the prefix cache the page's other criteria share | `options.boxes` off (*options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); no `references` on the request; a non-boolean; SENT `true` under `boxes.mode: "fast"`; on `cv` (its llm fallback never locates) |
+| `text` | `true` \| `false` | `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region — *"The outlined area reads: "Amount due $193.33"."* — so the model knows the wording to look for. Only matters when a step is on; a region with no legible text (a logo) gets no sentence | No model call: one OCR pass per example per job (under `CLASSIFIER_OCR_WORKERS`), a sentence in each caption | as the steps |
+| `position` | `"off"` \| `"check"` | `"off"` | [The position check](#the-position-check): the accepted box compared with the examples' regions; a miss caps the score. Allowed under `boxes.mode: "fast"` (it shows the model nothing) | No model call | `options.boxes` off; a whole-page example; on `cv` |
+| `min_iou` | `0`–`1` | `CLASSIFIER_REFERENCE_POSITION_MIN_IOU` (0.3) | The overlap that counts as a position hit | — | as `position` |
+
+Under `boxes.mode: "fast"` the steps and `text` resolve `false` whatever
+their service defaults say (a fast loop is never shown examples), and
+`options_used.reference.boxes` shows them `false`.
+
+**Outside the objects.** A loop setting anywhere but `options.boxes` (the
+loop's own) or `options.reference.boxes` (its reference settings) is
+pydantic's unknown-key 400 (*criteria.0: options.refine: Extra inputs are not
+permitted*), `null` included — as `boxes` is at a criterion's top level, on
+the request and on a `text` / `detector` / `cv` criterion. On a `cv` criterion
+`options.reference.boxes` is refused by name (its llm fallback never
+locates).
 
 **Precedence.** A value the criterion sets wins — `false` and `0` included
 (a criterion can turn a step OFF on a service whose default is on). A key it
@@ -5445,40 +5870,46 @@ ask and refine). The marks cap `CLASSIFIER_LLM_BBOX_MARKS_MAX` is
 service-wide, and `CLASSIFIER_LLM_BBOX_REFINE=false` turns the refine pass
 off for every criterion, `refine: "marks"` included.
 
-**What the result shows.** `options_used` is what RAN: every `llm`
-criterion's `options_used` carries `refine`, `verify_partial` and
-`verify_min_span`, and `reference.boxes` / `reference.text` whenever
-`reference` was sent — each the criterion's value, else the service default.
-`request.criteria` keeps what was SENT (`null` when unset). What the loop
-was shown is `localization.references` (`ask` / `refine` / `verify`; with
-every step off, `applied: false` and a note — *"options.reference.boxes turns
-every step off for this criterion"* when a service default was on). `GET
-/criterion-types` lists the keys (`types.llm.options_schema`,
-`reference.options_schema`) and this container's defaults (`types.llm.defaults`,
-`reference.defaults`, and the `box_loop` block). **None of them ever changes
-a score or a verdict** — the loop runs after scoring.
+**What the result shows.** `options_used.boxes` is what RAN: the full
+resolved object `{mode, max_attempts, refine, verify_partial,
+verify_min_span}` whenever the loop is on (`mode` `"reasoned"` when unset),
+and `null` when it is off. `options_used.reference` — exactly when the
+criterion is guided — carries `boxes`, the full resolved `{ask, refine,
+verify, text, position, min_iou}` with the loop on (the steps and `text`
+`false` under `mode: "fast"`), `null` with it off. `request.criteria` keeps
+what was SENT, as validated (`boxes: true` comes back as the object, its
+unset keys `null`). What the loop was shown is `localization.references`
+(`ask` / `refine` / `verify`; with every step off, `applied: false` and a
+note — *"options.reference.boxes turns every step off for this criterion"*
+when a service default was on, *"options.boxes.mode 'fast' shows the box
+loop no reference examples — use boxes.mode 'reasoned' for a guided loop"*
+under fast). `GET /criterion-types` lists the keys (`box_loop.options`,
+`box_loop.options_schema`, `reference.options_schema`) and this container's
+defaults (`box_loop.service_defaults`, `box_loop.mode`, `reference.defaults`).
+**None of them ever changes a score or a verdict** — the loop runs after
+scoring.
 
-**Compatibility.** No payload-schema bump and no queue drain: a payload
-queued, a reference saved or an `auto` plan built before these options
-existed has none of the keys and runs exactly as before (on the service
-defaults). With nothing set and the service defaults off, a result is
-byte-identical to the previous build's, except that `options_used` and `GET
-/criterion-types`' defaults now show `refine: "grid"`, `verify_partial:
-false`, `verify_min_span: 0` (and `reference.boxes` / `reference.text` inside
-a `reference` that was sent), and `request.criteria` echoes the new keys as
-`null`. Inheriting criteria from references compares RESOLVED options: an
-unset key and the same key set to this container's default are one
-criterion; two references that would run the loop differently are an
-inheritance conflict (400, send `criteria`).
+**Identity.** Every loop setting — `boxes.mode` included, compared resolved
+(unset = `"reasoned"`) — is part of a criterion's identity, and so are the
+`reference.boxes` settings when `options.reference` is sent: two references
+holding one criterion under different settings would run the loop
+differently, so inheriting both is a conflict (400, send `criteria`), and a
+job's located regions answer only a criterion that asks for the same loop
+(`from_job`).
+
+**Compatibility: none kept.** Payloads are `schema: 5` (a queued schema-4
+payload fails as stale — drain the queue before deploying), the stored
+references holding the old keys cannot be inherited, and an older classifier
+answers 400 to an object `boxes` —
+[§ Deploying this version](#deploying-this-version).
 
 **Deploy order: the classifier first.** `/assess` refuses an unknown option
-key (a 400 at submit), so a caller that sends `refine`, `verify_partial`,
-`verify_min_span`, `reference.boxes` or `reference.text` to a container
-without this build gets a 400 for every request. Deploy the classifier
-BEFORE any caller sends them — the Operations Assistant's locate jobs
-(ZT-526) included: `make build classifier && make up classifier`, check
-`GET /criterion-types` → `box_loop` is there, then ship the caller. Code
-only — no env change, no `models.yaml` edit, no drain.
+key, so a caller that sends an object `boxes` (or `options.reference.boxes`
+with `text`, `position` or `min_iou`) to a container without this build gets
+a 400 for every request. Deploy the classifier BEFORE any caller sends them —
+the Operations Assistant's locate jobs (ZT-526) included: `make build
+classifier && make up classifier`, check `GET /criterion-types` →
+`box_loop.mode` is there, then ship the caller. `boxes: true` works on both.
 
 ### Turning the box-loop options on for a document
 
@@ -5496,25 +5927,26 @@ The recipe, per document type (a utility bill, a permit, a proposal):
    `"auto"`).
 3. **Pick the options per field:**
    * **A one-line text field** — an amount due, an account number, a due
-     date: `refine: "marks"` (the box becomes the text lines the model
-     picks, label and value together, so it fits the text) and
+     date: `boxes: {"refine": "marks"}` (the box becomes the text lines
+     the model picks, label and value together, so it fits the text) and
      `reference.boxes` with all three steps (on a page full of numbers,
      the example says WHICH one). That is the measured setup (amount due,
      end to end: 83–88% → 94–96% hit). For a field that is still hard to
-     identify, add `reference.text: true` (the example's own words in its
-     caption), `verify_min_span: 0.08` (the verify crop keeps the label
-     beside the number) and `verify_partial: true` (a crop that cut off a
-     digit is retried in the same place, larger): together they lifted the
+     identify, add `reference.boxes.text: true` (the example's own words in
+     its caption), `boxes.verify_min_span: 0.08` (the verify crop keeps the
+     label beside the number) and `boxes.verify_partial: true` (a crop that
+     cut off a digit is retried in the same place, larger): together they lifted the
      hardest pages 80 → 91% but cost 1–4 points on pages that already
      worked, so they stay off unless needed.
    * **A picture** — a usage chart, a logo, a stamp, a signature: leave
-     `refine` on the grid, and turn `reference.boxes` on. Marks numbers OCR
+     `boxes.refine` on the grid, and turn `reference.boxes` on. Marks numbers OCR
      text LINES; a chart is not one, so the model can only pick its axis
      labels or a nearby line, and in the measurement the marks refine
      slightly hurt a chart criterion. To stop a **look-alike** — another
      bar graph, a temperature chart — being boxed as the usage chart, list
      a FAIL reference of the look-alike beside the PASS one (below).
-4. **Check what ran**: `options_used`, `localization.references` (which
+4. **Check what ran**: `options_used.boxes` and
+   `options_used.reference.boxes`, `localization.references` (which
    steps carried examples) and `localization.attempts` (`refine_mode`,
    `marks`, `verify_partial`). The measurements behind this recipe are in
    [§ The LLM enforcement loop](#the-llm-enforcement-loop).
@@ -5531,8 +5963,7 @@ An amount due — the measured setup (marks + the three reference steps):
       "type": "llm",
       "options": {
         "hint": "presence",
-        "boxes": true,
-        "refine": "marks",
+        "boxes": {"refine": "marks"},
         "reference": {
           "boxes": {"ask": true, "refine": true, "verify": true}
         }
@@ -5543,8 +5974,8 @@ An amount due — the measured setup (marks + the three reference steps):
 ```
 
 For a field that is still hard to identify, add `"verify_partial": true`
-and `"verify_min_span": 0.08` beside `refine`, and `"text": true` inside
-`reference`.
+and `"verify_min_span": 0.08` beside `refine` in `boxes`, and `"text": true`
+inside `reference.boxes`.
 
 A usage chart — the measured setup (the three reference steps, no marks)
 and a FAIL reference of a look-alike
@@ -5822,10 +6253,11 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
   "types": {
     "llm": {
       "options_schema": {"type": "object", "additionalProperties": false,
-                         "properties": {"hint": {"…": "…"}, "boxes": {"…": "…"},
-                                        "max_attempts": {"…": "…"}, "refine": {"…": "…"},
-                                        "verify_partial": {"…": "…"},
-                                        "verify_min_span": {"…": "…"}, "ocr": {"…": "…"},
+                         "properties": {"hint": {"…": "…"},
+                                        "boxes": {"anyOf": [{"type": "boolean"},
+                                                            {"$ref": "#/$defs/BoxOptions"},
+                                                            {"type": "null"}], "…": "…"},
+                                        "ocr": {"…": "…"}, "reference": {"…": "…"},
                                         "model": {"…": "…"},
                                         "mode": {"anyOf": [{"enum": ["reasoned", "fast", "adaptive"]},
                                                            {"type": "null"}], "…": "…"},
@@ -5835,8 +6267,7 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
                                         "answer": {"anyOf": [{"oneOf": ["… RatingAnswer, HitsAnswer, and by kind YesNoAnswer, ChoiceAnswer, LevelsAnswer …"],
                                                               "discriminator": {"propertyName": "type", "…": "…"}},
                                                              {"type": "null"}], "…": "…"}}},
-      "defaults": {"hint": "auto", "boxes": false, "max_attempts": 3, "refine": "grid",
-                   "verify_partial": false, "verify_min_span": 0.0, "ocr": "auto",
+      "defaults": {"hint": "auto", "boxes": null, "ocr": "auto",
                    "aggregate": {"pages": "worst", "documents": "worst"},
                    "answer": {"type": "rating", "pass": {"min": 7, "marginal_min": 4}}},
       "caps": {"max_attempts": 3, "answer_labels": 200}
@@ -5870,19 +6301,35 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
   },
   "aggregate_detail": {"rule": "…", "level": "…", "from": "…", "values": "…"},
   "reference": {"options_schema": {"…": "…"},
-                "defaults": {"use": true, "criterion": "<name>", "position": "off",
-                             "min_iou": 0.3, "combine": "any",
-                             "boxes": {"ask": false, "refine": false, "verify": false},
-                             "text": false},
+                "defaults": {"criterion": "<name>", "combine": "any",
+                             "boxes": {"ask": false, "refine": false, "verify": false,
+                                       "text": false, "position": "off", "min_iou": 0.3}},
+                "guided": "only a criterion with options.reference (true or {} for the defaults, an object for settings); absent or false = not guided — a request listing references with no such criterion is a 400",
+                "position": {"min_iou": 0.3, "max_offset": 0.15, "cap": 5,
+                             "requires": "options.reference.boxes.position 'check', options.boxes, the request's references, hint presence / auto"},
                 "…": "…"},
   "box_loop": {
-    "applies_to": "llm criteria with options.boxes: true (refused without it, and on cv, …)",
-    "options": {"refine": "grid | marks — …", "verify_partial": "…", "verify_min_span": "…",
-                "reference.boxes": "…", "reference.text": "…"},
+    "applies_to": "llm criteria with options.boxes (true, or an object of these settings); refused with hint quality, and on cv, whose llm fallback never locates",
+    "options": {"boxes.mode": "reasoned | fast — …", "boxes.max_attempts": "…",
+                "boxes.refine": "grid | marks — …", "boxes.verify_partial": "…",
+                "boxes.verify_min_span": "…", "reference.boxes.ask": "…",
+                "reference.boxes.refine": "…", "reference.boxes.verify": "…",
+                "reference.boxes.text": "…", "reference.boxes.position": "…",
+                "reference.boxes.min_iou": "…"},
+    "options_schema": {"title": "BoxOptions", "type": "object", "additionalProperties": false,
+                       "properties": {"mode": {"…": "…"}, "max_attempts": {"…": "…"},
+                                      "refine": {"…": "…"}, "verify_partial": {"…": "…"},
+                                      "verify_min_span": {"…": "…"}}},
     "precedence": "the criterion's value, else this container's service default (the env var); …",
-    "service_defaults": {"refine": "grid", "verify_partial": false, "verify_min_span": 0.0,
-                         "reference.boxes": {"ask": false, "refine": false, "verify": false},
-                         "reference.text": false},
+    "service_defaults": {"boxes.max_attempts": 3, "boxes.refine": "grid",
+                         "boxes.verify_partial": false, "boxes.verify_min_span": 0.0,
+                         "reference.boxes": {"ask": false, "refine": false, "verify": false,
+                                             "text": false, "min_iou": 0.3}},
+    "mode": {"values": ["reasoned", "fast"], "default": "reasoned",
+             "fast_models": ["qwen3.8-solo"],
+             "fast": "reasoning off on the criterion's own model: the ask and the grid refine write the reasoned loop's JSON box; …",
+             "identity": "part of a criterion's identity, like every box-loop setting (resolved: unset = 'reasoned') — …"},
+    "fast_marks_max_tokens": 24,
     "marks_max": 40,
     "score": "never changes a score or a verdict — the loop runs after scoring"
   },
@@ -5900,7 +6347,8 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
                           "catalog": "GET /models escalation"},
            "escalate_below": {"minimum": 0, "maximum": 100, "default": 80,
                               "resolution": "options.escalate_below (adaptive only), else the criterion's model's models.yaml fast.escalate_below.<answer type> (…), else the service default"},
-           "identity": "options.mode and options.escalate_below are not part of a criterion's identity ('reasoned' equals unset)"},
+           "identity": "options.mode and options.escalate_below are not part of a criterion's identity ('reasoned' equals unset)",
+           "box_loop": "the box loop has its own mode, options.boxes.mode (GET /criterion-types box_loop.mode); it never follows options.mode"},
   "answer": {"applies_to": "llm / text criteria; cv / detector are judged in a fixed rating (a 400); null = the criterion type's default (llm rating, text hits)",
              "defaults": {"llm": "rating", "text": "hits", "cv": "rating", "detector": "rating"},
              "types": {"llm": ["rating", "hits", "label"], "text": ["hits", "rating"]},
@@ -5914,8 +6362,8 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
 }
 ```
 
-`reference.caps` no longer carries `images_per_llm_prompt` — images per
-prompt is per model (`GET /models`), and `reference.requires_model` says so.
+Images per prompt is per model (`GET /models`), and
+`reference.requires_model` says so.
 `options.model`, `options.mode` and `options.escalate_below` never appear in
 a type's `defaults` (each is echoed only when sent); `options.answer` does,
 resolved, on `llm` and `text` (it is always echoed there).
@@ -5974,25 +6422,39 @@ The top-level `reference` block is `options.reference`
 ([§ References](#references)): its `options_schema`, `defaults`, `applies_to`,
 `match` (the [matching order](#how-a-criterion-finds-its-examples--the-matching-order)
 in one sentence: `options.reference.criterion`, else `key`, else `name`, and
-a keyed criterion never falls back to its name),
-`caps` (`max_per_request`, `max_per_criterion`, `images_per_llm_prompt`) and
-the `position` knobs (`min_iou`, `max_offset`, `cap`). `llm` and `cv`
-`options_schema` list `reference`; `text` and `detector` do not. Its
-`defaults` show `boxes` and `text` resolved to this container's service
-defaults.
+a keyed criterion never falls back to its name), `guided` (a criterion is
+guided only with `options.reference` — revision 4 of ZT-603 phase 4),
+`caps` (`max_per_request`, `max_per_criterion`) and the `position` knobs
+(`min_iou`, `max_offset`, `cap`, and `requires`: `options.reference.boxes
+.position: "check"`, `options.boxes`, the request's references, hint
+presence / auto). `llm` and `cv` `options_schema` list `reference`; `text`
+and `detector` do not. Its `defaults` are `{criterion, combine, boxes}`, the
+`boxes` six keys resolved to this container's service defaults.
 `shared_fields.key` describes the criterion's `key`; it is new in this build,
 so its presence is how a caller tells the build matches by key.
 
 The top-level **`box_loop`** block is the bounding-box loop's per-criterion
 settings ([§ The box loop's options](#the-box-loops-options--per-criterion)):
-`options` names each key (`refine`, `verify_partial`, `verify_min_span` on
-an `llm` criterion's options; `reference.boxes`, `reference.text` under its
-`reference`), `precedence` the rule (the criterion's value, else the service
-default), `service_defaults` THIS container's defaults (the
-`CLASSIFIER_LLM_BBOX_*` / `CLASSIFIER_REFERENCE_BOX_*` env vars, as
-resolved), and `marks_max` the service-wide `CLASSIFIER_LLM_BBOX_MARKS_MAX`.
-Its presence is how a caller tells the build takes these options (deploy the
-classifier first).
+`applies_to`; `options`, one line per path (`boxes.mode`,
+`boxes.max_attempts`, `boxes.refine`, `boxes.verify_partial`,
+`boxes.verify_min_span` in an `llm` criterion's `options.boxes` object;
+`reference.boxes.ask` / `.refine` / `.verify` / `.text` / `.position` /
+`.min_iou` in its `options.reference.boxes`); `options_schema`
+(`options.boxes`' JSON schema, `BoxOptions`); `precedence` the rule (the
+criterion's value, else the service default); `service_defaults` THIS
+container's defaults by path (`boxes.max_attempts`, `boxes.refine`,
+`boxes.verify_partial`, `boxes.verify_min_span`, and `reference.boxes` `{ask,
+refine, verify, text, min_iou}` — the `CLASSIFIER_LLM_BBOX_*` /
+`CLASSIFIER_REFERENCE_BOX_*` / `…_POSITION_MIN_IOU` env vars, as resolved;
+`boxes.mode` has no env default, so it is not there); `mode` —
+`options.boxes.mode`: `values` (reasoned | fast), `default` (reasoned),
+`fast_models` (where `fast` may run in THIS container: the available vision
+entries with a `models.yaml` `fast` block, `Registry.box_fast_ids()`), and
+one-sentence `fast` and `identity`; `fast_marks_max_tokens`
+(`CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS`); `marks_max` the service-wide
+`CLASSIFIER_LLM_BBOX_MARKS_MAX`; and `score`. `box_loop.mode` is how a caller
+tells the build takes the `options.boxes` object (deploy the classifier
+first). `types.llm.defaults` reads `boxes: null` (the loop off).
 
 The top-level **`mode`** block is `options.mode`
 ([§ Fast mode](#fast-mode--a-one-token-readout),
@@ -6006,9 +6468,11 @@ env, catalog}`: the entry adaptive escalates to in THIS container, the env
 var that names it, and where its host is shown), `escalate_below`
 (`{minimum, maximum, default, resolution}`: the threshold's bounds, the
 default a `models.yaml` entry falls back to, and how it resolves), and
-one-sentence `applies_to`, `fast`, `adaptive` and `identity`. Its presence is
-how a caller tells the build takes `options.mode`, and `mode.adaptive` that
-it takes `"adaptive"` (deploy the classifier first).
+one-sentence `applies_to`, `fast`, `adaptive` and `identity`, and
+`box_loop` — a pointer: the box loop has its own mode, `options.boxes.mode`,
+and never follows `options.mode`. Its presence is how a caller tells the
+build takes `options.mode`, and `mode.adaptive` that it takes `"adaptive"`
+(deploy the classifier first).
 
 The top-level **`answer`** block is `options.answer`
 ([§ Answers](#answers--optionsanswer)): `applies_to`, `defaults` (each
@@ -6224,7 +6688,7 @@ OCR status, the limits, and the regions block.
   "unsupported": [{"kind": "doc", "…": "…"}, {"kind": "svgz", "…": "…"}, {"kind": "video", "…": "…"}],
   "inputs": {"json": ["base64", "url", "text"],
              "json_shape": "documents: [{type, data, filename?}, ...] — or document: {...} for one; not both",
-             "multipart": ["file (or legacy 'image'), repeatable", "text, repeatable"]},
+             "multipart": ["file, repeatable", "text, repeatable"]},
   "text_match_modes": {"contains": "…", "exact": "…", "regex": "…", "fuzzy": "…"},
   "ocr": {"engine": "rapidocr", "available": true, "min_native_chars": 20,
           "modes": ["auto", "always", "never"], "default": "auto",
@@ -6318,8 +6782,10 @@ still works — it is a one-item `documents` list.
 "text=…"` (repeatable) alongside or instead of file parts.
 
 **With references:** `"references": ["r1a2b3c4d5e6f"]` (or `-F
-'references=["r1a2b3c4d5e6f"]'`); omit `criteria` to inherit the references'
-own; `"references": {"auto": true, "tags": ["houses"]}` lets the service pick
+'references=["r1a2b3c4d5e6f"]'`) — each criterion they should guide needs
+`options.reference` (`true` or `{}`); with none it is a 400; omit `criteria` to
+inherit the references' own (each guidable one gets `options.reference: {}`);
+`"references": {"auto": true, "tags": ["houses"]}` lets the service pick
 per page. See [§ References](#references).
 
 **Fast criteria:** `{"name": "…", "options": {"model": "qwen3.8-solo",
@@ -6331,7 +6797,7 @@ off — per criterion, on a model with `supports.fast`. See
 [§ Validation](#criterioninput), an empty file or `text` field, invalid
 base64, a blocked URL, a body that is not a JSON object, both or neither of
 `document` / `documents`, no `file` / `text` part at all, `criteria` sent
-twice, a removed form field, an unsupported kind (naming the document),
+twice, an unknown form field, an unsupported kind (naming the document),
 more than `CLASSIFIER_MAX_ITEMS` items ([§ Items and the cap](#items-and-the-cap)),
 and every reference rule ([§ References — Refusals](#refusals-at-submit));
 **409** when a listed reference is not ready;
@@ -6689,14 +7155,14 @@ request shows up as a slow `GET /jobs/{job_id}` in the HTTP latency metrics —
 that is the wait, not the database.
 
 **Client pattern.** Send `wait=min(30, time left)` in a loop until the phase
-is terminal or your own deadline passes. An older classifier ignores `wait`
-(FastAPI drops an undeclared query parameter) and answers at once, so if a
-non-terminal answer came back in under a second, sleep your old poll
-interval before asking again — never loop without one. Keep the client's
-read timeout above the wait (the repo's pollers: `regions_report.py`'s 120 s,
-`bin/reference_box_assess.py`'s 300 s). Both do this (`regions_report.poll`,
-also behind `plan_set_report.py`; `reference_box_assess.wait_for_job`, one
-waiter thread per job in flight). Route-policy's classifier client still
+is terminal or your own deadline passes. Round the wait UP, never down to 0
+while time is left: `wait=0` is answered at once, so a loop asking it near
+its deadline spins; every other non-terminal answer comes back only after
+its whole wait, so the loop needs no sleep. Keep the client's read timeout
+above the wait (the repo's pollers: `regions_report.py`'s 120 s,
+`bin/reference_box_assess.py`'s 300 s). Both long-poll
+(`regions_report.poll`, also behind `plan_set_report.py`;
+`reference_box_assess.wait_for_job`, one waiter thread per job in flight). Route-policy's classifier client still
 polls on its own short interval — it talks to the service directly, not
 through LiteLLM.
 
@@ -6730,8 +7196,8 @@ or `cancelled` from any of the first three (see § Async job pattern and
 no `result` and no `error`). A model outage does **not** fail the job — it fails
 the criterion and the job completes with `complete: false`. `failed` means the
 job itself could not run: a thumbnail-sized page image, an undecodable file,
-or a payload from an older container (`metadata.type` `compare` / `locate`,
-or an assess payload that is not `schema: 4`), each with a message saying so.
+a job type this container does not run, or a stale payload (not `schema: 5`
+— resubmit it), each with a message saying so.
 
 ---
 

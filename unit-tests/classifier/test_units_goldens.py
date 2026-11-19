@@ -10,9 +10,11 @@ the result's ``assessment``, ``items`` and ``verdict`` as 41be786 produced them.
 **The projection** (:func:`project`, applied to BOTH sides, so it is idempotent) maps a 3b
 result back onto 41be786's shape: it drops ``detail.unit``, ``detail.aggregate.units`` and
 ``options_used.answer`` (a text criterion's resolved ``answer.pass.min`` becomes
-``options_used.min_count`` first; unjudged → 1); renames the text record's ``pass_min`` back
-to ``min_count`` (null → 1); maps a label ``detail.answer`` back from ``detail.unit`` (
-``probabilities`` = the unit's distribution — a unit's own, the kept member's under any /
+``options_used.min_count`` first; unjudged → 1); maps an llm ``options_used.boxes`` object
+(ZT-603 phase 4: the loop's resolved settings, null when off) back to 41be786's bool beside
+its top-level ``max_attempts`` / ``refine`` / ``verify_partial`` / ``verify_min_span``;
+renames the text record's ``pass_min`` back to ``min_count`` (null → 1); maps a label
+``detail.answer`` back from ``detail.unit`` (``probabilities`` = the unit's distribution — a unit's own, the kept member's under any /
 worst, the mixture under mean; null for a stated answer and a level that kept one, as phase 3
 reported it — ``pass_probability`` = its ``bands.PASS``; ``type`` = its kind); and rewrites
 the two recorded reason changes (the absent reason's ``min N`` → ``min_count=N``; a
@@ -387,11 +389,30 @@ def _project_detail(detail):
     return detail
 
 
+# The box loop's settings as 41be786 echoed them for an llm criterion whose loop was off: the
+# service defaults (the goldens' container ran with none set).
+_LOOP_DEFAULTS = {"max_attempts": config.LLM_BBOX_MAX_ATTEMPTS, "refine": "grid",
+                  "verify_partial": False, "verify_min_span": 0.0}
+
+
+def _project_boxes(options: dict) -> None:
+    """ZT-603 phase 4: an llm ``options_used.boxes`` is the loop's resolved object (null =
+    off); 41be786 echoed ``boxes`` as a bool beside the loop's top-level settings (their
+    service defaults when off). A golden's bool is left as it is (idempotent)."""
+    if "hint" not in options or isinstance(options.get("boxes"), bool):
+        return
+    boxes = options["boxes"]
+    loop = boxes if isinstance(boxes, dict) else _LOOP_DEFAULTS
+    options["boxes"] = boxes is not None
+    options.update({key: loop[key] for key in _LOOP_DEFAULTS})
+
+
 def _project_entry(entry: dict) -> None:
     entry["detail"] = _project_detail(entry.get("detail"))
     entry["reason"] = _project_reason(entry.get("reason"), entry.get("detail"))
     options = entry.get("options_used")
     if isinstance(options, dict):
+        _project_boxes(options)
         answer = options.pop("answer", None)
         if "pattern" in options and isinstance(answer, dict) and answer.get("type") == "hits":
             # A text criterion's threshold: 41be786 echoed options.min_count.

@@ -21,7 +21,7 @@ POST takes the same two encodings /assess does, parsed into ONE model
                          ``model`` (optional) is the creation job's registry
                          model and must be a VISION model (400 otherwise), as
                          must every criterion's own ``options.model``.
-    multipart/form-data  ONE `file` part (the legacy `image` alias too), and the
+    multipart/form-data  ONE `file` part, and the
                           other keys as fields — `criteria`, `breakdown`,
                           `regions` and `tags` holding JSON (`tags` may instead
                           repeat, one tag per field).
@@ -51,11 +51,10 @@ request, never a creation job that fails a minute later:
                      cap dropped ``p{item}.base.jpg``). The page is that base
                      image — the job's ORIGINAL pixels, so its regions apply
                      unchanged. The job's criteria come from its
-                     ``result.request.criteria``, or — for a job that predates
-                     that block — are rebuilt from each criterion's
-                     ``options_used``, with a warning on the reference (no
-                     ``depends_on``; ``weight`` only where the breakdown kept
-                     it). Inherited criteria keep their ``key``s, and two
+                     ``result.request.criteria`` — a result without them is
+                     a 409 (``config.FROM_JOB_NO_REQUEST``), and so is one
+                     whose criteria do not validate here (send ``criteria``
+                     explicitly). Inherited criteria keep their ``key``s, and two
                      sharing one is a 400 (send ``criteria`` explicitly),
                      and lose ``options.reference``, ``options.mode`` and
                      ``options.escalate_below``. A job with hits / label
@@ -132,10 +131,10 @@ from config import (
     FROM_JOB_RAN_AS,
     FROM_JOB_READOUT_NOT_COPIED,
     FROM_JOB_ANSWER,
+    FROM_JOB_NO_REQUEST,
     FROM_JOB_THEN_BREAKDOWN,
     FROM_JOB_THEN_RESCORED,
     LLM_BBOX_GRID,
-    LLM_BBOX_MAX_ATTEMPTS,
     MODE_NOT_REQUEST_LEVEL,
     PDF_RENDER_DPI,
     REFERENCE_MAX_COUNT,
@@ -160,9 +159,9 @@ from regions.store import store as artifact_store
 
 router = APIRouter(tags=["references"])
 
-# Multipart fields this endpoint reads. `file` / `image` is the ONE page.
+# Multipart fields this endpoint reads. `file` is the ONE page.
 _FORM_FIELDS = {
-    "file", "image", "page", "from_job", "from_job_item", "criteria", "breakdown",
+    "file", "page", "from_job", "from_job_item", "criteria", "breakdown",
     "regions", "region_units", "title", "description", "tags", "model",
 }
 _JSON_FORM_FIELDS = ("criteria", "breakdown", "regions")
@@ -275,10 +274,10 @@ async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
     unknown = sorted({k for k in keys if k not in _FORM_FIELDS})
     if unknown:
         raise _bad(f"Unknown form field(s) {unknown}; expected {sorted(_FORM_FIELDS)}")
-    parts = form.getlist("file") + form.getlist("image")
+    parts = form.getlist("file")
     if len(parts) > 1:
         raise _bad("A reference is ONE page: send one 'file' part")
-    for key in _FORM_FIELDS - {"file", "image", "tags"}:
+    for key in _FORM_FIELDS - {"file", "tags"}:
         if len(form.getlist(key)) > 1:
             raise _bad(f"Send '{key}' once")
 
@@ -440,12 +439,14 @@ def _readout_answered(
 
 
 def _as_reference_criterion(c: CriterionInput) -> CriterionInput:
-    """A job's criterion as a reference's: ``options.reference`` dropped (a
-    reference's own criteria are never guided), and ``options.mode`` and
-    ``options.escalate_below`` dropped (a reference records reasoned
-    answers; the creation job scores it reasoned — and a threshold without
-    adaptive would be a 400 when the criterion is validated again). The rest
-    — the question — is unchanged."""
+    """A job's criterion as a reference's: ``options.reference`` dropped, its
+    ``boxes`` included (a reference's own criteria are never guided), and
+    ``options.mode`` and ``options.escalate_below`` dropped (a reference
+    records reasoned answers; the creation job scores it reasoned — and a
+    threshold without adaptive would be a 400 when the criterion is validated
+    again). The rest — the question — is unchanged, ``options.boxes`` included
+    (``boxes.mode`` too: it is part of the criterion's identity, and a fast
+    loop's regions are copied as a reasoned one's)."""
     update = {
         key: None for key in ("reference", "mode", "escalate_below")
         if getattr(c.options, key, None) is not None
@@ -453,45 +454,6 @@ def _as_reference_criterion(c: CriterionInput) -> CriterionInput:
     if not update:
         return c
     return c.model_copy(update={"options": c.options.model_copy(update=update)})
-
-
-def _legacy_criteria(job_id: str, result: dict) -> tuple[list[CriterionInput], str]:
-    """Rebuild a pre-``request``-block job's criteria from its result."""
-    assessment = result.get("assessment") or {}
-    per = assessment.get("per_criterion_scores") or {}
-    weights = ((assessment.get("weighted_score_breakdown") or {}).get("per_criterion")) or {}
-    out: list[CriterionInput] = []
-    defaulted: list[str] = []
-    for name, entry in per.items():
-        options = dict(entry.get("options_used") or {})
-        if entry.get("type") == "llm" and isinstance(options.get("max_attempts"), int):
-            options["max_attempts"] = min(options["max_attempts"], LLM_BBOX_MAX_ATTEMPTS)
-        data: dict[str, Any] = {
-            "name": name,
-            "type": entry.get("type", "llm"),
-            "score": bool(entry.get("scored", True)),
-            "options": options,
-        }
-        weight = (weights.get(name) or {}).get("weight")
-        if weight:
-            data["weight"] = weight
-        else:
-            defaulted.append(name)
-        try:
-            out.append(CriterionInput.model_validate(data))
-        except ValidationError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=f"job {job_id!r}'s criterion {name!r} cannot be rebuilt on this "
-                       f"container ({validation_message(exc)}); send 'criteria' explicitly",
-            )
-    warning = (
-        f"job {job_id!r} predates result.request, so its criteria were rebuilt from "
-        "options_used: depends_on is not recorded there and was dropped"
-        + (f", and weight defaulted to 1 for {defaulted}" if defaulted else "")
-        + "."
-    )
-    return out, warning
 
 
 async def _resolve_from_job(model: ReferenceRequest) -> _Source:
@@ -533,18 +495,16 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
 
     warnings: list[str] = []
     stored = (result.get("request") or {}).get("criteria")
-    if stored is not None:
-        try:
-            job_criteria = [CriterionInput.model_validate(c) for c in stored]
-        except ValidationError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=f"job {job_id!r}'s criteria do not validate on this container "
-                       f"({validation_message(exc)}); send 'criteria' explicitly",
-            )
-    else:
-        job_criteria, warning = _legacy_criteria(job_id, result)
-        warnings.append(warning)
+    if stored is None:
+        raise HTTPException(status_code=409, detail=FROM_JOB_NO_REQUEST.format(job_id=job_id))
+    try:
+        job_criteria = [CriterionInput.model_validate(c) for c in stored]
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=f"job {job_id!r}'s criteria do not validate on this container "
+                   f"({validation_message(exc)}); send 'criteria' explicitly",
+        )
     if model.criteria is None:
         # A reference records reasoned 1-10 answers, so the job's hits / label
         # criteria cannot be inherited — and dropping them would break a

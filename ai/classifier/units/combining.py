@@ -1,6 +1,6 @@
 """Combining: the ONE place a level applies its rule to its members' units (ZT-603 phase 3b).
 
-Each level's rule is the formula each type had before 3b (API.md § Aggregation): :func:`combine`
+Each level's rule is its type's formula (API.md § Aggregation): :func:`combine`
 — any / worst / all keep the :func:`pick`\\ ed member's unit whole (a hits pick by
 :func:`pick_hits`), mean averages the members' points (unrounded), sum adds them (hits), a label
 mean mixes the members' distributions (phase 3). Nothing is invented on the way up: a level's

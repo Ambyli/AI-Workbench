@@ -1,8 +1,7 @@
 """The TTL: the background sweep, the delete hook, and the disk gauges.
 
-CLASSIFIER_JOB_TTL_HOURS used to be a policy nothing enforced. This module is
-what makes it real — for artifact directories AND for the expired job rows
-themselves.
+This module enforces JOB_TTL_HOURS — for artifact directories AND for the
+expired job rows themselves.
 
     delete_artifacts_for_job() — the directory half of
                                  ``jobs.queue.delete_job_side_data``, the

@@ -875,9 +875,12 @@ def test_the_gate_prints_no_page_name_token_sentence_or_model_text(tmp_path, cap
     assert str(b.parent) in out
 
 
-def test_a_one_token_kinds_finish_length_is_printed_as_not_applicable(tmp_path, capsys):
-    # Every fast_verify call is a one-token readout, which ends "length" by design: its count
-    # is kept, never printed as the truncation signal it is for the other kinds.
+def test_a_readout_kinds_finish_length_is_printed_as_not_applicable(tmp_path, capsys):
+    # A readout (the scoring readout `fast`, `resolve`, the loop's `fast_verify`) is cut by its
+    # max_tokens on purpose, so it ends "length": its count is kept, never printed as the
+    # truncation signal it is for the other kinds.
+    from llm import client as llm_client
+
     def runs(mode):
         out = []
         for i in range(10):
@@ -892,10 +895,13 @@ def test_a_one_token_kinds_finish_length_is_printed_as_not_applicable(tmp_path, 
     b, c = _out(tmp_path / "b.json", runs("reasoned")), _out(tmp_path / "c.json", runs("fast"))
     assert ge.run_gate(str(b), str(c), max_rate_loss=0.05, draws=200) == 0
     out = capsys.readouterr().out
-    assert "finish length n/a (one-token readout)" in out
+    assert "finish length n/a (readout)" in out
     assert "finish length 10, failed 0" in out                  # fast_ask: a real truncation
-    assert ge._finish_length("fast_verify", 7) == "n/a (one-token readout)"
-    assert ge._finish_length("fast_refine", 7) == "7"
+    for kind in ("fast", "resolve", "fast_verify"):
+        assert kind in llm_client.CALL_KINDS                     # the names the service logs
+        assert ge._finish_length(kind, 7) == "n/a (readout)"
+    for kind in ("fast_refine", "fast_ask", "score", "escalate", "ask"):
+        assert ge._finish_length(kind, 7) == "7"
 
 
 def test_the_attempt_log_keeps_the_marks_token_probabilities_only():

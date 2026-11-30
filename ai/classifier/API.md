@@ -5773,8 +5773,9 @@ no model.
   lengths.
 * **Printed, never gating:** each cell's pairs worse / better (a pair is good
   in at least half its runs — the `--write-failures` rule) and mean calls;
-  per side the model seconds, `finish_reason: length` (n/a for
-  `fast_verify`, a one-token readout that always ends `length`) and failed
+  per side the model seconds, `finish_reason: length` (n/a for the readout
+  kinds `fast`, `resolve` and `fast_verify`: a readout is cut by its
+  `max_tokens` on purpose, so it always ends `length`) and failed
   calls per kind, attempt-1 validity, the verify pass rate (accepted of the valid
   attempts), bbox null, where wrong boxes landed, the attempts told a step's
   answer was unusable, the marks fallbacks counted by the sentence they came

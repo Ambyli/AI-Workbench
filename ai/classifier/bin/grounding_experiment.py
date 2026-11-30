@@ -297,8 +297,9 @@ loop-only record whose ``config`` is not ``off``, files from both tools,
 and comma lists of different lengths. Besides the verdict it prints,
 never gating: each cell's pairs worse / better (a pair hits when it hits in
 at least half its runs — the ``--write-failures`` rule) and mean calls;
-per side the model seconds, ``finish_reason: length`` (n/a for
-``fast_verify``: a one-token readout always ends ``length``) and failed
+per side the model seconds, ``finish_reason: length`` (n/a for the
+readout kinds ``fast``, ``resolve`` and ``fast_verify``: a readout is cut by
+its ``max_tokens`` on purpose, so it always ends ``length``) and failed
 calls per kind, attempt-1 validity, the verify pass rate (accepted of the valid
 attempts), bbox null, where wrong boxes landed, the attempts told the model
 returned no usable answer (``BOX_ASK_NO_ANSWER`` / ``BOX_REFINE_NO_ANSWER``
@@ -530,15 +531,17 @@ LOOP_STEPS: tuple[str, ...] = ("ask", "refine", "verify")
 # fast_verify — what the per-kind call table counts.
 _LOOP_KIND_NAMES = frozenset({"ask", "refine", "verify", "fast_ask", "fast_refine", "fast_verify"})
 LOOP_KINDS: tuple[str, ...] = tuple(k for k in llm_client.CALL_KINDS if k in _LOOP_KIND_NAMES)
-# The loop kinds whose every call is a one-token readout (max_tokens 1): finish_reason
-# "length" is how such a call ends, so their finish-length count says nothing — printed
-# n/a, never as the truncation signal it is for the other kinds (the count is kept).
-_ONE_TOKEN_KINDS: tuple[str, ...] = ("fast_verify",)
+# The readout kinds (llm.client.CALL_KINDS): the scoring readout `fast` (one token, or a
+# number code's 2-3), a hits answer's continuation readouts `resolve` and the box loop's
+# `fast_verify`. A readout is cut by its max_tokens on purpose, so finish_reason "length"
+# is how it ends and its finish-length count says nothing — printed n/a, never as the
+# truncation signal it is for the other kinds (the count is kept).
+_READOUT_KINDS: tuple[str, ...] = ("fast", "resolve", "fast_verify")
 
 
 def _finish_length(kind: str, count: int) -> str:
-    """A kind's ``finish_reason: length`` count as printed (n/a for a one-token kind)."""
-    return "n/a (one-token readout)" if kind in _ONE_TOKEN_KINDS else str(count)
+    """A kind's ``finish_reason: length`` count as printed (n/a for a readout kind)."""
+    return "n/a (readout)" if kind in _READOUT_KINDS else str(count)
 
 
 def _model(model_id: str | None, box_mode: str = DEFAULT_BOX_MODE) -> ModelSpec:

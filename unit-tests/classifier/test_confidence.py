@@ -37,6 +37,7 @@ import math
 import cv2
 import numpy as np
 import pytest
+import yaml
 
 import analysis
 from api.schemas import CriterionInput
@@ -151,6 +152,38 @@ REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(REGISTRY, env={})
+    previous = llm_models.use_registry(reg)
+    yield reg
+    llm_models.use_registry(previous)
+
+
+# ---------------------------------------------------------------------------
+# The checked-in registry with its default measuring logprobs
+# ---------------------------------------------------------------------------
+
+# muse-glimmer's confidence block before ZT-603 phase 5, when it measured
+# logprobs (`10` one token, so number_tokens single). models.yaml now has it
+# `method: stated`, headline calibrated; the tests of the logprobs feature that
+# ran on the checked-in default (the distribution, verdict_probability, the
+# fallback note, the guided calls' verdict_probability) run on this copy.
+MUSE_LOGPROBS = {"method": "logprobs", "logprobs": {"number_tokens": "single"}}
+
+
+def muse_logprobs_registry():
+    """The checked-in models.yaml with muse-glimmer — its default — measuring
+    confidence from logprobs (``MUSE_LOGPROBS``); every other key as checked in."""
+    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data["models"]["muse-glimmer"]["confidence"] = dict(MUSE_LOGPROBS)
+    return parse_registry(data, path=llm_models.DEFAULT_PATH)
+
+
+@pytest.fixture
+def muse_logprobs():
+    """``muse_logprobs_registry()`` as the process registry (import it with the
+    test that needs it: ``from test_confidence import muse_logprobs``)."""
+    reg = muse_logprobs_registry()
+    assert reg.default_id == "muse-glimmer" and reg.default.confidence.score_body() == {
+        "logprobs": True, "top_logprobs": 20}
     previous = llm_models.use_registry(reg)
     yield reg
     llm_models.use_registry(previous)

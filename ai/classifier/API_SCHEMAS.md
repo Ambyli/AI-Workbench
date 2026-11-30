@@ -4203,7 +4203,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL): `type` hits | label, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed); a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer)",
+  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL): `type` hits | label, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed) with `calibrated` false; a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer)",
   "properties": {
     "type": {"enum": ["hits", "label"]},
     "confidence": {"minimum": 0, "maximum": 100},
@@ -4224,26 +4224,22 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "readout": {"enum": ["letters", "digits", "codes", null]},
           "orders": {
             "type": "array",
-            "description": "A debiased readout's two readouts in call order (given, then reversed): each its own RAW distribution over the labels (label order, before any calibration), coverage, unseen bound, and whether the kind's calibration was applied to it when the answer (the mean of the calibrated readouts) was formed",
+            "description": "A debiased readout's two readouts in call order (given, then reversed): each its own RAW distribution over the labels (label order), coverage and unseen bound; the answer is the mean of the two raw readouts, never calibrated",
             "minItems": 2,
             "maxItems": 2,
             "items": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["order", "distribution", "coverage", "unseen_bound", "calibrated"],
+              "required": ["order", "distribution", "coverage", "unseen_bound"],
               "properties": {
                 "order": {"enum": ["given", "reversed"]},
                 "distribution": {
                   "type": "object",
                   "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1},
-                  "description": "The readout's raw probabilities by label, before any calibration"
+                  "description": "The readout's raw probabilities by label"
                 },
                 "coverage": {"type": "number", "minimum": 0, "maximum": 1},
-                "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1},
-                "calibrated": {
-                  "type": "boolean",
-                  "description": "The kind's fast.calibration.label was applied to this readout when the answer was formed"
-                }
+                "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1}
               }
             },
             "allOf": [
@@ -4264,7 +4260,18 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
               }
             ]
           }
-        }
+        },
+        "allOf": [
+          {
+            "description": "a debiased answer (orders present) is the mean of its two raw readouts: never calibrated",
+            "if": {"required": ["orders"]},
+            "then": {
+              "properties": {
+                "calibrated": {"const": false}
+              }
+            }
+          }
+        ]
       }
     },
     {
@@ -6375,7 +6382,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "calibrated": {
       "type": "boolean",
-      "description": "The kind's fast.calibration.label was applied (never on a number-code readout; a debiased answer: to each readout, before the mean); under mean: every member's was."
+      "description": "The kind's fast.calibration.label was applied (never on a number-code readout, nor on a debiased answer — the mean of its two raw readouts); under mean: every member's was."
     },
     "coverage": {
       "type": ["number", "null"],
@@ -6399,7 +6406,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "orders": {
       "type": "array",
-      "description": "A debiased readout's two readouts, in call order — [{order: given | reversed, distribution: {label: p} in label order (the readout's RAW probabilities, mapped back from its positions, before any calibration), coverage, unseen_bound, calibrated (the kind's fast.calibration.label was applied to it when the answer was formed)}] — each readout's own data, unchanged; the answer's distribution (detail.unit) is the mean of the two CALIBRATED readouts, recomputable from these and the entry's calibration. Kept by any / worst / all (the member whole), not by a mean level (each member's is in items[]). (present only when options.answer.debias is true and a readout answered)"
+      "description": "A debiased readout's two readouts, in call order — [{order: given | reversed, distribution: {label: p} in label order (the readout's RAW probabilities, mapped back from its positions), coverage, unseen_bound}] — each readout's own data, unchanged; the answer's distribution (detail.unit) is the mean of the two, never calibrated, so it is recomputable from these alone. Kept by any / worst / all (the member whole), not by a mean level (each member's is in items[]). (present only when options.answer.debias is true and a readout answered)"
     }
   }
 }

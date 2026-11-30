@@ -129,9 +129,10 @@ def _hash(prompt: dict) -> str:
 
 def _without_confidence(prompt: dict) -> dict:
     """The prompt minus the keys the default model's ``confidence`` block adds
-    to every SCORE body (models.yaml muse-glimmer: ``logprobs: true,
-    top_logprobs: 20``), after checking they are exactly those. The hashes
-    above pin everything else: the messages and the rest of the body."""
+    to every SCORE body (models.yaml muse-glimmer: none since ZT-603 phase 5,
+    its method stated; ``logprobs: true, top_logprobs: 20`` while it measured
+    logprobs), after checking they are exactly those. The hashes above pin
+    everything else: the messages and the rest of the body."""
     from llm.models import get_registry
 
     added = get_registry().default.confidence.score_body()

@@ -7,7 +7,8 @@ hands it to ``llm.confidence.rate_readout`` with the two-band block ``_verify_fa
 (the band rule unchanged — it reads the calibrated masses). ``verify_readout`` keeps the RAW
 distribution (D4') and, only on an entry with the leaf, ``calibrated`` (true when the calibration
 rated this readout). The partial readout is never calibrated. Unset = today's raw rule and record,
-byte for byte.
+byte for byte. qwen3.8-solo's checked-in leaf (fitted 2026-11-30) is taken away where a test needs
+the raw readout (``test_box_mode``'s ``unset_solo``).
 
 Pinned here: the leaf and its accessors (load, ``calibrated()``, ``GET /models``); unset =
 byte-identical records and decisions; a temperature that flips a borderline readout either way,
@@ -41,6 +42,7 @@ from test_box_mode import (
     _run,
     checked_in,  # noqa: F401 -- the fixtures
     solo,  # noqa: F401
+    unset_solo,  # noqa: F401
 )
 from test_fast_mode import _data, _entry
 
@@ -117,10 +119,11 @@ UNDER = {"6": 0.45, "0": 0.30, "1": 0.25}
 OVER = {"6": 0.30, "7": 0.25, "0": 0.45}
 
 
-def test_unset_is_byte_identical(solo, monkeypatch):
-    assert solo.fast.calibration_for("verify") is None          # the checked-in entry has none
+def test_unset_is_byte_identical(solo, unset_solo, monkeypatch):
+    assert solo.fast.calibration_for("verify").temperature == 3.3636   # the checked-in leaf
+    assert unset_solo.fast.calibration_for("verify") is None           # ... taken away
     for top in (UNDER, OVER, UNSURE):
-        base, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), solo)
+        base, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), unset_solo)
         unset, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]),
                         _with_verify(solo, None))
         assert unset.as_dict() == base.as_dict()
@@ -136,9 +139,9 @@ def test_unset_is_byte_identical(solo, monkeypatch):
     (UNDER, False, True, 7),
     (OVER, True, False, 1),
 ])
-def test_a_temperature_flips_a_borderline_readout(solo, monkeypatch, top, raw_accepted,
+def test_a_temperature_flips_a_borderline_readout(solo, unset_solo, monkeypatch, top, raw_accepted,
                                                   calibrated_accepted, calibrated_score):
-    raw, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), solo)
+    raw, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), unset_solo)
     assert raw.attempts[0].accepted is raw_accepted
     loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), _with_verify(solo, 0.5))
     attempt = loc.attempts[0]
@@ -179,10 +182,10 @@ def test_an_unrated_readout_records_calibrated_false(solo, monkeypatch, visible,
     assert record["verify_readout"]["calibrated"] is False, why
 
 
-def test_verify_partial_is_unaffected(solo, monkeypatch):
+def test_verify_partial_is_unaffected(solo, unset_solo, monkeypatch):
     yes = {"A": 0.6, "B": 0.4}
     runs = {}
-    for name, spec in (("raw", solo), ("calibrated", _with_verify(solo, 0.5))):
+    for name, spec in (("raw", unset_solo), ("calibrated", _with_verify(solo, 0.5))):
         loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[UNSURE], partial=[yes]),
                       spec, verify_partial=True)
         runs[name] = loc.as_dict()["attempts"][0]
@@ -193,14 +196,14 @@ def test_verify_partial_is_unaffected(solo, monkeypatch):
     assert calibrated["verify_readout"]["calibrated"] is True and "calibrated" not in raw["verify_readout"]
 
 
-def test_a_calibrated_attempt_validates_against_the_published_schema(solo, monkeypatch):
+def test_a_calibrated_attempt_validates_against_the_published_schema(solo, unset_solo, monkeypatch):
     from common.apidocs import schemas as apidocs_schemas
 
     root = __import__("pathlib").Path(__file__).resolve().parents[2]
     schema_file = apidocs_schemas.load_schemas(root / "ai" / "classifier" / "classifier.schemas.json")
     attempt_schema = apidocs_schemas.standalone({"$ref": "#/$defs/box_attempt"}, schema_file.defs)
     for spec, visible in ((_with_verify(solo, 0.5), UNDER), (_with_verify(solo, 0.5), LOW_COVERAGE),
-                          (solo, UNDER)):
+                          (unset_solo, UNDER)):
         loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[visible],
                                             partial=[{"A": 0.1, "B": 0.9}]), spec, verify_partial=True)
         for record in loc.as_dict()["attempts"]:

@@ -10,7 +10,9 @@ Pinned here:
   * the choice path (its own choice answer; the truth the label's text, matched by its key);
   * the Platt fit recovering a known ``(T, bias)`` from synthetic data, and the choice
     temperature fit;
-  * the order-stability numbers on a scripted first-position lean;
+  * the order-stability numbers on a scripted first-position lean, and its four answers —
+    given raw / calibrated, reversed raw, and the debiased answer as production forms it (the
+    mean of the two RAW readouts, never calibrated);
   * the holdout flags (``--temperature`` / ``--bias`` / ``--escalate-below``, ``--no-fit``) and
     the refusals of the new flags;
   * no model, page or criterion text — nor a label's — in anything printed.
@@ -152,8 +154,8 @@ def test_the_yesno_path_end_to_end(e2e, monkeypatch, tmp_path, capsys):
     assert stability["units"] == 4 and stability["labelled"] == 3
     assert stability["mean_abs_delta_p"] == pytest.approx(0.2, abs=1e-4)
     assert stability["first_position_lean"] == pytest.approx(0.1, abs=1e-4)
-    assert set(stability["accuracy"]) == {f"{o}_{v}" for o in ("given", "reversed", "debiased")
-                                          for v in ("raw", "calibrated")}
+    # The answers production can give, in print order: no calibrated reversed or debiased row.
+    assert list(stability["accuracy"]) == ["given_raw", "given_calibrated", "reversed_raw", "debiased_raw"]
     assert stability["accuracy"]["debiased_raw"]["accuracy"] == 1.0
     fit = summary["temperature_fit"]
     assert summary["temperature_source"] == "fitted" and fit["n"] == 3
@@ -162,6 +164,7 @@ def test_the_yesno_path_end_to_end(e2e, monkeypatch, tmp_path, capsys):
     for secret in (SECRET_A, SECRET_B, SECRET_Q, REASON):
         assert secret not in printed
     assert "Order stability" in printed and "first-position lean" in printed
+    assert "debiased_raw" in printed and "debiased_calibrated" not in printed
     # The printed block is a valid models.yaml `fast:` block.
     tail = printed[printed.index("      calibration:"):].splitlines()
     snippet = "\n".join(line for line in tail[:tail.index("")] if line.startswith("      "))
@@ -311,13 +314,23 @@ def test_order_stability_on_a_scripted_lean():
     assert alone["units"] == 4
 
 
-def test_order_stability_calibrated_per_readout_then_the_mean():
+def test_order_stability_debiased_is_the_raw_mean_whatever_the_calibration():
+    """The debiased row is production's debiased answer — the mean of the two RAW readouts — with
+    or without a calibration; the calibration moves the given_calibrated row only."""
     cal = types.SimpleNamespace(temperature=2.0, bias=0.0)
     records = [_label_record([0.8, 0.2], [0.4, 0.6], truth=0)]       # P(yes) 0.8 given, 0.6 reversed
     out = cc.order_stability(records, cal)
-    mean = (platt(0.8, 2.0) + platt(0.6, 2.0)) / 2
-    assert out["accuracy"]["debiased_calibrated"]["mean_signal"] == pytest.approx(round(mean, 2), abs=0.01)
-    assert out["accuracy"]["debiased_raw"]["mean_signal"] == 0.7
+    raw = cc.order_stability(records)
+    acc = out["accuracy"]
+    assert list(acc) == ["given_raw", "given_calibrated", "reversed_raw", "debiased_raw"]
+    # The raw mean, P(yes) 0.7 — the same with the calibration as without.
+    assert acc["debiased_raw"]["mean_signal"] == 0.7 and acc["debiased_raw"] == raw["accuracy"]["debiased_raw"]
+    # Not the mean of the calibrated readouts (0.6667 and 0.5505 → 0.61).
+    calibrated_mean = (platt(0.8, 2.0) + platt(0.6, 2.0)) / 2
+    assert round(calibrated_mean, 2) == 0.61
+    # The calibration is the given row's: Platt on the given readout alone.
+    assert acc["given_calibrated"]["mean_signal"] == pytest.approx(round(platt(0.8, 2.0), 2), abs=0.01)
+    assert acc["given_raw"]["mean_signal"] == 0.8 and acc["reversed_raw"]["mean_signal"] == 0.6
 
 
 def test_the_label_curve_is_productions_adaptive():

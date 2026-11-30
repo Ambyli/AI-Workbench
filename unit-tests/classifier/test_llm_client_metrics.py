@@ -129,11 +129,13 @@ def test_a_scoring_call_records_tokens_latency_and_one_log_line(monkeypatch, cap
     }
     with caplog.at_level(logging.INFO, logger=llm_client.logger.name):
         answer = asyncio.run(llm_client.call_model({}, label="score/has a house"))
-    # The default model measures confidence from logprobs (models.yaml): a
-    # response without them is answered as before, plus the private keys
-    # llm.confidence reads (no distribution, and a note saying why).
-    assert {k: v for k, v in answer.items() if not k.startswith("_")} == {"score": 9}
-    assert answer["_score_dist"] is None and "no entries" in answer["_confidence_note"]
+    # The default model's confidence is the stated number (models.yaml
+    # muse-glimmer: method stated since ZT-603 phase 5): nothing is measured,
+    # so the answer is the model's JSON exactly, with none of the private keys
+    # llm.confidence reads. (A logprobs entry's response without them:
+    # test_confidence.py::test_missing_logprobs_fall_back_to_stated.)
+    assert get_registry().default.confidence.method == "stated"
+    assert answer == {"score": 9}
 
     assert _sample("classifier_llm_prompt_tokens_total", kind="score") - before["prompt"] == 1200
     assert _sample("classifier_llm_cached_prompt_tokens_total", kind="score") - before["cached"] == 1024

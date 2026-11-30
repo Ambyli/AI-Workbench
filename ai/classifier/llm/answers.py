@@ -16,7 +16,7 @@ rating, ``text`` its hits — ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``):
               choice  one of ``labels`` (each a string or ``{label, means}``); ``pass.labels``
                       the labels that PASS;
                       (yesno and choice take ``debias`` — mode fast / adaptive only: the
-                      readout in both orders, averaged);
+                      readout in both orders, the two raw readouts averaged);
               levels  one of ``levels``, LOWEST FIRST; ``pass.labels`` any subset (a middle
                       band works).
 
@@ -50,9 +50,10 @@ Everything here is pure (no I/O, no model call) and imports only ``config``, pyd
                       — shared by the submit check and the run.
     rate_label() / stated_label_detail() / match_label()   a label answer's ``detail.answer``
                       (``rate_label(reversed_readout=)``: a DEBIASED yesno / choice —
-                      ``options.answer.debias`` — read in both orders, each readout calibrated
-                      by ``label_probs``, the answer their mean; ``orders`` keeps each).
-    label_probs() / judge_distribution()   one readout's label-order distribution, and the
+                      ``options.answer.debias`` — read in both orders, the answer the mean of
+                      the two RAW readouts, never calibrated; ``orders`` keeps each).
+    label_probs() / debiased_distribution() / judge_distribution()   one readout's
+                      label-order distribution, a debiased answer's (the raw mean), and the
                       judgement read off one (shared with ``bin/confidence_calibration.py``).
     rate_hits() / stated_hits_detail()                      a hits answer's ``detail.answer``.
     pick() / combine() an aggregate's ``detail.answer``.
@@ -260,9 +261,10 @@ class HitsAnswer(_Answer):
 # resolve() only, never here, so a dump re-validates.
 _DEBIAS_DESCRIPTION = (
     "mode fast / adaptive only (true on a reasoned criterion is a 400): read the labels in both "
-    "orders — as listed and reversed, two readouts (the second shares the cached prefix) — "
-    "calibrate each, and answer from their mean, which cancels a lean toward the first-listed "
-    "label; detail.answer.orders keeps each readout. Unset = false."
+    "orders — as listed and reversed, two readouts (the second shares the cached prefix) — and "
+    "answer from the mean of the two raw readouts, which cancels a lean toward a list position; "
+    "no calibration is applied (the kind's fast.calibration.label was fitted on the listed "
+    "order alone); detail.answer.orders keeps each readout. Unset = false."
 )
 
 
@@ -846,9 +848,10 @@ _MAX_LABELS_NOTE = f"at most {ANSWER_MAX_LABELS_ENV} — caps.max_labels"
 _DEBIAS_ALLOWED = (
     "yes, mode fast / adaptive only (true on a reasoned criterion is a 400): two readouts — the "
     "labels as listed, then reversed (label fast_reversed/<name>, call kind fast; the second "
-    "shares the cached prefix, about 1.1-1.2x one readout) — each calibrated by the kind's "
-    "fast.calibration.label leaf, then averaged; either refused or capped is the readout's "
-    "failure (fast: the unit errors; adaptive: it escalates); detail.answer.orders keeps both"
+    "shares the cached prefix, about 1.1-1.2x one readout) — averaged RAW: the kind's "
+    "fast.calibration.label leaf is not applied (it was fitted on the listed order alone); "
+    "either refused or capped is the readout's failure (fast: the unit errors; adaptive: it "
+    "escalates); detail.answer.orders keeps both"
 )
 
 
@@ -1358,9 +1361,9 @@ LABEL_DETAIL: dict[str, AnswerField] = {
         "string", "readout | stated; an aggregate under mean: the members' common source, else "
                   "mixed."),
     "calibrated": AnswerField(
-        "boolean", "The kind's fast.calibration.label was applied (never on a number-code readout; "
-                   "a debiased answer: to each readout, before the mean); under mean: every "
-                   "member's was."),
+        "boolean", "The kind's fast.calibration.label was applied (never on a number-code readout, "
+                   "nor on a debiased answer — the mean of its two raw readouts); under mean: "
+                   "every member's was."),
     "coverage": AnswerField(
         "number", "The readout's coverage (the probability on the labels / on valid codes; a "
                   "debiased answer: the lower of its two readouts'); null for a stated answer; "
@@ -1383,13 +1386,11 @@ LABEL_DETAIL: dict[str, AnswerField] = {
     "orders": AnswerField(
         "array", "A debiased readout's two readouts, in call order — [{order: "
                  + " | ".join(DEBIAS_ORDERS) + ", distribution: {label: p} in label order (the "
-                 "readout's RAW probabilities, mapped back from its positions, before any "
-                 "calibration), coverage, unseen_bound, calibrated (the kind's fast.calibration.label "
-                 "was applied to it when the answer was formed)}] — each readout's own data, "
-                 "unchanged; the answer's distribution (detail.unit) is the mean of the two "
-                 "CALIBRATED readouts, recomputable from these and the entry's calibration. Kept by "
-                 "any / worst / all (the member whole), not by a mean level (each member's is in "
-                 "items[]).",
+                 "readout's RAW probabilities, mapped back from its positions), coverage, "
+                 "unseen_bound}] — each readout's own data, unchanged; the answer's distribution "
+                 "(detail.unit) is the mean of the two, never calibrated, so it is recomputable "
+                 "from these alone. Kept by any / worst / all (the member whole), not by a mean "
+                 "level (each member's is in items[]).",
         when="options.answer.debias is true and a readout answered"),
 }
 HITS_DETAIL: dict[str, AnswerField] = {
@@ -1530,7 +1531,9 @@ def label_probs(readout: Any, scheme: ReadoutScheme, kind: str, calibration: Any
     probability over 2-3 positions is not what a letter calibration was fitted on): ``yesno``
     by Platt on P(yes) (``common.logprobs.platt``; P(no) = 1 - P(yes)), ``choice`` / ``levels``
     by a temperature over the seen symbols (``softmax_temperature``). The given order is
-    what :func:`rate_label` has always read, number for number."""
+    what :func:`rate_label` has always read, number for number. A debiased answer reads both
+    orders with NO calibration (:func:`debiased_distribution`): the leaf was fitted on the
+    given order alone, so on a reversed readout it would correct the lean a second time."""
     by_position = [float(readout.probs.get(sym, 0.0)) for sym in scheme.symbols]
     calibrated = False
     if calibration is not None and scheme.kind != "codes":
@@ -1547,25 +1550,37 @@ def label_probs(readout: Any, scheme: ReadoutScheme, kind: str, calibration: Any
     return (by_position[::-1] if reverse else by_position), calibrated
 
 
+def debiased_distribution(given: Sequence[float], reversed_: Sequence[float]) -> list[float]:
+    """A debiased answer's distribution (``options.answer.debias``): the MEAN of its two
+    readouts' RAW label-order distributions (:func:`label_probs` with no calibration, the
+    reversed one mapped back) — a lean toward a list position moves the two the opposite way,
+    so it cancels in the mean. Never calibrated, on either readout or on the mean: the kind's
+    ``fast.calibration.label`` leaf was fitted on given-order readouts and describes neither
+    the reversed readout (it would correct the lean a second time) nor the mean (measured on
+    qwen3.8-solo yes / no: calibrating each readout first did worse — API.md § Debias).
+    Shared by :func:`rate_label` and ``bin/confidence_calibration.py``'s order stability."""
+    if len(given) != len(reversed_):
+        raise ValueError(f"the two readouts name {len(given)} and {len(reversed_)} labels")
+    return [(a + b) / 2.0 for a, b in zip(given, reversed_)]
+
+
 def _readout_tokens(readout: Any, scheme: ReadoutScheme) -> int:
     """The generated positions a readout read (a code's own count; else the scheme's)."""
     tokens = getattr(readout, "tokens", None)
     return int(tokens) if tokens is not None else scheme.max_tokens
 
 
-def _order_entry(order: str, raw: Sequence[float], calibrated: bool, readout: Any,
+def _order_entry(order: str, raw: Sequence[float], readout: Any,
                  labels: Sequence[str]) -> dict[str, Any]:
     """One ``detail.answer.orders`` entry: the readout's own data, unchanged — its RAW
     distribution in label order (``label_probs`` with no calibration), its coverage and unseen
-    bound — and ``calibrated``: whether the kind's calibration was applied to it when the answer
-    was formed (the answer's distribution is the mean of the CALIBRATED readouts, so it is
-    recomputable from these plus the entry's ``fast.calibration.label.<kind>``)."""
+    bound. The answer's distribution is the mean of the two (:func:`debiased_distribution`),
+    so it is recomputable from these alone."""
     return {
         "order": order,
         "distribution": {label: _r(raw[i]) for i, label in enumerate(labels)},
         "coverage": _r(readout.coverage),
         "unseen_bound": _r(readout.unseen_bound),
-        "calibrated": calibrated,
     }
 
 
@@ -1575,17 +1590,21 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
     ``OptionReadout`` for letters / digits, ``CodeReadout`` for codes).
 
     ``answer`` is the RESOLVED answer; ``calibration`` the entry's
-    ``fast.calibration.label.<kind>`` or None — applied by :func:`label_probs` (yesno by Platt,
-    choice / levels by temperature over the seen symbols; never on codes). ``judged`` is the
-    criterion's ``score`` (a judged answer also needs its ``pass``).
+    ``fast.calibration.label.<kind>`` or None — applied by :func:`label_probs` to the one
+    readout of an undebiased answer (yesno by Platt, choice / levels by temperature over the
+    seen symbols; never on codes). ``judged`` is the criterion's ``score`` (a judged answer
+    also needs its ``pass``).
 
     ``reversed_readout`` — a DEBIASED answer (``options.answer.debias``): the same prompt with
     the labels listed in reverse (the same ``scheme``: its symbols name positions). Each
-    readout is mapped back to the labels and calibrated on its own, then the answer's
-    distribution is their MEAN — what everything below reads (the judgement, the reason, the
-    unit, the adaptive signal); ``detail.answer`` keeps each readout's own data in ``orders``
-    (its RAW distribution, and whether the calibration was applied to it), ``coverage`` the
-    lower of the two, ``unseen_bound`` the higher, ``tokens`` both added.
+    readout is mapped back to the labels RAW, and the answer's distribution is their MEAN
+    (:func:`debiased_distribution`) — what everything below reads (the judgement, the reason,
+    the unit, the adaptive signal). No calibration is applied to a debiased answer, so
+    ``calibration`` is not read and ``detail.answer.calibrated`` is false: the leaf was fitted
+    on given-order readouts and describes neither the reversed readout nor the mean.
+    ``detail.answer`` keeps each readout's own data in ``orders`` (its raw distribution,
+    coverage and unseen bound), ``coverage`` the lower of the two, ``unseen_bound`` the higher,
+    ``tokens`` both added.
 
     Returns ``{score, verdict, confidence, reason, label, index, signal,
     detail, unit}`` — ``signal`` (the adaptive threshold's input) is
@@ -1596,23 +1615,21 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
     labels = [item["label"] for item in labels_of(answer)]
     if len(scheme.symbols) != len(labels):
         raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(labels)} labels")
-    p, calibrated = label_probs(readout, scheme, kind, calibration)
     coverage, unseen_bound = readout.coverage, readout.unseen_bound
     tokens = _readout_tokens(readout, scheme)
     extra: dict[str, Any] = {}
-    if reversed_readout is not None:
+    if reversed_readout is None:
+        p, calibrated = label_probs(readout, scheme, kind, calibration)
+    else:
+        # Debiased: both readouts RAW (`orders`), the answer their mean — never calibrated.
         given_order, reversed_order = DEBIAS_ORDERS
-        p_reversed, calibrated_reversed = label_probs(reversed_readout, scheme, kind, calibration,
-                                                      reverse=True)
-        # `orders` keeps each readout RAW (D4'); the mean below is of the calibrated ones (F3).
         raw_given, _ = label_probs(readout, scheme, kind)
         raw_reversed, _ = label_probs(reversed_readout, scheme, kind, reverse=True)
         extra["orders"] = [
-            _order_entry(given_order, raw_given, calibrated, readout, labels),
-            _order_entry(reversed_order, raw_reversed, calibrated_reversed, reversed_readout, labels),
+            _order_entry(given_order, raw_given, readout, labels),
+            _order_entry(reversed_order, raw_reversed, reversed_readout, labels),
         ]
-        p = [(a + b) / 2.0 for a, b in zip(p, p_reversed)]
-        calibrated = calibrated and calibrated_reversed
+        p, calibrated = debiased_distribution(raw_given, raw_reversed), False
         coverage = min(readout.coverage, reversed_readout.coverage)
         unseen_bound = max(readout.unseen_bound, reversed_readout.unseen_bound)
         tokens += _readout_tokens(reversed_readout, scheme)

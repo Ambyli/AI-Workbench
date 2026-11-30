@@ -6,8 +6,9 @@ usage row stay real). What is pinned:
 
   * **Nothing reasoned moved.** The reasoned scoring prompts and every call
     kind's body of every checked-in ``models.yaml`` entry hash exactly as
-    they did BEFORE phase 1 (captured on the branch point, ``REASONED_PINS``);
-    ``test_reference_prompts.py`` still pins the default model's.
+    they did BEFORE phase 1 (captured on the branch point, ``REASONED_PINS``;
+    muse-glimmer's score body and scoring prompt re-pinned in phase 5 without
+    the logprob keys); ``test_reference_prompts.py`` still pins the default model's.
   * **models.yaml** — the checked-in ``fast`` blocks (qwen3.8-solo: vision,
     3 images, 3 slots, top_logprobs 64 = its ``--max-logprobs``, the template's
     thinking markers; qwen3.5-4b: top 20; none on muse-glimmer / qwen2.5-vl),
@@ -245,6 +246,8 @@ TXT = {"type": "text", "data": "Total due $5"}
 # scoring prompt per entry (qwen3.5-4b is route-policy's path) and every call
 # kind's body. qwen3.8-solo's reasoned prompt for a page WITH an image changes
 # on purpose (it is a vision entry now); on a .txt document it must not.
+# muse-glimmer's scoring prompt and score body change on purpose in phase 5
+# (its confidence method is stated: the two logprob keys left the body).
 REASONED_PROMPT_PINS = [
     ("qwen3.5-4b", (None, "the user asks about a customer", "presence",
                     "USER: hello\nASSISTANT: hi"), {"document_kind": "txt"},
@@ -255,8 +258,11 @@ REASONED_PROMPT_PINS = [
     ("qwen3.8-solo", (None, "mentions a warranty", "auto", "Limited Warranty text"),
      {"document_kind": "txt", "text_truncated": True},
      "0dc89122e64994df1136abe59d470d89be3b376607a7c1f026810f24d75eb71a"),
+    # ZT-603 phase 5: muse confidence method stated — no logprobs in the body.
+    # Was b17bed897e20abe65816c1c3d46d9445c22ea1805d84752549b1b38b58117965: this
+    # request plus `logprobs: true, top_logprobs: 20`, nothing else (checked).
     ("muse-glimmer", ("ZmFrZQ==", "has a house"), {},
-     "b17bed897e20abe65816c1c3d46d9445c22ea1805d84752549b1b38b58117965"),
+     "727dd5d757b738fc128706a7cdaea3cbec2a057c2a36a945973a1c68822e037f"),
     # A page image handed to a text-only entry: the third branch of the
     # reasoned source sentence ("… say so and score it 5"), moved into
     # prompts._source_sentence by phase 1. Hash taken on master.
@@ -273,7 +279,10 @@ REASONED_BODY_PINS = {
     ("qwen3.8-solo", "box"): "b34580d9380b634f298d6d3b9034b6f19f53e98e987c0b9a733bfad08713ffcf",
     ("qwen3.8-solo", "select"): "05fe927adb96ce4157b64987b247ce800ac291e2619beba3948a96df99eafa84",
     ("qwen3.8-solo", "describe"): "b34580d9380b634f298d6d3b9034b6f19f53e98e987c0b9a733bfad08713ffcf",
-    ("muse-glimmer", "score"): "583cce516c9d91b932e9272b92b1a131134089047bb7fd429d36598f4a8437e3",
+    # ZT-603 phase 5: muse confidence method stated — no logprobs in the body.
+    # Was 583cce516c9d91b932e9272b92b1a131134089047bb7fd429d36598f4a8437e3: this
+    # body plus `logprobs: true, top_logprobs: 20`, nothing else (checked).
+    ("muse-glimmer", "score"): "de011cba42fa0ce6fa9f72b6d38634ce31af0065b2012717bca50494d818f5ca",
     ("muse-glimmer", "box"): "07c4954cabfa64e35330b059b4c49b7bdf7eec17b54ebec061ce6d8329e2ee9b",
     ("muse-glimmer", "select"): "c9de99df08de43860e4ce12652934c77bb72a746323df19dce4f1f44a97fe6af",
     ("muse-glimmer", "describe"): "07c4954cabfa64e35330b059b4c49b7bdf7eec17b54ebec061ce6d8329e2ee9b",
@@ -314,6 +323,17 @@ def test_the_checked_in_fast_blocks(checked_in):
     assert (solo.fast.min_coverage, solo.fast.max_unseen_mass) == (0.5, 0.02)
     # Fitted 2026-11-16 on the ZT-603 evaluation set (models.yaml says how).
     assert solo.fast.calibration_for("rating").temperature == 1.834
+    # The box loop's fast verify, fitted 2026-11-30 on the ZT-527 first set (phase 5).
+    assert solo.fast.calibration_for("verify").temperature == 3.3636
+    # A yes / no label readout: Platt, fitted 2026-11-30 on the evaluation set's presence pairs
+    # (phase 5); no other label kind and no hits leaf.
+    yesno = solo.fast.calibration_for("label", "yesno")
+    assert (yesno.temperature, yesno.bias, yesno.n, yesno.fitted_on, yesno.ground_truth) == (
+        1.2798, 1.1695, 271, "2026-11-30", "mixed")
+    assert solo.fast.calibration_for("label", "choice") is None
+    assert solo.fast.calibration_for("label", "levels") is None
+    assert solo.fast.calibration_for("hits") is None
+    # escalate_below.label.yesno 80 is set explicitly (= the default; the user's call, phase 5).
     assert solo.fast.escalate_below.model_dump() == {
         "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}}
     # The readout alphabet (the default, 52 letters) and the one-token label cap.
@@ -1319,8 +1339,10 @@ def test_get_models_reports_fast(checked_in):
     assert by_id["qwen3.8-solo"]["fast"] == {
         "top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
         "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52,
-        "calibrated": {"rating": True, "hits": False, "label": {"yesno": False, "choice": False, "levels": False},
-                       "verify": False},
+        # verify and label.yesno fitted 2026-11-30 (ZT-603 phase 5): the box loop's fast verify
+        # readout, and a yes / no label answer's readout (Platt).
+        "calibrated": {"rating": True, "hits": False, "label": {"yesno": True, "choice": False, "levels": False},
+                       "verify": True},
         "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
         # Its box probe passed (2026-11-17): fast.prefill {} — the defaults.
         "prefill": {"min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS,

@@ -72,6 +72,7 @@ import pytest
 from common.apidocs import generate, postman, render, schemas
 
 from result_shape import ENTRY_KEYS, whole_only_keys
+from test_confidence import muse_logprobs  # noqa: F401 -- the fixture
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SERVICE_DIR = ROOT / "ai" / "classifier"
@@ -678,7 +679,9 @@ def _guided_plan(name: str) -> dict:
     }
 
 
-def test_guided_and_measured_confidence(schema_file, monkeypatch):
+def test_guided_and_measured_confidence(schema_file, monkeypatch, muse_logprobs):
+    """A guided run whose default model measures logprobs (``muse_logprobs``: the
+    checked-in registry with muse-glimmer measuring them, as before ZT-603 phase 5)."""
     from api.schemas import CriterionInput as C
     from llm import client as llm_client
 

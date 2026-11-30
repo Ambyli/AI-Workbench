@@ -178,22 +178,30 @@ def test_the_default_body_carries_reasoning_as_a_template_variable():
     assert list(body) == ["model", "messages", "max_tokens", "response_format",
                           "chat_template_kwargs"]
     assert body["chat_template_kwargs"] == {"reasoning_strength": "low"}
-    # The SCORE body alone also asks for the logprobs its confidence is
-    # measured from (models.yaml confidence: {method: logprobs}).
+    # Its confidence is the stated number (ZT-603 phase 5: models.yaml
+    # confidence: {method: stated}), so the SCORE body asks for no logprobs
+    # either: the same keys. (A logprobs entry's score body:
+    # test_only_the_score_body_gets_the_confidence_request.)
     score = default.body([{"role": "user", "content": "x"}], "score")
     assert list(score) == ["model", "messages", "max_tokens", "response_format",
-                           "logprobs", "top_logprobs", "chat_template_kwargs"]
-    assert (score["logprobs"], score["top_logprobs"]) == (True, 20)
+                           "chat_template_kwargs"]
 
 
 def test_the_checked_in_confidence_methods():
     reg = load_registry()
     methods = {mid: spec.confidence.method for mid, spec in reg.models.items()}
-    assert methods == {"muse-glimmer": "logprobs", "qwen2.5-vl": "stated",
+    assert methods == {"muse-glimmer": "stated", "qwen2.5-vl": "stated",
                        "qwen3.5-4b": "logprobs", "qwen3.8-solo": "logprobs"}
-    # Shadow: no entry is calibrated yet, so every headline is the stated number.
+    # muse-glimmer's headline is its stated number through the isotonic fit
+    # (ZT-603 phase 5, fitted 2026-11-30); every other entry is still in shadow:
+    # no calibration, the headline is the stated number.
+    muse = reg.get("muse-glimmer").confidence
+    assert muse.headline == "calibrated"
+    cal = muse.calibration
+    assert (cal.signal, cal.n, cal.fitted_on, cal.ground_truth) == ("stated", 287, "2026-11-30", "mixed")
+    assert len(cal.points) == 10 and cal.points[0] == (0.35, 0.0) and cal.points[-1] == (0.99, 100.0)
     assert all(s.confidence.headline == "stated" and s.confidence.calibration is None
-               for s in reg.models.values())
+               for mid, s in reg.models.items() if mid != "muse-glimmer")
 
 
 # ---------------------------------------------------------------------------

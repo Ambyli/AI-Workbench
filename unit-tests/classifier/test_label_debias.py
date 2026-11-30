@@ -2,11 +2,15 @@
 
 A debiased fast / adaptive label answer posts TWO readouts: the labels as listed (``fast/<name>``),
 then reversed (``fast_reversed/<name>``, call kind ``fast``; the same scheme, its symbols by
-position — ``A`` names the last label). Each readout is mapped back to the labels and calibrated by
-the kind's ``fast.calibration.label`` leaf on its own (F3), then the answer's distribution is their
-MEAN — what the judgement, the reason, the unit, the adaptive signal and the box gate read.
-``detail.answer.orders`` keeps each readout's own data (D4'). A readout refused or capped in EITHER
-order is the readout's failure (F6): fast — the unit errors; adaptive — it escalates.
+position — ``A`` names the last label). Each readout is mapped back to the labels RAW, and the
+answer's distribution is their MEAN — what the judgement, the reason, the unit, the adaptive signal
+and the box gate read. No calibration is applied to a debiased answer, on either readout or on the
+mean (the user's decision after the box run, reversing the brief's F3: the kind's
+``fast.calibration.label`` leaf was fitted on given-order readouts — on the reversed one it
+corrects the lean twice, and calibrated-then-averaged did worse than the raw mean), so
+``detail.answer.calibrated`` is false. ``detail.answer.orders`` keeps each readout's own data (D4').
+A readout refused or capped in EITHER order is the readout's failure (F6): fast — the unit errors;
+adaptive — it escalates.
 
 Pinned here (the brief's § 3.4 list):
 
@@ -16,9 +20,11 @@ Pinned here (the brief's § 3.4 list):
   * the resolved form (``debias`` false when unset, on yesno / choice only) and its identity;
   * the two calls — their labels, kinds and order, the shared prefix, the reversed list;
   * the symbols reassigned by position;
-  * the per-readout calibration, then the mean (hand-computed: Platt and temperature), with
-    ``orders`` keeping each readout RAW and ``calibrated`` saying the leaf was applied — the
-    answer recomputed from ``orders`` plus the entry's leaf;
+  * the raw mean, never calibrated — with a leaf passed (Platt and temperature, hand-computed:
+    the raw mean, not the calibrated readouts' mean) and with a leaf fitted on the entry (the
+    undebiased answer beside it calibrated as before) — with ``orders`` keeping each readout RAW
+    (no ``calibrated`` flag: always false, so dropped) and the answer recomputed from ``orders``
+    alone;
   * a first-position lean cancelled (a scripted model that always favours ``A``) — and the box
     gate reading the mean;
   * one order refused (fast: the unit error naming the order; adaptive: it escalates; a refused
@@ -177,7 +183,7 @@ def test_debias_round_trips_through_the_payload():
 
 
 # ---------------------------------------------------------------------------
-# The pure layer: symbols by position, per-readout calibration, the mean
+# The pure layer: symbols by position, the raw mean
 # ---------------------------------------------------------------------------
 
 
@@ -200,56 +206,70 @@ def test_label_probs_reads_a_reversed_readout_by_position():
     assert reversed_ == [0.1, 0.3, 0.6]                  # A = other (the last label)
 
 
-def test_each_readout_is_calibrated_then_the_mean_yesno_platt():
+def test_debiased_distribution_is_the_plain_mean():
+    assert llm_answers.debiased_distribution([0.8, 0.2], [0.6, 0.4]) == pytest.approx([0.7, 0.3])
+    assert llm_answers.debiased_distribution([0.5, 0.3, 0.2], [0.7, 0.2, 0.1]) == pytest.approx([0.6, 0.25, 0.15])
+    with pytest.raises(ValueError):
+        llm_answers.debiased_distribution([0.5, 0.5], [0.2, 0.3, 0.5])
+
+
+def test_a_debiased_yesno_is_the_raw_mean_even_with_a_platt_leaf():
     answer = resolve({"type": "label", "kind": "yesno", "debias": True}, True, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     calibration = SimpleNamespace(temperature=2.0, bias=-0.5)
     given = _readout({"A": 0.8, "B": 0.2})               # P(yes) 0.8
     reversed_ = _readout({"A": 0.4, "B": 0.6})           # reversed: A = no, so P(yes) 0.6
     rated = rate_label(given, scheme, answer, judged=True, calibration=calibration, reversed_readout=reversed_)
-    p_given = platt(0.8, 2.0, -0.5)
-    p_reversed = platt(0.6, 2.0, -0.5)                   # Platt on each readout's P(yes)
-    mean = (p_given + p_reversed) / 2
-    # By hand: logit(0.8) = 1.3863 → /2 - 0.5 = 0.1931 → 0.5481; logit(0.6) = 0.4055 → -0.2973 → 0.4262;
-    # their mean 0.4872 — a FAIL (P(pass) under 0.5), confidence 100 × 0.5128.
-    assert round(p_given, 4) == 0.5481 and round(p_reversed, 4) == 0.4262 and round(mean, 4) == 0.4872
-    assert float(rated["unit"].p_pass) == pytest.approx(mean)    # the unit is the mean's
+    # The raw mean: P(yes) (0.8 + 0.6) / 2 = 0.7 — a PASS at 70. The leaf passed in is not applied.
+    assert float(rated["unit"].p_pass) == pytest.approx(0.7)     # the unit is the raw mean's
     detail = rated["detail"]
-    assert detail["calibrated"] is True and detail["label"] == "no" and rated["verdict"] == "FAIL"
-    assert rated["confidence"] == round(100 * (1 - round(mean, 4)))
+    assert detail["calibrated"] is False and detail["label"] == "yes" and rated["verdict"] == "PASS"
+    assert rated["confidence"] == detail["confidence"] == 70
+    assert rated["reason"] == config.FAST_LABEL_REASON.format(
+        top="'yes' 0.7000, 'no' 0.3000", p=0.7, decimals=config.DETAIL_FLOAT_DECIMALS)
+    # NOT the mean of the calibrated readouts (how debias was first built): by hand, logit(0.8) =
+    # 1.3863 → /2 - 0.5 = 0.1931 → 0.5481; logit(0.6) = 0.4055 → -0.2973 → 0.4262; their mean 0.4872
+    # would have FAILED this unit.
+    p_given, p_reversed = platt(0.8, 2.0, -0.5), platt(0.6, 2.0, -0.5)
+    assert round(p_given, 4) == 0.5481 and round(p_reversed, 4) == 0.4262
+    assert round((p_given + p_reversed) / 2, 4) == 0.4872
     # `orders` keeps each readout RAW, in label order (the reversed one mapped back: P(yes) 0.6),
-    # with `calibrated` saying the leaf was applied to it when the answer was formed.
+    # and carries no `calibrated` flag (a debiased readout is never calibrated).
     assert detail["orders"] == [
-        {"order": "given", "distribution": {"yes": 0.8, "no": 0.2},
-         "coverage": 1.0, "unseen_bound": 0.0, "calibrated": True},
-        {"order": "reversed", "distribution": {"yes": 0.6, "no": 0.4},
-         "coverage": 1.0, "unseen_bound": 0.0, "calibrated": True},
+        {"order": "given", "distribution": {"yes": 0.8, "no": 0.2}, "coverage": 1.0, "unseen_bound": 0.0},
+        {"order": "reversed", "distribution": {"yes": 0.6, "no": 0.4}, "coverage": 1.0, "unseen_bound": 0.0},
     ]
     assert list(detail) == list(llm_answers.LABEL_DETAIL)         # every key, `orders` last
+    # The same leaf on the same given readout WITHOUT debias is applied, as before.
+    plain = rate_label(given, scheme, resolve({"type": "label", "kind": "yesno"}, True, criterion_type="llm"),
+                       judged=True, calibration=calibration)
+    assert plain["detail"]["calibrated"] is True
+    assert float(plain["unit"].p_pass) == pytest.approx(p_given)
 
 
-def test_each_readout_is_calibrated_then_the_mean_choice_temperature():
+def test_a_debiased_choice_is_the_raw_mean_even_with_a_temperature_leaf():
     answer = resolve(CHOICE, False, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     calibration = SimpleNamespace(temperature=0.5)
     given = _readout({"A": 0.5, "B": 0.3, "C": 0.2})
     reversed_ = _readout({"A": 0.1, "B": 0.2, "C": 0.7})        # A = other, C = utility bill
     rated = rate_label(given, scheme, answer, judged=False, calibration=calibration, reversed_readout=reversed_)
+    # The raw mean in label order: (0.5 + 0.7) / 2, (0.3 + 0.2) / 2, (0.2 + 0.1) / 2.
+    assert rated["label"] == "utility bill" and rated["confidence"] == 60
+    assert rated["detail"]["calibrated"] is False
+    assert rated["reason"] == config.FAST_LABEL_REASON_UNJUDGED.format(
+        top="'utility bill' 0.6000, 'permit' 0.2500, 'other' 0.1500")
+    # NOT the mean of the calibrated readouts: by hand at T 0.5 (each p squared, renormalised),
+    # given 25/38, 9/38, 4/38 and reversed (mapped back) 49/54, 4/54, 1/54 — 'utility bill' at 78.
     g = softmax_temperature({"A": math.log(0.5), "B": math.log(0.3), "C": math.log(0.2)}, 0.5)
     r = softmax_temperature({"A": math.log(0.1), "B": math.log(0.2), "C": math.log(0.7)}, 0.5)
-    p_given = [g["A"], g["B"], g["C"]]
-    p_reversed = [r["C"], r["B"], r["A"]]                        # mapped back to label order
-    mean = [(a + b) / 2 for a, b in zip(p_given, p_reversed)]
-    # By hand at T 0.5 (each p squared, renormalised): given 25/38, 9/38, 4/38; reversed 49/54, 4/54, 1/54.
-    assert [round(x, 4) for x in p_given] == [0.6579, 0.2368, 0.1053]
-    assert [round(x, 4) for x in p_reversed] == [0.9074, 0.0741, 0.0185]
-    assert rated["label"] == "utility bill" and rated["confidence"] == round(100 * mean[0])
-    # `orders` keeps each readout RAW in label order; the answer is the calibrated readouts' mean.
+    assert (round(g["A"], 4), round(r["C"], 4)) == (0.6579, 0.9074)
+    assert round(100 * (g["A"] + r["C"]) / 2) == 78
+    # `orders` keeps each readout RAW in label order.
     assert [o["distribution"] for o in rated["detail"]["orders"]] == [
         {"utility bill": 0.5, "permit": 0.3, "other": 0.2},
         {"utility bill": 0.7, "permit": 0.2, "other": 0.1},
     ]
-    assert [o["calibrated"] for o in rated["detail"]["orders"]] == [True, True]
 
 
 def test_an_undebiased_rate_label_is_unchanged():
@@ -267,7 +287,8 @@ def test_coverage_unseen_and_tokens_of_a_debiased_answer():
                        judged=True, reversed_readout=_readout({"A": 0.2, "B": 0.8}, coverage=0.8, unseen=0.004))
     detail = rated["detail"]
     assert (detail["coverage"], detail["unseen_bound"], detail["tokens"]) == (0.8, 0.004, 2)
-    assert detail["calibrated"] is False and [o["calibrated"] for o in detail["orders"]] == [False, False]
+    assert detail["calibrated"] is False
+    assert [list(o) for o in detail["orders"]] == [["order", "distribution", "coverage", "unseen_bound"]] * 2
     assert [(o["coverage"], o["unseen_bound"]) for o in detail["orders"]] == [(0.95, 0.001), (0.8, 0.004)]
 
 
@@ -435,10 +456,11 @@ def test_number_codes_in_both_orders(e2e, monkeypatch):
     assert calls[0]["max_tokens"] == calls[1]["max_tokens"]
 
 
-def test_a_calibrated_entry_keeps_raw_orders_and_answers_the_calibrated_mean(monkeypatch):
-    """With fast.calibration.label.yesno set: `orders` holds each readout's RAW distribution,
-    `calibrated: true` on each, and the answer is the mean of the CALIBRATED readouts (F3) — not
-    the calibration of the raw mean — recomputable from `orders` plus the entry's leaf."""
+def test_a_calibrated_entry_answers_a_debiased_criterion_with_the_raw_mean(monkeypatch):
+    """With fast.calibration.label.yesno set: a debiased answer is still the mean of the two RAW
+    readouts — `calibrated: false`, the leaf applied to neither readout nor to the mean — and
+    recomputable from `orders` alone; the undebiased criterion beside it on the same entry is
+    calibrated, as before."""
     t, bias = 2.0, -0.5
     fast = {**QUICK, "calibration": {"label": {"yesno": {"temperature": t, "bias": bias}}}}
     reg = parse_registry({**E2E, "models": {**E2E["models"], "cal": _model_entry("cal", fast=fast)}},
@@ -460,32 +482,35 @@ def test_a_calibrated_entry_keeps_raw_orders_and_answers_the_calibrated_mean(mon
                 pass
 
         monkeypatch.setattr(llm_usage, "usage_store", Store())
-        entry = _run([_c(model="cal", mode="fast", answer=YESNO)])["q"]
+        entries = _run([_c("q", model="cal", mode="fast", answer=YESNO),
+                        _c("plain", model="cal", mode="fast", answer={"type": "label", "kind": "yesno"})])
     finally:
         llm_models.use_registry(previous)
+    entry = entries["q"]
     answer = entry["detail"]["answer"]
     orders = answer["orders"]
     # Each readout RAW, as the model gave it, mapped back to label order.
     assert [o["distribution"] for o in orders] == [{"yes": 0.9, "no": 0.1}, {"yes": 0.6, "no": 0.4}]
-    assert answer["calibrated"] is True and [o["calibrated"] for o in orders] == [True, True]
-    # The answer: Platt on each readout, then the mean.
-    mean = (platt(0.9, t, bias) + platt(0.6, t, bias)) / 2
-    assert entry["detail"]["unit"]["distribution"]["yes"] == round(mean, 4)
-    assert round(mean, 4) != round(platt(0.75, t, bias), 4)       # not the calibrated raw mean
-    assert round(mean, 4) != 0.75                                  # nor the raw mean
-    # Recomputable from the record plus models.yaml's leaf.
-    leaf = reg.get("cal").fast.calibration_for("label", "yesno")
-    recomputed = statistics.fmean(platt(o["distribution"]["yes"], leaf.temperature, leaf.bias) for o in orders)
-    assert round(recomputed, 4) == entry["detail"]["unit"]["distribution"]["yes"]
-    assert entry["confidence"] == answer["confidence"]
+    assert answer["calibrated"] is False and all("calibrated" not in o for o in orders)
+    # The answer: the raw mean, 0.75 — the leaf applied to nothing.
+    assert entry["detail"]["unit"]["distribution"] == {"yes": 0.75, "no": 0.25}
+    assert (entry["verdict"], answer["label"], entry["confidence"], answer["confidence"]) == ("PASS", "yes", 75, 75)
+    calibrated_mean = (platt(0.9, t, bias) + platt(0.6, t, bias)) / 2
+    assert round(calibrated_mean, 4) != 0.75 and round(platt(0.75, t, bias), 4) != 0.75
+    # Recomputable from the record alone.
+    assert statistics.fmean(o["distribution"]["yes"] for o in orders) == pytest.approx(0.75)
+    # The entry's leaf is in force on the undebiased answer: Platt on its one readout.
+    plain = entries["plain"]["detail"]
+    assert plain["answer"]["calibrated"] is True and "orders" not in plain["answer"]
+    assert plain["unit"]["distribution"]["yes"] == round(platt(0.9, t, bias), 4)
 
 
-def test_an_uncalibrated_entry_marks_its_raw_orders_uncalibrated(e2e, monkeypatch):
+def test_an_uncalibrated_entry_answers_the_same_raw_mean(e2e, monkeypatch):
     monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"yes": 0.8, "no": 0.2}}))
     entry = _run([_c(model="quick", mode="fast", answer=YESNO)])["q"]
-    orders = entry["detail"]["answer"]["orders"]
-    assert [o["calibrated"] for o in orders] == [False, False]
-    assert [o["distribution"] for o in orders] == [{"yes": 0.8, "no": 0.2}] * 2
+    answer = entry["detail"]["answer"]
+    assert answer["calibrated"] is False and all("calibrated" not in o for o in answer["orders"])
+    assert [o["distribution"] for o in answer["orders"]] == [{"yes": 0.8, "no": 0.2}] * 2
     assert entry["detail"]["unit"]["distribution"] == {"yes": 0.8, "no": 0.2}
 
 
@@ -511,10 +536,13 @@ def test_a_debiased_result_validates_against_the_published_schema(e2e, monkeypat
         answer = entry["detail"]["answer"]
         assert list(answer) == list(llm_answers.LABEL_DETAIL)
         assert apidocs_schemas.validate(values, answer) == []
-        # The values rules close each order and fix their order.
+        # The values rules close each order and fix their order; a debiased answer is never
+        # calibrated, and an order carries no `calibrated` flag.
         for broken in ({**answer, "orders": answer["orders"][::-1]},
                        {**answer, "orders": answer["orders"][:1]},
-                       {**answer, "orders": [{**answer["orders"][0], "extra": 1}, answer["orders"][1]]}):
+                       {**answer, "orders": [{**answer["orders"][0], "extra": 1}, answer["orders"][1]]},
+                       {**answer, "orders": [{**answer["orders"][0], "calibrated": False}, answer["orders"][1]]},
+                       {**answer, "calibrated": True}):
             assert apidocs_schemas.validate(values, broken) != []
 
 

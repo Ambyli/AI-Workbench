@@ -21,8 +21,10 @@ criterion AND for each of its per-unit ``items`` entries:
     ``mean``'s stable keys, kept whole by a documents-level any / worst /
     all; an unscored aggregate's whole member under every rule);
   * the llm ``detail.confidence`` block (``llm.confidence.BLOCK_KEYS``) from
-    a logprob-carrying response and from the fallback, every key named in
-    its declaration, kept per member under ``mean``, and the guided calls'
+    a logprob-carrying response and from the fallback (on the checked-in
+    registry with its default measuring logprobs, ``muse_logprobs``) and on
+    the checked-in default (stated, its headline calibrated), every key named
+    in its declaration, kept per member under ``mean``, and the guided calls'
     ``verdict_probability``.
 
 The model and the detector are scripted; OCR is off (text comes from .txt
@@ -44,6 +46,7 @@ from analysis.result_specs import AGGREGATE_BLOCK, specs
 from api.schemas import CriterionInput
 from llm import client as llm_client
 from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py
+from test_confidence import muse_logprobs  # noqa: F401 -- the fixture
 
 
 def _png(value=128, w=400, h=300) -> bytes:
@@ -514,9 +517,11 @@ def test_cv_llm_fallback_guided_has_the_llm_shape(model):
 
 
 @pytest.fixture
-def logprob_model(monkeypatch):
+def logprob_model(monkeypatch, muse_logprobs):
     """The model answering with token logprobs, shaped like muse-glimmer's
-    (``10`` one token; the score's top list has numbers and junk)."""
+    (``10`` one token; the score's top list has numbers and junk), on the
+    checked-in registry with its default measuring logprobs (``muse_logprobs``:
+    models.yaml has muse-glimmer ``method: stated`` since ZT-603 phase 5)."""
     import math
 
     def e(token, top=None):
@@ -525,7 +530,7 @@ def logprob_model(monkeypatch):
                 "top_logprobs": [{"token": t, "logprob": math.log(p)} for t, p in top]}
 
     async def send(prompt):
-        assert prompt.get("logprobs") is True  # the default entry measures logprobs
+        assert prompt.get("logprobs") is True  # the default entry (muse_logprobs) measures logprobs
         tokens = [e('{"'), e("score"), e('":'), e(" "),
                   e("8", [("8", 0.7), ("7", 0.2), (" eight", 0.1)]), e(","),
                   e(' "verdict":'), e(' "PASS",'), e(' "confidence":'), e(" 90,"),
@@ -537,11 +542,11 @@ def logprob_model(monkeypatch):
     monkeypatch.setattr(llm_client, "_send", send)
 
 
-def _check_confidence(block, *, source):
+def _check_confidence(block, *, source, headline="stated"):
     from llm.confidence import BLOCK_KEYS, SAMPLES_KEYS
 
     assert tuple(block) == BLOCK_KEYS
-    assert block["source"] == source and block["headline"] == "stated"
+    assert block["source"] == source and block["headline"] == headline
     # The declaration names every key the producer writes.
     declared = specs()["llm"].fields["confidence"].description
     for key in BLOCK_KEYS + SAMPLES_KEYS:
@@ -573,12 +578,29 @@ def test_llm_confidence_from_logprobs_matches_its_declaration(logprob_model):
     assert entry["confidence"] == block["stated"] == 90
 
 
-def test_llm_confidence_fallback_matches_its_declaration(model):
+def test_llm_confidence_fallback_matches_its_declaration(model, muse_logprobs):
     # The plain scripted answer has no logprobs: the fallback, with a note.
     entry = _entries(_run([_doc(_png(), "p.png")], [CriterionInput(name="has a meter")]))
     block = entry["has a meter"]["detail"]["confidence"]
     _check_confidence(block, source="stated")
     assert block["method"] == "logprobs" and "no entries" in block["note"]
+
+
+def test_llm_confidence_on_the_checked_in_default_matches_its_declaration(model):
+    # muse-glimmer as checked in (ZT-603 phase 5): method stated, the headline
+    # its stated number through the isotonic fit — the block's calibrated value.
+    from llm.confidence import apply
+    from llm.models import get_registry
+
+    conf = get_registry().default.confidence
+    assert (conf.method, conf.headline, conf.calibration.signal) == ("stated", "calibrated", "stated")
+    entry = _entries(_run([_doc(_png(), "p.png")], [CriterionInput(name="has a meter")]))["has a meter"]
+    _check_criterion(entry)
+    block = entry["detail"]["confidence"]
+    _check_confidence(block, source="stated", headline="calibrated")
+    assert block["method"] == "stated" and block["note"] is None and block["stated"] == 80
+    assert block["calibrated"] == round(apply(conf.calibration.points, 0.80))
+    assert entry["confidence"] == block["calibrated"]
 
 
 def test_llm_confidence_is_dropped_by_mean_and_kept_in_items(logprob_model):

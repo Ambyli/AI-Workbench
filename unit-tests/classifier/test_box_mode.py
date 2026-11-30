@@ -100,6 +100,7 @@ from types import SimpleNamespace
 import httpx
 import numpy as np
 import pytest
+import yaml
 from prometheus_client import REGISTRY as PROMETHEUS
 from pydantic import ValidationError
 
@@ -440,6 +441,21 @@ FAST_BOX_GOLDEN = [
 @pytest.fixture(scope="module")
 def solo(checked_in):
     return checked_in.get("qwen3.8-solo")
+
+
+def _without_verify(model_id: str):
+    """``model_id``'s checked-in entry with its ``fast.calibration.verify`` taken away — the box
+    loop's fast verify read raw, as before ZT-603 phase 5 fitted the leaf; every other key as
+    checked in (``test_hits_answers._without_prefill``'s way)."""
+    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data["models"][model_id]["fast"]["calibration"].pop("verify")
+    return parse_registry(data, path=llm_models.DEFAULT_PATH).get(model_id)
+
+
+@pytest.fixture(scope="module")
+def unset_solo():
+    """qwen3.8-solo as checked in without its verify leaf: the raw band rule."""
+    return _without_verify("qwen3.8-solo")
 
 
 @pytest.mark.parametrize("builder, args, kwargs, by_key, in_order", FAST_BOX_GOLDEN)
@@ -984,10 +1000,13 @@ def test_a_fast_loop_calls_labels_and_records(solo, monkeypatch):
         {"token": "1", "p": 0.9}, {"token": ",", "p": 0.95}, {"token": " ", "p": 0.97},
         {"token": "2", "p": 0.8}, {"token": "<|im_end|>", "p": 0.99}]
     assert record["verify_score"] == 10
+    # The RAW distribution; `calibrated` because the checked-in qwen3.8-solo has a
+    # fast.calibration.verify leaf (ZT-603 phase 5) that rated this readout
+    # (the unset record: test_verify_calibration.py::test_unset_is_byte_identical).
     assert record["verify_readout"] == {
         "distribution": {str(s): (0.95 if s == 10 else 0.05 if s == 9 else 0.0)
                          for s in range(1, 11)},
-        "coverage": 1.0, "unseen_bound": 0.0}
+        "coverage": 1.0, "unseen_bound": 0.0, "calibrated": True}
     assert list(record["verify_readout"]["distribution"]) == [str(s) for s in range(1, 11)]
     assert record["verify_partial"] is False
     assert record["verify_partial_readout"] == {
@@ -1125,9 +1144,11 @@ def test_every_fast_marks_fallback_runs_the_fast_grid_refine(solo, monkeypatch, 
     ({"9": 0.35, "0": 0.2, "1": 0.15, "2": 0.15, "3": 0.15}, False, 1),   # argmax 9, mass under 7
     ({"6": 0.3, "7": 0.3, "0": 0.4}, True, 7),          # argmax 0, mass at 7 or more
 ])
-def test_the_fast_verify_rule_at_its_boundaries(solo, monkeypatch, top, accepted, score):
+def test_the_fast_verify_rule_at_its_boundaries(unset_solo, monkeypatch, top, accepted, score):
+    # The RAW rule: qwen3.8-solo without its fast.calibration.verify (test_verify_calibration.py
+    # moves these boundaries with a temperature).
     assert config.LLM_BBOX_VERIFY_PASS == llm_boxes.LLM_BBOX_VERIFY_PASS == 7
-    loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), solo)
+    loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), unset_solo)
     attempt = loc.attempts[0]
     assert attempt.accepted is accepted and attempt.verify_score == score
     if not accepted:
@@ -1141,10 +1162,10 @@ def test_the_fast_verify_rule_at_its_boundaries(solo, monkeypatch, top, accepted
     (1, {"0": 1.0}, True, 1),
     (1, {"0": 0.2, "4": 0.8}, True, 5),
 ])
-def test_the_rule_and_the_acceptance_read_one_binding(solo, monkeypatch, line, top, accepted, score):
+def test_the_rule_and_the_acceptance_read_one_binding(unset_solo, monkeypatch, line, top, accepted, score):
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_VERIFY_PASS", line)
     assert llm_boxes._verify_fast_pass() == {"min": line, "marginal_min": line}
-    loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), solo)
+    loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[top]), unset_solo)
     assert loc.attempts[0].accepted is accepted and loc.attempts[0].verify_score == score
 
 

@@ -61,8 +61,8 @@ continuation) and rated by ``llm.answers.rate_hits``; a label one letter /
 digit per label, or a number code above the model's ``label_cap``
 (``llm.answers.readout_scheme``) rated by ``llm.answers.rate_label`` — a
 yesno / choice with ``options.answer.debias`` read twice, the labels as
-listed and reversed (label ``fast_reversed/<name>``), each calibrated, the
-answer their mean (``detail.answer.orders`` keeps each);
+listed and reversed (label ``fast_reversed/<name>``), the answer the mean of
+the two RAW readouts, never calibrated (``detail.answer.orders`` keeps each);
 adaptive, that readout and, when its signal is under
 ``fast.escalate_below_for(hits | label, kind)``, the answer's reasoned call on
 the escalation model (label ``escalate_answer/<name>``). A judged hits answer
@@ -985,8 +985,9 @@ async def _answer_readout(
         label ``fast_reversed/<name>``, kind ``fast``; the same scheme — its symbols name
         positions); either refused or capped raises that refusal, named by its order
         (``config.DEBIAS_READOUT_REFUSED``: fast fails the unit, adaptive escalates — a given
-        readout refused posts no reversed one); ``rate_label(reversed_readout=)`` calibrates
-        each, then reads their mean. The ``readout`` returned is the given order's.
+        readout refused posts no reversed one); ``rate_label(reversed_readout=)`` reads the
+        mean of the two RAW readouts — no calibration (the leaf was fitted on the given order
+        alone), so none is passed. The ``readout`` returned is the given order's.
 
     ``detail`` = ``detail.answer``.
 
@@ -1030,7 +1031,6 @@ async def _answer_readout(
             + FAST_UNIT_ERROR_FIX
         ) from exc
     codes = (scheme.code_lo, scheme.code_hi) if scheme.code_lo is not None else None
-    calibration = spec.fast.calibration_for("label", llm_answers.kind_of(answer))
 
     def label_prompt(reverse: bool) -> dict:
         return build_llm_prompt(
@@ -1044,7 +1044,9 @@ async def _answer_readout(
             label_prompt(False), labels=scheme.symbols, label=f"fast/{name}", model=spec,
             codes=codes,
         )
-        rated = llm_answers.rate_label(readout, scheme, answer, judged=judged, calibration=calibration)
+        rated = llm_answers.rate_label(
+            readout, scheme, answer, judged=judged,
+            calibration=spec.fast.calibration_for("label", llm_answers.kind_of(answer)))
         # Its own line: the rating's prints a score with %d, which an unjudged
         # label does not have.
         logger.info(
@@ -1056,7 +1058,9 @@ async def _answer_readout(
     # Debiased (options.answer.debias): the labels as listed, then reversed — each its own
     # readout, posted once, in that order (the second shares the first's cached prefix: the
     # prompts differ only in the list). Either refused or capped is the readout's failure
-    # (named by its order); the answer is the mean of the two, each calibrated first.
+    # (named by its order); the answer is the mean of the two RAW readouts — no calibration:
+    # the kind's leaf was fitted on the given order alone and describes neither the reversed
+    # readout nor the mean.
     given_order, reversed_order = DEBIAS_ORDERS
     given = await _order_readout(
         label_prompt(False), scheme, label=f"fast/{name}", spec=spec, codes=codes,
@@ -1064,8 +1068,7 @@ async def _answer_readout(
     reversed_ = await _order_readout(
         label_prompt(True), scheme, label=f"fast_reversed/{name}", spec=spec, codes=codes,
         order=reversed_order)
-    rated = llm_answers.rate_label(given, scheme, answer, judged=judged, calibration=calibration,
-                                   reversed_readout=reversed_)
+    rated = llm_answers.rate_label(given, scheme, answer, judged=judged, reversed_readout=reversed_)
     logger.info(
         "llm_eval: '%s' debiased label fast readouts (%s) on %s → %r (%s, confidence %d, "
         "coverage %.3f / %.3f)", name, scheme.kind, spec.id, rated["label"], rated["verdict"],
@@ -1255,6 +1258,8 @@ async def _adaptive(
     typed = answer is not None
     threshold = opts.get("escalate_below")
     if threshold is None:
+        # A debiased label answer reads its kind's leaf too (no leaf of its own) — a threshold
+        # chosen on CALIBRATED given-order readouts, applied to the raw mean (API.md § Debias).
         threshold = (spec.fast.escalate_below_for(answer["type"], llm_answers.kind_of(answer))
                      if typed else spec.fast.escalate_below_for("rating"))
     escalation = llm_models.get_registry().escalation

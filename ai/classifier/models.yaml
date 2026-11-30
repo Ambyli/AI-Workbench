@@ -379,14 +379,26 @@ models:
     max_concurrent: 6
     # ~15k tokens: a long contract cannot crowd out the image or the answer.
     text_char_budget: 60000
-    # Probed 2026-10-22 (vLLM 0.29, spec decode, reasoning parser): logprobs
-    # come back, `10` is ONE token, the stream includes the reasoning. Shadow:
-    # the headline stays the stated number until a calibration is fitted.
-    # number_tokens is pinned to what /tokenize showed: under `auto`, when `10`
-    # is not among a position's top tokens a `1` alternative cannot be told
-    # from the start of `10` and is reported unresolved (a lower bound); pinned,
-    # it is score 1 exactly.
-    confidence: {method: logprobs, logprobs: {number_tokens: single}}
+    # Measured on the ZT-603 evaluation set (run 1, 2026-11-16, 427 scored
+    # pairs): muse reasons before it scores, so its score token is near-certain
+    # on every answer (mean 0.9995) and the logprob signals carry nothing
+    # (AUROC 0.50) while costing ~400 KB per response. Its STATED confidence
+    # tracks correctness (AUROC 0.88), so it is the signal: method stated, and
+    # the headline is that number through an isotonic fit (ZT-603 phase 5:
+    # tune 287 scored pairs; holdout 140 Brier 0.057 -> 0.050, ECE 0.080 ->
+    # 0.073; human labels Brier 0.048 -> 0.033). Re-fit after a model, prompt
+    # or reasoning change.
+    confidence:
+      method: stated
+      headline: calibrated
+      calibration:
+        signal: stated
+        points: [[0.35, 0.0], [0.45, 0.0], [0.55, 0.0], [0.61, 25.0], [0.65, 50.0],
+                 [0.7075, 50.0], [0.8239, 80.5556], [0.9422, 91.7431], [0.9794, 97.9592],
+                 [0.99, 100.0]]
+        n: 287
+        fitted_on: "2026-11-30"
+        ground_truth: mixed
     # No `fast` block: its template's lowest reasoning level is `low` — the
     # reasoning cannot be turned off, so options.mode "fast" (and the box
     # loop's options.boxes.mode "fast") is a 400 here.
@@ -550,9 +562,28 @@ models:
       # held on the 140-pair holdout (adaptive 88.6% vs muse 89.3%, floor
       # 88.3%, 9.3% escalated, 1.75 vs 4.53 model-seconds a page). Re-fit
       # after a model, prompt or template change.
+      # verify: the box loop's fast verify readout (options.boxes.mode fast),
+      # fitted 2026-11-30 by bin/grounding_experiment.py --fit-verify on the
+      # ZT-527 first set's loop-only fast attempts (563), checked on the
+      # holdout's (306): log loss 0.774 -> 0.413, ECE 0.156 -> 0.116, Brier
+      # 0.154 -> 0.125, every holdout accept / reject unchanged (so no re-gate:
+      # the user's call, 2026-11-30). The raw readout is overconfident.
+      # label.yesno: a yes / no label answer's readout, Platt-fitted 2026-11-30
+      # by bin/confidence_calibration.py --mode fast --answer yesno on the
+      # evaluation set's presence pairs (tune 271 labelled: ECE 0.043 -> 0.019,
+      # Brier 0.103 -> 0.083; holdout 129: accuracy 83.0% -> 86.8%, Brier
+      # 0.130 -> 0.099). The positive bias corrects the raw readout's lean to
+      # "no": it favours the SECOND-listed label (lean -0.087; the answer flips
+      # on 13% of pairs when the labels are reversed — options.answer.debias).
+      # escalate_below 80: tune's suggestion (50) missed the holdout check by 5
+      # points (muse 93.0% there); at 80 adaptive reached 90.8% on tune (muse
+      # 88.6%) and 91.5% on holdout, escalating 17-19% (the user's call).
       calibration:
         rating: {temperature: 1.834, n: 287, fitted_on: "2026-11-16", ground_truth: mixed}
-      escalate_below: {rating: 50}
+        verify: {temperature: 3.3636, n: 563, fitted_on: "2026-11-30", ground_truth: zt527}
+        label:
+          yesno: {temperature: 1.2798, bias: 1.1695, n: 271, fitted_on: "2026-11-30", ground_truth: mixed}
+      escalate_below: {rating: 50, label: {yesno: 80}}
       # The number path (a fast hits count written out, every digit branch the
       # model did not write resolved by a prefilled continuation readout).
       # Probed on the box 2026-11-17 (zt603_3b_probe.sh, synthetic dot pages):

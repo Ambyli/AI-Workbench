@@ -188,8 +188,10 @@ in BOTH orders (``order_stability``; the summary's ``order_stability``): the fli
 likelier label differs between the orders), the mean total variation of the two
 distributions (``|ΔP(yes)|`` for yes / no), the first-position lean (the mean over both
 orders of P(the first-listed label) − 1 / labels: positive = the model favours whatever is
-listed first) and, for the given, the reversed and the debiased (their mean, F3) answer,
-raw and calibrated, the strict accuracy, AUROC, ECE and Brier. A split is one run here
+listed first) and the strict accuracy, AUROC, ECE and Brier of four answers: the given
+readout raw and calibrated (production without debias), the reversed readout raw, and the
+debiased answer — the mean of the two RAW readouts, production's debiased answer, which is
+never calibrated (``llm.answers.debiased_distribution``). A split is one run here
 (each split is its own ``--docs``); the records hold everything the total over several runs
 needs. Each record keeps both readouts' own data — ``readouts.given`` / ``.reversed``:
 ``readout`` (``ok`` | ``incomplete`` | ``cap`` | ``error`` | ``not_posted``), ``probs`` /
@@ -1854,12 +1856,16 @@ def _label_judged(rec: dict, p: list[float]) -> dict:
 
 
 def _rate_label_record(rec: dict, order: str, calibration: Any = None) -> dict:
-    """``{index, confidence}`` of a recorded readout (``order``, or ``"debiased"``: the mean of
-    the two, each calibrated first — F3) under ``calibration``."""
-    if order == "debiased":
-        g, r = _label_dist(rec, GIVEN, calibration), _label_dist(rec, REVERSED, calibration)
-        return _label_judged(rec, [(a + b) / 2.0 for a, b in zip(g, r)])
+    """``{index, confidence}`` of a recorded readout (``order``: given or reversed) under
+    ``calibration``."""
     return _label_judged(rec, _label_dist(rec, order, calibration))
+
+
+def _rate_debiased_record(rec: dict) -> dict:
+    """``{index, confidence}`` of a record's debiased answer, as production forms it: the mean
+    of its two RAW readouts (``llm.answers.debiased_distribution``) — never calibrated."""
+    return _label_judged(rec, llm_answers.debiased_distribution(_label_dist(rec, GIVEN),
+                                                                _label_dist(rec, REVERSED)))
 
 
 def _p_yes(rec: dict) -> float:
@@ -2073,11 +2079,17 @@ def order_stability(records: list[dict], calibration: Any = None) -> dict:
       ``first_position_lean``  the mean over both orders of P(the first-listed label) − 1 / the
                                labels (raw): positive = the first-listed is favoured, what
                                debias cancels;
-      ``accuracy``             for ``given`` / ``reversed`` / ``debiased`` (their mean, each
-                               calibrated first — F3) × ``raw`` / ``calibrated``
-                               (``calibration``; None = raw): ``_metrics`` of each answer's
-                               confidence against the label being right, over the units that
-                               also have a truth (``labelled``).
+      ``accuracy``             ``_metrics`` of each answer's confidence against the label being
+                               right, over the units that also have a truth (``labelled``), in
+                               this order: ``given_raw`` and ``given_calibrated``
+                               (``calibration``; None = raw) — production's answer without
+                               debias, on an entry without and with the kind's leaf —,
+                               ``reversed_raw`` (the reversed readout alone, beside them for
+                               the lean) and ``debiased_raw`` (the mean of the two raw
+                               readouts: production's debiased answer, never calibrated). No
+                               reversed or debiased row is calibrated: the leaf is fitted on
+                               the given order, and production applies it to the given
+                               readout of an undebiased answer only.
 
     Aggregates only, rounded; a split with no paired unit has null rates."""
     paired = [r for r in records
@@ -2092,12 +2104,17 @@ def order_stability(records: list[dict], calibration: Any = None) -> dict:
         n = len(g)
         lean += [g[0] - 1.0 / n, v[n - 1] - 1.0 / n]          # the first-listed in each order
     labelled = [r for r in paired if r["truth"] is not None]
+    rows = {
+        "given_raw": lambda r: _rate_label_record(r, GIVEN),
+        "given_calibrated": lambda r: _rate_label_record(r, GIVEN, calibration),
+        "reversed_raw": lambda r: _rate_label_record(r, REVERSED),
+        "debiased_raw": _rate_debiased_record,
+    }
     accuracy = {}
-    for variant, cal in (("raw", None), ("calibrated", calibration)):
-        for order in (GIVEN, REVERSED, "debiased"):
-            rated = [(_rate_label_record(r, order, cal), r) for r in labelled]
-            accuracy[f"{order}_{variant}"] = _metrics([x["confidence"] / 100.0 for x, _ in rated],
-                                                      [x["index"] == r["truth"] for x, r in rated])
+    for row, rate in rows.items():
+        rated = [(rate(r), r) for r in labelled]
+        accuracy[row] = _metrics([x["confidence"] / 100.0 for x, _ in rated],
+                                 [x["index"] == r["truth"] for x, r in rated])
     return {
         "units": len(paired),
         "labelled": len(labelled),
@@ -2270,6 +2287,8 @@ def _print_label_summary(summary: dict) -> None:
             continue
         print(f"  {name:<22}{row['n']:>6}{_fmt(row['accuracy'], '.3f'):>8}"
               f"{_fmt(row['auroc'], '.3f'):>8}{_fmt(row['ece'], '.3f'):>8}{_fmt(row['brier'], '.3f'):>8}")
+    print("  given_calibrated is the service's answer without debias, debiased_raw its answer with "
+          "debias (the two raw readouts' mean, never calibrated)")
     if block is None:
         print("\nNo calibration: no labelled unit had a complete given-order readout.")
         _print_threshold_check(summary)

@@ -626,8 +626,6 @@ def test_keys_may_repeat_on_assess_but_are_unique_in_a_reference():
 
 
 def test_reference_resolves_only_when_sent():
-    from config import REFERENCE_POSITION_MIN_IOU
-
     plain = CriterionInput(name="has a roof").resolved_options()
     assert "reference" not in plain
     guided = CriterionInput(name="has a roof", options={"reference": {}}).resolved_options()
@@ -637,8 +635,7 @@ def test_reference_resolves_only_when_sent():
     located = CriterionInput(name="has a roof", options={
         "hint": "presence", "boxes": True, "reference": {}}).resolved_options()
     assert located["reference"] == {"criterion": "has a roof", "combine": "any", "boxes": {
-        "ask": False, "refine": False, "verify": False, "text": False, "position": "off",
-        "min_iou": REFERENCE_POSITION_MIN_IOU}}
+        "ask": False, "refine": False, "verify": False, "text": False}}
     cv = CriterionInput(name="has a house", type="cv",
                         options={"reference": {"criterion": "a house", "combine": "mean"}})
     assert cv.resolved_options()["reference"]["criterion"] == "a house"
@@ -650,17 +647,15 @@ def test_reference_resolves_only_when_sent():
     ({"name": "sharpness", "type": "cv", "options": {"reference": {}}}, "OpenCV detector"),
     ({"name": "has a house", "type": "cv", "options": {"fallback": "detector", "reference": {}}},
      "the detector service"),
-    ({"name": "x", "options": {"reference": {"boxes": {"position": "check"}}}},
+    ({"name": "x", "options": {"reference": {"boxes": {"ask": True}}}},
      "runs only with options.boxes (true, or an object of loop settings)"),
     ({"name": "x", "options": {"hint": "quality", "boxes": True,
-                               "reference": {"boxes": {"position": "check"}}}}, "hint 'quality'"),
+                               "reference": {"boxes": {"ask": True}}}}, "hint 'quality'"),
     ({"name": "x", "options": {"reference": {"position": "check"}}},
      "options.reference.position: Extra inputs are not permitted"),
     ({"name": "x", "type": "cv", "options": {"reference": {"boxes": {}}}},
      "llm fallback runs without boxes"),
     ({"name": "x", "options": {"reference": {"combine": "sum"}}}, "combine"),
-    ({"name": "x", "options": {"hint": "presence", "boxes": True,
-                               "reference": {"boxes": {"min_iou": 2}}}}, "min_iou"),
     ({"name": "x", "options": {"reference": {"guide": True}}}, "guide"),
 ])
 def test_bad_references_are_refused(criterion, fragment):
@@ -669,21 +664,13 @@ def test_bad_references_are_refused(criterion, fragment):
     assert fragment in validation_message(exc.value)
 
 
-def test_position_check_with_boxes_is_accepted():
-    c = CriterionInput(name="x", options={"hint": "presence", "boxes": True, "reference": {
-        "boxes": {"position": "check", "min_iou": 0.5}}})
-    assert c.reference_options()["boxes"]["position"] == "check"
-    assert c.reference_options()["boxes"]["min_iou"] == 0.5
-
-
 def test_criterion_types_has_a_reference_block():
     from config import REFERENCE_MAX_PER_CRITERION
 
     block = criterion_types()["reference"]
     assert block["options_schema"]["additionalProperties"] is False
     assert set(block["defaults"]) == {"criterion", "combine", "boxes"}
-    assert set(block["defaults"]["boxes"]) == {
-        "ask", "refine", "verify", "text", "position", "min_iou"}
+    assert set(block["defaults"]["boxes"]) == {"ask", "refine", "verify", "text"}
     assert block["guided"] == config.REFERENCE_GUIDED_ONLY_WITH
     assert block["caps"]["max_per_criterion"] == REFERENCE_MAX_PER_CRITERION
     # Images per prompt is per MODEL now (GET /models), not a global cap.

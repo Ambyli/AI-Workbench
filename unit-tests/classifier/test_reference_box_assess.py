@@ -359,14 +359,13 @@ def _entry(attempts, *, examples=(), steps=("ask", "verify"), status="ok"):
         "options_used": {"boxes": {"mode": "reasoned", "max_attempts": 3, "refine": "grid",
                                    "verify_partial": False, "verify_min_span": 0.0},
                          "reference": {"criterion": USAGE, "combine": "any", "boxes": {
-                             "ask": True, "refine": False, "verify": True, "text": False,
-                             "position": "off", "min_iou": 0.3}}},
+                             "ask": True, "refine": False, "verify": True, "text": False}}},
         "detail": {"reference": {"applied": True, "examples": [
             {"polarity": p} for p in examples], "calls": [{"reason": "never copied"}]}},
     }
     if examples:
         entry["localization"]["references"] = [{
-            "item": 0, "applied": True, "ask_images": "composite",
+            "item": 0, "applied": True,
             "examples": [{"reference_id": f"r{i}", "polarity": p}
                          for i, p in enumerate(examples)],
             **{s: s in steps for s in ("ask", "refine", "verify")}, "note": None}]

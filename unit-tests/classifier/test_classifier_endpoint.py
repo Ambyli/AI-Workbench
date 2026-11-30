@@ -449,8 +449,7 @@ def test_criterion_types_describes_every_type(client):
     assert set(body["box_loop"]["options"]) == {
         "boxes.mode", "boxes.max_attempts", "boxes.refine", "boxes.verify_partial",
         "boxes.verify_min_span", "reference.boxes.ask", "reference.boxes.refine",
-        "reference.boxes.verify", "reference.boxes.text", "reference.boxes.position",
-        "reference.boxes.min_iou"}
+        "reference.boxes.verify", "reference.boxes.text"}
     assert body["types"]["cv"]["defaults"]["fallback"] == "llm"  # no DETECTOR_URL here
     assert "aggregate" in body and "rules" in body["aggregate"]
 

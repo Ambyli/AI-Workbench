@@ -683,9 +683,8 @@ def test_box_examples_composites_for_the_ask_crops_for_refine_and_verify(monkeyp
 
     refs = _job_refs(monkeypatch)
     spec = SimpleNamespace(max_images_per_prompt=3)     # a stub ModelSpec
-    bg = asyncio.run(refs.box_examples(_guide(_framed("fail"), _framed("pass")), spec,
-                                       position_check=False))
-    assert bg.ask_images == "composite" and bg.note is None
+    bg = asyncio.run(refs.box_examples(_guide(_framed("fail"), _framed("pass")), spec))
+    assert bg.note is None
     assert [(e.verdict, e.crop, e.image_b64) for e in bg.ask] == [
         ("PASS", False, "COMP-r-pass"), ("FAIL", False, "COMP-r-fail")]
     assert [(e.verdict, e.crop, e.image_b64) for e in bg.crops] == [
@@ -696,14 +695,9 @@ def test_box_examples_composites_for_the_ask_crops_for_refine_and_verify(monkeyp
         {"reference_id": "r-fail", "criterion": LOGO, "polarity": "fail",
          "composite": "c.the-utilitys-logo-0a1b.jpg"},
     ]
-    # Under the position check the ask is shown the crops too.
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass")), spec, position_check=True))
-    assert bg.ask_images == "crop"
-    assert [(e.crop, e.image_b64) for e in bg.ask] == [(True, "CROP-r-pass")]
     # Two images: one PASS-side example.
     bg = asyncio.run(refs.box_examples(_guide(_framed("fail"), _framed("pass")),
-                                       SimpleNamespace(max_images_per_prompt=2),
-                                       position_check=False))
+                                       SimpleNamespace(max_images_per_prompt=2)))
     assert [e.verdict for e in bg.ask] == ["PASS"]
 
 
@@ -713,21 +707,18 @@ def test_box_examples_drops_what_cannot_be_loaded_and_never_raises(monkeypatch):
 
     spec = SimpleNamespace(max_images_per_prompt=3)
     refs = _job_refs(monkeypatch, gone={"r-pass"}, no_page={"r-fail"})
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec,
-                                       position_check=False))
+    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec))
     assert bg.ask == [] and bg.crops == [] and bg.records == []
     assert bg.note.startswith("no example could be loaded for the box loop")
     assert "r-pass: reference r-pass was deleted after" in bg.note
     assert "r-fail: its page image (page.jpg) is missing" in bg.note
     # One lost of two: the other is shown at EVERY step, and the note says so.
     refs = _job_refs(monkeypatch, no_page={"r-fail"})
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec,
-                                       position_check=False))
+    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec))
     assert _ids(bg.records) == ["r-pass"] and len(bg.ask) == len(bg.crops) == 1
     assert bg.note.startswith("dropped from the box loop, could not be loaded — r-fail")
     # Nothing selectable: box_selection's note.
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass", whole=True)), spec,
-                                       position_check=False))
+    bg = asyncio.run(refs.box_examples(_guide(_framed("pass", whole=True)), spec))
     assert bg.ask == [] and "whole-page" in bg.note
 
 

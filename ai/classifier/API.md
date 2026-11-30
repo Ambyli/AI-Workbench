@@ -381,8 +381,8 @@ ai/classifier/
                        combined, or one fast readout, or an adaptive readout and — when
                        unsure — its escalation), then maybe the box loop
     references.py      a job's reference plan (JobReferences): which examples guide which
-                       criterion, the `auto` selection call per item, the position check, the
-                       result block — and the reference page's description call
+                       criterion, the `auto` selection call per item, the result block — and
+                       the reference page's description call
     detector_eval.py   the `detector` evaluator
     scheduler.py       (criterion, item) units, per-item dependency gating, the per-job unit cap,
                        error isolation
@@ -463,8 +463,8 @@ config → logger / metrics / utils / db → api.criterion_options → api.schem
 ```
 
 `references` never imports `analysis` or `llm`: the pipeline side of
-references (the guided calls, the selection, the position check, the
-description) is `analysis.references`, and `llm.prompts.ReferenceExample` is
+references (the guided calls, the selection, the description) is
+`analysis.references`, and `llm.prompts.ReferenceExample` is
 a plain dataclass, so the model layer never sees a reference object.
 
 `analysis` may import `regions`, `llm`, `cv` and `detector`; `regions` must
@@ -949,8 +949,7 @@ image and the classifier's pydantic floor is 2.11 (`serialize_by_alias`), so
   — the old name is not read, and the compose file passes only the new one,
   so the container never sees the old name and **nothing warns**: check the
   box `.env` by hand. The new one bounds a hits `pass.min` / `up_to` on text
-  and llm criteria (default 1000). If `CLASSIFIER_REFERENCE_POSITION_CAP` is 7 or more there, a position
-  miss now caps at 6 ([§ The position check](#the-position-check)).
+  and llm criteria (default 1000).
 * **The queue.** Payloads are now `schema: 4`. Every job still queued (or
   retried) when the new container starts fails as a stale payload ("this
   job's payload has schema 3, … resubmit the request") — without the bump, every queued job
@@ -1137,6 +1136,47 @@ make up classifier`): queued phase-4 jobs fail on the older runner (schema 5
 build stores the object shape, which the older build cannot inherit (a 500 —
 send `criteria`, or re-create the reference); stored results keep the
 phase-4 shapes until the TTL sweeps them.
+
+**The position check is removed** (`options.reference.boxes.position` /
+`.min_iou`; [§ References](#references)). A reference's regions are
+EXAMPLES the model is shown — composites, crops, captions — and never a
+place a candidate's box is compared with: two documents' layouts differ. No
+vLLM change, no `models.yaml` change. Before `make build classifier && make
+up classifier` (a recreate):
+
+* **Drain the queue first.** Payloads are now `schema: 6`: a `schema: 5`
+  dump of every `options.reference.boxes` object carries `position` and
+  `min_iou`, which this build refuses, so a job left in the queue fails with
+  *this job's payload has schema 5, and this classifier runs schema 6;
+  resubmit the request*. Wait for `classifier_job_queue_depth` to reach 0
+  (`GET /jobs?phase=pending` empty), then recreate.
+* **The box's `.env`.** Remove `CLASSIFIER_REFERENCE_POSITION_MIN_IOU`,
+  `CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET` and
+  `CLASSIFIER_REFERENCE_POSITION_CAP` with their comment block, and reword the
+  `CLASSIFIER_REFERENCE_BOX_ASK` comment (the ask sees composites) — as
+  `.env.example`. Nothing reads them, and the compose file no longer passes
+  them.
+* **The guided ask always sees composites.** A criterion that sent
+  `position: "check"` with the ask step on was shown the examples' region
+  crops in its ask; every guided ask is now shown the composites. No other
+  prompt changes (the reasoned box prompts are pinned by hash).
+* **What changes for callers:** `options.reference.boxes.position` /
+  `.min_iou` are pydantic's plain unknown-key 400 (*criteria.0:
+  options.reference.boxes.position: Extra inputs are not permitted*), never a
+  named one; no score is capped by a box's position any more;
+  `options_used.reference.boxes` is
+  `{ask, refine, verify, text}`; `detail.reference` drops `position`;
+  `result.references.criteria[*]` (and `references.json`'s
+  `summary.criteria[*]`) drop `position`; `localization.references[]` drops
+  `ask_images` (the ask is shown composites whenever `ask` is `true`);
+  `GET /criterion-types` drops `reference.position`, the
+  `box_loop.options` lines `reference.boxes.position` / `.min_iou` and
+  `box_loop.service_defaults.reference.boxes.min_iou`; the 400 for
+  `position: "check"` against a whole-page example is gone. No known caller
+  sends `position`: the Operations Assistant sent none in the last 14 days,
+  and route-policy lists no references.
+* **Rolling BACK** needs the queue empty too (the older runner refuses
+  `schema: 6` as stale).
 
 ---
 
@@ -1908,9 +1948,9 @@ always there: the full resolved loop object `{mode, max_attempts, refine,
 verify_partial, verify_min_span}` (`mode` `"reasoned"` when unset,
 `max_attempts` the cap it was held to) with the loop on, `null` with it off;
 and `reference` exactly when the criterion is guided — `{criterion, combine,
-boxes}`, its `boxes` the resolved `{ask, refine, verify, text, position,
-min_iou}` (the steps and `text` `false` under `boxes.mode` fast) with the loop
-on, `null` with it off: each the criterion's value, else this container's
+boxes}`, its `boxes` the resolved `{ask, refine, verify, text}` (the steps
+and `text` `false` under `boxes.mode` fast) with the loop on, `null` with it
+off: each the criterion's value, else this container's
 service default — the value the loop ran with (or would have, had it run).
 `options.model` appears there only when sent; the model that
 actually answered is `detail.model`. `options.mode` too appears there (and as
@@ -2144,8 +2184,6 @@ has it too, through the llm shape:
                 "region": "whole_page", "call": 0}],
   "calls": [{"call": 0, "images": 3, "score": 9, "verdict": "PASS", "confidence": 80,
              "verdict_probability": 0.97, "reason": "…", "chosen": true, "error": null}],
-  "position": {"status": "miss", "iou": 0.04, "center_offset": 0.41, "min_iou": 0.3,
-               "max_offset": 0.15, "reference_id": "r1a2b3c4d5e6f", "capped_from": 9},
   "note": null
 }
 ```
@@ -2154,9 +2192,9 @@ has it too, through the llm shape:
 reference, an empty `auto` pool, a failed selection, or a fast, adaptive,
 hits or label criterion, which references never guide) when the criterion
 scored without an example. `examples[].call` is the call it was
-shown in (`null` past the call cap); `calls[].images` counts the candidate;
-`position` is `null` unless `options.reference.boxes.position` is `check`. It is
-**not** a stable key: under `mean` it is only in `items[]`.
+shown in (`null` past the call cap); `calls[].images` counts the candidate.
+`detail.reference` is **not** a stable key: under `mean` it is only in
+`items[]`.
 `calls[].verdict_probability` is that call's measured probability of its own
 verdict (`null` when its model measures nothing — see `detail.confidence`).
 
@@ -2698,20 +2736,17 @@ loop (`boxes`):
 |---|---|---|
 | `criterion` | unset — then the `key`, else the name, decides (`options_used` shows the name) | Which reference criterion is the example, by NAME (case-insensitive); it **wins over `key`** — rule 1 of the [matching order](#how-a-criterion-finds-its-examples--the-matching-order). Named but in no listed reference: a 400 |
 | `combine` | `any` | How several examples' answers become one: `any` the best (with its reason), `all` the lowest, `mean` the rounded mean (verdict from it; Python rounding, so 6.5 → 6) |
-| `boxes` | unset: each key its service default (below) | The [box loop](#the-llm-enforcement-loop)'s reference settings, an object of the six keys below, each optional. Needs `options.boxes` (true or an object; a 400 otherwise — *options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); refused on `cv` (its llm fallback never locates). Under `options.boxes.mode: "fast"` the loop is never shown examples: a step or `text` SENT `true` is a 400, and an env-default step resolves `false` |
+| `boxes` | unset: each key its service default (below) | The [box loop](#the-llm-enforcement-loop)'s reference settings, an object of the four keys below, each optional. Needs `options.boxes` (true or an object; a 400 otherwise — *options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); refused on `cv` (its llm fallback never locates). Under `options.boxes.mode: "fast"` the loop is never shown examples: a step or `text` SENT `true` is a 400, and an env-default step resolves `false` |
 
-**`options.reference.boxes`** — `{ask, refine, verify, text, position,
-min_iou}`:
+**`options.reference.boxes`** — `{ask, refine, verify, text}`:
 
 | Field | Default | Meaning |
 |---|---|---|
-| `ask` / `refine` / `verify` | `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the examples (a step left out keeps its default). `ask` sees the composites (region crops under `position: "check"`), `refine` and `verify` the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`. **Same calls, more images**: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL), and a guided ask loses the prefix cache it shares with the page's other criteria. [§ What the model is shown](#what-the-model-is-shown-and-what-it-costs) |
+| `ask` / `refine` / `verify` | `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the examples (a step left out keeps its default). `ask` sees the composites, `refine` and `verify` the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`. **Same calls, more images**: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL), and a guided ask loses the prefix cache it shares with the page's other criteria. [§ What the model is shown](#what-the-model-is-shown-and-what-it-costs) |
 | `text` | `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region (*"The outlined area reads: "Amount due $193.33"."*), OCR'd from the reference's page once per job (no model call; one OCR pass per example under `CLASSIFIER_OCR_WORKERS`), cut to 80 characters. Only matters when a step is on |
-| `position` | `off` | `check` = [the position check](#the-position-check) below, with hint `presence` / `auto`. Allowed under `boxes.mode: "fast"` — it shows the model nothing; it compares the ACCEPTED box with the examples' regions |
-| `min_iou` | `CLASSIFIER_REFERENCE_POSITION_MIN_IOU` (0.3) | Overlap that counts as a position hit |
 
 `options_used.reference` appears exactly when the criterion is guided:
-`{criterion, combine, boxes}`, its `boxes` the full resolved six-key object
+`{criterion, combine, boxes}`, its `boxes` the full resolved four-key object
 with the loop on — the criterion's values, else the service defaults, so the
 env-default steps that ran are visible on every guided criterion (`false`
 under `boxes.mode: "fast"`) — and `null` with the loop off.
@@ -2753,7 +2788,7 @@ step on shows its calls the criterion's examples
 
 | Step (`reference.boxes.*`; service default) | Call | Shown before the candidate |
 |---|---|---|
-| `ask` (`CLASSIFIER_REFERENCE_BOX_ASK`) | ask | the examples' **composites** — the reference page with the feature outlined: *"REFERENCE EXAMPLE — 'the utility's logo' was PASS here; the coloured box outlines it."* Under `position: "check"` their **region crops** instead (below) |
+| `ask` (`CLASSIFIER_REFERENCE_BOX_ASK`) | ask | the examples' **composites** — the reference page with the feature outlined: *"REFERENCE EXAMPLE — 'the utility's logo' was PASS here; the coloured box outlines it."* |
 | `refine` (`CLASSIFIER_REFERENCE_BOX_REFINE`) | refine | the examples' **region crops** — each reference's ORIGINAL page cut around its first region, padded by `CLASSIFIER_LLM_BBOX_CROP_PAD`, no outline: *"REFERENCE EXAMPLE (from another document) — a crop showing 'the utility's logo' (PASS there)."* |
 | `verify` (`CLASSIFIER_REFERENCE_BOX_VERIFY`) | verify | the same region crops; the question becomes *"Is this visible in the CANDIDATE crop: …?"*, still 1–10, with the reason written first (below) |
 
@@ -2772,11 +2807,6 @@ What the loop may be shown is chosen once per unit, after the gate passed:
   three images.** With no PASS-side example, an eligible FAIL is shown alone
   at three images. At two images only a PASS-side example is shown. Every
   attempt shows the same examples.
-* **The ask under the position check sees crops, not composites.** A crop
-  shows the feature without the page around it, so the ask cannot be nudged
-  toward the example's spot. The check then compares the accepted box with
-  those examples' own regions, so it cannot pass on its own guidance.
-  Callers change nothing.
 * **Loading an example never fails the unit.** A reference deleted after
   submit, or a `page.jpg` that is missing or does not decode, drops that
   example from every step, with a note. The score is final by then.
@@ -2859,37 +2889,11 @@ the first attempt saves the retries (the hard amount-due pages fell from
 8.1 calls per run to 3.9). After turning an option on, watch
 `classifier_llm_call_seconds{kind="ask"}` (and `refine` / `verify`).
 
-### The position check
-
-For layouts — bills, forms — where WHERE the feature is matters as much as
-whether it is there. `options.reference.boxes.position: "check"` on an
-`llm` criterion with `options.boxes` (either box mode — the check shows the
-model nothing, so a `boxes.mode: "fast"` loop's accepted box is checked
-exactly as a reasoned one's): after the box loop, the unit's ACCEPTED
-box and each PASS-side example's regions are normalised to their own page
-(`common.vision.normalize_region`) and compared pair by pair — the best IoU,
-and the smallest centre distance / √2. No model call.
-
-| `status` | When | Effect |
-|---|---|---|
-| `hit` | IoU ≥ `options.reference.boxes.min_iou`, **or** offset ≤ `CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET` (0.15) | None |
-| `miss` | Neither | The score is capped at `min(CLASSIFIER_REFERENCE_POSITION_CAP (5), the criterion's pass.min − 1)`, at least 1 — always under the criterion's own PASS line — as `min(score, cap)`, so **a cap never raises a score**; the verdict recomputed under the criterion's pass block, `capped_from` set, the reason extended, and `detail.unit` the capped score (a point). A block whose `min` is 1 PASSes every score, so its cap cannot demote |
-| `unlocated` | The loop accepted no box | None |
-| `no_reference_region` | No PASS-side example has a region | None |
-
-A `score: false` criterion reports the check and changes nothing. A `check`
-against an example that is the whole page is a 400 at submit (explicit ids).
-The check stays independent of what the loop was shown. With the ask step
-on (`reference.boxes.ask`, or its default `CLASSIFIER_REFERENCE_BOX_ASK`),
-the ask of a `check` criterion is shown the
-examples' region crops, never their composites, so it cannot copy the
-example's position. The check reads only the examples' stored regions.
-
 ### Refusals at submit
 
 | Status | Rule |
 |---|---|
-| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits or label answer (`options.answer` — a reference records reasoned 1-10 answers); `reference.boxes.position: "check"` with hint `quality`; an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `position: "check"` against a whole-page example; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
+| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits or label answer (`options.answer` — a reference records reasoned 1-10 answers); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
 | 409 | A listed reference is not `ready` (`pending` or `failed`) |
 
 ### Retention
@@ -3806,8 +3810,7 @@ or **reported** under `score: false` without one:
   (equal: no MARGINAL band). Every rating verdict of the criterion is read
   against its block — the unit's, each aggregate level's, the
   [`depends_on` gate](#dependencies)'s, the [box loop](#the-llm-enforcement-loop)'s
-  presence gate, the [position check](#the-position-check)'s cap, a reference
-  example's caption, adaptive's signal — and compared EXACTLY on the
+  presence gate, a reference example's caption, adaptive's signal — and compared EXACTLY on the
   unrounded score, a decimal line as the decimal sent (`7.4` is 37/5, so a
   closeness of 7.4 PASSes a `min` of 7.4). The rubric the model is asked
   (`options.hint`) does not move: the pass block is the caller's judgement on
@@ -4593,7 +4596,7 @@ Inside `job.result`, `schema_version: 3` — here for a two-page invoice plus a
 | `page_geometry` | One entry per item, each with its `item`; `page` equals `item` (the global index the layers are drawn on). An item with no page image (.txt / .docx) has `width` / `height` / `working_scale` / `pdf_points` `null`; `pdf_points` is also `null` for an image or an SVG page |
 | `detector` | What the open-vocabulary detector did for the whole job |
 | `artifacts` | The job's files — each [labelled](#file-labels) with `kind`, `format`, `item`, `document`, `criteria`, exactly as the manifest endpoint labels them — and, under `items`, each item's combined layer URLs (items with a page image only) |
-| `references` | `null` when the request listed none. Otherwise `{mode: explicit \| auto, requested, pool (auto: the ids fixed at submit; else null), pool_truncated, resolved (the ids used — auto: those some item's selection kept), inherited, criteria: {name: {matched, matched_by: criterion \| key \| name, combine, position (its `options.reference.boxes.position`; `off` with the loop off), examples: [{reference_id, criterion, polarity, expected}]}}, selection: [{item, status: ok \| failed \| skipped, matches: [{id, confidence, reason}], dropped, error, reason}], calls (guided scoring calls — the box loop's guided calls are in `references.json`, not counted here), selection_calls}`. Under `auto`, `criteria[*].examples` is empty — each item's picks are in `selection` and each unit's `detail.reference`. `matched_by` is the [matching order](#how-a-criterion-finds-its-examples--the-matching-order) rule that applied and `matched` its value (a reference criterion's name, or the key) |
+| `references` | `null` when the request listed none. Otherwise `{mode: explicit \| auto, requested, pool (auto: the ids fixed at submit; else null), pool_truncated, resolved (the ids used — auto: those some item's selection kept), inherited, criteria: {name: {matched, matched_by: criterion \| key \| name, combine, examples: [{reference_id, criterion, polarity, expected}]}}, selection: [{item, status: ok \| failed \| skipped, matches: [{id, confidence, reason}], dropped, error, reason}], calls (guided scoring calls — the box loop's guided calls are in `references.json`, not counted here), selection_calls}`. Under `auto`, `criteria[*].examples` is empty — each item's picks are in `selection` and each unit's `detail.reference`. `matched_by` is the [matching order](#how-a-criterion-finds-its-examples--the-matching-order) rule that applied and `matched` its value (a reference criterion's name, or the key) |
 | `request` | `{"criteria": [...], "model": "<id>"}` — `model` is the job's model, resolved (the request's `model`, else the registry default); the criteria exactly as validated (`key`, null when unset; `depends_on`, `weight`, every option as sent; inherited ones when `criteria` was omitted). What `POST /references` `from_job` rebuilds a job's criteria from |
 | `usage` | What the job's vision-model requests cost — the `totals` block of [`GET /jobs/{job_id}/usage`](#get-jobsjob_idusage): `calls` (every HTTP request, parse retries included), `errors`, `seconds`, `prompt_tokens` / `cached_tokens` / `completion_tokens` / `reasoning_tokens` / `total_tokens` (`null` when no call reported one), `models`, `first_call_at` / `last_call_at`, and `usage_url` for the per-call rows. `calls: 0` when nothing asked the model (`text` / `cv` criteria only). Added by the queue after the runner returns, so a `reference` job's result carries it too. See [§ Model usage](#model-usage) |
 
@@ -4611,7 +4614,7 @@ that existed before describe the AGGREGATED answer:
 | `reason` / `detail` | One or two sentences / structured diagnostics |
 | `regions` | Where, in original page pixels — the union over every item, each region's `page` its item; capped at `CLASSIFIER_INLINE_REGIONS_MAX` (`regions_truncated` says so) |
 | `artifacts` | Per-criterion links — `items`: per item it found something on, that item's layer URLs filtered to the criterion (rendered on first fetch) and its loop `attempts`; `text`: one link per text layer its units read (each tagged `item`, or `document` for scope `document`); `null` when there is neither geometry nor text |
-| `localization` | `llm` criteria: the enforcement loop's record, `{"attempts": [], "accepted_attempt": null, "calls": 0}` when it did not run. With one item it is that item's record verbatim; with several it is merged — every attempt tagged with its `item`, `calls` summed, `accepted_attempt` `null` and `accepted: [{"item", "attempt"}]` listing each accepted box. `null` for the other types. **`references`** — only when the request listed references and the criterion has a guide — is what the loop was shown: always a list, one entry per unit whose loop ran, each `{item, applied, ask_images: composite \| crop \| null, examples: [{reference_id, criterion, polarity, composite}], ask, refine, verify, note}`. `ask` / `refine` / `verify` say whether that step's calls carry examples. `applied: false` means no step did, and `note` says why: the `CLASSIFIER_REFERENCE_BOX_*` knobs are off (the criterion set no `reference.boxes` step on), `options.reference.boxes` turns every step off for this criterion (a service default was on), no example has a region, the guide never applied, or an example failed to load. Merged across items and documents by concatenation. Absent without references, so those results are unchanged |
+| `localization` | `llm` criteria: the enforcement loop's record, `{"attempts": [], "accepted_attempt": null, "calls": 0}` when it did not run. With one item it is that item's record verbatim; with several it is merged — every attempt tagged with its `item`, `calls` summed, `accepted_attempt` `null` and `accepted: [{"item", "attempt"}]` listing each accepted box. `null` for the other types. **`references`** — only when the request listed references and the criterion has a guide — is what the loop was shown: always a list, one entry per unit whose loop ran, each `{item, applied, examples: [{reference_id, criterion, polarity, composite}], ask, refine, verify, note}`. `ask` / `refine` / `verify` say whether that step's calls carry examples. `applied: false` means no step did, and `note` says why: the `CLASSIFIER_REFERENCE_BOX_*` knobs are off (the criterion set no `reference.boxes` step on), `options.reference.boxes` turns every step off for this criterion (a service default was on), no example has a region, the guide never applied, or an example failed to load. Merged across items and documents by concatenation. Absent without references, so those results are unchanged |
 | `options_used` | Options after defaults and caps, `aggregate` resolved; an `llm` criterion's box-loop settings (`refine`, `verify_partial`, `verify_min_span`, and `reference.boxes` / `.text` when `reference` was sent) as they ran — the criterion's, else the service default ([§ The box loop's options](#the-box-loops-options--per-criterion)); `model`, `mode` and `escalate_below` only when sent; `answer` always on an `llm` and a `text` criterion — the resolved answer, every default filled in ([§ Answers](#answers--optionsanswer)) |
 | `error` | Why, when `status` is `error` |
 | `complete` | `false` when any of the criterion's units errored — its answer ignores part of what was asked, and the assessment is incomplete too |
@@ -5006,8 +5009,7 @@ with references, each step of the criterion's options.reference.boxes
 (default its knob, off) puts the criterion's examples FIRST in its call —
 same calls, more images:
    ask    ◄── reference.boxes.ask     (CLASSIFIER_REFERENCE_BOX_ASK)
-              composites (crops under the position check), then the
-              gridded CANDIDATE
+              composites, then the gridded CANDIDATE
    refine ◄── reference.boxes.refine  (CLASSIFIER_REFERENCE_BOX_REFINE)
               region crops, then the zoomed CANDIDATE crop
    verify ◄── reference.boxes.verify  (CLASSIFIER_REFERENCE_BOX_VERIFY)
@@ -5266,9 +5268,7 @@ says fast, and a reasoned score by a fast loop when it does.
   `text` that is `true` is a 400 (*options.boxes.mode 'fast' shows the box
   loop no reference examples …*); an env-default step resolves `false`
   (`options_used.reference.boxes` shows it, and `localization.references[]
-  .note` says why). `options.reference.boxes.position: "check"` is allowed —
-  it compares the accepted box with the examples' regions and shows the
-  model nothing — and the scoring call may still be guided (mode reasoned).
+  .note` says why). The scoring call may still be guided (mode reasoned).
   A reference may hold fast-located regions (`POST /references`, `from_job`);
   they then guide later REASONED loops.
 * **A readout never fails the unit.** A verify readout that cannot be read
@@ -5845,10 +5845,8 @@ an unknown key on `text` / `detector` / `cv` criteria.
 
 | Key | Values | Unset = service default | What it does | What it costs | Refused (400) when |
 |---|---|---|---|---|---|
-| `ask` / `refine` / `verify` | `true` \| `false` each | each step its knob: `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the criterion's examples, before the candidate: the ask the composites (region crops under `position: "check"`), refine and verify the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`; at most one PASS-side and one FAIL. The fix for IDENTIFICATION — the loop boxing a look-alike | No extra calls: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL — the model's `max_images_per_prompt`), holds its `max_concurrent` slot longer, and a guided ask loses the prefix cache the page's other criteria share | `options.boxes` off (*options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); no `references` on the request; a non-boolean; SENT `true` under `boxes.mode: "fast"`; on `cv` (its llm fallback never locates) |
+| `ask` / `refine` / `verify` | `true` \| `false` each | each step its knob: `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the criterion's examples, before the candidate: the ask the composites, refine and verify the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`; at most one PASS-side and one FAIL. The fix for IDENTIFICATION — the loop boxing a look-alike | No extra calls: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL — the model's `max_images_per_prompt`), holds its `max_concurrent` slot longer, and a guided ask loses the prefix cache the page's other criteria share | `options.boxes` off (*options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); no `references` on the request; a non-boolean; SENT `true` under `boxes.mode: "fast"`; on `cv` (its llm fallback never locates) |
 | `text` | `true` \| `false` | `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region — *"The outlined area reads: "Amount due $193.33"."* — so the model knows the wording to look for. Only matters when a step is on; a region with no legible text (a logo) gets no sentence | No model call: one OCR pass per example per job (under `CLASSIFIER_OCR_WORKERS`), a sentence in each caption | as the steps |
-| `position` | `"off"` \| `"check"` | `"off"` | [The position check](#the-position-check): the accepted box compared with the examples' regions; a miss caps the score. Allowed under `boxes.mode: "fast"` (it shows the model nothing) | No model call | `options.boxes` off; a whole-page example; on `cv` |
-| `min_iou` | `0`–`1` | `CLASSIFIER_REFERENCE_POSITION_MIN_IOU` (0.3) | The overlap that counts as a position hit | — | as `position` |
 
 Under `boxes.mode: "fast"` the steps and `text` resolve `false` whatever
 their service defaults say (a fast loop is never shown examples), and
@@ -5876,8 +5874,8 @@ resolved object `{mode, max_attempts, refine, verify_partial,
 verify_min_span}` whenever the loop is on (`mode` `"reasoned"` when unset),
 and `null` when it is off. `options_used.reference` — exactly when the
 criterion is guided — carries `boxes`, the full resolved `{ask, refine,
-verify, text, position, min_iou}` with the loop on (the steps and `text`
-`false` under `mode: "fast"`), `null` with it off. `request.criteria` keeps
+verify, text}` with the loop on (the steps and `text` `false` under `mode:
+"fast"`), `null` with it off. `request.criteria` keeps
 what was SENT, as validated (`boxes: true` comes back as the object, its
 unset keys `null`). What the loop was shown is `localization.references`
 (`ask` / `refine` / `verify`; with every step off, `applied: false` and a
@@ -5898,15 +5896,15 @@ differently, so inheriting both is a conflict (400, send `criteria`), and a
 job's located regions answer only a criterion that asks for the same loop
 (`from_job`).
 
-**Compatibility: none kept.** Payloads are `schema: 5` (a queued schema-4
-payload fails as stale — drain the queue before deploying), the stored
+**Compatibility: none kept.** Payloads are `schema: 6` (a queued payload of
+an older schema fails as stale — drain the queue before deploying), the stored
 references holding the old keys cannot be inherited, and an older classifier
 answers 400 to an object `boxes` —
 [§ Deploying this version](#deploying-this-version).
 
 **Deploy order: the classifier first.** `/assess` refuses an unknown option
 key, so a caller that sends an object `boxes` (or `options.reference.boxes`
-with `text`, `position` or `min_iou`) to a container without this build gets
+with `text`) to a container without this build gets
 a 400 for every request. Deploy the classifier BEFORE any caller sends them —
 the Operations Assistant's locate jobs (ZT-526) included: `make build
 classifier && make up classifier`, check `GET /criterion-types` →
@@ -6304,10 +6302,8 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
   "reference": {"options_schema": {"…": "…"},
                 "defaults": {"criterion": "<name>", "combine": "any",
                              "boxes": {"ask": false, "refine": false, "verify": false,
-                                       "text": false, "position": "off", "min_iou": 0.3}},
+                                       "text": false}},
                 "guided": "only a criterion with options.reference (true or {} for the defaults, an object for settings); absent or false = not guided — a request listing references with no such criterion is a 400",
-                "position": {"min_iou": 0.3, "max_offset": 0.15, "cap": 5,
-                             "requires": "options.reference.boxes.position 'check', options.boxes, the request's references, hint presence / auto"},
                 "…": "…"},
   "box_loop": {
     "applies_to": "llm criteria with options.boxes (true, or an object of these settings); refused with hint quality, and on cv, whose llm fallback never locates",
@@ -6315,8 +6311,7 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
                 "boxes.refine": "grid | marks — …", "boxes.verify_partial": "…",
                 "boxes.verify_min_span": "…", "reference.boxes.ask": "…",
                 "reference.boxes.refine": "…", "reference.boxes.verify": "…",
-                "reference.boxes.text": "…", "reference.boxes.position": "…",
-                "reference.boxes.min_iou": "…"},
+                "reference.boxes.text": "…"},
     "options_schema": {"title": "BoxOptions", "type": "object", "additionalProperties": false,
                        "properties": {"mode": {"…": "…"}, "max_attempts": {"…": "…"},
                                       "refine": {"…": "…"}, "verify_partial": {"…": "…"},
@@ -6325,7 +6320,7 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
     "service_defaults": {"boxes.max_attempts": 3, "boxes.refine": "grid",
                          "boxes.verify_partial": false, "boxes.verify_min_span": 0.0,
                          "reference.boxes": {"ask": false, "refine": false, "verify": false,
-                                             "text": false, "min_iou": 0.3}},
+                                             "text": false}},
     "mode": {"values": ["reasoned", "fast"], "default": "reasoned",
              "fast_models": ["qwen3.8-solo"],
              "fast": "reasoning off on the criterion's own model: the ask and the grid refine write the reasoned loop's JSON box; …",
@@ -6424,13 +6419,11 @@ The top-level `reference` block is `options.reference`
 `match` (the [matching order](#how-a-criterion-finds-its-examples--the-matching-order)
 in one sentence: `options.reference.criterion`, else `key`, else `name`, and
 a keyed criterion never falls back to its name), `guided` (a criterion is
-guided only with `options.reference` — revision 4 of ZT-603 phase 4),
-`caps` (`max_per_request`, `max_per_criterion`) and the `position` knobs
-(`min_iou`, `max_offset`, `cap`, and `requires`: `options.reference.boxes
-.position: "check"`, `options.boxes`, the request's references, hint
-presence / auto). `llm` and `cv` `options_schema` list `reference`; `text`
-and `detector` do not. Its `defaults` are `{criterion, combine, boxes}`, the
-`boxes` six keys resolved to this container's service defaults.
+guided only with `options.reference` — revision 4 of ZT-603 phase 4) and
+`caps` (`max_per_request`, `max_per_criterion`). `llm` and `cv`
+`options_schema` list `reference`; `text` and `detector` do not. Its
+`defaults` are `{criterion, combine, boxes}`, the `boxes` four keys resolved
+to this container's service defaults.
 `shared_fields.key` describes the criterion's `key`; it is new in this build,
 so its presence is how a caller tells the build matches by key.
 
@@ -6439,14 +6432,14 @@ settings ([§ The box loop's options](#the-box-loops-options--per-criterion)):
 `applies_to`; `options`, one line per path (`boxes.mode`,
 `boxes.max_attempts`, `boxes.refine`, `boxes.verify_partial`,
 `boxes.verify_min_span` in an `llm` criterion's `options.boxes` object;
-`reference.boxes.ask` / `.refine` / `.verify` / `.text` / `.position` /
-`.min_iou` in its `options.reference.boxes`); `options_schema`
+`reference.boxes.ask` / `.refine` / `.verify` / `.text` in its
+`options.reference.boxes`); `options_schema`
 (`options.boxes`' JSON schema, `BoxOptions`); `precedence` the rule (the
 criterion's value, else the service default); `service_defaults` THIS
 container's defaults by path (`boxes.max_attempts`, `boxes.refine`,
 `boxes.verify_partial`, `boxes.verify_min_span`, and `reference.boxes` `{ask,
-refine, verify, text, min_iou}` — the `CLASSIFIER_LLM_BBOX_*` /
-`CLASSIFIER_REFERENCE_BOX_*` / `…_POSITION_MIN_IOU` env vars, as resolved;
+refine, verify, text}` — the `CLASSIFIER_LLM_BBOX_*` /
+`CLASSIFIER_REFERENCE_BOX_*` env vars, as resolved;
 `boxes.mode` has no env default, so it is not there); `mode` —
 `options.boxes.mode`: `values` (reasoned | fast), `default` (reasoned),
 `fast_models` (where `fast` may run in THIS container: the available vision

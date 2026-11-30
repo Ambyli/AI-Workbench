@@ -65,7 +65,7 @@ What is pinned (so far — phase 4 grows this file step by step):
   * **The request** (``options.boxes.mode``; the object itself is ``test_box_loop_options.py``'s)
     — the ``BoxMode`` pin; ``options_used.boxes.mode`` (``"reasoned"`` when unset); fast with a
     SENT ``reference.boxes`` step or ``text`` true is ``BOX_MODE_FAST_GUIDED`` naming each, sent
-    false and the position check are accepted, an env-default step resolves false (with and
+    false is accepted, an env-default step resolves false (with and
     without ``options.reference``); ``BOX_MODE_NO_FAST_BLOCK`` from each model source with the
     fast-capable vision ids (none: ``READOUT_NONE_CAPABLE``) and its order against the text-only
     refusal; fast beside every scoring mode, refine, verify_partial, a label yesno, ``score:
@@ -1510,25 +1510,24 @@ def test_options_used_boxes_carries_the_mode_sent_or_reasoned():
 def test_fast_refuses_each_reference_step_sent_true(sent):
     message = _assess_error(_box_criterion(
         {"mode": "fast"}, model=SOLO,
-        reference={"boxes": {**{k: True for k in sent}, "position": "check"}}),
+        reference={"boxes": {k: True for k in sent}}),
         references=[REF])
     assert message == "criteria.0: options: " + config.BOX_MODE_FAST_GUIDED.format(
         sent=", ".join(f"options.reference.boxes.{k}" for k in sent))
 
 
-def test_fast_accepts_reference_steps_sent_false_and_the_position_check():
+def test_fast_accepts_reference_steps_sent_false():
     request = _assess_request(_box_criterion(
         {"mode": "fast"}, model=SOLO,
         reference={"criterion": "a roof", "boxes": {
-            "ask": False, "refine": False, "verify": False, "text": False,
-            "position": "check", "min_iou": 0.4}}),
+            "ask": False, "refine": False, "verify": False, "text": False}}),
         references=[REF])
     resolved = request.criteria[0].resolved_options()
     assert resolved["reference"] == {"criterion": "a roof", "combine": "any", "boxes": {
-        "ask": False, "refine": False, "verify": False, "text": False,
-        "position": "check", "min_iou": 0.4}}
+        "ask": False, "refine": False, "verify": False, "text": False}}
     loop = box_loop_settings(resolved)
-    assert (loop["box_mode"], loop["position_check"], loop["min_iou"]) == ("fast", True, 0.4)
+    assert (loop["box_mode"], loop["guide_ask"], loop["guide_refine"], loop["guide_verify"],
+            loop["reference_text"]) == ("fast", False, False, False, False)
 
 
 _STEP_DEFAULTS = ("REFERENCE_BOX_ASK", "REFERENCE_BOX_REFINE", "REFERENCE_BOX_VERIFY",
@@ -1544,8 +1543,7 @@ def test_fast_resolves_an_env_default_step_false(monkeypatch):
     guided = _assess_request(_box_criterion({"mode": "fast"}, model=SOLO, reference={}),
                              references=[REF]).criteria[0].resolved_options()
     assert guided["reference"]["boxes"] == {
-        "ask": False, "refine": False, "verify": False, "text": False, "position": "off",
-        "min_iou": config.REFERENCE_POSITION_MIN_IOU}
+        "ask": False, "refine": False, "verify": False, "text": False}
     unguided = CriterionInput.model_validate(
         _box_criterion({"mode": "fast"}, model=SOLO)).resolved_options()
     assert "reference" not in unguided
@@ -1626,11 +1624,11 @@ def test_fast_is_accepted_beside_every_other_setting(boxes, options, top):
     _assess_request({**criterion, **top})
 
 
-def test_fast_with_the_position_check_and_the_scoring_guided():
-    """P7: the position check shows the model nothing; options.reference's scoring half
-    still guides a reasoned score."""
+def test_fast_with_the_scoring_guided():
+    """A fast loop is shown no examples, and options.reference's scoring half still guides a
+    reasoned score."""
     request = _assess_request(_box_criterion(
-        {"mode": "fast"}, model=SOLO, reference={"combine": "mean", "boxes": {"position": "check"}}),
+        {"mode": "fast"}, model=SOLO, reference={"combine": "mean", "boxes": {}}),
         references=[REF])
     assert request.criteria[0].uses_references()
 
@@ -1709,7 +1707,7 @@ def test_a_reference_criterion_keeps_its_loop_and_drops_its_reference():
 
     c = CriterionInput.model_validate(_box_criterion(
         {"mode": "fast", "refine": "marks"}, model=SOLO,
-        reference={"combine": "mean", "boxes": {"position": "check"}}))
+        reference={"combine": "mean", "boxes": {"ask": False}}))
     stored = _as_reference_criterion(c)
     assert stored.options.reference is None
     assert stored.resolved_options()["boxes"] == c.resolved_options()["boxes"]

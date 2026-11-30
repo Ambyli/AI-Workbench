@@ -101,7 +101,7 @@ def _payload(job_id=None) -> dict:
 
 def test_the_payload_shape():
     payload = _payload("abc")
-    assert payload["schema"] == PAYLOAD_SCHEMA == 5
+    assert payload["schema"] == PAYLOAD_SCHEMA == 6
     assert set(payload) == {"schema", "documents", "criteria", "job_id"}
     (doc,) = payload["documents"]
     assert set(doc) == {"file_b64", "filename", "content_type", "kind", "pages"}
@@ -140,7 +140,7 @@ async def test_cancelled_job_keeps_its_payload(monkeypatch):
     result = await q.handle_job(job)
     # handle_job adds the job's model-usage totals (none here: no model call).
     assert result.pop("usage")["calls"] == 0
-    assert result == {"ok": True, "schema": 5}           # PAYLOAD_SCHEMA (ZT-603 phase 4)
+    assert result == {"ok": True, "schema": 6}           # PAYLOAD_SCHEMA (no position check)
     assert await q.payloads.read(job_id) is None  # consumed on completion
 
 

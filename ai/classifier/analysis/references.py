@@ -45,8 +45,8 @@ reference up by id.
                        or the pass failed (never raises).
         box_examples() what the BOX LOOP shows one unit (a ``BoxGuide``):
                        ``box_selection``'s examples, loaded — composites for
-                       the ask (crops under the position check), crops for
-                       refine and verify; with ``with_text`` (the
+                       the ask, crops for refine and verify; with
+                       ``with_text`` (the
                        criterion's ``options.reference.boxes.text``) each one's
                        region text too, for its caption. Never raises: an
                        example that cannot be loaded is dropped from every
@@ -54,8 +54,6 @@ reference up by id.
                        the criterion's ``options.reference.boxes`` (unset:
                        the CLASSIFIER_REFERENCE_BOX_* service defaults)
                        turns a step on.
-        finish()       the opt-in POSITION check, run by the scheduler on a
-                       finished unit (see below).
         record_calls() what each guided call carried, for
                        ``references.json`` — each with its ``kind``
                        (``scoring``, ``box_ask``, ``box_refine``,
@@ -86,27 +84,17 @@ reference up by id.
                      sent no description and CLASSIFIER_REFERENCE_DESCRIBE is
                      on.
 
-The position check (``options.reference.boxes.position: "check"``, llm
-criteria with ``options.boxes`` only — read through
-``api.criterion_options.box_loop_settings``, with its ``min_iou``): the unit's
-ACCEPTED box-loop regions — a fast loop's as a reasoned one's — and the PASS-side
-examples' regions are each normalised to their own page
-(``common.vision.normalize_region``) and compared pair by pair — the best
-IoU, and the smallest centre distance / √2. A HIT is IoU ≥ ``min_iou`` or
-offset ≤ CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET; a MISS caps the score at
-``min(CLASSIFIER_REFERENCE_POSITION_CAP, the criterion's pass.min − 1)``,
-floored at ``SCORE_LO`` (a miss never PASSes under the criterion's
-own block — at the default block the configured cap of 6 or less, as before),
-never raises it, and recomputes the verdict under the criterion's pass block;
-nothing located is ``unlocated`` and is not capped.
+**A reference's regions are examples, never a target.** They are shown to
+the model (composites, crops, captions) so it knows WHAT a criterion means;
+a candidate's located box is never compared with an example's — two
+documents' layouts differ.
 
 **Every stored verdict an example shows is re-judged**: an
 example's ``expected.verdict`` — its caption's verdict word — and its
 ``polarity`` (which ``plan_calls`` / ``box_selection`` read) are judged again
 from its stored score under the pass block of the request criterion it
 guides (``rejudged``), so a criterion with its own bands sees its examples on
-its own bands. On a ``score:
-false`` criterion the check is reported and changes nothing. No model call.
+its own bands.
 
 Every model call goes through ``llm.client``, so its model's
 ``max_concurrent`` limit bounds it like any scoring call. The selection call
@@ -115,25 +103,23 @@ call on the creation job's.
 
 Process flow position: ``JobReferences`` is built by ``analysis.pipeline``,
 read by ``analysis.llm_eval`` / ``cv_eval`` (guide, images, box examples)
-and ``analysis.scheduler`` (finish); ``describe_page`` is called by
-``jobs.runners.run_reference``.
+and ``analysis.scheduler`` (the ``auto`` selection); ``describe_page`` is
+called by ``jobs.runners.run_reference``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
-import math
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from common.vision import PageGeometry, Region, center_distance, iou, normalize_region
+from common.vision import Region
 
 from analysis.context import OCR_PASSES
 from analysis.ocr import get_ocr_engine
-from analysis.outcome import EvaluationError, Outcome
+from analysis.outcome import EvaluationError
 import units
-from api.criterion_options import box_loop_settings
 from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_NOT_GUIDED_NOTE,
@@ -145,9 +131,6 @@ from config import (
     REFERENCE_BOX_TEXT_PAD,
     REFERENCE_DESCRIPTION_MAX_CHARS,
     REFERENCE_MAX_PER_CRITERION,
-    REFERENCE_POSITION_CAP,
-    REFERENCE_POSITION_MAX_OFFSET,
-    SCORE_LO,
 )
 # A module, not names: tests script the model at `llm.client._send`, under
 # the limit, and every call must reach the one object they replaced.
@@ -170,22 +153,10 @@ from references.resolve import polarity_of
 from references.store import reference_files
 from utils import exact
 
-_SQRT2 = math.sqrt(2.0)
-
 
 # ---------------------------------------------------------------------------
 # Planning and combining the guided calls (pure)
 # ---------------------------------------------------------------------------
-
-
-def position_cap(rating_pass: dict) -> Any:
-    """The score a position MISS is capped at under the criterion's rating pass block:
-    ``min(REFERENCE_POSITION_CAP, pass.min − 1)``, floored at ``SCORE_LO`` — a miss never
-    PASSes under the criterion's own block (at the default block the configured cap whenever it
-    is 6 or less: 5 by default, as before). A block whose ``min`` is 1 PASSes every score, so its
-    cap cannot demote. An int when integral (``units.as_number``)."""
-    return units.as_number(max(exact(SCORE_LO), min(exact(REFERENCE_POSITION_CAP),
-                                                     exact(rating_pass["min"]) - 1)))
 
 
 def plan_calls(
@@ -414,7 +385,6 @@ class CriterionGuide:
             "combine": self.options.get("combine", "any"),
             "examples": [],
             "calls": [],
-            "position": None,
             "note": self.note,
         }
 
@@ -424,14 +394,12 @@ class BoxGuide:
     """What the box loop is shown for one unit (``JobReferences.box_examples``).
 
     Attributes:
-        ask:        The ask's examples — composites, or region crops under
-                    the position check.
+        ask:        The ask's examples — composites.
         crops:      The same examples as region crops, for refine and verify.
         records:    ``{reference_id, criterion, polarity, composite}`` per
                     example in them (plus ``text`` with ``with_text``,
                     ``options.reference.boxes.text``), for
                     ``localization.references`` and ``references.json``.
-        ask_images: ``"composite"`` | ``"crop"`` — what the ask is shown.
         note:       Why there are none, or which were dropped; None when
                     there is nothing to say.
     """
@@ -439,7 +407,6 @@ class BoxGuide:
     ask: list[BoxExample] = field(default_factory=list)
     crops: list[BoxExample] = field(default_factory=list)
     records: list[dict[str, Any]] = field(default_factory=list)
-    ask_images: str = "composite"
     note: Optional[str] = None
 
 
@@ -728,7 +695,6 @@ class JobReferences:
         guide: CriterionGuide,
         spec: ModelSpec,
         *,
-        position_check: bool,
         with_text: Optional[bool] = None,
     ) -> BoxGuide:
         """The examples the box loop shows for one unit of ``guide``'s
@@ -736,12 +702,8 @@ class JobReferences:
 
         Chosen by ``box_selection`` (regions only, FAIL only under a
         presence hint, one PASS-side + one FAIL at most), then loaded: the
-        ask's composites through the ``image_b64`` cache — or, under the
-        position check (``options.reference.boxes.position: "check"``), the region
-        crops, so the ask is shown the feature without the page around it
-        and cannot be nudged toward the example's spot, which is exactly what
-        the check then compares against — and every example's region crop
-        (``crop_b64``) for refine and verify.
+        ask's composites through the ``image_b64`` cache, and every
+        example's region crop (``crop_b64``) for refine and verify.
 
         **Never raises.** The score is final by now and the loop never moves
         it, so an example that cannot be loaded — a reference deleted after
@@ -763,12 +725,12 @@ class JobReferences:
         if with_text is None:
             with_text = REFERENCE_BOX_TEXT
         chosen, note = box_selection(guide.examples, spec.max_images_per_prompt)
-        out = BoxGuide(ask_images="crop" if position_check else "composite", note=note)
+        out = BoxGuide(note=note)
         dropped: list[str] = []
         for example in chosen:
             rid = example["reference_id"]
             try:
-                composite = None if position_check else await self.image_b64(example)
+                composite = await self.image_b64(example)
                 crop = await self.crop_b64(example)
             except Exception as exc:  # noqa: BLE001 — a lost example never fails the unit
                 dropped.append(f"{rid}: {exc}")
@@ -779,8 +741,7 @@ class JobReferences:
             text = await self.text_of(example) if with_text else None
             verdict = example["expected"]["verdict"]
             out.ask.append(BoxExample(
-                criterion=example["criterion"], verdict=verdict,
-                image_b64=crop if position_check else composite, crop=position_check,
+                criterion=example["criterion"], verdict=verdict, image_b64=composite,
                 text=text,
             ))
             out.crops.append(BoxExample(
@@ -809,89 +770,6 @@ class JobReferences:
         for call in calls:
             self._calls.append({"criterion": name, "item": item, **call})
 
-    # ── The position check ────────────────────────────────────────────────
-    def finish(self, c: CriterionInput, ctx: Any, outcome: Outcome) -> Outcome:
-        """Run the position check on a finished unit when ``c`` asked for it
-        (``options.reference.boxes.position: "check"``, which needs the loop): its
-        ``position_check`` and ``min_iou`` come from ``box_loop_settings``, the one
-        reader of the loop's settings."""
-        resolved = c.resolved_options()
-        if c.type != "llm" or resolved.get("boxes") is None or outcome.status != "ok":
-            return outcome
-        loop = box_loop_settings(resolved)
-        if not loop["position_check"]:
-            return outcome
-        detail = outcome.detail if isinstance(outcome.detail, dict) else None
-        ref = (detail or {}).get("reference")
-        if not ref or not ref.get("applied") or ctx.geometry is None:
-            return outcome
-        guide = self.guide(c, getattr(ctx, "item", None))
-        examples = [
-            e for e in (guide.examples if guide else [])
-            if e["polarity"] != "fail" and e.get("regions") and e.get("geometry")
-        ]
-        min_iou = loop["min_iou"]
-        position: dict[str, Any] = {
-            "status": "unlocated", "iou": None, "center_offset": None,
-            "min_iou": min_iou, "max_offset": REFERENCE_POSITION_MAX_OFFSET,
-            "reference_id": None, "capped_from": None,
-        }
-        located = [
-            r for r in outcome.regions
-            if r.source == "llm" and r.attrs.get("accepted") is not False
-        ]
-        if not examples:
-            position["status"] = "no_reference_region"
-        elif located:
-            best_iou, best_offset, best_ref = 0.0, None, None
-            for region in located:
-                mine = normalize_region(region, ctx.geometry)
-                for example in examples:
-                    frame = PageGeometry.from_dict(example["geometry"])
-                    for theirs in example["regions"]:
-                        other = normalize_region(Region.from_dict(theirs), frame)
-                        overlap = iou(mine, other)
-                        offset = center_distance(mine, other) / _SQRT2
-                        better = (
-                            best_ref is None or overlap > best_iou
-                            or (overlap == best_iou and offset < (best_offset or 1.0))
-                        )
-                        if better:
-                            best_iou, best_offset, best_ref = overlap, offset, example["reference_id"]
-            hit = best_iou >= min_iou or (best_offset is not None
-                                          and best_offset <= REFERENCE_POSITION_MAX_OFFSET)
-            position.update(
-                status="hit" if hit else "miss",
-                iou=round(best_iou, 4),
-                center_offset=round(best_offset, 4) if best_offset is not None else None,
-                reference_id=best_ref,
-            )
-            if not hit and c.score and outcome.score is not None:
-                where = (
-                    f"Position check: the located box is not where reference {best_ref} "
-                    f"has it (IoU {best_iou:.2f}, offset {best_offset:.2f})"
-                )
-                block = units.rating_pass(c.type, c.resolved_options(), c.score)
-                cap = position_cap(block)
-                if exact(outcome.score) > cap:
-                    position["capped_from"] = outcome.score
-                    outcome.score = cap
-                    outcome.verdict = units.judge_rating(cap, block)
-                    # The capped score is a point: the measured distribution no longer
-                    # describes the judged score (API.md § The position check).
-                    outcome.unit = units.rating_unit(cap)
-                    if "value" in detail:
-                        detail["value"] = cap
-                    where += f"; score capped at {cap}"
-                outcome.reason = f"{outcome.reason or ''} {where}.".strip()
-        ref["position"] = position
-        logger.info(
-            "references: position check '%s' item %s → %s (iou=%s offset=%s)",
-            c.name, getattr(ctx, "item", "?"), position["status"], position["iou"],
-            position["center_offset"],
-        )
-        return outcome
-
     # ── What the job reports ──────────────────────────────────────────────
     def summary(self) -> dict[str, Any]:
         """The result's top-level ``references`` block."""
@@ -901,9 +779,6 @@ class JobReferences:
                 # name | key | criterion — which rule found the examples.
                 "matched_by": entry["matched_by"],
                 "combine": (entry.get("options") or {}).get("combine", "any"),
-                # options.reference.boxes.position — null boxes (the loop off) is "off".
-                "position": ((entry.get("options") or {}).get("boxes") or {}).get(
-                    "position", "off"),
                 "examples": [
                     {"reference_id": e["reference_id"], "criterion": e["criterion"],
                      "polarity": e["polarity"], "expected": e["expected"]}

@@ -116,8 +116,8 @@ changes the score.
 (``api.criterion_options.box_loop_settings`` over its resolved options):
 ``options.boxes.mode`` / ``.max_attempts`` / ``.refine`` /
 ``.verify_partial`` / ``.verify_min_span`` and ``options.reference.boxes``
-(its ``ask`` / ``refine`` / ``verify`` steps, ``text`` and the position
-check), each already resolved to the criterion's value or, unset, the
+(its ``ask`` / ``refine`` / ``verify`` steps and ``text``), each already
+resolved to the criterion's value or, unset, the
 service default (the CLASSIFIER_LLM_BBOX_* / CLASSIFIER_REFERENCE_BOX_* env
 vars; ``boxes.mode`` has none — unset is reasoned), and passed to the loop and
 the example builder EXPLICITLY — so two criteria on one page can run the loop
@@ -130,8 +130,8 @@ skipped with a WARNING — never a unit error, never a silent reasoned run.
 When the guide applied and the criterion's ``reference.boxes`` turns a step
 on, the examples the loop may show are built AFTER the gate passed
 (``JobReferences.box_examples``: regions only, FAIL only under a presence
-hint, composites for the ask — region crops under the position check — and
-region crops for refine and verify; with ``reference.boxes.text`` each one's
+hint, composites for the ask and region crops for refine and verify; with
+``reference.boxes.text`` each one's
 region text) and handed to the loop, which shows each step its examples when
 that step is on. A fast loop is never shown examples (its steps resolve
 false). Every unit of a criterion with a guide records what the loop was
@@ -810,9 +810,7 @@ async def evaluate_with(
     knobs_on = loop["guide_ask"] or loop["guide_refine"] or loop["guide_verify"]
     if reference is not None and reference.applied and knobs_on:
         box_guide = await ctx.references.box_examples(
-            reference, spec,
-            position_check=loop["position_check"],
-            with_text=loop["reference_text"],
+            reference, spec, with_text=loop["reference_text"],
         )
 
     regions, loc = await llm_boxes.locate_criterion(
@@ -1416,9 +1414,7 @@ def _box_reference_entry(
                 "kind": call["kind"],
                 "attempt": call["attempt"],
                 "images": call["images"],
-                "example_images": (
-                    box_guide.ask_images if call["kind"] == "box_ask" else "crop"
-                ),
+                "example_images": "composite" if call["kind"] == "box_ask" else "crop",
                 "examples": examples,
                 "ok": call["ok"],
             }
@@ -1442,7 +1438,6 @@ def _box_reference_entry(
     return {
         "item": ctx.item,
         "applied": applied,
-        "ask_images": box_guide.ask_images if loc.guided["ask"] else None,
         "examples": examples,
         "ask": loc.guided["ask"],
         "refine": loc.guided["refine"],
@@ -1578,7 +1573,6 @@ async def _guided(
             for i, e in enumerate(examples)
         ],
         "calls": call_rows,
-        "position": None,
         "note": note,
     }
     return answer, detail

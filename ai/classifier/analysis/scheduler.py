@@ -48,8 +48,8 @@ judgement withheld; a hits or label unit stays (it is the report).
 **The unit guard** (ZT-603 phase 3b): every evaluator judges from an
 exact unit and sets it (``Outcome.unit``). An ``ok`` return without one is a
 ``ValueError`` (``config.UNIT_MISSING``) that fails that unit alone — checked
-on the evaluator's OWN return, before the position check and ``score: false``
-may change or withhold the unit, so no path can forget it. Last,
+on the evaluator's OWN return, before ``score: false`` may withhold the
+unit, so no path can forget it. Last,
 ``units.attach`` — the ONE writer of a unit's ``detail.unit`` — reports the
 unit that stands (null for a rating under ``score: false``).
 
@@ -60,11 +60,6 @@ index the shared vision code (layers, ``p{n}.*`` files) draws on.
 With ``references: "auto"``, a unit that uses references first awaits its
 ITEM's selection (``JobReferences.select`` — one call per item, memoised),
 after its dependency gate and before it takes a slot.
-
-When the request lists references, a finished per-item unit then goes through
-``JobReferences.finish`` — the opt-in position check, which may CAP an llm
-score (never raise it) — before ``score: false`` clears the judgement, so a
-locate-only criterion still reports the check.
 
 Every unit is its own task under ``gather``, so the scheduler is also where a
 model call learns which unit it is for: ``run_item`` wraps the selection call
@@ -316,11 +311,6 @@ async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
         return _failed(c, exc)
     for region in outcome.regions:
         region.page = ctx.item
-    if ctx.references is not None:
-        try:
-            outcome = ctx.references.finish(c, ctx, outcome)
-        except Exception as exc:  # noqa: BLE001 — the check fails this unit alone
-            return _failed(c, exc)
     return _attach(c, _unjudged(c, outcome))
 
 

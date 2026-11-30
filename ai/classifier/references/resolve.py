@@ -41,9 +41,7 @@ The store-checked rules (the static ones are on ``api.schemas.AssessRequest``):
     400 (an unmatched ``key`` or name is NOT an error: that criterion scores
     unguided, with a note);
   * more examples for one criterion than CLASSIFIER_REFERENCE_MAX_PER_CRITERION
-    — 400;
-  * ``reference.boxes.position: "check"`` against an example that is the whole
-    page (no box to compare with) — 400.
+    — 400.
 
 The matching order (``match_target``; API.md § How a criterion finds its
 examples), the first that is set deciding, every comparison case-folded:
@@ -413,14 +411,6 @@ async def resolve_references(
                 f"references; CLASSIFIER_REFERENCE_MAX_PER_CRITERION is "
                 f"{REFERENCE_MAX_PER_CRITERION} — list fewer references",
             )
-        if (opts.get("boxes") or {}).get("position") == "check":
-            whole = [e["reference_id"] for e in examples if e["region_source"] == "whole_page"]
-            if whole:
-                raise ReferenceResolutionError(
-                    400,
-                    f"criterion {c.name!r}: position 'check' needs a box to compare with, "
-                    f"and the example in {whole} is the whole page",
-                )
         criteria_plan[c.name] = {
             "matched": value,
             "matched_by": by,

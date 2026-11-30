@@ -1108,7 +1108,6 @@
                 "required": [
                   "item",
                   "applied",
-                  "ask_images",
                   "examples",
                   "ask",
                   "refine",
@@ -1121,19 +1120,6 @@
                   },
                   "applied": {
                     "type": "boolean"
-                  },
-                  "ask_images": {
-                    "anyOf": [
-                      {
-                        "type": "null"
-                      },
-                      {
-                        "enum": [
-                          "composite",
-                          "crop"
-                        ]
-                      }
-                    ]
                   },
                   "examples": {
                     "type": "array",
@@ -1225,7 +1211,6 @@
                 "required": [
                   "item",
                   "applied",
-                  "ask_images",
                   "examples",
                   "ask",
                   "refine",
@@ -1238,19 +1223,6 @@
                   },
                   "applied": {
                     "type": "boolean"
-                  },
-                  "ask_images": {
-                    "anyOf": [
-                      {
-                        "type": "null"
-                      },
-                      {
-                        "enum": [
-                          "composite",
-                          "crop"
-                        ]
-                      }
-                    ]
                   },
                   "examples": {
                     "type": "array",
@@ -2448,7 +2420,6 @@
               "matched",
               "matched_by",
               "combine",
-              "position",
               "examples"
             ],
             "properties": {
@@ -2467,10 +2438,6 @@
               },
               "combine": {
                 "type": "string"
-              },
-              "position": {
-                "type": "string",
-                "description": "options.reference.boxes.position: off | check (off when the box loop is off)"
               },
               "examples": {
                 "type": "array",
@@ -5507,7 +5474,7 @@
         },
         "reference": {
           "type": "object",
-          "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected, polarity, region, call}], calls: [{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}], position: null | {status, iou, center_offset, min_iou, max_offset, reference_id, capped_from}, note}` (present only when the request listed `references` (applied: false when no example matched))",
+          "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected, polarity, region, call}], calls: [{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}], note}` (present only when the request listed `references` (applied: false when no example matched))",
           "additionalProperties": true
         },
         "unit": {
@@ -9055,8 +9022,7 @@
                   "requires",
                   "match",
                   "caps",
-                  "requires_model",
-                  "position"
+                  "requires_model"
                 ],
                 "properties": {
                   "options_schema": {
@@ -9091,9 +9057,7 @@
                           "ask",
                           "refine",
                           "verify",
-                          "text",
-                          "position",
-                          "min_iou"
+                          "text"
                         ],
                         "properties": {
                           "ask": {
@@ -9107,17 +9071,6 @@
                           },
                           "text": {
                             "type": "boolean"
-                          },
-                          "position": {
-                            "enum": [
-                              "off",
-                              "check"
-                            ]
-                          },
-                          "min_iou": {
-                            "type": "number",
-                            "minimum": 0,
-                            "maximum": 1
                           }
                         }
                       }
@@ -9154,30 +9107,6 @@
                   },
                   "requires_model": {
                     "type": "string"
-                  },
-                  "position": {
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": [
-                      "min_iou",
-                      "max_offset",
-                      "cap",
-                      "requires"
-                    ],
-                    "properties": {
-                      "min_iou": {
-                        "type": "number"
-                      },
-                      "max_offset": {
-                        "type": "number"
-                      },
-                      "cap": {
-                        "type": "integer"
-                      },
-                      "requires": {
-                        "type": "string"
-                      }
-                    }
                   }
                 }
               },
@@ -9251,8 +9180,7 @@
                           "ask",
                           "refine",
                           "verify",
-                          "text",
-                          "min_iou"
+                          "text"
                         ],
                         "properties": {
                           "ask": {
@@ -9266,11 +9194,6 @@
                           },
                           "text": {
                             "type": "boolean"
-                          },
-                          "min_iou": {
-                            "type": "number",
-                            "minimum": 0,
-                            "maximum": 1
                           }
                         }
                       }

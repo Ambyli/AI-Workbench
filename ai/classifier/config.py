@@ -455,8 +455,7 @@ REFERENCE_SYSTEM_SENTENCE: str = (
 # crop is cut from its ORIGINAL page around the first region and has no
 # outline drawn, so it cannot say "the coloured box outlines it".
 #
-# The crop captions (refine and verify, and the ask under the position check)
-# say the example is FROM ANOTHER DOCUMENT and was PASS "there", not "here": a
+# The crop captions (refine and verify) say the example is FROM ANOTHER DOCUMENT and was PASS "there", not "here": a
 # reference is normally a different company's document from the candidate,
 # and a verify told what the feature "looks like here" scored a correct logo
 # 1 on every attempt because it was not the example's brand (measured on the
@@ -2562,9 +2561,8 @@ LLM_BBOX_VERIFY_MIN_SPAN: float = min(
 # to the loop's ask, refine and verify calls (ZT-527) — until now they guided
 # only the scoring call. Only examples WITH a region, at most one PASS-side
 # and (at three images per prompt) one FAIL whose reference criterion's hint
-# is presence; the ask sees composites (region crops under the position
-# check), refine and verify see region crops (analysis.references
-# .box_selection). The loop's documented weakness is IDENTIFICATION — asked
+# is presence; the ask sees composites, refine and verify see region crops
+# (analysis.references.box_selection). The loop's documented weakness is IDENTIFICATION — asked
 # for a logo, it precisely boxes the heading naming the same company — and an
 # outlined example of the right thing is what fixes that; the verify crop has
 # the same blind spot. Calls per attempt are unchanged; each carries 1 +
@@ -2624,7 +2622,7 @@ LLM_BBOX_GRID: float = 1000.0
 # The fields' descriptions: LLMOptions.boxes, BoxOptions.max_attempts /
 # .refine / .verify_partial / .verify_min_span (BoxOptions.mode:
 # BOX_MODE_FIELD_DESCRIPTION below), ReferenceOptions.boxes, ReferenceBoxes.ask /
-# .refine / .verify / .text / .position / .min_iou.
+# .refine / .verify / .text.
 LLM_BOXES_FIELD_DESCRIPTION: str = (
     "Run the bounding-box enforcement loop after scoring: ask for a box "
     "on a labelled 0-1000 grid, refine on a zoomed crop, verify the "
@@ -2666,9 +2664,8 @@ BOX_VERIFY_MIN_SPAN_FIELD_DESCRIPTION: str = (
 )
 REFERENCE_BOX_ASK_DESCRIPTION: str = (
     "Show the examples to the ASK call — composites (the reference page with "
-    "the feature outlined), region crops under position 'check'. The fix for "
-    "IDENTIFICATION: the model boxing a look-alike. Unset: "
-    "CLASSIFIER_REFERENCE_BOX_ASK."
+    "the feature outlined). The fix for IDENTIFICATION: the model boxing a "
+    "look-alike. Unset: CLASSIFIER_REFERENCE_BOX_ASK."
 )
 REFERENCE_BOX_REFINE_DESCRIPTION: str = (
     "Show the examples' region crops to the REFINE call (grid or marks). "
@@ -2678,21 +2675,11 @@ REFERENCE_BOX_VERIFY_DESCRIPTION: str = (
     "Show the examples' region crops to the VERIFY call. Unset: "
     "CLASSIFIER_REFERENCE_BOX_VERIFY."
 )
-REFERENCE_BOX_POSITION_DESCRIPTION: str = (
-    "'check': compare this criterion's located box with the example's "
-    "(each as a fraction of its own page) — a miss caps the score at "
-    "CLASSIFIER_REFERENCE_POSITION_CAP. Needs options.boxes (true or an object) "
-    "and a presence / auto hint; no model call."
-)
-REFERENCE_BOX_MIN_IOU_DESCRIPTION: str = (
-    "Overlap that counts as a position HIT. Defaults to "
-    "CLASSIFIER_REFERENCE_POSITION_MIN_IOU."
-)
 REFERENCE_BOXES_FIELD_DESCRIPTION: str = (
-    "How the request's references guide the box loop, and the position check: "
+    "How the request's references guide the box loop: "
     "{\"ask\", \"refine\", \"verify\"} — which box-loop calls are shown the "
     "examples, each a boolean, each unset = its CLASSIFIER_REFERENCE_BOX_* "
-    "service default (off) — plus \"text\", \"position\" and \"min_iou\". Same "
+    "service default (off) — plus \"text\". Same "
     "calls, more images: each guided call carries 1 + examples images. Examples "
     "with regions only; a FAIL only when its reference criterion's hint is "
     "presence. Never applied under options.boxes.mode 'fast' (a step sent true "
@@ -2709,7 +2696,7 @@ REFERENCE_BOX_TEXT_DESCRIPTION: str = (
 # GET /criterion-types `box_loop` (api/criterion_options.py criterion_types):
 # where the loop's settings apply, one line per setting (keyed by its path
 # under options), how a value resolves, and that the loop never moves a
-# score; `reference.position.requires`.
+# score.
 BOX_LOOP_APPLIES_TO: str = (
     "llm criteria with options.boxes (true, or an object of these settings); refused "
     "with hint quality, and on cv, whose llm fallback never locates"
@@ -2729,19 +2716,12 @@ BOX_LOOP_OPTION_SUMMARIES: dict[str, str] = {
     "reference.boxes.verify": "bool — the verify call is shown the criterion's reference "
                               "examples",
     "reference.boxes.text": "bool — each example's caption quotes its region's text",
-    "reference.boxes.position": "off | check — compare the located box with the examples' "
-                                "(a miss caps the score)",
-    "reference.boxes.min_iou": "0-1 — the overlap the position check counts as a hit",
 }
 BOX_LOOP_PRECEDENCE: str = (
     "the criterion's value, else this container's service default "
     "(the env var); options_used shows the value that ran"
 )
 BOX_LOOP_SCORE: str = "never changes a score or a verdict — the loop runs after scoring"
-REFERENCE_POSITION_REQUIRES: str = (
-    "options.reference.boxes.position 'check', options.boxes, the request's references, "
-    "hint presence / auto"
-)
 # The 400 for a `score: false` criterion that can locate nothing
 # (api/schemas.py check_criteria_rules → _locate_hint): what to change, by
 # criterion type (text: "set score: true", inline).
@@ -2759,8 +2739,8 @@ LOCATE_HINT_CV: str = (
 # ReferenceOptions' docstring paragraph about `boxes` (part of its JSON
 # schema's description, GET /criterion-types reference.options_schema).
 REFERENCE_OPTIONS_DOC: str = (
-    "`boxes` holds the box loop's reference guidance and the position check (`text`, "
-    "`position` and `min_iou` included); it needs `options.boxes` and is refused on cv"
+    "`boxes` holds the box loop's reference guidance (`text` included); it needs "
+    "`options.boxes` and is refused on cv"
 )
 # BoxOptions' and ReferenceBoxes' descriptions (set as their __doc__ — pydantic serves a
 # model's __doc__ as its JSON schema's description: GET /criterion-types
@@ -2773,11 +2753,9 @@ BOX_OPTIONS_DOC: str = (
 REFERENCE_BOXES_DOC: str = (
     "``options.reference.boxes`` — how the request's references guide the box loop: which of "
     "its calls are shown the criterion's reference examples (``ask`` / ``refine`` / "
-    "``verify``), whether their captions quote the region's text (``text``), and the opt-in "
-    "position check (``position`` / ``min_iou``). Each unset is the service default (its "
-    "CLASSIFIER_REFERENCE_BOX_* / CLASSIFIER_REFERENCE_POSITION_MIN_IOU knob, the steps off "
-    "unless the deployment turned them on); ``{}`` therefore means \"the defaults\". Needs "
-    "``options.boxes``."
+    "``verify``) and whether their captions quote the region's text (``text``). Each unset "
+    "is the service default (its CLASSIFIER_REFERENCE_BOX_* knob, off unless the deployment "
+    "turned it on); ``{}`` therefore means \"the defaults\". Needs ``options.boxes``."
 )
 # options.boxes.mode (BoxOptions.mode's description; GET /criterion-types
 # box_loop.mode — its fast summary and identity note).
@@ -2906,13 +2884,6 @@ BOX_READOUT_NO_MASS: str = (
 # to be used; the call's completion budget is the job model's
 # `max_tokens.select`.
 #
-# REFERENCE_POSITION_* drive the opt-in position check (`options.reference.
-# boxes.position: "check"` on an llm criterion with options.boxes): the candidate's located
-# box and the example's, each as a fraction of its own page, HIT when their
-# IoU reaches POSITION_MIN_IOU (a criterion's `min_iou` overrides it) or
-# their centres are within POSITION_MAX_OFFSET (0-1, centre distance / √2).
-# A MISS caps the score at POSITION_CAP; the cap never raises a score.
-#
 # REFERENCE_DESCRIBE: when a reference is created without a `description`,
 # one single-image call describes the page (for the `auto` catalogue), cut
 # to REFERENCE_DESCRIPTION_MAX_CHARS — which is also the longest description
@@ -2934,15 +2905,6 @@ REFERENCE_AUTO_POOL_MAX: int = max(
 )
 REFERENCE_AUTO_MIN_CONFIDENCE: int = max(
     0, min(100, int(os.environ.get("CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE", "60")))
-)
-REFERENCE_POSITION_MIN_IOU: float = max(
-    0.0, min(1.0, float(os.environ.get("CLASSIFIER_REFERENCE_POSITION_MIN_IOU", "0.3")))
-)
-REFERENCE_POSITION_MAX_OFFSET: float = max(
-    0.0, min(1.0, float(os.environ.get("CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET", "0.15")))
-)
-REFERENCE_POSITION_CAP: int = max(
-    SCORE_LO, min(SCORE_HI, int(os.environ.get("CLASSIFIER_REFERENCE_POSITION_CAP", "5")))
 )
 REFERENCE_DESCRIBE: bool = _env_flag("CLASSIFIER_REFERENCE_DESCRIBE", "true")
 REFERENCE_DESCRIPTION_MAX_CHARS: int = max(

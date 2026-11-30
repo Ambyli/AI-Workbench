@@ -1,4 +1,4 @@
-"""/assess with `references`: resolution, guided scoring, the position check.
+"""/assess with `references`: resolution and guided scoring.
 
 Same harness as test_references_api.py — the app in-process through
 TestClient, its real queue and stores on the session temp directory, the
@@ -18,8 +18,8 @@ What is pinned here:
     moved keys, ``use``, references with no guided criterion, bad / duplicate
     / too many ids, a one-image model) and the store-checked ones (unknown
     ids, not ready, an inheritance conflict, auto without criteria, an
-    explicit `criterion` nobody has, the per-criterion cap, position against
-    a whole-page example); auto WITH criteria is refused as not yet built;
+    explicit `criterion` nobody has, the per-criterion cap); auto WITH
+    criteria is refused as not yet built;
   * inheritance — criteria omitted means the references' criteria, merged by
     name; name matching is case-insensitive and `options.reference.criterion`
     redirects it;
@@ -47,12 +47,9 @@ What is pinned here:
     per page on a two-page criterion, the notes when the loop ran unguided,
     a missing `page.jpg` or a reference deleted before the loop (dropped,
     the unit `ok`), a FAIL not shown unless its reference is `presence` (an
-    old plan without `hint` included), the position check's ask crops, and a
-    position check unchanged by what the loop was shown;
+    old plan without `hint` included);
   * `combine` any / all / mean, a partial failure (noted) and a total one
     (the unit errors), a reference deleted after submit (the unit errors);
-  * the position check — hit, miss (capped), unlocated (not capped), and a
-    cap that would RAISE a score does nothing; `score: false` reports only;
   * the cv → llm fallback carries the reference;
   * the result: `detail.reference`, top-level `references`, `request`, the
     `references.json` artifact and its label, and the job's metadata.
@@ -76,7 +73,6 @@ from fastapi.testclient import TestClient
 
 HOUSE = "has a house"
 GOOD_BOX = [100, 200, 300, 400]     # grid; on 400×300 → x 40-120, y 60-120
-FAR_BOX = [700, 700, 900, 900]
 
 
 @pytest.fixture(scope="module")
@@ -281,10 +277,10 @@ def _entry(job, name=HOUSE) -> dict:
       "references": ["r000000000000"]}, "references guide the vision model"),
     ({"criteria": [{"name": "sharpness", "type": "cv", "options": {"reference": {}}}],
       "references": ["r000000000000"]}, "answered by an OpenCV detector"),
-    ({"criteria": [_house(reference={"boxes": {"position": "check"}})],
+    ({"criteria": [_house(reference={"boxes": {"text": True}})],
       "references": ["r000000000000"]}, "runs only with options.boxes (true, or an object"),
     ({"criteria": [{"name": HOUSE, "type": "llm", "options": {
-        "hint": "quality", "boxes": True, "reference": {"boxes": {"position": "check"}}}}],
+        "hint": "quality", "boxes": True, "reference": {"boxes": {"ask": True}}}}],
       "references": ["r000000000000"]}, "hint 'quality' asks how good the page is"),
     ({"criteria": [_house(reference=None)], "references": ["r000000000000"]},
      "the request lists references, and no criterion has options.reference"),
@@ -349,11 +345,6 @@ def test_store_checked_refusals(client, model, refs, monkeypatch):
         client, {"criteria": [_guided()], "references": [refs["pass"], refs["pass2"]]}
     )
     monkeypatch.undo()
-
-    assert "is the whole page" in _refuse(client, {
-        "criteria": [_house(boxes=True, reference={"boxes": {"position": "check"}})],
-        "references": [refs["whole"]],
-    })
     assert model.calls == []
 
 
@@ -595,7 +586,7 @@ def test_one_example_is_a_two_image_call(client, model, refs):
         "region": "caller", "call": 0,
     }]
     assert ref["calls"][0]["images"] == 2 and ref["calls"][0]["chosen"] is True
-    assert ref["position"] is None and ref["note"] is None
+    assert ref["note"] is None
     # Unit and criterion agree on a one-item job.
     assert entry["items"][0]["detail"]["reference"] == ref
 
@@ -715,7 +706,7 @@ def test_a_guided_locate_job_runs_the_guided_loop(client, model, refs, knobs, mo
             "(PASS there).")
 
     assert loc["references"] == [{
-        "item": 0, "applied": True, "ask_images": "composite",
+        "item": 0, "applied": True,
         "examples": [_record(refs["pass"], "pass"), _record(refs["fail"], "fail")],
         "ask": True, "refine": True, "verify": True, "note": None,
     }]
@@ -774,7 +765,7 @@ def test_unguided_loops_say_why(client, model, refs, knobs):
     job = _assess(client, {"criteria": [_guided(boxes=True)], "references": [refs["whole"]]})
     assert {FakeModel.images(p) for k, p in model.calls if k in ("bbox", "verify")} == {1}
     assert _entry(job)["localization"]["references"] == [{
-        "item": 0, "applied": False, "ask_images": None, "examples": [],
+        "item": 0, "applied": False, "examples": [],
         "ask": False, "refine": False, "verify": False,
         "note": "no example has a region to show the box loop (a whole-page example "
                 "teaches no location)",
@@ -829,10 +820,10 @@ def test_a_reference_deleted_before_the_loop_drops_the_example_and_keeps_the_uni
     plan = asyncio.run(resolve_references(request, reference_registry)).plan
     original = JobReferences.box_examples
 
-    async def deleted_first(self, guide, spec, *, position_check, **kwargs):
+    async def deleted_first(self, guide, spec, **kwargs):
         reference_files.delete(rid)
         self._images.clear()        # as if the scoring call had never cached it
-        return await original(self, guide, spec, position_check=position_check, **kwargs)
+        return await original(self, guide, spec, **kwargs)
 
     monkeypatch.setattr(JobReferences, "box_examples", deleted_first)
     knobs()
@@ -863,35 +854,6 @@ def test_a_fail_is_shown_to_the_loop_only_under_a_presence_hint(
     assert ref["examples"] == [_record(refs["pass"], "pass")]
 
 
-def test_the_position_check_shows_the_ask_crops(client, model, refs, knobs):
-    knobs()
-    entry = _entry(_positioned(client, refs))
-    (ask,) = _box_prompts(model, "ask")
-    assert FakeModel.images(ask) == 2
-    assert FakeModel.texts(ask)[0] == (
-        "REFERENCE EXAMPLE (from another document) — a crop showing 'has a house' "
-        "(PASS there).")
-    (ref,) = entry["localization"]["references"]
-    assert ref["ask_images"] == "crop" and ref["applied"] is True
-
-
-def test_the_position_check_is_unchanged_by_what_the_loop_was_shown(
-    client, model, refs, knobs
-):
-    """The check compares the accepted box with the examples' OWN regions;
-    showing the loop those examples changes neither its inputs nor its
-    verdict."""
-    model.bbox = FAR_BOX
-    knobs(ask=False, refine=False, verify=False)
-    unguided = _entry(_positioned(client, refs))
-    knobs()
-    guided = _entry(_positioned(client, refs))
-    assert guided["localization"]["references"][0]["applied"] is True
-    assert guided["detail"]["reference"]["position"] == unguided["detail"]["reference"]["position"]
-    assert guided["detail"]["reference"]["position"]["status"] == "miss"
-    assert (guided["score"], guided["verdict"]) == (unguided["score"], unguided["verdict"])
-
-
 # ---------------------------------------------------------------------------
 # options.reference.boxes (its text too) — the knobs, per criterion. The knobs are
 # their service defaults; the criterion's value wins.
@@ -909,16 +871,14 @@ def test_reference_boxes_guides_one_criterions_loop_with_the_knobs_off(client, m
     ], "references": [refs["pass"]]})
     guided = _entry(job)
     assert guided["options_used"]["reference"]["boxes"] == {
-        "ask": True, "refine": False, "verify": True, "text": False, "position": "off",
-        "min_iou": 0.3}
+        "ask": True, "refine": False, "verify": True, "text": False}
     (entry,) = guided["localization"]["references"]
     assert (entry["applied"], entry["ask"], entry["refine"], entry["verify"]) == (
         True, True, False, True)
     assert entry["examples"] == [_record(refs["pass"], "pass")]
     other = _entry(job, "is there a house")
     assert other["options_used"]["reference"]["boxes"] == {
-        "ask": False, "refine": False, "verify": False, "text": False, "position": "off",
-        "min_iou": 0.3}
+        "ask": False, "refine": False, "verify": False, "text": False}
     (unguided,) = other["localization"]["references"]
     assert unguided["applied"] is False
     assert unguided["note"] == "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
@@ -1035,113 +995,6 @@ def test_a_reference_deleted_after_submit_fails_that_criterion(client, model):
     assert entries[HOUSE]["status"] == "error"
     assert "was deleted after this job was submitted" in entries[HOUSE]["error"]
     assert entries["other"]["status"] == "ok"
-
-
-# ---------------------------------------------------------------------------
-# The position check
-# ---------------------------------------------------------------------------
-
-
-def _positioned(client, refs, **options):
-    return _assess(client, {
-        "criteria": [_house(boxes=True, reference={"boxes": {"position": "check", **options}})],
-        "references": [refs["pass"]],
-    })
-
-
-def test_position_hit_keeps_the_score(client, model, refs):
-    entry = _entry(_positioned(client, refs))
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "hit" and position["iou"] == pytest.approx(1.0)
-    assert position["reference_id"] == refs["pass"] and position["capped_from"] is None
-    assert entry["score"] == 9
-
-
-def test_position_miss_caps_the_score(client, model, refs):
-    from config import REFERENCE_POSITION_CAP
-
-    model.bbox = FAR_BOX
-    entry = _entry(_positioned(client, refs))
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] == 9
-    assert entry["score"] == REFERENCE_POSITION_CAP and entry["verdict"] == "MARGINAL"
-    assert entry["detail"]["value"] == REFERENCE_POSITION_CAP
-    assert "score capped at" in entry["reason"]
-
-
-def test_a_position_cap_stays_under_the_criterions_pass_line(client, model, refs):
-    """The cap is min(REFERENCE_POSITION_CAP, pass.min - 1) — under a PASS line of 5 a
-    missed position caps a 9 at 4 (MARGINAL under that block), never at the default 6, which
-    would PASS there."""
-    from config import REFERENCE_POSITION_CAP
-
-    model.bbox = FAR_BOX
-    block = {"min": 5, "marginal_min": 3}
-    entry = _entry(_assess(client, {
-        "criteria": [_house(boxes=True, reference={"boxes": {"position": "check"}},
-                            answer={"type": "rating", "pass": block})],
-        "references": [refs["pass"]],
-    }))
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] == 9
-    assert REFERENCE_POSITION_CAP >= block["min"]
-    assert (entry["score"], entry["verdict"]) == (block["min"] - 1, "MARGINAL")
-
-
-def test_a_cap_never_raises_a_score(client, model, refs, monkeypatch):
-    """A miss caps at min(REFERENCE_POSITION_CAP, pass.min - 1), even when the constant is
-    raised past the PASS line. The box loop locates only at or over pass.min and the cap
-    sits under it, so a located miss is always lowered, never raised."""
-    from analysis import references as analysis_references
-
-    monkeypatch.setattr(analysis_references, "REFERENCE_POSITION_CAP", 10)
-    model.bbox = FAR_BOX
-    entry = _entry(_positioned(client, refs))
-    position = entry["detail"]["reference"]["position"]
-    # The PASS line (7) still bounds it: a 9 is capped at 6.
-    assert position["status"] == "miss" and position["capped_from"] == 9 and entry["score"] == 6
-    for block in ({"min": 7, "marginal_min": 4}, {"min": 9, "marginal_min": 5}, {"min": 2, "marginal_min": 1},
-                  {"min": 1, "marginal_min": 1}):
-        assert analysis_references.position_cap(block) < block["min"] or block["min"] == 1
-
-
-def test_position_unlocated_is_not_capped(client, model, refs):
-    model.verify = 2   # every box is rejected by the crop check
-    entry = _entry(_positioned(client, refs))
-    assert entry["detail"]["reference"]["position"]["status"] == "unlocated"
-    assert entry["score"] == 9
-
-
-def test_min_iou_and_the_offset_decide_a_hit(client, model, refs, monkeypatch):
-    from analysis import references as analysis_references
-
-    # A quarter of the example's box, same corner: IoU 0.25, centres 0.05 apart
-    # (centre distance / sqrt 2, each box a fraction of its own page).
-    model.bbox = [100, 200, 200, 300]
-    near = _entry(_positioned(client, refs, min_iou=0.9))["detail"]["reference"]["position"]
-    assert near["min_iou"] == 0.9 and near["iou"] == pytest.approx(0.25)
-    assert near["center_offset"] == pytest.approx(0.05, abs=1e-3)
-    assert near["status"] == "hit"   # by the offset (<= 0.15), not by the overlap
-
-    monkeypatch.setattr(analysis_references, "REFERENCE_POSITION_MAX_OFFSET", 0.01)
-    by_iou = _entry(_positioned(client, refs, min_iou=0.2))["detail"]["reference"]["position"]
-    assert by_iou["status"] == "hit" and by_iou["max_offset"] == 0.01
-    strict = _entry(_positioned(client, refs, min_iou=0.9))
-    assert strict["detail"]["reference"]["position"]["status"] == "miss"
-    assert strict["score"] == 5
-
-
-def test_position_on_score_false_reports_only(client, model, refs):
-    model.bbox = FAR_BOX
-    job = _assess(client, {
-        "criteria": [{"name": HOUSE, "type": "llm", "score": False, "options": {
-            "hint": "presence", "boxes": True, "reference": {"boxes": {"position": "check"}}}}],
-        "references": [refs["pass"]],
-    })
-    entry = _entry(job)
-    assert entry["score"] is None
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -1424,20 +1277,6 @@ def test_auto_admits_and_picks_by_key(client, model):
     assert ref["applied"] is False
     assert "usable criterion with key 'kite-key' at confidence" in ref["note"]
     assert _entry(job, RECTANGLE)["detail"]["reference"]["applied"] is True
-
-
-def test_auto_position_check_uses_the_selected_pass_example(client, model, auto_refs):
-    from config import REFERENCE_POSITION_CAP
-
-    model.bbox = FAR_BOX
-    job = _assess(client, {
-        "criteria": [_house(boxes=True, reference={"boxes": {"position": "check"}})],
-        "references": _auto("auto-pos"),
-    })
-    entry = _entry(job)
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["reference_id"] == auto_refs["pos"]
-    assert entry["score"] == REFERENCE_POSITION_CAP and position["capped_from"] == 9
 
 
 def test_delete_is_refused_while_an_auto_job_is_live(client, auto_refs):

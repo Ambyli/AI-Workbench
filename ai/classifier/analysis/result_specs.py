@@ -230,16 +230,14 @@ REFERENCE_FIELD = FieldSpec(
     "What the request's references did for this unit: `{applied, mode, combine, "
     "examples: [{reference_id, criterion, expected, polarity, region, call}], "
     "calls: [{call, images, score, verdict, confidence, verdict_probability, reason, "
-    "chosen, error}], "
-    "position: null | {status, iou, center_offset, min_iou, max_offset, "
-    "reference_id, capped_from}, note}`",
+    "chosen, error}], note}`",
     "object",
     when="the request listed `references` (applied: false when no example matched)",
 )
 
 # The keys `detail.reference` always carries, for the tests and for callers.
 REFERENCE_DETAIL_KEYS: tuple[str, ...] = (
-    "applied", "mode", "combine", "examples", "calls", "position", "note",
+    "applied", "mode", "combine", "examples", "calls", "note",
 )
 
 AGGREGATE_BLOCK: dict[str, str] = {

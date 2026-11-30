@@ -186,8 +186,8 @@ services:
       # References — saved worked examples shown to the vision model beside a
       # candidate. Their own root on the classifier_data volume (never swept:
       # a reference is kept until DELETE, so the count cap bounds the disk),
-      # the per-request / per-criterion caps, the `auto` selection, the
-      # opt-in position check, and the generated page description. (How many
+      # the per-request / per-criterion caps, the `auto` selection, and the
+      # generated page description. (How many
       # images one model request may carry — muse-glimmer's
       # --limit-mm-per-prompt — is per model: models.yaml
       # max_images_per_prompt.) See the `## Classifier` block in .env and
@@ -198,9 +198,6 @@ services:
       - CLASSIFIER_REFERENCE_MAX_PER_CRITERION=${CLASSIFIER_REFERENCE_MAX_PER_CRITERION:-3}
       - CLASSIFIER_REFERENCE_AUTO_POOL_MAX=${CLASSIFIER_REFERENCE_AUTO_POOL_MAX:-20}
       - CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE=${CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE:-60}
-      - CLASSIFIER_REFERENCE_POSITION_MIN_IOU=${CLASSIFIER_REFERENCE_POSITION_MIN_IOU:-0.3}
-      - CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET=${CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET:-0.15}
-      - CLASSIFIER_REFERENCE_POSITION_CAP=${CLASSIFIER_REFERENCE_POSITION_CAP:-5}
       - CLASSIFIER_REFERENCE_DESCRIBE=${CLASSIFIER_REFERENCE_DESCRIBE:-true}
       - CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS=${CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS:-500}
       # Open-vocabulary detector (ai/detector). DETECTOR_URL empty = off: a

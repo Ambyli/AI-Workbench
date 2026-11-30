@@ -703,7 +703,6 @@ def score_entry(entry: Optional[dict], result: dict, label: str, truth_entry: ge
         "loop_references": {
             "applied": bool(shown.get("applied")),
             **steps,
-            "ask_images": shown.get("ask_images"),
             "polarities": polarities,
             "reference_ids": [e.get("reference_id") for e in shown.get("examples") or []],
             "note": shown.get("note"),

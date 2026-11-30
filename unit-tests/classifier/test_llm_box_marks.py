@@ -839,18 +839,18 @@ def test_box_examples_carry_the_text_only_when_asked(monkeypatch):
     guide = references.CriterionGuide("the meter number", "explicit", {}, [_example("r1")])
     spec = SimpleNamespace(max_images_per_prompt=3)
 
-    off = asyncio.run(refs.box_examples(guide, spec, position_check=False))
+    off = asyncio.run(refs.box_examples(guide, spec))
     assert [e.text for e in off.ask + off.crops] == [None, None]
     assert "text" not in off.records[0]
 
-    on = asyncio.run(refs.box_examples(guide, spec, position_check=False, with_text=True))
+    on = asyncio.run(refs.box_examples(guide, spec, with_text=True))
     assert [e.text for e in on.ask + on.crops] == ["Meter #: 4471"] * 2
     assert on.records[0]["text"] == "Meter #: 4471"
     assert on.ask[0].caption().endswith(' The outlined area reads: "Meter #: 4471".')
     assert on.crops[0].caption().endswith(' The text at its centre reads: "Meter #: 4471".')
 
     monkeypatch.setattr(references, "REFERENCE_BOX_TEXT", True)          # the default
-    assert asyncio.run(refs.box_examples(guide, spec, position_check=False)).records[0][
+    assert asyncio.run(refs.box_examples(guide, spec)).records[0][
         "text"] == "Meter #: 4471"
 
 

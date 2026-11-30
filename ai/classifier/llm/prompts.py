@@ -123,9 +123,9 @@ server's ``--limit-mm-per-prompt`` (muse-glimmer: 3, a PASS example, a FAIL
 example and the candidate). A guided scoring call shows composites
 (``analysis.llm_eval`` plans the calls to fit); a guided box-loop call shows
 at most one PASS-side and one FAIL example (``analysis.references.
-box_selection``): the ask composites (region crops under the position check),
-the refine and verify region crops (the verify composites when its caller
-passes ``verify_examples`` — ``bin/grounding_experiment.py`` only).
+box_selection``): the ask composites, the refine and verify region crops
+(the verify composites when its caller passes ``verify_examples`` —
+``bin/grounding_experiment.py`` only).
 ``build_llm_prompt(..., references=None)``, ``build_bbox_prompt`` and
 ``build_verify_prompt`` without references are byte-for-byte the plain
 prompts — no examples, no extra system sentence — which tests pin by hash;
@@ -1047,9 +1047,8 @@ def build_bbox_prompt(
                     ``grid_step`` units (common.vision.draw_grid_overlay).
         grid_step:  Spacing of that grid, for the sentence that describes it.
         zoomed:     The attached image is a crop of a larger page.
-        references: Examples to show before the candidate — composites, or
-                    region crops (the refine pass, and the ask under the
-                    position check).
+        references: Examples to show before the candidate — composites (the
+                    ask), or region crops (the refine pass).
         style:      "reasoned" (default) | "fast".
 
     Returns:

@@ -27,14 +27,13 @@ loop. A before-validator turns ``true`` into ``{}`` and ``false`` into None,
 so everything downstream sees a ``BoxOptions`` or None. The loop's
 REFERENCE settings live in ``options.reference.boxes`` (``ReferenceBoxes``:
 ``ask`` / ``refine`` / ``verify`` — which of the loop's calls are shown the
-criterion's reference examples — ``text`` — whether their captions quote the
-region's text — and the opt-in position check's ``position`` / ``min_iou``),
-which needs ``options.boxes`` (``config.REFERENCE_BOXES_NEED_BOXES``). Each
-setting is optional; unset (None) is the SERVICE DEFAULT, the env var of the
+criterion's reference examples — and ``text`` — whether their captions quote
+the region's text), which needs ``options.boxes``
+(``config.REFERENCE_BOXES_NEED_BOXES``). Each setting is optional; unset
+(None) is the SERVICE DEFAULT, the env var of the
 same meaning (``CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS``, ``_REFINE_MODE``,
 ``_VERIFY_PARTIAL``, ``_VERIFY_MIN_SPAN``, ``CLASSIFIER_REFERENCE_BOX_ASK`` /
-``_REFINE`` / ``_VERIFY`` / ``_TEXT``, ``CLASSIFIER_REFERENCE_POSITION_MIN_IOU``
-— the opt-in aids off by default). Set, the criterion's value wins. Under
+``_REFINE`` / ``_VERIFY`` / ``_TEXT`` — the opt-in aids off by default). Set, the criterion's value wins. Under
 ``boxes.mode: "fast"`` the loop is never shown examples: a
 ``reference.boxes`` step (or ``text``) SENT true is a 400
 (``config.BOX_MODE_FAST_GUIDED``), and an env default resolves false
@@ -106,8 +105,9 @@ criterion's identity unless it equals the type's null resolution
 says how the request's ``references`` — stored worked examples, see
 ``references/`` — guide THIS criterion: which reference criterion is its
 example, how several examples' answers combine, and (``boxes``, llm only)
-how they guide the box loop and the opt-in position check — the place
-references hook into each feature. A criterion is guided ONLY when it has
+how they guide the box loop — the place references hook into each feature.
+A reference's regions are only ever EXAMPLES the model is shown, never a
+place a candidate's box is compared with. A criterion is guided ONLY when it has
 the block (ZT-603 phase 4, B21): ``true`` (≡ ``{}``, the defaults) or an
 object; ``false`` / absent is not guided (a before-validator, the ``boxes``
 pattern). It exists only where the vision model
@@ -233,8 +233,6 @@ from config import (
     READOUT_MODES,
     REFERENCE_BOX_ASK,
     REFERENCE_BOX_ASK_DESCRIPTION,
-    REFERENCE_BOX_MIN_IOU_DESCRIPTION,
-    REFERENCE_BOX_POSITION_DESCRIPTION,
     REFERENCE_BOX_REFINE,
     REFERENCE_BOX_REFINE_DESCRIPTION,
     REFERENCE_BOX_TEXT,
@@ -248,12 +246,8 @@ from config import (
     REFERENCE_GUIDED_ONLY_WITH,
     REFERENCE_MAX_PER_CRITERION,
     REFERENCE_MAX_PER_REQUEST,
-    REFERENCE_POSITION_CAP,
-    REFERENCE_POSITION_MAX_OFFSET,
     REFERENCE_OPTIONS_DOC,
     REFERENCE_OPTIONS_INTRO,
-    REFERENCE_POSITION_MIN_IOU,
-    REFERENCE_POSITION_REQUIRES,
     TEXT_ANSWER_FIELD_DESCRIPTION,
     TEXT_RATING_AGGREGATE,
     LABEL_AGGREGATE_NOTE,
@@ -505,7 +499,7 @@ BoxOptions.__doc__ = BOX_OPTIONS_DOC
 
 
 class ReferenceBoxes(BaseModel):
-    # options.reference.boxes — the box loop's reference settings and the position check.
+    # options.reference.boxes — the box loop's reference settings.
     # The description (its JSON schema's) is config wording, set as __doc__ below.
 
     model_config = ConfigDict(extra="forbid", strict=True)
@@ -514,15 +508,9 @@ class ReferenceBoxes(BaseModel):
     refine: Optional[bool] = Field(default=None, description=REFERENCE_BOX_REFINE_DESCRIPTION)
     verify: Optional[bool] = Field(default=None, description=REFERENCE_BOX_VERIFY_DESCRIPTION)
     text: Optional[bool] = Field(default=None, description=REFERENCE_BOX_TEXT_DESCRIPTION)
-    position: Literal["off", "check"] = Field(
-        default="off", description=REFERENCE_BOX_POSITION_DESCRIPTION,
-    )
-    min_iou: Optional[float] = Field(
-        default=None, ge=0.0, le=1.0, description=REFERENCE_BOX_MIN_IOU_DESCRIPTION,
-    )
 
     def resolve(self, *, fast: bool) -> dict[str, Any]:
-        """``{ask, refine, verify, text, position, min_iou}`` — each the value sent, else its
+        """``{ask, refine, verify, text}`` — each the value sent, else its
         knob. With ``fast`` (``options.boxes.mode: "fast"``, which is never shown
         examples) ``ask`` / ``refine`` / ``verify`` / ``text`` resolve False: an env-default
         step is not applied, and one sent true never got here
@@ -535,8 +523,6 @@ class ReferenceBoxes(BaseModel):
             "refine": step(self.refine, REFERENCE_BOX_REFINE),
             "verify": step(self.verify, REFERENCE_BOX_VERIFY),
             "text": step(self.text, REFERENCE_BOX_TEXT),
-            "position": self.position,
-            "min_iou": REFERENCE_POSITION_MIN_IOU if self.min_iou is None else self.min_iou,
         }
 
 
@@ -712,9 +698,8 @@ class LLMOptions(_Options):
 
     @model_validator(mode="after")
     def _reference_boxes_need_boxes(self) -> "LLMOptions":
-        """``options.reference.boxes`` guides the loop (and holds the position check, which
-        compares the loop's box): without ``options.boxes`` it would do nothing — the one
-        check across the two objects."""
+        """``options.reference.boxes`` guides the loop: without ``options.boxes`` it would do
+        nothing — the one check across the two objects."""
         if (self.reference is not None and self.reference.boxes is not None
                 and self.boxes is None):
             raise ValueError(REFERENCE_BOXES_NEED_BOXES)
@@ -1024,19 +1009,16 @@ def box_loop_settings(resolved: dict[str, Any]) -> dict[str, Any]:
         guide_ask, guide_refine, guide_verify          (reference.boxes)
         reference_text                                 JobReferences.box_examples
                                                        (``with_text``; reference.boxes.text)
-        position_check, min_iou                        the position check
-                                                       (reference.boxes.position / .min_iou)
 
     The loop's own settings come from ``resolved["boxes"]``; its reference
     settings from ``resolved["reference"]["boxes"]`` when ``reference`` was sent
     (the criterion is guided), else from ``ReferenceBoxes().resolve(fast=…)`` —
     the service defaults, through the same ``resolve()``, so the two can never
-    disagree (no position check: that needs ``reference``). ``resolve()`` already
-    put the default under every key the caller left unset. A resolved dict whose
+    disagree. ``resolve()`` already put the default under every key the caller
+    left unset. A resolved dict whose
     ``boxes`` is null — the loop off — is a ``ValueError``: the caller checks
     ``opts["boxes"]`` first. The one reader of the loop's settings: called by
-    ``analysis.llm_eval`` once the loop's gate has passed, and by the position check
-    (``analysis.references.JobReferences.finish``)."""
+    ``analysis.llm_eval`` once the loop's gate has passed."""
     boxes = resolved.get("boxes")
     if boxes is None:
         raise ValueError("box_loop_settings: the loop is off (options.boxes is null)")
@@ -1053,8 +1035,6 @@ def box_loop_settings(resolved: dict[str, Any]) -> dict[str, Any]:
         "guide_refine": bool(steps["refine"]),
         "guide_verify": bool(steps["verify"]),
         "reference_text": bool(steps["text"]),
-        "position_check": steps["position"] == "check",
-        "min_iou": float(steps["min_iou"]),
     }
 
 
@@ -1273,12 +1253,6 @@ def criterion_types() -> dict[str, Any]:
             # max_images_per_prompt / supports.references.
             "requires_model": "a vision model with max_images_per_prompt >= 2 "
                               "(3 pairs a PASS and a FAIL example in one call) — GET /models",
-            "position": {
-                "min_iou": REFERENCE_POSITION_MIN_IOU,
-                "max_offset": REFERENCE_POSITION_MAX_OFFSET,
-                "cap": REFERENCE_POSITION_CAP,
-                "requires": REFERENCE_POSITION_REQUIRES,
-            },
         },
         # The bounding-box loop's per-criterion settings (llm criteria with
         # options.boxes, true or an object; its reference settings in
@@ -1289,17 +1263,13 @@ def criterion_types() -> dict[str, Any]:
             "options_schema": BoxOptions.model_json_schema(),
             "precedence": BOX_LOOP_PRECEDENCE,
             # The env-var defaults, by path; boxes.mode has none (unset is
-            # box_loop.mode.default on every container), nor does
-            # reference.boxes.position ("off").
+            # box_loop.mode.default on every container).
             "service_defaults": {
                 "boxes.max_attempts": LLM_BBOX_MAX_ATTEMPTS,
                 "boxes.refine": service_refine_mode(),
                 "boxes.verify_partial": LLM_BBOX_VERIFY_PARTIAL,
                 "boxes.verify_min_span": LLM_BBOX_VERIFY_MIN_SPAN,
-                "reference.boxes": {
-                    key: value for key, value in ReferenceBoxes().resolve(fast=False).items()
-                    if key != "position"
-                },
+                "reference.boxes": ReferenceBoxes().resolve(fast=False),
             },
             # options.boxes.mode: its values, default, where "fast" may run on
             # THIS container (Registry.box_fast_ids: a models.yaml `fast` block

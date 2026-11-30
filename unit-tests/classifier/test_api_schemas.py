@@ -1455,7 +1455,7 @@ def test_every_postman_body_is_a_request_this_build_accepts():
     references = [o["reference"] for o in options if isinstance(o.get("reference"), dict)]
     assert any(b.get("mode") == "fast" for b in boxes)
     assert any(b.get("refine") == "marks" for b in boxes)
-    assert any((r.get("boxes") or {}).get("position") == "check" for r in references)
+    assert any((r.get("boxes") or {}).get("ask") is True for r in references)
     assert {} in references
 
 

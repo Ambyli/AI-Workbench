@@ -39,8 +39,8 @@ request rather than a job that fails in a worker a minute later:
      ``AssessRequest``;
   1b. resolve ``references`` against the store (``references.resolve``):
      unknown ids 400, not-ready 409, inherited criteria merged and
-     re-validated, the per-criterion example cap, position against a
-     whole-page example — the plan the worker follows rides in the payload.
+     re-validated, the per-criterion example cap — the plan the worker
+     follows rides in the payload.
      ``references: "auto"`` fixes its candidate POOL here (and the catalogue
      the worker's per-item selection call reads);
   2. resolve every document's bytes: decode base64, encode inline text, or

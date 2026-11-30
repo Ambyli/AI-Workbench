@@ -15,9 +15,11 @@ default) or an object of the loop's own settings —
 
   * ``ask`` / ``refine`` / ``verify``: bools (CLASSIFIER_REFERENCE_BOX_ASK /
     _REFINE / _VERIFY),
-  * ``text``: bool (CLASSIFIER_REFERENCE_BOX_TEXT),
-  * ``position``: ``"off"`` | ``"check"``, ``min_iou`` 0-1
-    (CLASSIFIER_REFERENCE_POSITION_MIN_IOU).
+  * ``text``: bool (CLASSIFIER_REFERENCE_BOX_TEXT).
+
+The removed position check's ``position`` / ``min_iou`` are pydantic's plain
+unknown-key 400 there (a reference box is an example, never compared with a
+candidate's box).
 
 What is pinned here, model-level and through the pipeline with a scripted
 model (no app, no database):
@@ -40,7 +42,7 @@ model (no app, no database):
     service reads it, ``api.criterion_options``);
   * ``options_used`` — ``boxes`` the full object (key order pinned, ``mode``
     ``"reasoned"`` when unset) or null; ``reference`` (when sent) with its
-    ``boxes`` the six-key object, or null with the loop off — and
+    ``boxes`` the four-key object, or null with the loop off — and
     ``box_loop_settings``, and ``GET /criterion-types`` (its ``box_loop``
     and ``reference`` blocks, and an ``options_schema`` that takes the
     ``true`` / ``false`` shorthand of ``boxes`` and ``reference``, as
@@ -49,8 +51,8 @@ model (no app, no database):
     the criterion's resolved values (two criteria on one page run the loop
     two ways), and a criterion's own ``boxes.refine: "marks"`` runs the marks
     refine with the service default ``grid``;
-  * payloads — a schema-4 payload is stale (``StalePayloadError``), a
-    schema-5 one without ``boxes`` runs exactly as one with ``boxes: null``,
+  * payloads — a schema-5 payload is stale (``StalePayloadError``), a
+    schema-6 one without ``boxes`` runs exactly as one with ``boxes: null``,
     and the round trip through the three re-validation paths; the
     reference-inheritance comparison (``references.resolve._same``) compares
     the resolved loop.
@@ -95,7 +97,7 @@ NAME = "has solar panels"
 REF = "r000000000000"
 LOOP_KEYS = ("refine", "verify_partial", "verify_min_span")
 BOX_KEYS = ["mode", "max_attempts", "refine", "verify_partial", "verify_min_span"]
-REFERENCE_BOX_KEYS = ["ask", "refine", "verify", "text", "position", "min_iou"]
+REFERENCE_BOX_KEYS = ["ask", "refine", "verify", "text"]
 # The service defaults, as the service reads them (api.criterion_options).
 DEFAULTS = ("LLM_BBOX_REFINE_MODE", "LLM_BBOX_VERIFY_PARTIAL", "LLM_BBOX_VERIFY_MIN_SPAN",
             "REFERENCE_BOX_ASK", "REFERENCE_BOX_REFINE", "REFERENCE_BOX_VERIFY",
@@ -183,8 +185,8 @@ def test_each_loop_setting_is_accepted_in_the_object(boxes):
 
 @pytest.mark.parametrize("reference_boxes", [
     {"ask": True}, {}, {"ask": False, "refine": True, "verify": True}, {"text": True},
-    {"ask": True, "text": False, "position": "check"}, {"position": "check", "min_iou": 0.5},
-    {"ask": True, "refine": True, "verify": True, "text": True, "position": "off", "min_iou": 0},
+    {"ask": True, "text": False},
+    {"ask": True, "refine": True, "verify": True, "text": True},
 ])
 def test_each_reference_setting_is_accepted_with_boxes(reference_boxes):
     request = _request(_criterion(boxes={"refine": "marks"},
@@ -203,7 +205,7 @@ def test_each_reference_setting_is_accepted_with_boxes(reference_boxes):
 @pytest.mark.parametrize("options, path", [
     ({"boxes": True, "refine": "marks"}, "options.refine"),
     ({"max_attempts": None}, "options.max_attempts"),
-    ({"boxes": True, "reference": {"position": "check"}}, "options.reference.position"),
+    ({"boxes": True, "reference": {"text": True}}, "options.reference.text"),
     ({"boxes": True, "reference": {"use": True}}, "options.reference.use"),
 ], ids=["loop-setting", "loop-setting-null", "reference-setting", "reference-use"])
 def test_a_key_outside_its_object_is_an_unknown_key(options, path):
@@ -211,6 +213,17 @@ def test_a_key_outside_its_object_is_an_unknown_key(options, path):
     options.reference.boxes; anywhere else a key is one the options model does not have."""
     assert _error(_criterion(**options), references=[REF]) == (
         f"criteria.0: {path}: Extra inputs are not permitted")
+
+
+@pytest.mark.parametrize("key, value", [("position", "check"), ("position", "off"),
+                                        ("min_iou", 0.3)])
+def test_the_removed_position_check_keys_are_plain_unknown_keys(key, value):
+    """The position check is gone — a reference box is an example shown to the model, never
+    compared with a candidate's box — so its keys in options.reference.boxes are pydantic's
+    plain unknown-key 400 (no named 400), beside a step that is still accepted."""
+    assert _error(_criterion(boxes=True, reference={"boxes": {"ask": True, key: value}}),
+                  references=[REF]) == (
+        f"criteria.0: options.reference.boxes.{key}: Extra inputs are not permitted")
 
 
 @pytest.mark.parametrize("reference", [{"boxes": {"ask": True}}, {"boxes": {}}])
@@ -224,9 +237,9 @@ def test_reference_boxes_on_cv_is_refused_by_name(reference, fallback):
                      "options": {**fallback, "reference": {"boxes": None}}}, references=[REF])
     # The loop's reference settings outside reference.boxes are unknown keys on cv too.
     assert _error({"name": "has a house", "type": "cv",
-                   "options": {**fallback, "reference": {"position": "check"}}},
+                   "options": {**fallback, "reference": {"ask": True}}},
                   references=[REF]) == (
-        "criteria.0: options.reference.position: Extra inputs are not permitted")
+        "criteria.0: options.reference.ask: Extra inputs are not permitted")
 
 
 # ---------------------------------------------------------------------------
@@ -248,7 +261,7 @@ def test_presence_and_auto_take_the_loop(hint):
 
 
 @pytest.mark.parametrize("off", [{"boxes": False}, {}], ids=["false", "absent"])
-@pytest.mark.parametrize("reference_boxes", [{}, {"ask": True}, {"position": "check"}])
+@pytest.mark.parametrize("reference_boxes", [{}, {"ask": True}, {"text": False}])
 def test_reference_boxes_without_the_loop_is_refused(off, reference_boxes):
     assert _error(_criterion(reference={"boxes": reference_boxes}, **off),
                   references=[REF]) == (f"criteria.0: options: {REFERENCE_BOXES_NEED_BOXES}")
@@ -286,10 +299,6 @@ def test_max_attempts_over_the_cap_is_located_in_the_object():
     (_criterion(boxes=True, reference={"boxes": True}), "options.reference.boxes"),
     (_criterion(boxes=True, reference={"boxes": {"text": "yes"}}),
      "options.reference.boxes.text: Input should be a valid boolean"),
-    (_criterion(boxes=True, reference={"boxes": {"position": "on"}}),
-     "options.reference.boxes.position: Input should be 'off' or 'check'"),
-    (_criterion(boxes=True, reference={"boxes": {"min_iou": 2}}),
-     "options.reference.boxes.min_iou: Input should be less than or equal to 1"),
     # Not on the types that never run the loop: an unknown key, as hint is.
     ({"name": "Total", "type": "text", "options": {"boxes": True}},
      "options.boxes: Extra inputs are not permitted"),
@@ -333,7 +342,7 @@ def test_reference_boxes_without_references_are_refused():
 def test_options_references_refusals_cover_reference_boxes(options, fragment):
     """No new reference refusals: options.reference's existing ones (fast / adaptive scoring,
     typed answers) refuse it with only the loop's reference settings in it too."""
-    criterion = _criterion(boxes=True, reference={"boxes": {"position": "check"}})
+    criterion = _criterion(boxes=True, reference={"boxes": {"text": False}})
     criterion["options"].update(options)
     assert fragment in _error(criterion, references=[REF])
 
@@ -362,8 +371,7 @@ def test_unset_takes_the_service_defaults_off():
                                  "refine": "grid", "verify_partial": False,
                                  "verify_min_span": 0.0}
     assert resolved["reference"]["boxes"] == {"ask": False, "refine": False, "verify": False,
-                                              "text": False, "position": "off",
-                                              "min_iou": 0.3}
+                                              "text": False}
 
 
 def test_unset_takes_the_service_defaults_on(service_on):
@@ -371,8 +379,7 @@ def test_unset_takes_the_service_defaults_on(service_on):
     assert (resolved["boxes"]["refine"], resolved["boxes"]["verify_partial"],
             resolved["boxes"]["verify_min_span"]) == ("marks", True, 0.08)
     assert resolved["reference"]["boxes"] == {"ask": True, "refine": True, "verify": True,
-                                              "text": True, "position": "off",
-                                              "min_iou": 0.3}
+                                              "text": True}
 
 
 def test_a_criterion_value_beats_the_service_default_on(service_on):
@@ -382,30 +389,25 @@ def test_a_criterion_value_beats_the_service_default_on(service_on):
     assert (resolved["boxes"]["refine"], resolved["boxes"]["verify_partial"],
             resolved["boxes"]["verify_min_span"]) == ("grid", False, 0.0)
     assert resolved["reference"]["boxes"] == {"ask": False, "refine": False, "verify": False,
-                                              "text": False, "position": "off",
-                                              "min_iou": 0.3}
+                                              "text": False}
 
 
 def test_a_criterion_value_beats_the_service_default_off():
     resolved = _resolved(boxes={"refine": "marks", "verify_partial": True, "verify_min_span": 0.1,
                                 "max_attempts": 1},
-                         reference={"boxes": {"ask": True, "verify": True, "text": True,
-                                              "min_iou": 0.6}})
+                         reference={"boxes": {"ask": True, "verify": True, "text": True}})
     assert resolved["boxes"] == {"mode": "reasoned", "max_attempts": 1, "refine": "marks",
                                  "verify_partial": True, "verify_min_span": 0.1}
     # A step left out of reference.boxes is still the service default.
     assert resolved["reference"]["boxes"] == {"ask": True, "refine": False, "verify": True,
-                                              "text": True, "position": "off",
-                                              "min_iou": 0.6}
+                                              "text": True}
 
 
 def test_a_partial_reference_boxes_mixes_with_the_defaults(monkeypatch):
     monkeypatch.setattr(criterion_options, "REFERENCE_BOX_REFINE", True)
-    monkeypatch.setattr(criterion_options, "REFERENCE_POSITION_MIN_IOU", 0.45)
     resolved = _resolved(boxes=True, reference={"boxes": {"ask": True, "verify": False}})
     assert resolved["reference"]["boxes"] == {"ask": True, "refine": True, "verify": False,
-                                              "text": False, "position": "off",
-                                              "min_iou": 0.45}
+                                              "text": False}
 
 
 @pytest.mark.parametrize("env, shown", [("marks", "marks"), ("grid", "grid"),
@@ -420,21 +422,19 @@ def test_the_refine_default_reads_anything_but_marks_as_grid(monkeypatch, env, s
 def test_box_loop_settings_follow_the_resolved_options(service_on):
     """The keywords llm_eval passes: the criterion's, else the defaults —
     including for a criterion that sent no options.reference at all (its
-    reference steps the service defaults, and no position check)."""
+    reference steps the service defaults)."""
     assert box_loop_settings(_resolved(
         boxes={"refine": "grid", "max_attempts": 2},
-        reference={"boxes": {"ask": False, "position": "check", "min_iou": 0.5}},
+        reference={"boxes": {"ask": False}},
     )) == {
         "box_mode": "reasoned", "max_attempts": 2, "refine_mode": "grid",
         "verify_partial": True, "verify_min_span": 0.08,
         "guide_ask": False, "guide_refine": True, "guide_verify": True, "reference_text": True,
-        "position_check": True, "min_iou": 0.5,
     }
     assert box_loop_settings(_resolved(boxes=True)) == {
         "box_mode": "reasoned", "max_attempts": LLM_BBOX_MAX_ATTEMPTS, "refine_mode": "marks",
         "verify_partial": True, "verify_min_span": 0.08,
         "guide_ask": True, "guide_refine": True, "guide_verify": True, "reference_text": True,
-        "position_check": False, "min_iou": 0.3,
     }
 
 
@@ -490,8 +490,7 @@ def test_criterion_types_lists_the_keys_and_this_containers_defaults(service_on)
     assert set(reference["options_schema"]["properties"]) == {"criterion", "combine", "boxes"}
     assert reference["defaults"] == {
         "criterion": "<name>", "combine": "any",
-        "boxes": {"ask": True, "refine": True, "verify": True, "text": True,
-                  "position": "off", "min_iou": 0.3},
+        "boxes": {"ask": True, "refine": True, "verify": True, "text": True},
     }
     loop = payload["box_loop"]
     assert set(loop["options"]) == {f"boxes.{k}" for k in BOX_KEYS} | {
@@ -500,8 +499,7 @@ def test_criterion_types_lists_the_keys_and_this_containers_defaults(service_on)
     assert loop["service_defaults"] == {
         "boxes.max_attempts": LLM_BBOX_MAX_ATTEMPTS,
         "boxes.refine": "marks", "boxes.verify_partial": True, "boxes.verify_min_span": 0.08,
-        "reference.boxes": {"ask": True, "refine": True, "verify": True, "text": True,
-                            "min_iou": 0.3},
+        "reference.boxes": {"ask": True, "refine": True, "verify": True, "text": True},
     }
     assert loop["marks_max"] == LLM_BBOX_MARKS_MAX
 
@@ -514,7 +512,7 @@ def test_criterion_types_lists_the_keys_and_this_containers_defaults(service_on)
     ("llm", {"reference": True}),
     ("llm", {"reference": False}),
     ("llm", {"hint": "presence", "boxes": True,
-             "reference": {"boxes": {"position": "check"}}}),
+             "reference": {"boxes": {"ask": True, "text": False}}}),
     ("cv", {"fallback": "llm", "reference": True}),
     ("cv", {"fallback": "llm", "reference": False}),
     ("cv", {"fallback": "llm", "reference": {"combine": "all"}}),
@@ -680,7 +678,7 @@ def test_a_criterions_verify_partial_reaches_the_verify_prompt(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Payloads: schema 5, and the round trip
+# Payloads: schema 6, and the round trip
 # ---------------------------------------------------------------------------
 
 
@@ -708,15 +706,16 @@ def _payload(*criteria) -> dict:
     return build_assess_payload(request, [document])
 
 
-def test_a_schema_4_payload_is_stale(monkeypatch):
-    """The object shape is PAYLOAD_SCHEMA 5: a payload with any other schema (4 here) is
+def test_a_schema_5_payload_is_stale(monkeypatch):
+    """The object shape without the position check is PAYLOAD_SCHEMA 6: a payload with any
+    other schema (5 here, whose guided criteria carry reference.boxes.position / min_iou) is
     stale — "resubmit" — never run."""
     from jobs.runners import StalePayloadError
 
     new = _payload(_criterion(boxes=True))
-    assert new["schema"] == 5
-    old = {**new, "schema": 4}
-    with pytest.raises(StalePayloadError, match="has schema 4, and this classifier runs schema 5"):
+    assert new["schema"] == 6
+    old = {**new, "schema": 5}
+    with pytest.raises(StalePayloadError, match="has schema 5, and this classifier runs schema 6"):
         _run_payload(monkeypatch, old)
 
 
@@ -740,8 +739,7 @@ def test_a_payload_without_boxes_runs_exactly_as_one_with_boxes_null(monkeypatch
                "verify_min_span": 0.1}, "model": "qwen3.8-solo"},
     {"boxes": {"refine": "marks"}, "reference": {}},
     {"boxes": True, "reference": {"criterion": "a roof", "combine": "mean", "boxes": {
-        "ask": True, "refine": False, "verify": None, "text": True, "position": "check",
-        "min_iou": 0.4}}},
+        "ask": True, "refine": False, "verify": None, "text": True}}},
     {"reference": {"combine": "all"}},
 ], ids=["absent", "null", "true", "empty", "fast-full", "reference-empty", "reference-full",
         "reference-no-loop"])

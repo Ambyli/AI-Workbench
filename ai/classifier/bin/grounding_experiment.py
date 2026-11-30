@@ -867,15 +867,13 @@ async def _stored_guide(
     label: str, by_name: dict[str, list[dict]], spec: ModelSpec, *, with_text: bool = False,
 ) -> tuple[list[BoxExample], list[BoxExample]]:
     """One criterion's ``(ask, crops)`` from stored references, chosen and
-    loaded exactly as a job's ``box_examples`` does (no position check;
-    ``with_text`` is ``--reference-text``)."""
+    loaded exactly as a job's ``box_examples`` does (``with_text`` is
+    ``--reference-text``)."""
     from analysis.references import CriterionGuide, JobReferences
 
     examples = by_name.get(label.casefold().strip(), [])
     guide = CriterionGuide(label, "explicit", {}, examples)
-    box_guide = await JobReferences(plan={}).box_examples(
-        guide, spec, position_check=False, with_text=with_text,
-    )
+    box_guide = await JobReferences(plan={}).box_examples(guide, spec, with_text=with_text)
     if box_guide.note:
         print(f"    {label}: {box_guide.note}")
     return box_guide.ask, box_guide.crops

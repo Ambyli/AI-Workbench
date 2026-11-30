@@ -155,9 +155,8 @@ its knob):
 
     ask      REFERENCE_BOX_ASK: up to one PASS-side and one FAIL example
              (``ask_examples``) captioned BEFORE the gridded candidate —
-             composites, the reference page with the feature outlined, or
-             region crops under the position check — so the model knows WHAT
-             to box. Identification is the loop's documented weakness: asked
+             composites, the reference page with the feature outlined — so
+             the model knows WHAT to box. Identification is the loop's documented weakness: asked
              for a logo, it boxes the heading that names the company.
     refine   REFERENCE_BOX_REFINE: the examples' region crops
              (``crop_examples``, cut by ``example_crop``) before the zoomed
@@ -840,10 +839,9 @@ async def locate_criterion(
         model:            The registry entry every ask / refine / verify call
                           goes to (its ``max_tokens.box`` budget); None → the
                           registry default.
-        ask_examples:     Reference examples for the ASK (composites, or
-                          region crops under the position check), built once
-                          per unit by ``analysis.references`` and the same on
-                          every attempt.
+        ask_examples:     Reference examples for the ASK (composites), built
+                          once per unit by ``analysis.references`` and the
+                          same on every attempt.
         crop_examples:    Region crops of the same examples, for REFINE and
                           (unless ``verify_examples``) VERIFY.
         verify_examples:  What VERIFY shows instead of ``crop_examples`` —
@@ -1205,8 +1203,8 @@ def example_crop(page_bgr: Any, bounds: list[float], pad: float = LLM_BBOX_CROP_
     photo can be most of it. ``bounds`` is ``[x1, y1, x2, y2]`` in that
     page's pixels (a polygon's bounds will do). None when there is no image.
 
-    Used by ``analysis.references`` (the refine / verify examples, and the
-    ask's under the position check) and ``bin/grounding_experiment.py``."""
+    Used by ``analysis.references`` (the refine / verify examples) and
+    ``bin/grounding_experiment.py``."""
     crop = crop_for(page_bgr, list(bounds), pad)
     return None if crop is None else _fit_working(crop)
 

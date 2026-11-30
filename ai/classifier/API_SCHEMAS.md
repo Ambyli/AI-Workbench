@@ -587,8 +587,7 @@ Response `200` (`application/json`):
         "requires",
         "match",
         "caps",
-        "requires_model",
-        "position"
+        "requires_model"
       ],
       "properties": {
         "options_schema": {
@@ -607,14 +606,12 @@ Response `200` (`application/json`):
             "boxes": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["ask", "refine", "verify", "text", "position", "min_iou"],
+              "required": ["ask", "refine", "verify", "text"],
               "properties": {
                 "ask": {"type": "boolean"},
                 "refine": {"type": "boolean"},
                 "verify": {"type": "boolean"},
-                "text": {"type": "boolean"},
-                "position": {"enum": ["off", "check"]},
-                "min_iou": {"type": "number", "minimum": 0, "maximum": 1}
+                "text": {"type": "boolean"}
               }
             }
           }
@@ -635,18 +632,7 @@ Response `200` (`application/json`):
             "max_per_criterion": {"type": "integer"}
           }
         },
-        "requires_model": {"type": "string"},
-        "position": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["min_iou", "max_offset", "cap", "requires"],
-          "properties": {
-            "min_iou": {"type": "number"},
-            "max_offset": {"type": "number"},
-            "cap": {"type": "integer"},
-            "requires": {"type": "string"}
-          }
-        }
+        "requires_model": {"type": "string"}
       }
     },
     "box_loop": {
@@ -695,13 +681,12 @@ Response `200` (`application/json`):
             "reference.boxes": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["ask", "refine", "verify", "text", "min_iou"],
+              "required": ["ask", "refine", "verify", "text"],
               "properties": {
                 "ask": {"type": "boolean"},
                 "refine": {"type": "boolean"},
                 "verify": {"type": "boolean"},
-                "text": {"type": "boolean"},
-                "min_iou": {"type": "number", "minimum": 0, "maximum": 1}
+                "text": {"type": "boolean"}
               }
             }
           }
@@ -5496,7 +5481,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "reference": {
       "type": "object",
-      "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected, polarity, region, call}], calls: [{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}], position: null | {status, iou, center_offset, min_iou, max_offset, reference_id, capped_from}, note}` (present only when the request listed `references` (applied: false when no example matched))",
+      "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected, polarity, region, call}], calls: [{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}], note}` (present only when the request listed `references` (applied: false when no example matched))",
       "additionalProperties": true
     },
     "unit": {
@@ -6802,25 +6787,10 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "item",
-              "applied",
-              "ask_images",
-              "examples",
-              "ask",
-              "refine",
-              "verify",
-              "note"
-            ],
+            "required": ["item", "applied", "examples", "ask", "refine", "verify", "note"],
             "properties": {
               "item": {"type": "integer"},
               "applied": {"type": "boolean"},
-              "ask_images": {
-                "anyOf": [
-                  {"type": "null"},
-                  {"enum": ["composite", "crop"]}
-                ]
-              },
               "examples": {
                 "type": "array",
                 "items": {
@@ -6874,25 +6844,10 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": [
-              "item",
-              "applied",
-              "ask_images",
-              "examples",
-              "ask",
-              "refine",
-              "verify",
-              "note"
-            ],
+            "required": ["item", "applied", "examples", "ask", "refine", "verify", "note"],
             "properties": {
               "item": {"type": "integer"},
               "applied": {"type": "boolean"},
-              "ask_images": {
-                "anyOf": [
-                  {"type": "null"},
-                  {"enum": ["composite", "crop"]}
-                ]
-              },
               "examples": {
                 "type": "array",
                 "items": {
@@ -7412,15 +7367,11 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["matched", "matched_by", "combine", "position", "examples"],
+        "required": ["matched", "matched_by", "combine", "examples"],
         "properties": {
           "matched": {"type": ["string", "null"]},
           "matched_by": {"enum": ["criterion", "key", "name"]},
           "combine": {"type": "string"},
-          "position": {
-            "type": "string",
-            "description": "options.reference.boxes.position: off | check (off when the box loop is off)"
-          },
           "examples": {
             "type": "array",
             "items": {

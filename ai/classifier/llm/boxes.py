@@ -115,8 +115,11 @@ kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``llm.client``):
              when the scores at or over the line hold more probability than
              those under it (a tie rejects); ``verify_score`` is the
              likeliest score on the winning side, so the acceptance line
-             below is the reasoned one. No calibration, never the
-             criterion's pass block (the verify judges a location). With
+             below is the reasoned one. The entry's
+             ``fast.calibration.verify`` temperature, when fitted
+             (``FastConfig.calibration_for("verify")``), scales the digits
+             first — the band rule then reads the calibrated masses; never
+             the criterion's pass block (the verify judges a location). With
              ``verify_partial`` a second readout of the SAME crop bytes
              (encoded once) asks yes / no "is it cut off?"
              (``question="partial"``; ``verify_partial_fast/``) after every
@@ -240,6 +243,7 @@ from config import (
     FAST_MARKS_NONE,
     FAST_MARKS_NOT_NUMBERS,
     FAST_SCORE_OFFSET,
+    FAST_VERIFY_CALIBRATION,
     LLM_BBOX_CROP_PAD,
     LLM_BBOX_FAST_MARKS_MAX_TOKENS,
     LLM_BBOX_GRID,
@@ -372,7 +376,11 @@ class BoxAttempt:
         verify_readout: The visibility readout's own data, when it was read
                        or refused with a readout: ``{distribution: {"1".."10":
                        p}, coverage, unseen_bound}`` (:func:`_readout_record`;
-                       keyed by score, every key present, rounded).
+                       keyed by score, every key present, rounded) — the RAW
+                       distribution — plus, only on an entry with
+                       ``fast.calibration.verify``, ``calibrated``: whether that
+                       calibration rated this readout (false when it was
+                       refused or held no mass).
         verify_partial_readout: The partial readout's, keyed ``yes`` / ``no``.
         verify_error / verify_partial_error: Why that readout could not be
                        read, in the service's words alone — the refusal's
@@ -1699,9 +1707,13 @@ async def _verify_fast(
 ) -> None:
     """The fast verify: one readout of the crop over ``FAST_DIGITS``
     (``build_verify_prompt(style="fast")``, ``client.call_readout``, label
-    ``verify_fast/``), recorded (``verify_readout``) and rated under
-    :func:`_verify_fast_pass` with no calibration — ``verify_score`` the rated score
-    (1-10). The caller's acceptance line is unchanged.
+    ``verify_fast/``), recorded (``verify_readout``, the RAW distribution) and rated under
+    :func:`_verify_fast_pass` — after the entry's ``fast.calibration.verify`` temperature
+    when one is fitted (``llm.confidence.rate_readout``'s calibration: the band rule reads
+    the calibrated masses), else the raw readout as always — ``verify_score`` the rated
+    score (1-10). The caller's acceptance line is unchanged. With the leaf set the record
+    adds ``calibrated`` (true when it rated this readout; false when the readout was
+    refused or held no mass); without it the record is what it always was.
 
     A refused readout (``ReadoutIncomplete`` / ``ReadoutCapped``: its readout recorded when
     there is one), one with no probability on the digits (:func:`_no_mass`) or a failed
@@ -1713,6 +1725,9 @@ async def _verify_fast(
     (:func:`_verify_partial_fast`); an unreadable one is not."""
     loc.calls += 1
     label = _label("fast", "verify", name, number)
+    calibration = model.fast.calibration_for(FAST_VERIFY_CALIBRATION)
+    # `calibrated` is recorded only on an entry with the leaf: unset, the record is unchanged.
+    unrated = None if calibration is None else False
     try:
         readout = await client.call_readout(
             prompts.build_verify_prompt(
@@ -1722,7 +1737,7 @@ async def _verify_fast(
         )
     except client.ReadoutIncomplete as exc:
         if exc.readout is not None:
-            attempt.verify_readout = _readout_record(exc.readout, _VERIFY_KEYS)
+            attempt.verify_readout = _readout_record(exc.readout, _VERIFY_KEYS, calibrated=unrated)
         attempt.verify_error = exc.service_summary
         logger.info("locate_criterion: '%s' attempt %d — fast verify unreadable: %s",
                     name, number, exc.summary)
@@ -1732,14 +1747,17 @@ async def _verify_fast(
         logger.info("locate_criterion: '%s' attempt %d — fast verify failed: %s",
                     name, number, exc)
         return
-    attempt.verify_readout = _readout_record(readout, _VERIFY_KEYS)
+    attempt.verify_readout = _readout_record(readout, _VERIFY_KEYS, calibrated=unrated)
     empty = _no_mass(readout, label, model)
     if empty is not None:
         attempt.verify_error = empty
         logger.info("locate_criterion: '%s' attempt %d — fast verify unreadable: %s",
                     name, number, empty)
         return
-    attempt.verify_score = int(llm_confidence.rate_readout(readout, _verify_fast_pass())["score"])
+    attempt.verify_score = int(
+        llm_confidence.rate_readout(readout, _verify_fast_pass(), calibration)["score"])
+    if calibration is not None:
+        attempt.verify_readout["calibrated"] = True
     if verify_partial:
         await _verify_partial_fast(attempt, loc, name, number, crop_b64=crop_b64, model=model)
 
@@ -1758,7 +1776,8 @@ async def _verify_partial_fast(
     ``verify_partial_fast/``) — a yes / no LABEL readout in every respect but its prompt:
     its symbols are ``llm.answers.readout_scheme(prompts._PARTIAL_ANSWER, model.fast)``'s and
     its yes is ``units.judge_label(P(yes))`` (the rounded ``> LABEL_PASS_ABOVE`` rule), so
-    nothing writes the letters or the rule out again. Read: ``verify_partial`` and
+    nothing writes the letters or the rule out again; never calibrated (its prompt is not
+    the answer prompt ``label.yesno`` is fitted on). Read: ``verify_partial`` and
     ``verify_partial_readout`` (keyed ``yes`` / ``no``). Refused, read with no probability
     on its letters (:func:`_no_mass`) or failed: ``verify_partial`` stays None ("did not
     say" — never a "no" read off nothing), the readout recorded when there is one,
@@ -1868,14 +1887,16 @@ def _score_of(verdict: Any) -> Optional[int]:
         return None
 
 
-def _readout_record(readout: Any, keys: Mapping[str, str]) -> dict[str, Any]:
+def _readout_record(readout: Any, keys: Mapping[str, str], *,
+                    calibrated: Optional[bool] = None) -> dict[str, Any]:
     """A fast verify readout's own data for the attempt record (no band mass, no expected
     score — nothing derived): ``distribution`` — the ``OptionReadout``'s renormalised
-    ``probs``, one entry per symbol in ``keys`` (symbol → record key: ``_VERIFY_KEYS``'
-    digit → score, the partial's letter → ``yes`` / ``no``), every key present — plus its
-    ``coverage`` and ``unseen_bound``, each rounded to DETAIL_FLOAT_DECIMALS as
-    ``detail.confidence`` rounds them."""
-    return {
+    ``probs`` (raw, before any calibration), one entry per symbol in ``keys`` (symbol →
+    record key: ``_VERIFY_KEYS``' digit → score, the partial's letter → ``yes`` / ``no``),
+    every key present — plus its ``coverage`` and ``unseen_bound``, each rounded to
+    DETAIL_FLOAT_DECIMALS as ``detail.confidence`` rounds them; ``calibrated`` added when not
+    None (the visibility readout on an entry with ``fast.calibration.verify``)."""
+    out = {
         "distribution": {
             key: round(float(readout.probs.get(symbol, 0.0)), DETAIL_FLOAT_DECIMALS)
             for symbol, key in keys.items()
@@ -1883,6 +1904,9 @@ def _readout_record(readout: Any, keys: Mapping[str, str]) -> dict[str, Any]:
         "coverage": round(float(readout.coverage), DETAIL_FLOAT_DECIMALS),
         "unseen_bound": round(float(readout.unseen_bound), DETAIL_FLOAT_DECIMALS),
     }
+    if calibrated is not None:
+        out["calibrated"] = calibrated
+    return out
 
 
 def _partial_of(verdict: Any) -> Optional[bool]:

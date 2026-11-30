@@ -489,7 +489,8 @@ def test_text_takes_hits_and_rating_and_refuses_a_label():
     ("llm", {"type": "hits", "pass": {}}, {"type": "hits", "pass": {"min": 1}, "up_to": None}),
     ("text", {"type": "hits", "pass": {}}, {"type": "hits", "pass": {"min": 1}, "up_to": None}),
     ("llm", {"type": "label", "kind": "yesno", "pass": {}},
-     {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]}}),
+     {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]},
+      "debias": False}),
 ])
 def test_an_empty_pass_block_is_the_types_defaults(type_, answer, resolved):
     c = CriterionInput(name="x", type=type_, options={"answer": answer})

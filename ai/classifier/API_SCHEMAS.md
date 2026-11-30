@@ -199,9 +199,9 @@ Response `200` (`application/json`):
               },
               "calibrated": {
                 "type": "object",
-                "description": "Which fast.calibration leaves are fitted, keyed by answer type, then a label's kind (fast.calibration's own nesting)",
+                "description": "Which fast.calibration leaves are fitted, keyed by answer type, then a label's kind (fast.calibration's own nesting), plus `verify` (the box loop's fast verify)",
                 "additionalProperties": false,
-                "required": ["rating", "hits", "label"],
+                "required": ["rating", "hits", "label", "verify"],
                 "properties": {
                   "rating": {"type": "boolean"},
                   "hits": {
@@ -217,6 +217,10 @@ Response `200` (`application/json`):
                       "choice": {"type": "boolean"},
                       "levels": {"type": "boolean"}
                     }
+                  },
+                  "verify": {
+                    "type": "boolean",
+                    "description": "the box loop's fast verify readout's temperature (options.boxes.mode fast; not an answer type, so no escalate_below)"
                   }
                 }
               },
@@ -1149,7 +1153,11 @@ Response `200` (`application/json`):
                 "properties": {
                   "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
                   "description": {"type": "string"},
-                  "nullable": {"const": true}
+                  "nullable": {"const": true},
+                  "when": {
+                    "type": "string",
+                    "description": "When the key is present (absent: always)"
+                  }
                 }
               }
             },
@@ -1163,7 +1171,11 @@ Response `200` (`application/json`):
                 "properties": {
                   "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
                   "description": {"type": "string"},
-                  "nullable": {"const": true}
+                  "nullable": {"const": true},
+                  "when": {
+                    "type": "string",
+                    "description": "When the key is present (absent: always)"
+                  }
                 }
               }
             }
@@ -1257,7 +1269,7 @@ Response `200` (`application/json`):
             "allows": {
               "type": "object",
               "additionalProperties": {"type": "string"},
-              "description": "hint, boxes, references, score_false — what the type takes"
+              "description": "hint, boxes, references, score_false, debias — what the type takes"
             },
             "signal_floor": {
               "type": "string",
@@ -1318,7 +1330,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 },
@@ -1370,7 +1382,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 },
@@ -1422,7 +1434,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 }
@@ -1511,7 +1523,7 @@ Response `200` (`application/json`):
             "allows": {
               "type": "object",
               "additionalProperties": {"type": "string"},
-              "description": "hint, boxes, references, score_false — what the type takes"
+              "description": "hint, boxes, references, score_false, debias — what the type takes"
             },
             "signal_floor": {
               "type": "string",
@@ -1572,7 +1584,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 },
@@ -1624,7 +1636,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 },
@@ -1676,7 +1688,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 }
@@ -1765,7 +1777,7 @@ Response `200` (`application/json`):
             "allows": {
               "type": "object",
               "additionalProperties": {"type": "string"},
-              "description": "hint, boxes, references, score_false — what the type takes"
+              "description": "hint, boxes, references, score_false, debias — what the type takes"
             },
             "signal_floor": {
               "type": "string",
@@ -1826,7 +1838,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 },
@@ -1878,7 +1890,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 },
@@ -1930,7 +1942,7 @@ Response `200` (`application/json`):
                     "allows": {
                       "type": "object",
                       "additionalProperties": {"type": "string"},
-                      "description": "hint, boxes, references, score_false — what the kind takes"
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
                     }
                   }
                 }
@@ -4191,7 +4203,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL): `type` hits | label, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels and `readout` letters | digits | codes; a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer)",
+  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL): `type` hits | label, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed); a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer)",
   "properties": {
     "type": {"enum": ["hits", "label"]},
     "confidence": {"minimum": 0, "maximum": 100},
@@ -4209,7 +4221,49 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         "required": ["kind"],
         "properties": {
           "kind": {"enum": ["yesno", "choice", "levels"]},
-          "readout": {"enum": ["letters", "digits", "codes", null]}
+          "readout": {"enum": ["letters", "digits", "codes", null]},
+          "orders": {
+            "type": "array",
+            "description": "A debiased readout's two readouts in call order (given, then reversed): each its own RAW distribution over the labels (label order, before any calibration), coverage, unseen bound, and whether the kind's calibration was applied to it when the answer (the mean of the calibrated readouts) was formed",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["order", "distribution", "coverage", "unseen_bound", "calibrated"],
+              "properties": {
+                "order": {"enum": ["given", "reversed"]},
+                "distribution": {
+                  "type": "object",
+                  "additionalProperties": {"type": "number", "minimum": 0, "maximum": 1},
+                  "description": "The readout's raw probabilities by label, before any calibration"
+                },
+                "coverage": {"type": "number", "minimum": 0, "maximum": 1},
+                "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1},
+                "calibrated": {
+                  "type": "boolean",
+                  "description": "The kind's fast.calibration.label was applied to this readout when the answer was formed"
+                }
+              }
+            },
+            "allOf": [
+              {
+                "description": "the given order first, then the reversed",
+                "prefixItems": [
+                  {
+                    "properties": {
+                      "order": {"const": "given"}
+                    }
+                  },
+                  {
+                    "properties": {
+                      "order": {"const": "reversed"}
+                    }
+                  }
+                ]
+              }
+            ]
+          }
         }
       }
     },
@@ -4493,7 +4547,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "verify_reason": {"type": "string"},
     "verify_readout": {
       "type": "object",
-      "description": "A fast verify's one-digit readout, keyed by score (digit + 1) (`llm.boxes._readout_record`): the readout's own probabilities keyed by score / label, every key present, rounded as detail.confidence rounds them; its coverage and unseen bound. Only under options.boxes.mode 'fast', when the readout was read or refused with a readout",
+      "description": "A fast verify's one-digit readout, keyed by score (digit + 1) (`llm.boxes._readout_record`): the readout's own probabilities keyed by score / label, every key present, rounded as detail.confidence rounds them; its coverage and unseen bound (the raw readout, before any calibration); `calibrated` on an entry with fast.calibration.verify. Only under options.boxes.mode 'fast', when the readout was read or refused with a readout",
       "additionalProperties": false,
       "required": ["distribution", "coverage", "unseen_bound"],
       "properties": {
@@ -4515,7 +4569,11 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           }
         },
         "coverage": {"type": "number", "minimum": 0, "maximum": 1},
-        "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1}
+        "unseen_bound": {"type": "number", "minimum": 0, "maximum": 1},
+        "calibrated": {
+          "type": "boolean",
+          "description": "Only on an entry with models.yaml fast.calibration.verify: whether that temperature rated this readout before the band rule (false when the readout was refused or held no mass); the distribution is always the RAW one"
+        }
       }
     },
     "verify_error": {
@@ -5463,7 +5521,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence; kept under `mean` and under `score: false` (a count or a label, not a judgement) (present only when options.answer is hits or label)"
+      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence; kept under `mean` and under `score: false` (a count or a label, not a judgement) (present only when options.answer is hits or label)"
     },
     "mode": {
       "type": "string",
@@ -5529,7 +5587,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence; kept under `mean` and under `score: false` (a count or a label, not a judgement) (present only when options.answer is hits or label)"
+      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence; kept under `mean` and under `score: false` (a count or a label, not a judgement) (present only when options.answer is hits or label)"
     },
     "mode": {
       "type": "string",
@@ -6317,15 +6375,15 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "calibrated": {
       "type": "boolean",
-      "description": "The kind's fast.calibration.label was applied (never on a number-code readout); under mean: every member's was."
+      "description": "The kind's fast.calibration.label was applied (never on a number-code readout; a debiased answer: to each readout, before the mean); under mean: every member's was."
     },
     "coverage": {
       "type": ["number", "null"],
-      "description": "The readout's coverage (the probability on the labels / on valid codes); null for a stated answer; under mean the lowest."
+      "description": "The readout's coverage (the probability on the labels / on valid codes; a debiased answer: the lower of its two readouts'); null for a stated answer; under mean the lowest."
     },
     "unseen_bound": {
       "type": ["number", "null"],
-      "description": "The readout's estimate of what it could not place (codes: unresolved + unlisted); null for a stated answer; under mean the highest."
+      "description": "The readout's estimate of what it could not place (codes: unresolved + unlisted; a debiased answer: the higher of its two readouts'); null for a stated answer; under mean the highest."
     },
     "readout": {
       "type": ["string", "null"],
@@ -6333,11 +6391,15 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "tokens": {
       "type": ["integer", "null"],
-      "description": "The generated positions read (1 for letters / digits; a code's digits, plus any lead); null for a stated answer and under mean."
+      "description": "The generated positions read (1 for letters / digits; a code's digits, plus any lead; a debiased answer: both readouts' added); null for a stated answer and under mean."
     },
     "stated_defaulted": {
       "type": ["boolean", "null"],
       "description": "A stated answer's confidence was missing and made up (50); null for a readout."
+    },
+    "orders": {
+      "type": "array",
+      "description": "A debiased readout's two readouts, in call order — [{order: given | reversed, distribution: {label: p} in label order (the readout's RAW probabilities, mapped back from its positions, before any calibration), coverage, unseen_bound, calibrated (the kind's fast.calibration.label was applied to it when the answer was formed)}] — each readout's own data, unchanged; the answer's distribution (detail.unit) is the mean of the two CALIBRATED readouts, recomputable from these and the entry's calibration. Kept by any / worst / all (the member whole), not by a mean level (each member's is in items[]). (present only when options.answer.debias is true and a readout answered)"
     }
   }
 }

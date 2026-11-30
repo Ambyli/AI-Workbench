@@ -150,10 +150,59 @@ entry's (a copy of the entry for this run, dropped when ``run`` returns;
 and ``max_unseen_mass_source`` (``given`` | ``configured``), and the printed
 block carries the cap the curve was measured under.
 
+**``--answer yesno | choice``** (``--mode fast``; ZT-603 phase 5 — the default
+``rating`` is everything above). Each kept (criterion, page) is asked as a LABEL
+answer instead of the rating, ``score: true``, and runs three readouts — production's:
+
+  1. the fast readout of the labels as listed, on ``--model``;
+  2. the reasoned label answer on the escalation model — what adaptive escalates to;
+  3. the same prompt with the labels listed in REVERSE (``no, yes``). 1 and 3 are one
+     ``options.answer.debias`` fast pass (``fast/<name>`` then ``fast_reversed/<name>``; a
+     refused given readout posts no reversed one), each readout captured raw.
+
+*yesno*: every criterion becomes ``{"type": "label", "kind": "yesno"}`` (its own
+``yes_means`` / ``no_means`` kept when it already is one; its ``hint`` dropped — a label
+takes no rubric), and only criteria whose ``options.hint`` is in ``--hints`` (default
+``presence``, F1) are kept. The truth is ``--labels``: PASS = yes, FAIL = no, MARGINAL
+left out (strict), ``yes`` / ``no`` as written. *choice*: every criterion must carry its
+own ``options.answer`` of kind choice (judged iff it sends ``pass.labels``); the truth is
+the label's text in ``--labels`` (matched by ``llm.answers.label_key``; one that names no
+label is left out and counted).
+
+The fit runs on the GIVEN-order readouts (the order production asks in): yesno a **Platt**
+``(T, bias)`` — the log loss of the truth under ``sigmoid(logit(P(yes)) / T + bias)``, a grid
+over ``TEMPERATURE_GRID`` × ``BIAS_GRID`` then up to ``PLATT_NEWTON_STEPS`` Newton steps from
+the best cell (stdlib) — choice a temperature over its letters (``TEMPERATURE_GRID``; a
+number-code readout is never calibrated, so it is left out of the fit). The rows, the curve
+and the suggested ``escalate_below`` are the rating's rule over the readout's label
+confidence (``llm.answers.judge_distribution`` — what production reports) and the label
+being right. ``--temperature T`` (and, yesno, ``--bias B``; default 0) fixes the
+calibration, ``--no-fit`` reads the entry's own ``fast.calibration.label.<kind>``, and
+``--escalate-below N`` (or ``--no-fit``'s entry's ``fast.escalate_below.label.<kind>``)
+is the holdout check — never refit on holdout. The block printed is ``calibration: {label:
+{<kind>: {temperature, (bias,) n, fitted_on, ground_truth}}}`` beside ``escalate_below:
+{label: {<kind>: N}}``.
+
+**Order stability** (B), measured in the same run over the units whose readouts were read
+in BOTH orders (``order_stability``; the summary's ``order_stability``): the flip rate (the
+likelier label differs between the orders), the mean total variation of the two
+distributions (``|ΔP(yes)|`` for yes / no), the first-position lean (the mean over both
+orders of P(the first-listed label) − 1 / labels: positive = the model favours whatever is
+listed first) and, for the given, the reversed and the debiased (their mean, F3) answer,
+raw and calibrated, the strict accuracy, AUROC, ECE and Brier. A split is one run here
+(each split is its own ``--docs``); the records hold everything the total over several runs
+needs. Each record keeps both readouts' own data — ``readouts.given`` / ``.reversed``:
+``readout`` (``ok`` | ``incomplete`` | ``cap`` | ``error`` | ``not_posted``), ``probs`` /
+``logprobs`` keyed by the readout's SYMBOL (``symbols`` maps position to label: the reversed
+readout's first symbol is the last label), ``coverage``, ``unseen_bound``, ``seconds`` —
+plus the reasoned answer (``{index, confidence}``) and the truth (``truth``: a label INDEX —
+no label text is kept or printed).
+
 ``--samples``, the ``--deliberate-*`` knobs and ``--export-labels`` belong to
-the default mode; ``--temperature``, ``--no-fit``, ``--max-unseen-mass`` and
-``--escalate-below`` to ``--mode fast`` (without it they are an argument
-error).
+the default mode; ``--temperature``, ``--no-fit``, ``--max-unseen-mass``,
+``--escalate-below``, ``--answer``, ``--bias`` and ``--hints`` to ``--mode fast``
+(without it they are an argument error; ``--bias`` needs ``--temperature`` and
+``--answer yesno``, ``--hints`` ``--answer yesno``).
 
 **Errors never quote their message** (either mode). Every criterion is
 validated as each pass sends it BEFORE any model call; an invalid one stops
@@ -207,15 +256,19 @@ import analysis  # noqa: E402
 from analysis import scheduler as analysis_scheduler  # noqa: E402
 from api.criterion_options import OPTIONS_MODELS  # noqa: E402
 from api.schemas import CriterionInput  # noqa: E402
-from common.logprobs import OptionReadout, softmax_temperature  # noqa: E402
+from common.logprobs import OptionReadout, platt, softmax_temperature  # noqa: E402
 from config import (  # noqa: E402
+    CALIBRATION_TEMPERATURE_GRID,
+    DEBIAS_ORDERS,
     DEFAULT_ANSWER_TYPE_BY_CRITERION,
     DEFAULT_RATING_PASS,
     ESCALATE_BELOW_MAX,
     ESCALATE_BELOW_MIN,
     FAST_DIGITS,
     FAST_SCORE_OFFSET,
+    YESNO_LABELS,
 )
+from llm import answers as llm_answers  # noqa: E402
 from llm import client as llm_client  # noqa: E402
 from llm import confidence as llm_confidence  # noqa: E402
 from llm import usage as llm_usage  # noqa: E402
@@ -224,22 +277,43 @@ from utils import verdict_from_score  # noqa: E402
 
 VERDICTS = ("PASS", "MARGINAL", "FAIL")
 SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")
-# The answer type this tool fits: the llm default, the 1-10 rating — its fast.calibration.rating
-# and fast.escalate_below.rating (the hits and label keys are phase 5's).
+# The answer type this tool fits by default: the llm default, the 1-10 rating — its
+# fast.calibration.rating and fast.escalate_below.rating (--answer yesno | choice fits the label
+# kinds' — the label section below; hits and levels are not fitted).
 RATING = DEFAULT_ANSWER_TYPE_BY_CRITERION["llm"]
 BINS = 10
 
-# --mode fast: the temperatures the log-loss fit tries (log-spaced from MIN to
-# MAX; 1.0 — the raw readout — is one of them), the floor on a probability
-# whose log is taken, and the escalation curve's thresholds.
-TEMPERATURE_MIN = 0.25
-TEMPERATURE_MAX = 8.0
-TEMPERATURE_STEPS = 81
-TEMPERATURE_GRID: tuple[float, ...] = tuple(
-    round(TEMPERATURE_MIN * (TEMPERATURE_MAX / TEMPERATURE_MIN) ** (i / (TEMPERATURE_STEPS - 1)), 4)
-    for i in range(TEMPERATURE_STEPS)
-)
+# --mode fast: the temperatures the log-loss fit tries (config.CALIBRATION_TEMPERATURE_GRID —
+# log-spaced, 1.0, the raw readout, one of them; bin/grounding_experiment.py --fit-verify
+# tries the same), the floor on a probability whose log is taken, and the escalation curve's
+# thresholds.
+TEMPERATURE_GRID: tuple[float, ...] = CALIBRATION_TEMPERATURE_GRID
 LOG_LOSS_FLOOR = 1e-12
+# --answer yesno's Platt fit: the bias axis of its grid (BIAS_MIN..BIAS_MAX by BIAS_STEP, 0
+# one of them), then at most PLATT_NEWTON_STEPS Newton steps in (1 / T, bias) from the best
+# cell (step halving while the loss does not fall; stop under PLATT_NEWTON_TOL), and the
+# clamp common.logprobs.platt puts on p before its logit.
+BIAS_MIN = -4.0
+BIAS_MAX = 4.0
+BIAS_STEP = 0.25
+BIAS_GRID: tuple[float, ...] = tuple(
+    round(BIAS_MIN + i * BIAS_STEP, 4) for i in range(int(round((BIAS_MAX - BIAS_MIN) / BIAS_STEP)) + 1)
+)
+PLATT_NEWTON_STEPS = 25
+PLATT_NEWTON_TOL = 1e-10
+PLATT_EPS = 1e-12
+# The decimals a fitted calibration is printed and stored with.
+FIT_DECIMALS = 4
+# --answer: the answer type the fast mode fits (rating is everything below the label code).
+ANSWERS = ("rating", "yesno", "choice")
+# --answer yesno: the criteria kept by default (F1 — presence pairs: "is the feature there?"
+# is the natural yes / no; quality pairs ask another question).
+DEFAULT_YESNO_HINTS = ("presence",)
+# --answer yesno's truth from a verdict label: PASS = yes, FAIL = no (MARGINAL is left out —
+# strict, as everywhere in the evaluation set).
+VERDICT_YESNO = {"PASS": YESNO_LABELS[0], "FAIL": YESNO_LABELS[1]}
+# Where a label readout is recorded (records' `readouts`): DEBIAS_ORDERS, given then reversed.
+GIVEN, REVERSED = DEBIAS_ORDERS
 CURVE_THRESHOLDS: tuple[int, ...] = tuple(range(50, 100, 5))
 DEFAULT_MAX_ACCURACY_LOSS = 0.01
 # --temperature's accepted range: the fit grid's [0.25, 8] widened 25-fold and
@@ -250,7 +324,8 @@ TEMPERATURE_GIVEN_MAX = 100.0
 # The flags that belong to --mode fast: (the argparse dest, the flag).
 FAST_ONLY_FLAGS = (("temperature", "--temperature"), ("no_fit", "--no-fit"),
                    ("max_unseen_mass", "--max-unseen-mass"),
-                   ("escalate_below", "--escalate-below"))
+                   ("escalate_below", "--escalate-below"), ("bias", "--bias"),
+                   ("hints", "--hints"))
 # The threshold a fixed-temperature (holdout) run checks — the summary's
 # `checked_escalate_below.source` — and its printed wording.
 ESCALATE_BELOW_SOURCES = {
@@ -547,8 +622,10 @@ def _human_label(labels: dict, file: str, criterion: str, item: int) -> Optional
 
 
 def _criterion_dict(c: dict) -> dict:
-    """A ``{name, options}`` as the run sends it: an ``llm`` criterion, ``boxes`` off."""
-    return {"name": c["name"], "type": "llm", "options": {**c["options"], "boxes": False}}
+    """A ``{name, options}`` as the run sends it: an ``llm`` criterion, ``boxes`` off — and its
+    ``score`` when the pass set one (an unjudged choice, ``--answer choice``)."""
+    return {"name": c["name"], "type": "llm", "options": {**c["options"], "boxes": False},
+            **({"score": c["score"]} if "score" in c else {})}
 
 
 def _criterion_inputs(items: list[dict]) -> list[CriterionInput]:
@@ -936,22 +1013,38 @@ class _UnitMeter(_Meter):
 
 class _ReadoutCapture:
     """Wraps ``llm.client.call_readout``: each unit's raw readout (an
-    ``OptionReadout``), or the ``ReadoutIncomplete`` it raised, by
-    (criterion, item)."""
+    ``OptionReadout`` / ``CodeReadout``), or the ``ReadoutIncomplete`` it raised, by
+    (criterion, item) — the given order's in ``seen``; a debiased label answer's reversed
+    readout (label ``fast_reversed/…``) in ``reversed``, each call's seconds in
+    ``seconds[(criterion, item, order)]`` (a debiased pass posts two readouts per unit, and
+    production without debias posts the given one alone). A call that failed outright (an
+    ``LLMCallError``) leaves no entry: its record says ``error``."""
 
     def __init__(self, call):
         self._call = call
         self.seen: dict[tuple[str, int], Any] = {}
+        self.reversed: dict[tuple[str, int], Any] = {}
+        self.seconds: dict[tuple[str, int, str], float] = {}
+
+    def clear(self) -> None:
+        self.seen.clear()
+        self.reversed.clear()
+        self.seconds.clear()
 
     async def __call__(self, *args, **kwargs):
         unit = llm_usage.unit_var.get() or {}
         key = (unit.get("criterion"), unit.get("item"))
+        reversed_ = str(kwargs.get("label") or "").startswith("fast_reversed/")
+        into = self.reversed if reversed_ else self.seen
+        t0 = time.monotonic()
         try:
             readout = await self._call(*args, **kwargs)
         except llm_client.ReadoutIncomplete as exc:
-            self.seen[key] = exc
+            into[key] = exc
             raise
-        self.seen[key] = readout
+        finally:
+            self.seconds[(*key, REVERSED if reversed_ else GIVEN)] = time.monotonic() - t0
+        into[key] = readout
         return readout
 
 
@@ -1042,7 +1135,7 @@ async def _run_file_fast(path: pathlib.Path, items: list[dict], fast: ModelSpec,
     # Both are keyed by (criterion, item), and item indices restart at 0 in
     # every file: cleared per file, or a criterion name shared by several
     # files would carry the earlier files' readouts and seconds.
-    capture.seen.clear()
+    capture.clear()
     meter.unit_seconds.clear()
     meter.phase = "fast"
     fast_result = await analysis.analyze_document(
@@ -1185,15 +1278,17 @@ def _checked_threshold(args, fast: ModelSpec) -> tuple[Optional[int], Optional[s
     return None, None
 
 
-def _threshold_check(rows: list[dict], temperature: float, threshold: int, source: str,
-                     baseline: Optional[float], max_accuracy_loss: float) -> dict:
+def _threshold_check(rows: list[dict], temperature: Any, threshold: int, source: str,
+                     baseline: Optional[float], max_accuracy_loss: float,
+                     curve_point=None) -> dict:
     """``checked_escalate_below``: the curve's row at ``threshold``
     (``_curve_point`` over ``rows``, the labelled units, at ``temperature``
-    — on the 50..95 grid or not) and its verdict: PASS iff that accuracy is
+    — on the 50..95 grid or not; a label answer's ``_label_curve_point`` at its
+    calibration) and its verdict: PASS iff that accuracy is
     at least ``floor`` = the reasoned ``acc/all`` (``baseline``) minus
     ``max_accuracy_loss``. ``baseline`` None (no reasoned answer) or no
     labelled unit → floor / verdict None: nothing to compare."""
-    point = _curve_point(rows, temperature, threshold)
+    point = (curve_point or _curve_point)(rows, temperature, threshold)
     floor = round(baseline - max_accuracy_loss, FLOOR_DIGITS) if baseline is not None else None
     verdict = None
     if point["accuracy"] is not None and floor is not None:
@@ -1448,9 +1543,45 @@ def _escalate_below_problem(value: Any, fixed: bool) -> Optional[str]:
 
 def _fast_only_flags(args) -> list[str]:
     """The ``FAST_ONLY_FLAGS`` set on ``args`` (by identity: a 0 is set —
-    ``--escalate-below 0`` — though ``0 == False``)."""
-    return [flag for dest, flag in FAST_ONLY_FLAGS
-            if getattr(args, dest, None) is not None and getattr(args, dest) is not False]
+    ``--escalate-below 0`` — though ``0 == False``), and ``--answer`` when it is not the
+    default ``rating``."""
+    flags = [flag for dest, flag in FAST_ONLY_FLAGS
+             if getattr(args, dest, None) is not None and getattr(args, dest) is not False]
+    if _answer(args) != ANSWERS[0]:
+        flags.append("--answer")
+    return flags
+
+
+def _answer(args) -> str:
+    """``--answer`` (``rating`` when a caller leaves it out)."""
+    return getattr(args, "answer", None) or ANSWERS[0]
+
+
+def _bias_problem(value: Any) -> Optional[str]:
+    """Why ``--bias`` is refused, or None: a finite number."""
+    if _number(value) and math.isfinite(value):
+        return None
+    return f"--bias must be a finite number, got {value}"
+
+
+def _label_args_problem(args) -> Optional[str]:
+    """The ``--answer`` flags' own rules: ``--bias`` only with ``--temperature`` and
+    ``--answer yesno`` (choice is a temperature alone); ``--hints`` only with ``--answer
+    yesno`` (a choice criterion carries its own answer)."""
+    answer = _answer(args)
+    if answer not in ANSWERS:
+        return f"--answer must be one of {', '.join(ANSWERS)}, got {answer}"
+    bias = getattr(args, "bias", None)
+    if bias is not None:
+        if answer != "yesno":
+            return "--bias is the yes / no Platt bias: --answer yesno only"
+        if getattr(args, "temperature", None) is None:
+            return "--bias needs --temperature (the holdout run's fixed Platt calibration)"
+        if problem := _bias_problem(bias):
+            return problem
+    if getattr(args, "hints", None) is not None and answer != "yesno":
+        return "--hints picks the yes / no pairs: --answer yesno only"
+    return None
 
 
 def _check_fast_args(args) -> None:
@@ -1470,12 +1601,17 @@ def _check_fast_args(args) -> None:
     if below is not None and (problem := _escalate_below_problem(
             below, temperature is not None or bool(no_fit))):
         raise SystemExit(problem)
+    if problem := _label_args_problem(args):
+        raise SystemExit(problem)
 
 
 async def run_fast(args) -> dict:
     """``--mode fast`` (the module docstring): the readout and the reasoned
-    answer on every labelled unit, the temperature, the curve, the block."""
+    answer on every labelled unit, the temperature, the curve, the block —
+    ``--answer yesno | choice``: ``run_fast_label``."""
     _check_fast_args(args)
+    if _answer(args) != ANSWERS[0]:
+        return await run_fast_label(args)
     directory = pathlib.Path(args.docs).resolve()
     files = sorted(p for p in directory.rglob("*") if p.is_file())
     criteria_map = _criteria(pathlib.Path(args.criteria).resolve(), [p.name for p in files],
@@ -1517,6 +1653,731 @@ async def run_fast(args) -> dict:
 
     summary = _summarise_fast(records, fast, reasoned, args, meter, time.monotonic() - started)
     _print_fast_summary(summary)
+    if args.out:
+        out = pathlib.Path(args.out)
+        out.write_text(json.dumps({"summary": summary, "records": records}, indent=2),
+                       encoding="utf-8")
+        print(f"\nwrote {out}")
+    return summary
+
+
+# ---------------------------------------------------------------------------
+# --mode fast --answer yesno | choice: label readouts in both orders, their
+# calibration, order stability (ZT-603 phase 5)
+# ---------------------------------------------------------------------------
+
+
+def _hint_of(c: dict) -> str:
+    return (c["options"] or {}).get("hint") or "auto"
+
+
+def _label_answer(c: dict, kind: str) -> dict:
+    """The label answer a criterion is asked as: yesno — ``{type: label, kind: yesno}``, its
+    own ``yes_means`` / ``no_means`` kept when it already is one; choice — its own choice
+    answer (a criterion without one gets the bare kind, which the pre-flight validation
+    refuses by its position)."""
+    own = (c["options"] or {}).get("answer")
+    own = own if isinstance(own, dict) else {}
+    if kind == "yesno":
+        keep = {}
+        if own.get("type") == "label" and own.get("kind") == "yesno":
+            keep = {k: own[k] for k in ("yes_means", "no_means") if own.get(k) is not None}
+        return {"type": "label", "kind": "yesno", **keep}
+    if own.get("type") == "label" and own.get("kind") == "choice":
+        return {k: v for k, v in own.items() if k != "debias"}
+    return {"type": "label", "kind": "choice"}
+
+
+def _label_items(items: list[dict], kind: str, mode: Optional[str]) -> list[dict]:
+    """The ``{name, options, score?}`` one label pass sends: the criterion's own options
+    without ``model`` / ``mode`` / ``escalate_below`` (each pass sets them), ``hint`` (a label
+    answer takes no rubric) and ``answer`` (replaced by ``_label_answer``); ``debias`` true on
+    the fast pass (``mode`` set: both orders in one pass), never on the reasoned one. A choice
+    is judged iff its answer sends ``pass.labels`` (else ``score: false``)."""
+    out = []
+    for c in items:
+        options = {k: v for k, v in c["options"].items()
+                   if k not in ("model", "mode", "escalate_below", "hint", "answer")}
+        answer = _label_answer(c, kind)
+        if mode is not None:
+            options["mode"] = mode
+            answer = {**answer, "debias": True}
+        options["answer"] = answer
+        item = {"name": c["name"], "options": options}
+        if kind == "choice":
+            item["score"] = bool(((answer.get("pass") or {}).get("labels")))
+        out.append(item)
+    return out
+
+
+def _label_passes(kind: str) -> tuple:
+    """``--answer``'s two passes, as ``_criteria`` validates them before any model call."""
+    return (
+        ("as the fast readout in both orders", lambda items: _label_items(items, kind, "fast")),
+        ("as the escalation's reasoned call", lambda items: _label_items(items, kind, None)),
+    )
+
+
+def _truth_index(labels: dict, file: str, criterion: str, item: int, kind: str,
+                 resolved: dict) -> tuple[Optional[int], str]:
+    """``(the true label's index, status)`` from ``--labels``: yesno — PASS = yes, FAIL = no,
+    MARGINAL left out (``marginal``), ``yes`` / ``no`` as written; choice — the label's text,
+    matched by ``llm.answers.label_key``. ``unlabelled`` / ``unmatched`` otherwise."""
+    entry = (labels.get(file) or {}).get(criterion)
+    if isinstance(entry, dict):
+        entry = entry.get(str(item))
+    if not isinstance(entry, str):
+        return None, "unlabelled"
+    text = entry
+    if kind == "yesno":
+        if entry.strip().upper() == "MARGINAL":
+            return None, "marginal"
+        text = VERDICT_YESNO.get(entry.strip().upper(), entry)
+    key = llm_answers.label_key(text)
+    for index, label in enumerate(llm_answers.labels_of(resolved)):
+        if llm_answers.label_key(label["label"]) == key:
+            return index, "ok"
+    return None, "unmatched"
+
+
+def _readout_entry(seen: Any, seconds: Optional[float], order: str) -> dict:
+    """One order's readout as a record keeps it — its own data only: ``readout`` (``ok`` |
+    ``incomplete`` | ``cap`` | ``error`` — the call failed — | ``not_posted`` — a reversed
+    readout after a refused given one), ``probs`` (renormalised) and ``logprobs`` (raw)
+    keyed by the readout's symbol, ``coverage``, ``unseen_bound`` and the call's
+    ``seconds``. A refused readout that was read keeps its probabilities."""
+    complete = seen is not None and not isinstance(seen, BaseException)
+    readout = seen if complete else getattr(seen, "readout", None)
+    if complete:
+        status = "ok"
+    elif isinstance(seen, llm_client.ReadoutCapped):
+        status = "cap"
+    elif seen is not None:
+        status = "incomplete"
+    else:
+        status = "error" if order == GIVEN or seconds is not None else "not_posted"
+    return {
+        "readout": status,
+        "probs": {k: float(v) for k, v in readout.probs.items()} if readout is not None else None,
+        "logprobs": dict(readout.logprobs) if readout is not None else None,
+        "coverage": round(float(readout.coverage), 4) if readout is not None else None,
+        "unseen_bound": round(float(readout.unseen_bound), 6) if readout is not None else None,
+        "seconds": round(float(seconds or 0.0), 4),
+    }
+
+
+async def _run_file_label(path: pathlib.Path, items: list[dict], kind: str, fast: ModelSpec,
+                          reasoned: ModelSpec, labels: dict, meter: _UnitMeter,
+                          capture: _ReadoutCapture) -> list[dict]:
+    raw = path.read_bytes()
+    doc = analysis.load_document_bytes(raw, path.name, None, keep_source=True)
+    capture.clear()
+    meter.unit_seconds.clear()
+    meter.phase = "fast"
+    fast_inputs = _criterion_inputs(_label_items(items, kind, "fast"))
+    fast_result = await analysis.analyze_document(doc, fast_inputs, default_model=fast.id)
+    given, reversed_, seconds = dict(capture.seen), dict(capture.reversed), dict(capture.seconds)
+    meter.phase = "reasoned"
+    reasoned_units = _units(await analysis.analyze_document(
+        doc, _criterion_inputs(_label_items(items, kind, None)), default_model=reasoned.id))
+    by_name = {c.name: c for c in fast_inputs}
+
+    records = []
+    for (name, item), unit in _all_units(fast_result).items():
+        criterion = by_name[name]
+        resolved = criterion.resolved_options()["answer"]
+        scheme = llm_answers.readout_scheme(resolved, fast.fast)
+        truth, status = _truth_index(labels, path.name, name, item, kind, resolved)
+        keys = [llm_answers.label_key(label["label"]) for label in llm_answers.labels_of(resolved)]
+        passing = llm_answers.pass_of(resolved) if criterion.score else None
+        answer = reasoned_units.get((name, item))
+        stated = ((answer or {}).get("detail") or {}).get("answer") if answer else None
+        records.append({
+            "file": path.name,
+            "item": item,
+            "page": unit.get("page"),
+            "criterion": name,
+            "answer": kind,
+            "judged": bool(criterion.score),
+            # Indexes, never label text: the pass labels, the truth.
+            "pass": None if passing is None else [keys.index(llm_answers.label_key(p)) for p in passing],
+            "n_labels": len(keys),
+            "scheme": scheme.kind,
+            "symbols": list(scheme.symbols),
+            "truth": truth,
+            "truth_status": status,
+            "readouts": {
+                GIVEN: _readout_entry(given.get((name, item)), seconds.get((name, item, GIVEN)), GIVEN),
+                REVERSED: _readout_entry(reversed_.get((name, item)),
+                                         seconds.get((name, item, REVERSED)), REVERSED),
+            },
+            "reasoned": ({"index": int(stated["index"]), "confidence": int(stated["confidence"])}
+                         if stated is not None else None),
+            "reasoned_seconds": round(meter.unit_seconds.get((name, item, "reasoned"), 0.0), 4),
+        })
+    labelled = [r for r in records if r["truth"] is not None]
+    print(f"{path.name}: {len(records)} unit(s), {len(labelled)} labelled, "
+          f"{sum(1 for r in labelled if r['readouts'][GIVEN]['readout'] != 'ok')} unreadable "
+          f"given readout(s), "
+          f"{sum(1 for r in records if r['readouts'][REVERSED]['readout'] != 'ok')} unreadable "
+          "reversed")
+    return records
+
+
+def _record_answer(rec: dict) -> dict:
+    """A RESOLVED label answer standing in for the record's (``llm.answers.judge_distribution``
+    reads only the labels' keys and the pass labels): yesno its own labels; choice the label
+    INDEXES as labels — the record keeps no label text."""
+    passing = rec["pass"]
+    if rec["answer"] == "yesno":
+        return {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None,
+                "pass": None if passing is None else {"labels": [YESNO_LABELS[i] for i in passing]}}
+    labels = [str(i) for i in range(rec["n_labels"])]
+    return {"type": "label", "kind": "choice", "labels": [{"label": t, "means": None} for t in labels],
+            "pass": None if passing is None else {"labels": [labels[i] for i in passing]}}
+
+
+def _label_dist(rec: dict, order: str, calibration: Any = None) -> list[float]:
+    """One order's distribution over the labels, in label order, after ``calibration``
+    (``llm.answers.label_probs`` — production's mapping and calibration; never on codes)."""
+    entry = rec["readouts"][order]
+    readout = types.SimpleNamespace(probs=entry["probs"] or {}, logprobs=entry["logprobs"] or {})
+    scheme = llm_answers.ReadoutScheme(kind=rec["scheme"], symbols=tuple(rec["symbols"]))
+    p, _ = llm_answers.label_probs(readout, scheme, rec["answer"], calibration, reverse=order == REVERSED)
+    return p
+
+
+def _label_judged(rec: dict, p: list[float]) -> dict:
+    """``{index, confidence}`` production reads off ``p`` (``llm.answers.judge_distribution``)."""
+    judged = llm_answers.judge_distribution(p, _record_answer(rec), judged=rec["judged"])
+    return {"index": judged["index"], "confidence": judged["confidence"]}
+
+
+def _rate_label_record(rec: dict, order: str, calibration: Any = None) -> dict:
+    """``{index, confidence}`` of a recorded readout (``order``, or ``"debiased"``: the mean of
+    the two, each calibrated first — F3) under ``calibration``."""
+    if order == "debiased":
+        g, r = _label_dist(rec, GIVEN, calibration), _label_dist(rec, REVERSED, calibration)
+        return _label_judged(rec, [(a + b) / 2.0 for a, b in zip(g, r)])
+    return _label_judged(rec, _label_dist(rec, order, calibration))
+
+
+def _p_yes(rec: dict) -> float:
+    """The given readout's raw P(yes) — what Platt is fitted on and applied to."""
+    return _label_dist(rec, GIVEN)[0]
+
+
+def _sigmoid(z: float) -> float:
+    if z >= 0:
+        return 1.0 / (1.0 + math.exp(-z))
+    e = math.exp(z)
+    return e / (1.0 + e)
+
+
+def _logit(p: float) -> float:
+    q = min(1.0 - PLATT_EPS, max(PLATT_EPS, float(p)))
+    return math.log(q / (1.0 - q))
+
+
+def _platt_loss(points: list[tuple[float, bool]], temperature: float, bias: float) -> float:
+    """Mean −log P(the truth) under ``common.logprobs.platt(p_yes, T, bias)``."""
+    total = 0.0
+    for p, yes in points:
+        q = platt(p, temperature, bias)
+        total -= math.log(max(LOG_LOSS_FLOOR, q if yes else 1.0 - q))
+    return total / len(points)
+
+
+def _fit_platt(points: list[tuple[float, bool]]) -> Optional[dict]:
+    """The Platt ``(T, bias)`` with the least log loss on ``points`` (``(P(yes), truth is
+    yes)``): the ``TEMPERATURE_GRID`` × ``BIAS_GRID`` cell (a tie to the one nearest the
+    identity, T 1, bias 0), then Newton steps in ``(a = 1 / T, bias)`` — the loss is a
+    logistic regression's on ``logit(P(yes))``, convex — each kept inside the grid's range
+    (T within ``TEMPERATURE_GRID``'s ends, the bias within ``BIAS_GRID``'s: on data a
+    threshold separates, the unbounded optimum is a step function) and halved until the loss
+    falls; stops after ``PLATT_NEWTON_STEPS`` or a step under ``PLATT_NEWTON_TOL``. None
+    without points."""
+    if not points:
+        return None
+    # logit(P(yes)) once, clamped as common.logprobs.platt clamps it — sigmoid(a x + b) is
+    # platt(p, 1 / a, b) — equal points counted once with their weight.
+    weighted = Counter((_logit(p), 1.0 if yes else 0.0) for p, yes in points)
+    xs = list(weighted.items())
+    total_weight = float(len(points))
+
+    def loss(a: float, b: float) -> float:
+        total = 0.0
+        for (x, y), w in xs:
+            q = _sigmoid(a * x + b)
+            total -= w * math.log(max(LOG_LOSS_FLOOR, q if y else 1.0 - q))
+        return total / total_weight
+
+    cells = [(t, b) for t in TEMPERATURE_GRID for b in BIAS_GRID]
+    losses = {cell: loss(1.0 / cell[0], cell[1]) for cell in cells}
+    t0, b0 = min(cells, key=lambda c: (round(losses[c], 12), abs(math.log(c[0])), abs(c[1])))
+
+    # Every step stays inside the grid's range: on data a threshold separates the unbounded
+    # optimum is a step function (T toward 0, the bias without bound), never a calibration.
+    a_lo, a_hi = 1.0 / TEMPERATURE_GRID[-1], 1.0 / TEMPERATURE_GRID[0]
+    a, b = 1.0 / t0, b0
+    current = loss(a, b)
+    for _ in range(PLATT_NEWTON_STEPS):
+        ga = gb = haa = hab = hbb = 0.0
+        for (x, y), n in xs:
+            q = _sigmoid(a * x + b)
+            w = n * q * (1.0 - q)
+            ga += n * (q - y) * x
+            gb += n * (q - y)
+            haa += w * x * x
+            hab += w * x
+            hbb += w
+        det = haa * hbb - hab * hab
+        if det <= 0.0 or not math.isfinite(det):
+            break
+        da = (hbb * ga - hab * gb) / det
+        db = (haa * gb - hab * ga) / det
+        step, moved = 1.0, False
+        while step >= 1e-6:
+            na = min(a_hi, max(a_lo, a - step * da))
+            nb = min(BIAS_GRID[-1], max(BIAS_GRID[0], b - step * db))
+            trial = loss(na, nb)
+            if trial < current:
+                moved = abs(na - a) + abs(nb - b) >= PLATT_NEWTON_TOL
+                a, b, current = na, nb, trial
+                break
+            step /= 2.0
+        if not moved:
+            break
+    temperature, bias = round(1.0 / a, FIT_DECIMALS), round(b, FIT_DECIMALS)
+    return {"temperature": temperature, "bias": bias,
+            "log_loss": round(_platt_loss(points, temperature, bias), 4),
+            "log_loss_raw": round(_platt_loss(points, 1.0, 0.0), 4),
+            "grid": {"temperature": t0, "bias": b0}, "n": len(points)}
+
+
+def _label_temperature_loss(rows: list[dict], temperature: float) -> float:
+    """Mean −log P(the true label) over each given readout's seen symbols under
+    ``temperature`` (``llm.answers.label_probs``)."""
+    cal = types.SimpleNamespace(temperature=temperature)
+    return statistics.fmean(
+        -math.log(max(LOG_LOSS_FLOOR, _label_dist(r, GIVEN, cal)[r["truth"]])) for r in rows)
+
+
+def _fit_label_temperature(rows: list[dict]) -> Optional[dict]:
+    """A choice's temperature: the ``TEMPERATURE_GRID`` value with the least log loss of the
+    true label (a tie to the one nearest 1). None without rows."""
+    if not rows:
+        return None
+    losses = {t: _label_temperature_loss(rows, t) for t in TEMPERATURE_GRID}
+    best = min(TEMPERATURE_GRID, key=lambda t: (round(losses[t], 12), abs(math.log(t))))
+    return {"temperature": best, "log_loss": round(losses[best], 4),
+            "log_loss_raw": round(_label_temperature_loss(rows, 1.0), 4), "n": len(rows)}
+
+
+def _label_calibration(args, fast: ModelSpec, kind: str,
+                       complete: list[dict]) -> tuple[Any, str, Optional[dict]]:
+    """``(calibration, source, fit)`` — the calibration every calibrated number uses (a
+    ``{temperature, bias}`` namespace, or None: the raw readout): ``--temperature T`` (and
+    ``--bias B``, yesno; 0 when unset) → ``given``; ``--no-fit`` → the entry's
+    ``fast.calibration.label.<kind>`` (``configured``), else None (``identity``); neither →
+    the fit on ``complete`` (yesno Platt, choice a temperature; a codes readout is never
+    calibrated, so it is left out) → ``fitted``, else ``identity``."""
+    given = getattr(args, "temperature", None)
+    if given is not None:
+        bias = getattr(args, "bias", None)
+        cal = types.SimpleNamespace(temperature=float(given),
+                                    **({"bias": float(bias or 0.0)} if kind == "yesno" else {}))
+        return cal, "given", None
+    if getattr(args, "no_fit", False):
+        configured = fast.fast.calibration_for("label", kind)
+        return (configured, "configured", None) if configured is not None else (None, "identity", None)
+    rows = [r for r in complete if r["scheme"] != "codes"]
+    if kind == "yesno":
+        fit = _fit_platt([(_p_yes(r), r["truth"] == 0) for r in rows])
+        if fit is None:
+            return None, "identity", None
+        return types.SimpleNamespace(temperature=fit["temperature"], bias=fit["bias"]), "fitted", fit
+    fit = _fit_label_temperature(rows)
+    if fit is None:
+        return None, "identity", None
+    return types.SimpleNamespace(temperature=fit["temperature"]), "fitted", fit
+
+
+def _calibration_fields(calibration: Any, kind: str) -> dict:
+    """``{temperature, bias?}`` of the calibration in use (the raw readout: T 1, bias 0)."""
+    t = 1.0 if calibration is None else float(calibration.temperature)
+    out = {"temperature": t}
+    if kind == "yesno":
+        out["bias"] = 0.0 if calibration is None else float(getattr(calibration, "bias", 0.0) or 0.0)
+    return out
+
+
+def _label_block_calibration(source: str, calibration: Any, fit: Optional[dict], kind: str,
+                             args) -> Optional[dict]:
+    """The printed block's ``calibration.label.<kind>``: a fit's (``n`` and today), a given one
+    alone, the entry's own as configured, or None (``identity``: ``calibration: {}``)."""
+    if source == "fitted":
+        return {**_calibration_fields(calibration, kind), "n": fit["n"],
+                "fitted_on": dt.date.today().isoformat(), "ground_truth": args.ground_truth}
+    if source == "given":
+        return _calibration_fields(calibration, kind)
+    if source == "configured":
+        return calibration.model_dump(exclude_defaults=True)
+    return None
+
+
+def _label_curve_point(rows: list[dict], calibration: Any, threshold: int) -> dict:
+    """One row of a label answer's escalation curve — ``_curve_point``'s rule (production's
+    ``_adaptive`` without debias: the GIVEN readout, calibrated, stands at or over the
+    threshold; an unsure or refused one escalates, a failed escalation keeps a complete
+    readout's answer; a readout whose own request failed counts wrong), the label right or
+    not; every row in the denominator."""
+    escalated = correct = 0
+    seconds = 0.0
+    for r in rows:
+        given = r["readouts"][GIVEN]
+        seconds += given["seconds"]
+        if given["readout"] == "error":
+            continue
+        rated = _rate_label_record(r, GIVEN, calibration) if given["readout"] == "ok" else None
+        if rated is not None and rated["confidence"] >= threshold:
+            correct += rated["index"] == r["truth"]
+            continue
+        escalated += 1
+        seconds += r["reasoned_seconds"]
+        if r["reasoned"] is not None:
+            correct += r["reasoned"]["index"] == r["truth"]
+        elif rated is not None:
+            correct += rated["index"] == r["truth"]
+    n = len(rows)
+    return {
+        "threshold": threshold,
+        "escalation_rate": round(escalated / n, 4) if n else None,
+        "accuracy": round(correct / n, 4) if n else None,
+        "model_seconds_per_item": round(seconds / n, 4) if n else None,
+    }
+
+
+def _argmax(p: list[float]) -> int:
+    """The likeliest label's index (the first on a tie — ``llm.answers``' rule)."""
+    return max(range(len(p)), key=lambda i: (p[i], -i))
+
+
+def order_stability(records: list[dict], calibration: Any = None) -> dict:
+    """The order stability of label records (``--answer``), over the units whose readouts were
+    read in BOTH orders (``units``) — for one run (a split) or several runs' records together:
+
+      ``flip_rate``            the share whose likelier label (raw) differs between the orders;
+      ``mean_abs_delta_p``     the mean total variation of the two raw distributions
+                               (½ Σ |Δp| — for yes / no exactly |ΔP(yes)|);
+      ``first_position_lean``  the mean over both orders of P(the first-listed label) − 1 / the
+                               labels (raw): positive = the first-listed is favoured, what
+                               debias cancels;
+      ``accuracy``             for ``given`` / ``reversed`` / ``debiased`` (their mean, each
+                               calibrated first — F3) × ``raw`` / ``calibrated``
+                               (``calibration``; None = raw): ``_metrics`` of each answer's
+                               confidence against the label being right, over the units that
+                               also have a truth (``labelled``).
+
+    Aggregates only, rounded; a split with no paired unit has null rates."""
+    paired = [r for r in records
+              if r["readouts"][GIVEN]["readout"] == "ok" and r["readouts"][REVERSED]["readout"] == "ok"]
+    flips = 0
+    variation: list[float] = []
+    lean: list[float] = []
+    for r in paired:
+        g, v = _label_dist(r, GIVEN), _label_dist(r, REVERSED)
+        flips += _argmax(g) != _argmax(v)
+        variation.append(0.5 * sum(abs(a - b) for a, b in zip(g, v)))
+        n = len(g)
+        lean += [g[0] - 1.0 / n, v[n - 1] - 1.0 / n]          # the first-listed in each order
+    labelled = [r for r in paired if r["truth"] is not None]
+    accuracy = {}
+    for variant, cal in (("raw", None), ("calibrated", calibration)):
+        for order in (GIVEN, REVERSED, "debiased"):
+            rated = [(_rate_label_record(r, order, cal), r) for r in labelled]
+            accuracy[f"{order}_{variant}"] = _metrics([x["confidence"] / 100.0 for x, _ in rated],
+                                                      [x["index"] == r["truth"] for x, r in rated])
+    return {
+        "units": len(paired),
+        "labelled": len(labelled),
+        "flip_rate": round(flips / len(paired), 4) if paired else None,
+        "mean_abs_delta_p": round(statistics.fmean(variation), 4) if variation else None,
+        "first_position_lean": round(statistics.fmean(lean), 4) if lean else None,
+        "accuracy": accuracy,
+    }
+
+
+def _summarise_label(records: list[dict], kind: str, fast: ModelSpec, reasoned: ModelSpec, args,
+                     meter: _UnitMeter, elapsed: float, hints: Optional[dict] = None) -> dict:
+    """``--answer``'s summary: ``_summarise_fast``'s shape — rows, curve, suggested threshold,
+    the holdout check, the block — over label answers, plus ``order_stability`` and the units
+    left out of the truth (``left_out``: marginal / unlabelled / unmatched)."""
+    labelled = [r for r in records if r["truth"] is not None]
+    complete = [r for r in labelled if r["readouts"][GIVEN]["readout"] == "ok"]
+    calibration, source, fit = _label_calibration(args, fast, kind, complete)
+    rows = {}
+    for row_name, cal in (("fast_raw", None), ("fast_calibrated", calibration)):
+        rated = [(_rate_label_record(r, GIVEN, cal), r) for r in complete]
+        right = [x["index"] == r["truth"] for x, r in rated]
+        rows[row_name] = {
+            **_metrics([x["confidence"] / 100.0 for x, _ in rated], right),
+            "accuracy_all": _accuracy_all(right, labelled),
+            **_calibration_fields(cal, kind),
+            "seconds_mean": (round(statistics.fmean(r["readouts"][GIVEN]["seconds"] for r in complete), 4)
+                             if complete else None),
+        }
+    answered = [r for r in labelled if r["reasoned"] is not None]
+    right = [r["reasoned"]["index"] == r["truth"] for r in answered]
+    rows["reasoned"] = {
+        **_metrics([r["reasoned"]["confidence"] / 100.0 for r in answered], right),
+        "accuracy_all": _accuracy_all(right, labelled),
+        "model": reasoned.id,
+        "seconds_mean": (round(statistics.fmean(r["reasoned_seconds"] for r in answered), 4)
+                         if answered else None),
+    }
+    curve = [_label_curve_point(labelled, calibration, t) for t in CURVE_THRESHOLDS]
+    baseline = rows["reasoned"]["accuracy_all"]
+    suggested = None
+    if curve and baseline is not None:
+        floor = round(baseline - args.max_accuracy_loss, FLOOR_DIGITS)
+        within = [c for c in curve if c["accuracy"] is not None and c["accuracy"] >= floor]
+        suggested = within[0]["threshold"] if within else curve[-1]["threshold"]
+    cap_given = getattr(args, "max_unseen_mass", None) is not None
+    block = None
+    if complete:
+        leaf = _label_block_calibration(source, calibration, fit, kind, args)
+        block = {
+            "calibration": {"label": {kind: leaf}} if leaf else {},
+            "escalate_below": {"label": {kind: suggested}} if suggested is not None else {},
+        }
+        if cap_given:
+            block["max_unseen_mass"] = fast.fast.max_unseen_mass
+    summary = {
+        "mode": "fast",
+        "answer": kind,
+        "model": fast.id,
+        "escalation_model": reasoned.id,
+        "units": len(records),
+        "labelled": len(labelled),
+        "left_out": dict(Counter(r["truth_status"] for r in records if r["truth"] is None)),
+        "hints": hints,
+        "unreadable": dict(Counter(r["readouts"][GIVEN]["readout"] for r in labelled
+                                   if r["readouts"][GIVEN]["readout"] != "ok")),
+        "unreadable_reversed": dict(Counter(r["readouts"][REVERSED]["readout"] for r in labelled
+                                            if r["readouts"][REVERSED]["readout"] != "ok")),
+        "codes_units": sum(1 for r in complete if r["scheme"] == "codes"),
+        "reasoned_failed": len(labelled) - len(answered),
+        "max_unseen_mass": fast.fast.max_unseen_mass,
+        "max_unseen_mass_source": "given" if cap_given else "configured",
+        "temperature_fit": fit,
+        "temperature_source": source,
+        "calibration": _calibration_fields(calibration, kind),
+        "rows": rows,
+        "curve": curve,
+        "max_accuracy_loss": args.max_accuracy_loss,
+        "suggested_escalate_below": suggested,
+    }
+    threshold, threshold_source = _checked_threshold_label(args, fast, kind)
+    if threshold is not None:
+        summary["checked_escalate_below"] = _threshold_check(
+            labelled, calibration, threshold, threshold_source,
+            baseline if answered else None, args.max_accuracy_loss, curve_point=_label_curve_point)
+    summary.update({
+        "order_stability": order_stability(records, calibration),
+        "fast_block": block,
+        "calls": meter.summary(),
+        "elapsed_seconds": round(elapsed, 1),
+    })
+    return summary
+
+
+def _checked_threshold_label(args, fast: ModelSpec, kind: str) -> tuple[Optional[int], Optional[str]]:
+    """``_checked_threshold`` for a label answer: ``--escalate-below N`` (``given``), else under
+    ``--no-fit`` the entry's ``fast.escalate_below.label.<kind>`` (``configured``)."""
+    given = getattr(args, "escalate_below", None)
+    if given is not None:
+        return given, "given"
+    if getattr(args, "no_fit", False):
+        return fast.fast.escalate_below_for("label", kind), "configured"
+    return None, None
+
+
+def _calibration_title(fields: dict) -> str:
+    out = f"T={fields['temperature']}"
+    if "bias" in fields:
+        out += f", b={fields['bias']}"
+    return out
+
+
+# The label summary table's first column (its rows name the calibration: "fast yesno (T=1.8344,
+# b=-0.3125)").
+_LABEL_TITLE = 36
+
+
+def _print_label_summary(summary: dict) -> None:
+    """``--answer``'s printout: counts, rates and the block — never a label, a criterion or
+    anything the model wrote."""
+    kind = summary["answer"]
+    header = (f"{'answer':<{_LABEL_TITLE}}{'n':>6}{'acc':>8}{'acc/all':>9}{'auroc':>8}{'ece':>8}"
+              f"{'brier':>8}{'s/unit':>9}")
+    print()
+    print("=" * len(header))
+    print(header)
+    print("-" * len(header))
+    names = {
+        "fast_raw": f"fast {kind} readout (raw)",
+        "fast_calibrated": f"fast {kind} ({_calibration_title(summary['calibration'])})",
+        "reasoned": f"reasoned ({summary['escalation_model']})",
+    }
+    for key, title in names.items():
+        row = summary["rows"][key]
+        if not row.get("n"):
+            print(f"{title:<{_LABEL_TITLE}}{0:>6}{_fmt(None, ''):>8}"
+                  f"{_fmt(row.get('accuracy_all'), '.3f'):>9}")
+            continue
+        print(f"{title:<{_LABEL_TITLE}}{row['n']:>6}{_fmt(row['accuracy'], '.3f'):>8}"
+              f"{_fmt(row['accuracy_all'], '.3f'):>9}"
+              f"{_fmt(row['auroc'], '.3f'):>8}{_fmt(row['ece'], '.3f'):>8}"
+              f"{_fmt(row['brier'], '.3f'):>8}{_fmt(row['seconds_mean'], '.2f'):>9}")
+    print("=" * len(header))
+    print(f"n / acc / auroc / ece / brier: the units each answer answered (the given-order "
+          f"readout for fast); acc/all: all {summary['labelled']} labelled units, an unanswered "
+          "one counted wrong")
+    left = summary["left_out"] or {}
+    hints = summary.get("hints") or {}
+    if hints:
+        print(f"criteria kept by hint {hints.get('kept')}: {hints.get('criteria_kept')}, left out "
+              f"{hints.get('criteria_left_out')}")
+    print(f"units {summary['units']}, labelled {summary['labelled']}, left out of the truth "
+          f"{left or 0}, unreadable given readouts {summary['unreadable'] or 0}, unreadable "
+          f"reversed {summary['unreadable_reversed'] or 0}, failed reasoned calls "
+          f"{summary['reasoned_failed']}, {summary['elapsed_seconds']}s")
+    fit = summary["temperature_fit"]
+    block = summary["fast_block"]
+    stability = summary["order_stability"]
+    print(f"\nOrder stability ({stability['units']} units read in both orders, "
+          f"{stability['labelled']} with a truth):")
+    delta = "mean |dP(yes)|" if kind == "yesno" else "mean total variation"
+    print(f"  flip rate            {_fmt(stability['flip_rate'], '.4f')}")
+    print(f"  {delta:<20} {_fmt(stability['mean_abs_delta_p'], '.4f')}")
+    print(f"  first-position lean  {_fmt(stability['first_position_lean'], '+.4f')} "
+          "(positive: the first-listed label is favoured)")
+    print(f"  {'':<22}{'n':>6}{'acc':>8}{'auroc':>8}{'ece':>8}{'brier':>8}")
+    for name, row in stability["accuracy"].items():
+        if not row.get("n"):
+            print(f"  {name:<22}{0:>6}")
+            continue
+        print(f"  {name:<22}{row['n']:>6}{_fmt(row['accuracy'], '.3f'):>8}"
+              f"{_fmt(row['auroc'], '.3f'):>8}{_fmt(row['ece'], '.3f'):>8}{_fmt(row['brier'], '.3f'):>8}")
+    if block is None:
+        print("\nNo calibration: no labelled unit had a complete given-order readout.")
+        _print_threshold_check(summary)
+        return
+    if fit is not None:
+        grid = f" (grid cell T={fit['grid']['temperature']}, b={fit['grid']['bias']})" if "grid" in fit else ""
+        print(f"\n{'Platt' if kind == 'yesno' else 'temperature'} fit "
+              f"{_calibration_title(summary['calibration'])}{grid}: log loss {fit['log_loss']} "
+              f"(raw {fit['log_loss_raw']}) on {fit['n']} readouts")
+    else:
+        print(f"\n{_calibration_title(summary['calibration'])}: {summary['temperature_source']}, "
+              "not fitted on this run")
+    print("\nEscalation curve (the calibrated given readout's confidence under the threshold — or "
+          "an incomplete / capped readout — escalates; accuracy over all labelled units):")
+    print(f"  {'below':>5}  {'escalated':>9}  {'accuracy':>8}  {'model-s/item':>12}")
+    for c in summary["curve"]:
+        print(f"  {c['threshold']:>5}  {_fmt(c['escalation_rate'], '.1%'):>9}  "
+              f"{_fmt(c['accuracy'], '.3f'):>8}  {_fmt(c['model_seconds_per_item'], '.2f'):>12}")
+    suggested = summary["suggested_escalate_below"]
+    baseline = summary["rows"]["reasoned"].get("accuracy_all")
+    if suggested is not None:
+        print(f"\nsuggested escalate_below: {suggested} (the lowest threshold within "
+              f"{summary['max_accuracy_loss']} of the reasoned acc/all {baseline})")
+    if summary["temperature_source"] == "fitted":
+        print(f"\nMerge under the {summary['model']} entry's `fast:` block in models.yaml "
+              "(then `docker restart classifier`):\n")
+    else:
+        print(f"\nHoldout check — compare with the tune run's block; do NOT paste this one. "
+              f"Measured at {_calibration_title(summary['calibration'])} under max_unseen_mass "
+              f"{summary['max_unseen_mass']}:\n")
+    leaf = (block["calibration"].get("label") or {}).get(kind)
+    if leaf is None:
+        print("      calibration: {}")
+    else:
+        fields = ", ".join(f'{k}: "{v}"' if k == "fitted_on" else f"{k}: {v}" for k, v in leaf.items())
+        print("      calibration:")
+        print(f"        label: {{{kind}: {{{fields}}}}}")
+    if block["escalate_below"]:
+        print(f"      escalate_below: {{label: {{{kind}: {block['escalate_below']['label'][kind]}}}}}")
+    if "max_unseen_mass" in block:
+        print(f"      max_unseen_mass: {block['max_unseen_mass']}")
+    _print_threshold_check(summary)
+
+
+def _hint_names() -> tuple[str, ...]:
+    """The hints an llm criterion takes (``LLMOptions.hint``'s Literal)."""
+    import typing
+
+    from api.criterion_options import LLMOptions
+
+    return typing.get_args(LLMOptions.model_fields["hint"].annotation)
+
+
+async def run_fast_label(args) -> dict:
+    """``--mode fast --answer yesno | choice`` (the module docstring)."""
+    kind = _answer(args)
+    directory = pathlib.Path(args.docs).resolve()
+    files = sorted(p for p in directory.rglob("*") if p.is_file())
+    criteria_map = _criteria(pathlib.Path(args.criteria).resolve(), [p.name for p in files],
+                             _label_passes(kind))
+    labels = _labels(args.labels)
+    if not labels:
+        raise SystemExit(
+            "--mode fast needs --labels: {file: {criterion: verdict}} (--answer choice: the true "
+            "label's text)"
+        )
+    hints = None
+    if kind == "yesno":
+        raw = getattr(args, "hints", None)
+        kept = tuple(h.strip() for h in raw.split(",") if h.strip()) if raw else DEFAULT_YESNO_HINTS
+        unknown = [h for h in kept if h not in _hint_names()]
+        if not kept or unknown:
+            raise SystemExit(f"--hints takes {', '.join(_hint_names())} (comma-separated)")
+        before = sum(len(items) for items in criteria_map.values())
+        criteria_map = {f: [c for c in items if _hint_of(c) in kept] for f, items in criteria_map.items()}
+        after = sum(len(items) for items in criteria_map.values())
+        hints = {"kept": list(kept), "criteria_kept": after, "criteria_left_out": before - after}
+    fast, reasoned = _fast_specs(args)
+    llm_usage.usage_store = _NoStore()
+    meter = _UnitMeter(llm_client._send)
+    llm_client._send = meter
+    capture = _ReadoutCapture(llm_client.call_readout)
+    llm_client.call_readout = capture
+
+    cap = ""
+    if getattr(args, "max_unseen_mass", None) is not None:
+        cap = f", max_unseen_mass {fast.fast.max_unseen_mass} (--max-unseen-mass)"
+    print(f"readout    : {fast.id} ({fast.served_name}) at {fast.url}, top_logprobs "
+          f"{fast.fast.top_logprobs}{cap}; --answer {kind}, both orders (debias)")
+    print(f"escalation : {reasoned.id} ({reasoned.served_name}) at {reasoned.url}")
+    print(f"concurrency: {args.concurrency}; documents under {directory}\n")
+
+    started = time.monotonic()
+    records: list[dict] = []
+    for path in files:
+        items = criteria_map.get(path.name) or []
+        if not items:
+            continue
+        try:
+            with _file_scope(path.name):
+                records += await _run_file_label(path, items, kind, fast, reasoned, labels, meter,
+                                                 capture)
+        except Exception as exc:  # noqa: BLE001 — one bad file must not end the run
+            _skipped(path, exc)
+
+    summary = _summarise_label(records, kind, fast, reasoned, args, meter,
+                               time.monotonic() - started, hints)
+    _print_label_summary(summary)
     if args.out:
         out = pathlib.Path(args.out)
         out.write_text(json.dumps({"summary": summary, "records": records}, indent=2),
@@ -1647,7 +2508,21 @@ def main() -> None:
                              f"[{ESCALATE_BELOW_MIN}, {ESCALATE_BELOW_MAX}]; the summary ends with "
                              "PASS or FAIL for it (its accuracy >= the reasoned acc/all - "
                              "--max-accuracy-loss), summary checked_escalate_below. --no-fit "
-                             "without it checks the entry's fast.escalate_below.rating")
+                             "without it checks the entry's fast.escalate_below.rating (with "
+                             "--answer, .label.<kind>)")
+    parser.add_argument("--answer", choices=ANSWERS, default=ANSWERS[0],
+                        help="--mode fast: the answer type fitted — rating (default: the 1-10 "
+                             "readout's temperature), yesno (Platt T and bias on presence pairs: "
+                             "PASS = yes, FAIL = no, MARGINAL left out) or choice (a temperature; "
+                             "each criterion carries its choice answer, the truth is the label's "
+                             "text); both label types read the labels in both orders too (order "
+                             "stability)")
+    parser.add_argument("--bias", type=float, default=None,
+                        help="--mode fast --answer yesno, with --temperature only (a holdout "
+                             "run): the tune run's Platt bias (default 0)")
+    parser.add_argument("--hints", default=None,
+                        help="--mode fast --answer yesno: the criteria kept, by options.hint, "
+                             f"comma-separated (default {','.join(DEFAULT_YESNO_HINTS)})")
     args = parser.parse_args()
     if args.concurrency < 1 or args.samples < 1:
         parser.error("--concurrency and --samples must be >= 1")
@@ -1662,6 +2537,8 @@ def main() -> None:
         parser.error(problem)
     if args.escalate_below is not None and (problem := _escalate_below_problem(
             args.escalate_below, args.temperature is not None or args.no_fit)):
+        parser.error(problem)
+    if args.mode == "fast" and (problem := _label_args_problem(args)):
         parser.error(problem)
     asyncio.run(run(args))
 

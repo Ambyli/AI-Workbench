@@ -146,6 +146,7 @@ from config import (
     FAST_MIN_TOP_LOGPROBS,
     FAST_PREFILL_DEFAULT_BODY,
     FAST_PREFILL_DEFAULT_END_TOKENS,
+    FAST_VERIFY_CALIBRATION,
     LABEL_KINDS,
 )
 from logger import logger
@@ -421,10 +422,12 @@ _FAST_RESERVED = _CONFIDENCE_RESERVED | {"logprobs", "top_logprobs"}
 
 
 class FastCalibration(_Strict):
-    """``fast.calibration.rating`` / ``.hits`` / ``.label.choice`` / ``.label.levels`` — a
-    fitted temperature applied to the readout before it is reported
-    (``bin/confidence_calibration.py --mode fast`` fits and prints the rating's, with the
-    ``escalate_below`` its escalation curve suggests; the others are phase 5's)."""
+    """``fast.calibration.rating`` / ``.hits`` / ``.label.choice`` / ``.label.levels`` /
+    ``.verify`` — a fitted temperature applied to the readout before it is read
+    (``bin/confidence_calibration.py --mode fast`` fits and prints the rating's and — ``--answer
+    choice`` — the choice's, each with the ``escalate_below`` its escalation curve suggests;
+    ``bin/grounding_experiment.py --fit-verify`` the box loop's fast verify's; hits and levels
+    are not fitted yet)."""
 
     temperature: float = Field(gt=0.0, description="p ∝ exp(logprob / temperature)")
     n: Optional[int] = Field(default=None, ge=0)
@@ -433,7 +436,8 @@ class FastCalibration(_Strict):
 
 
 class PlattCalibration(FastCalibration):
-    """``fast.calibration.label.yesno`` — Platt scaling over the two letters."""
+    """``fast.calibration.label.yesno`` — Platt scaling over the two letters
+    (``bin/confidence_calibration.py --mode fast --answer yesno`` fits it)."""
 
     bias: float = Field(default=0.0, description="p_yes = sigmoid(logit(p) / temperature + bias)")
 
@@ -448,14 +452,20 @@ class LabelCalibration(_Strict):
 
 class FastCalibrations(_Strict):
     """``fast.calibration`` — keyed by answer type, then a label's kind: the key
-    path is the request's own (``options.answer.type``, then ``kind``). A key left out =
-    uncalibrated (the raw readout is reported)."""
+    path is the request's own (``options.answer.type``, then ``kind``) — plus ``verify``, the
+    box loop's fast verify readout (``config.FAST_VERIFY_CALIBRATION``; no answer type, so no
+    ``escalate_below``). A key left out = uncalibrated (the raw readout is read)."""
 
     rating: Optional[FastCalibration] = None
     hits: Optional[FastCalibration] = Field(
         default=None, description="The one-digit hits readout's temperature over its ten digits "
                                   "(never applied on the number path).")
     label: Optional[LabelCalibration] = None
+    verify: Optional[FastCalibration] = Field(
+        default=None, description="The box loop's fast verify readout (options.boxes.mode fast): "
+                                  "its temperature over the ten digits, applied before the band "
+                                  "rule reads P(score >= CLASSIFIER_LLM_BBOX_VERIFY_PASS) (never "
+                                  "the partial readout).")
 
 
 class LabelThresholds(_Strict):
@@ -686,11 +696,18 @@ class FastConfig(_Strict):
         return getattr(block, answer_type)
 
     def calibration_for(self, answer_type: str, kind: Optional[str] = None) -> Optional[FastCalibration]:
-        """The fitted calibration of ``answer_type`` (a label's by its ``kind``), or None.
+        """The fitted calibration of ``answer_type`` (a label's by its ``kind``) — or, for
+        ``config.FAST_VERIFY_CALIBRATION`` (``"verify"``, no kind), the box loop's fast verify
+        readout's — or None.
 
         Raises:
-            ValueError: An unknown answer type, or a label without a known kind.
+            ValueError: An unknown answer type, a label without a known kind, or a kind on
+                ``verify``.
         """
+        if answer_type == FAST_VERIFY_CALIBRATION:
+            if kind is not None:
+                raise ValueError(f"the {FAST_VERIFY_CALIBRATION} calibration has no kind, got {kind!r}")
+            return self.calibration.verify
         return self._leaf(self.calibration, answer_type, kind)
 
     def escalate_below_for(self, answer_type: str, kind: Optional[str] = None) -> int:
@@ -704,6 +721,7 @@ class FastConfig(_Strict):
             "rating": self.calibration.rating is not None,
             "hits": self.calibration.hits is not None,
             "label": {k: self.calibration_for("label", k) is not None for k in LABEL_KINDS},
+            FAST_VERIFY_CALIBRATION: self.calibration_for(FAST_VERIFY_CALIBRATION) is not None,
         }
 
     def public(self) -> dict[str, Any]:

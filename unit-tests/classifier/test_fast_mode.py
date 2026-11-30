@@ -396,7 +396,8 @@ def test_nested_calibrations_and_thresholds_load():
     public = block.public()
     assert public["alphabet"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ" and public["label_cap"] == 26
     assert public["calibrated"] == {"rating": False, "hits": True,
-                                    "label": {"yesno": True, "choice": True, "levels": False}}
+                                    "label": {"yesno": True, "choice": True, "levels": False},
+                                    "verify": False}
     assert public["escalate_below"] == {"rating": 70, "hits": 65,
                                         "label": {"yesno": 60, "choice": 50, "levels": 40}}
     assert list(public) == ["top_logprobs", "min_coverage", "max_unseen_mass", "alphabet",
@@ -1318,7 +1319,8 @@ def test_get_models_reports_fast(checked_in):
     assert by_id["qwen3.8-solo"]["fast"] == {
         "top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
         "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52,
-        "calibrated": {"rating": True, "hits": False, "label": {"yesno": False, "choice": False, "levels": False}},
+        "calibrated": {"rating": True, "hits": False, "label": {"yesno": False, "choice": False, "levels": False},
+                       "verify": False},
         "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
         # Its box probe passed (2026-11-17): fast.prefill {} — the defaults.
         "prefill": {"min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS,
@@ -1341,8 +1343,10 @@ def test_get_models_reports_a_fitted_calibration(registry):
     payload = json.loads(list_models().body.decode("utf-8"))
     by_id = {m["id"]: m for m in payload["models"]}
     none = {"yesno": False, "choice": False, "levels": False}
-    assert by_id["calibrated"]["fast"]["calibrated"] == {"rating": True, "hits": False, "label": none}
-    assert by_id["quick"]["fast"]["calibrated"] == {"rating": False, "hits": False, "label": none}
+    assert by_id["calibrated"]["fast"]["calibrated"] == {"rating": True, "hits": False, "label": none,
+                                                         "verify": False}
+    assert by_id["quick"]["fast"]["calibrated"] == {"rating": False, "hits": False, "label": none,
+                                                    "verify": False}
 
 
 def test_get_criterion_types_has_the_mode_block(checked_in):

@@ -989,6 +989,13 @@ LABEL_KINDS: tuple[str, ...] = ("yesno", "choice", "levels")           # = llm.a
 # when judged and none is sent.
 YESNO_LABELS: tuple[str, ...] = ("yes", "no")
 YESNO_DEFAULT_PASS: tuple[str, ...] = ("yes",)
+# options.answer.debias (ZT-603 phase 5, llm/answers.py, analysis/llm_eval.py): the label
+# kinds that take it — an ordered list a reversed reading cannot change the meaning of
+# (levels, lowest first, would) — and the orders a debiased answer reads, in call order
+# (detail.answer.orders[].order): the labels as listed, then reversed (its call label
+# `fast_reversed/<name>`, kind fast — llm/client.py _KIND_PREFIXES).
+DEBIAS_KINDS: tuple[str, ...] = ("yesno", "choice")
+DEBIAS_ORDERS: tuple[str, ...] = ("given", "reversed")
 # What a label answer's aggregate defaults to (api/criterion_options.py
 # default_aggregate and the AnswerSpecs GET /answer-types serves both read
 # this — llm/ never imports api/): judged = worst / worst (every page must
@@ -1035,7 +1042,26 @@ TEXT_RATING_AGGREGATE: dict[str, str] = {"pages": "any", "documents": "any"}   #
 # fast.calibration / fast.escalate_below are keyed by answer type, then a
 # label's kind ({rating, hits, label: {yesno, choice, levels}} — ANSWER_RULES'
 # types and LABEL_KINDS; llm/models.py FastCalibrations / FastThresholds): a
-# hits or label calibration is applied at run time; fitting one is phase 5.
+# hits or label calibration is applied at run time; bin/confidence_calibration.py
+# --mode fast fits the rating's and (ZT-603 phase 5, --answer yesno | choice) the
+# label yesno / choice ones. fast.calibration also takes FAST_VERIFY_CALIBRATION —
+# the BOX loop's fast verify readout (llm/boxes.py _verify_fast), a temperature that
+# bin/grounding_experiment.py --fit-verify fits — which is no answer type, so it has
+# no escalate_below (FastConfig.calibration_for reads it; escalate_below_for refuses it).
+FAST_VERIFY_CALIBRATION: str = "verify"
+# The temperatures a log-loss calibration fit tries (bin/confidence_calibration.py's
+# rating / choice temperature and its Platt grid's temperature axis,
+# bin/grounding_experiment.py --fit-verify): log-spaced from MIN to MAX, 1.0 — the raw
+# readout — one of them.
+CALIBRATION_TEMPERATURE_MIN: float = 0.25
+CALIBRATION_TEMPERATURE_MAX: float = 8.0
+CALIBRATION_TEMPERATURE_STEPS: int = 81
+CALIBRATION_TEMPERATURE_GRID: tuple[float, ...] = tuple(
+    round(CALIBRATION_TEMPERATURE_MIN
+          * (CALIBRATION_TEMPERATURE_MAX / CALIBRATION_TEMPERATURE_MIN)
+          ** (i / (CALIBRATION_TEMPERATURE_STEPS - 1)), 4)
+    for i in range(CALIBRATION_TEMPERATURE_STEPS)
+)
 # The readout letters a label answer is listed with (fast.alphabet's
 # default): the 26 capitals, then the 26 small letters — one token each on
 # both fast models (box probe 2026-11-13). A model's one-token label_cap is
@@ -1371,6 +1397,18 @@ ANSWER_LIST_KEY_HINTS: dict[str, str] = {
 # no 400 reaches the caller as pydantic's union-branch error
 # ("options.answer.label.choice.labels: …"). {what}: rating, hits, label yesno, ….
 ANSWER_UNKNOWN_KEY: str = "answer.{key} is not a {what} field; {accepts}"
+# answer.debias on a type / kind that does not take it (DEBIAS_KINDS): {what} as above, {why}
+# by the type / kind (ANSWER_DEBIAS_WHY).
+ANSWER_DEBIAS_KIND: str = (
+    "answer.debias is not a {what} field: debias reads a label list in both orders and "
+    "averages the two readouts, which only a label yesno or choice takes ({why}); {accepts}"
+)
+ANSWER_DEBIAS_WHY: dict[str, str] = {
+    "rating": "a 1-10 score has no list to reverse",
+    "hits": "a count has no list to reverse",
+    "label levels": "levels are listed lowest first, and reversing them would change what the "
+                    "order means",
+}
 ANSWER_FIELD_TYPE: str = "answer.{key} must be {expected}; got {got}; {accepts}"
 ANSWER_FIELD_EXPECTED: dict[str, str] = {
     "labels": "a list of labels",
@@ -1381,6 +1419,7 @@ ANSWER_FIELD_EXPECTED: dict[str, str] = {
     "up_to": "a whole number (not a bool), or null",
     "yes_means": "a string or null",
     "no_means": "a string or null",
+    "debias": "true, false or null",
 }
 ANSWER_LABEL_SHAPE: str = (
     "answer.{key}[{i}] must be a string or {{\"label\": string, \"means\": string or null}}; "
@@ -1448,6 +1487,13 @@ ANSWER_HINT_REFUSED: str = (
 ANSWER_BOXES_REFUSED: str = (
     "boxes locates the feature a criterion asks about, and a {type} answer names no single "
     "feature; only a rating or a label yesno answer locates (a yesno where the answer is yes)"
+)
+# answer.debias true on a criterion that makes no readout (mode reasoned, or unset). {mode}:
+# the criterion's options.mode (reasoned when unset); {accepts}: the kind's accepted schema.
+ANSWER_DEBIAS_NEEDS_READOUT: str = (
+    "answer.debias reads the labels in both orders from two fast readouts, and options.mode "
+    "{mode!r} makes no readout (a reasoned call states one answer); set options.mode 'fast' or "
+    "'adaptive', or drop debias; {accepts}"
 )
 # 400s at CriterionInput (api/schemas.py; the raise site adds the location). options.answer on a
 # criterion type that takes none (cv, detector) is ANSWER_FIXED_RATING, below.
@@ -1545,6 +1591,11 @@ READOUT_SCHEME_CHANGED: str = (
     "model {model!r} can no longer read this criterion's answer in one readout ({why}; the "
     "registry changed after this job was submitted)"
 )
+# A debiased label answer's readout refused (incomplete / capped) in EITHER order is the
+# readout's failure (analysis/llm_eval.py _answer_readout): its summary — and its
+# service_summary — names the order ({order}: DEBIAS_ORDERS); then, as any refused readout,
+# a fast unit's error (FAST_UNIT_ERROR_FIX appended) or an adaptive escalation's `why`.
+DEBIAS_READOUT_REFUSED: str = "{summary} (the {order}-order readout of a debiased answer)"
 # A number-code readout's probability cap (llm/client.py call_readout): the
 # summary, then (after "; ") the knobs. The two together are the
 # ReadoutCapped summary, read both as a fast unit's error (FAST_UNIT_ERROR_FIX
@@ -1721,9 +1772,9 @@ ANSWER_ACCEPTS: dict[str, str] = {
     ),
     "label.yesno": (
         f'yesno: yes_means?, no_means?, pass labels ["{YESNO_DEFAULT_PASS[0]}"] (the default) or '
-        f'["{YESNO_LABELS[1]}"]'
+        f'["{YESNO_LABELS[1]}"], debias? (true: mode fast / adaptive only)'
     ),
-    "label.choice": f"choice: labels ({ANSWER_MIN_LABELS}+)",
+    "label.choice": f"choice: labels ({ANSWER_MIN_LABELS}+), debias? (true: mode fast / adaptive only)",
     "label.levels": f"levels: levels ({ANSWER_MIN_LABELS}+, lowest first)",
 }
 ANSWER_ACCEPTS["label"] = (
@@ -2413,7 +2464,8 @@ DETECTOR_STRONG_SCORE: float = 0.5
 # verify_score is the likeliest score on the winning side, so the acceptance
 # line `verify_score >= LLM_BBOX_VERIFY_PASS` is the reasoned one. Never the
 # criterion's pass block (the verify judges a location, not the criterion).
-# No calibration. The block is built at call time from the one
+# The entry's models.yaml fast.calibration.verify (FAST_VERIFY_CALIBRATION), when
+# fitted, scales the digits first (unset: the raw readout). The block is built at call time from the one
 # LLM_BBOX_VERIFY_PASS binding llm/boxes.py reads — never a second constant,
 # so the rule and the acceptance can never split.
 #
@@ -2775,8 +2827,9 @@ BOX_MODE_FAST_SUMMARY: str = (
     "loop's JSON box; the marks refine writes the mark number(s) (greedy, at most "
     "fast_marks_max_tokens tokens); the verify is a one-digit readout of the crop, accepted when "
     "the scores at CLASSIFIER_LLM_BBOX_VERIFY_PASS or above hold more probability than those "
-    "below; verify_partial adds a yes / no readout; at most 5 calls per attempt; never shown "
-    "reference examples; needs a model in fast_models"
+    "below (after the model's fast.calibration.verify temperature when one is fitted — GET "
+    "/models fast.calibrated.verify); verify_partial adds a yes / no readout; at most 5 calls "
+    "per attempt; never shown reference examples; needs a model in fast_models"
 )
 BOX_MODE_IDENTITY_NOTE: str = (
     "part of a criterion's identity, like every box-loop setting (resolved: unset = "

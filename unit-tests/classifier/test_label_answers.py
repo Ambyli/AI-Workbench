@@ -156,6 +156,9 @@ def _readout(probs: dict[str, float], *, coverage=1.0, unseen=0.0, logprobs=None
 
 
 YESNO = {"type": "label", "kind": "yesno"}
+# detail.answer's keys every label producer emits (LABEL_DETAIL less its `when` keys: `orders` is a
+# debiased readout's only — test_label_debias.py).
+ALWAYS = [k for k, f in llm_answers.LABEL_DETAIL.items() if f.when is None]
 UTILITY = {"type": "label", "kind": "choice", "labels": ["utility bill", "permit",
                                         {"label": "other", "means": "another utility, or none shown"}],
            "pass": {"labels": ["utility bill"]}}
@@ -200,11 +203,12 @@ def test_pass_is_dumped_under_its_alias_and_pass_underscore_is_refused():
     model = _ok({"type": "label", "kind": "choice", "labels": ["a", {"label": "b"}], "pass": {"labels": ["a"]}})
     dumped = _Opts(answer=model).model_dump()
     assert dumped == {"answer": {"type": "label", "kind": "choice", "labels": ["a", {"label": "b", "means": None}],
-                                 "pass": {"labels": ["a"]}}}
+                                 "pass": {"labels": ["a"]}, "debias": None}}
     assert "pass_" not in json.dumps(dumped)
     assert _Opts.model_validate(dumped).model_dump() == dumped          # the runner re-validates dumps
     yesno = _Opts(answer=_ok(YESNO)).model_dump()
-    assert yesno == {"answer": {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": None}}
+    assert yesno == {"answer": {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": None,
+                                "debias": None}}
     assert _Opts.model_validate(yesno).model_dump() == yesno
     assert "pass_ is not a label choice field" in _refused(
         {"type": "label", "kind": "choice", "labels": ["a", "b"], "pass_": ["a"]})
@@ -354,18 +358,19 @@ def test_label_key(a, b):
 
 def test_resolve_fills_in_and_canonicalises():
     assert _resolved(YESNO, judged=True) == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None,
-                                             "pass": {"labels": ["yes"]}}
+                                             "pass": {"labels": ["yes"]}, "debias": False}
     assert _resolved(YESNO, judged=False)["pass"] is None
     assert _resolved({"type": "label", "kind": "yesno", "pass": {"labels": ["NO"]}})["pass"] == {"labels": ["no"]}
     assert _resolved({"type": "label", "kind": "yesno", "yes_means": "  a  stamp ", "no_means": "   "}) == {
-        "type": "label", "kind": "yesno", "yes_means": "a stamp", "no_means": None, "pass": {"labels": ["yes"]}}
+        "type": "label", "kind": "yesno", "yes_means": "a stamp", "no_means": None, "pass": {"labels": ["yes"]},
+        "debias": False}
     choice = _resolved({"type": "label", "kind": "choice", "labels": [" PG&E", {"label": "utility  bill", "means": " x  y "},
                                                      {"label": "c", "means": "  "}],
                         "pass": {"labels": ["C", "pg&e"]}})
     assert choice == {"type": "label", "kind": "choice",
                       "labels": [{"label": "PG&E", "means": None}, {"label": "utility bill", "means": "x y"},
                                  {"label": "c", "means": None}],
-                      "pass": {"labels": ["PG&E", "c"]}}                       # label order, canonical spelling
+                      "pass": {"labels": ["PG&E", "c"]}, "debias": False}      # label order, canonical spelling
     levels = _resolved({"type": "label", "kind": "levels", "levels": ["low", "mid", "high"], "pass": {"labels": ["mid"]}}, judged=False)
     assert levels["levels"][1] == {"label": "mid", "means": None} and levels["pass"] == {"labels": ["mid"]}
     # The resolved form is a valid input, and resolving it again is the same.
@@ -682,7 +687,7 @@ def test_a_judged_mean_is_the_mixture_and_never_marginal():
     assert units.bands(unit, _block(answer)) == {"PASS": 0.3, "FAIL": 0.7} and mean["confidence"] == 70
     assert mean["source"] == "mixed" and mean["calibrated"] is False and mean["tokens"] is None
     assert mean["coverage"] == 1.0 and mean["readout"] is None and mean["stated_defaulted"] is False
-    assert list(mean) == list(llm_answers.LABEL_DETAIL)
+    assert list(mean) == ALWAYS                       # a mean level keeps no orders
     # A mean of stated members holds vote shares, its source stated.
     parsed0 = {**parsed, "index": 0}
     votes_members = [stated, stated, {"detail": stated_label_detail(parsed0, answer, True),
@@ -722,7 +727,7 @@ def test_answer_detail_is_what_every_producer_emits():
     from analysis.result_specs import KINDS
 
     assert all(f.kind in KINDS for f in llm_answers.LABEL_DETAIL.values())
-    keys = list(llm_answers.LABEL_DETAIL)
+    keys = ALWAYS
     answer = _resolved(UTILITY)
     member = _rated(UTILITY, [0.5, 0.3, 0.2])
     unit, _ = _combined([member, member], "mean", answer, True)
@@ -1055,6 +1060,12 @@ FAST_LABEL_GOLDEN = [
     ("qwen3.8-solo", IMG, {}, P_MANY, "codes", "520e171d50207c4c9b6429141ed583d2d64d0f85dd1e8ca35fcfc109c8ede860"),
     ("qwen3.5-4b", PDF, {"document_kind": "pdf"}, P_LEVELS, "letters",
      "ad8f672e098050c6e9077fa6efa485bff3e9ac071f50f1700738fe4574a7a585"),
+    # ZT-603 phase 5: a debiased answer's second readout — the same builder, the list reversed
+    # (`A = no`, `B = yes`; `A = other`, … `C = utility bill`), every other byte as above.
+    ("qwen3.8-solo", IMG, {"reverse": True}, P_YESNO, "letters",
+     "1356a7e312579c3974ddb8f9190131a0988c6d5f82ec1be4e516e0789ab5a20d"),
+    ("qwen3.8-solo", PDF, {"document_kind": "pdf", "reverse": True}, P_CHOICE, "letters",
+     "96fb5dcb2cb531d8ad00b38d1d47354d9595d1ffe3f4748f7c7664a320a90923"),
 ]
 
 
@@ -1410,15 +1421,17 @@ def test_resolve_fills_in_the_canonical_answer_and_its_aggregate(checked_in):
     by_name = {c.name: c for c in AssessRequest.model_validate(
         {"documents": [TXT_DOC], "criteria": ROUND_TRIP}).criteria}
     judged = by_name["judged yesno"].resolved_options()
-    assert judged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]}}
+    assert judged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]},
+                                "debias": False}
     assert judged["aggregate"] == config.LABEL_AGGREGATE["judged"]
     unjudged = by_name["unjudged yesno"].resolved_options()
-    assert unjudged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": "gas bill", "pass": None}
+    assert unjudged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": "gas bill", "pass": None,
+                                  "debias": False}
     assert unjudged["aggregate"] == config.LABEL_AGGREGATE["unjudged"]
     choice = by_name["choice"].resolved_options()["answer"]
     assert choice == {"type": "label", "kind": "choice", "labels": [
         {"label": "PG&E", "means": None}, {"label": "SCE", "means": "Southern California Edison"},
-        {"label": "other", "means": None}], "pass": {"labels": ["PG&E", "SCE"]}}                    # label order
+        {"label": "other", "means": None}], "pass": {"labels": ["PG&E", "SCE"]}, "debias": False}   # label order
     # The model keeps what was sent (a dump re-validates; resolve() fills in).
     assert by_name["judged yesno"].options.answer.pass_ is None
     assert by_name["rating"].resolved_options()["answer"] == {
@@ -1616,7 +1629,7 @@ def test_a_fast_judged_yesno(e2e, monkeypatch):
     assert list(detail) == ["metric", "value", "model", "image_sent", "text_sent", "answer", "mode", "unit"]
     assert detail["value"] == 10 and "hint" not in detail and "confidence" not in detail
     answer = detail["answer"]
-    assert tuple(answer) == tuple(llm_answers.LABEL_DETAIL)
+    assert tuple(answer) == tuple(ALWAYS)
     assert (answer["label"], answer["source"], answer["readout"]) == ("yes", "readout", "letters")
     # P(pass) and the distribution are detail.unit's.
     assert detail["unit"] == {"type": "label", "kind": "yesno", "point": "yes",
@@ -2131,7 +2144,7 @@ def test_typed_results_validate_against_the_published_schema(e2e, monkeypatch):
     answer_schema = apidocs_schemas.standalone({"$ref": "#/$defs/answer_detail"}, schema_file.defs)
     for entry in result["assessment"]["per_criterion_scores"].values():
         assert apidocs_schemas.validate(answer_schema, entry["detail"]["answer"]) == []
-        assert tuple(entry["detail"]["answer"]) == tuple(llm_answers.LABEL_DETAIL)
+        assert tuple(entry["detail"]["answer"]) == tuple(ALWAYS)
 
 
 # ---------------------------------------------------------------------------

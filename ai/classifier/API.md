@@ -230,8 +230,8 @@ neither yet: the raw readout, escalating under 80):
 | `max_unseen_mass` | `0.02` (above 0, at most 1) | The **probability cap**. A token missing from the returned list is at most as probable as the smallest one listed, so what the missing labels hold is estimated as `unseen_bound = min(1 − coverage, (labels missing) × (smallest listed probability))`; at or above this value the readout is **capped**: the unit errors in mode `fast`, and mode `adaptive` escalates. A confident answer whose other labels simply fell off the list has a tiny estimate (about 6e-5 on a 19-way choice probed on the box) and stays far below it. It is a heuristic, not a guarantee: it counts one spelling per missing label, while the match accepts several (`3`, ` 3`, `[3`, `3.` …), each of which could sit just under the smallest listed probability; only `1 − coverage` is a hard ceiling. `0` is refused at load (every readout, even one listing all ten digits, would be capped) |
 | `strip_markers` | `[]` | Strings removed from the criterion name, the text layer and a label answer's labels and meanings ([§ Answers](#answers--optionsanswer)) — in a fast prompt only: chat-template markers that would turn thinking back on whatever `enable_thinking` says (`ai/jinja/qwen_fixed_chat_template.jinja` reads `<\|think_on\|>`, `<\|think_low\|>`, … in any user or system text; `<\|think_off\|>` only turns it off, so it is not listed). Removed repeatedly, so a marker split around another cannot reassemble |
 | `alphabet` | `A`-`Z` then `a`-`z` (52) | The readout letters a label answer's labels are listed with, in order ([§ Answers](#answers--optionsanswer)). Each must be ONE token on the model in the readout context, with little probability on its other-case twin (the readout matches in exact case) — both checked-in entries pass with the default (probed 2026-11-13). The entry's **`label_cap`** = min(its length, `top_logprobs` − 1): the most labels a label answer reads with one letter each (52 on `qwen3.8-solo`, 19 on `qwen3.5-4b`); above it the readout writes number codes. At least 2 characters, each once, no digit (digits are the fallback and the codes), whitespace or `[ ] ( ) . :` — an invalid one stops the container. Set it only for a model that splits a letter or leaks onto twins (e.g. the 26 capitals: `label_cap` 26) |
-| `calibration` | `{}` | Per answer type, then label kind — `{rating, hits, label: {yesno, choice, levels}}`, each `{temperature, n, fitted_on, ground_truth}` (`label.yesno` also `bias`). For `rating` the digits' raw log-probabilities are scaled `p ∝ exp(logprob / temperature)` before the band is chosen, and the result's headline says `calibrated`; for `hits` a temperature over the ten digits of the one-digit path (never the number path); for `label.yesno` Platt scaling, `sigmoid(logit(p_yes) / temperature + bias)`; for `label.choice` / `.levels` a temperature over the listed letters; never on a number-code readout. `{}` reports the raw readout. `bin/confidence_calibration.py --mode fast` fits and prints the `rating` one ([§ Confidence](#confidence--measured-then-calibrated)); fitting `hits` and the label kinds is a later phase. Re-fit after a model, prompt or template change |
-| `escalate_below` | `{}` (every leaf filled in at load with **80**) | The same nesting, `{rating, hits, label: {yesno, choice, levels}}`, each a 0-100 readout confidence under which an `options.mode: "adaptive"` criterion of that answer type (and label kind) on this entry escalates to the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)); the confidence is the readout's headline, after `calibration`. A criterion's `options.escalate_below` wins. A fitted `rating` threshold holds for the DEFAULT bands only: a rating criterion with its own pass block must send `options.escalate_below` under adaptive (a 400 otherwise). `GET /models` shows the values in force (`fast.escalate_below`). `0` escalates only an unreadable readout; `100` escalates every readout short of 100. Set it from the escalation curve `bin/confidence_calibration.py --mode fast` prints (it prints this beside the calibration — re-fit both together; `rating` only today); a value outside 0-100 or a key other than those stops the container |
+| `calibration` | `{}` | Per answer type, then label kind — `{rating, hits, label: {yesno, choice, levels}}` — plus `verify`, each `{temperature, n, fitted_on, ground_truth}` (`label.yesno` also `bias`). For `rating` the digits' raw log-probabilities are scaled `p ∝ exp(logprob / temperature)` before the band is chosen, and the result's headline says `calibrated`; for `hits` a temperature over the ten digits of the one-digit path (never the number path); for `label.yesno` Platt scaling, `sigmoid(logit(p_yes) / temperature + bias)`; for `label.choice` / `.levels` a temperature over the listed letters; never on a number-code readout (a debiased label answer calibrates each of its two readouts — [§ Answers](#answers--optionsanswer), *Debias*); `verify` — the box loop's fast verify readout, no answer type and so no `escalate_below` — a temperature over its ten digits before the band rule reads P(score ≥ `CLASSIFIER_LLM_BBOX_VERIFY_PASS`) ([§ The LLM enforcement loop](#the-llm-enforcement-loop)). `{}` reports the raw readout. `bin/confidence_calibration.py --mode fast` fits and prints the `rating` one, and with `--answer yesno` / `choice` the `label.yesno` Platt / `label.choice` temperature ([§ Confidence](#confidence--measured-then-calibrated)); `bin/grounding_experiment.py --fit-verify` fits `verify` from the box-mode gate's records; `hits` and `label.levels` are not fitted yet. Re-fit after a model, prompt or template change |
+| `escalate_below` | `{}` (every leaf filled in at load with **80**) | The same nesting, `{rating, hits, label: {yesno, choice, levels}}`, each a 0-100 readout confidence under which an `options.mode: "adaptive"` criterion of that answer type (and label kind) on this entry escalates to the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)); the confidence is the readout's headline, after `calibration`. A criterion's `options.escalate_below` wins. A fitted `rating` threshold holds for the DEFAULT bands only: a rating criterion with its own pass block must send `options.escalate_below` under adaptive (a 400 otherwise). `GET /models` shows the values in force (`fast.escalate_below`). `0` escalates only an unreadable readout; `100` escalates every readout short of 100. Set it from the escalation curve `bin/confidence_calibration.py --mode fast` prints (it prints this beside the calibration — re-fit both together; `rating`, and with `--answer yesno` / `choice` that label kind's); a value outside 0-100 or a key other than those stops the container |
 | `prefill` | absent (`null` — no number path) | Present only on an entry whose server continues a prefilled assistant message, set ONLY after the box probe passed for that entry (ZT-603 phase 3b): a fast hits count on it ALWAYS writes the number out, and each digit branch the model did not write is resolved by a short **continuation readout** — the same prompt plus `{"role": "assistant", "content": <the branch's exact text>}` ([§ Answers](#answers--optionsanswer), *Hits*). `{extra_body, min_mass, max_calls, end_tokens}`: `extra_body` the body keys that make the server continue the message (default `{continue_final_message: true, add_generation_prompt: false}` — vLLM and llama.cpp both take them; reserved, so neither `fast.extra_body` nor the entry's `extra_body` may set them), `min_mass` (`0.005`, above 0 and under `max_unseen_mass`) the branch probability under which a branch is not followed, `max_calls` (`8`, at least 1) the continuations per unit, `end_tokens` (`<\|im_end\|>`, `<\|endoftext\|>`) the token texts that end a written number besides an empty or whitespace-only token. `prefill: {}` takes the defaults. Without it a hits count reads ONE digit (0-9, "9 or more"), and a count that needs more is a 400 at submit (`GET /models` → `fast.prefill`) |
 
 The readout is read where the entry's `confidence.logprobs.entries_path` /
@@ -1177,6 +1177,31 @@ up classifier` (a recreate):
   and route-policy lists no references.
 * **Rolling BACK** needs the queue empty too (the older runner refuses
   `schema: 6` as stale).
+
+**Debias and the calibrations' tools** (ZT-603 phase 5 — `options.answer.debias`,
+`fast.calibration.verify`, `bin/confidence_calibration.py --answer`,
+`bin/grounding_experiment.py --fit-verify`). No payload schema change
+(`debias` is a new optional key: an older payload resolves it `false`), no
+vLLM change, no env var. `make build classifier && make up classifier`; with
+nothing set in `models.yaml` every prompt, body and result is what it was,
+except:
+
+* **`options_used.answer`** of every label yesno / choice criterion gains
+  `"debias": false` (the resolved form; part of the identity — equal when
+  unset, and references never hold label answers).
+* **`GET /models`** → `fast.calibrated` gains `verify`; **`GET /answer-types`**
+  lists `debias` (`accepts`, `answer_schema`, `allows.debias`); every label
+  yesno / choice refusal's accepted-schema sentence names `debias?`.
+* **New** (opt-in): `debias: true` (a 400 on a reasoned criterion, a levels /
+  rating / hits answer); its second readout's call label
+  `fast_reversed/<name>` (kind `fast`); `detail.answer.orders`.
+* **Once values are fitted** (a `models.yaml` edit and `docker restart
+  classifier`, not this deploy): `fast.calibration.label.yesno` /
+  `escalate_below.label.yesno` make yes / no fast answers report calibrated
+  probabilities and adaptive escalate at the fitted threshold;
+  `fast.calibration.verify` makes a fast box loop accept by the calibrated
+  verify (`verify_readout.calibrated`) — re-run the box-mode gate's fast arms
+  before keeping it.
 
 ---
 
@@ -2943,7 +2968,7 @@ model's time goes across the process; these rows say what **one job** cost.
 | `job_id` / `job_type` | The job that made the call (`assess` \| `reference`); `null` for a call made outside a job (none today) |
 | `request_id` | The correlation id of the HTTP request that queued the job (`X-Request-ID`) |
 | `started_at` | When the request went out (`TIMESTAMPTZ`; the API returns it as a UTC ISO string) (after its model's `max_concurrent` slot was granted) |
-| `label` / `kind` | The call site's label (`fast/<name>`, `resolve/<name>#1`, `escalate/<name>`, `escalate_answer/<name>`, `score/<name>`, `answer/<name>`, `bbox/<name>#2`, `bbox_fast/<name>#1`, `refine_marks_fast/<name>#1`, `verify_partial_fast/<name>#1`, `reference/select#3`, …) and its kind — the same `fast` / `resolve` / `escalate` / `escalate_answer` / `score` / `answer` / `ask` / `refine` / `verify` / `fast_ask` / `fast_refine` / `fast_verify` / `select` / `describe` / `other` the metrics use. The box loop under `options.boxes.mode: "fast"` writes `bbox_fast/` (kind `fast_ask`), `refine_fast/` and `refine_marks_fast/` (kind `fast_refine`), `verify_fast/` and `verify_partial_fast/` (kind `fast_verify`): a `fast_ask` or grid `refine_fast` row is the reasoned loop's JSON call with reasoning off (parse retries kept); a `refine_marks_fast` row is the marks number(s), greedy, posted once, `max_tokens` the `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS` ceiling, `finish_reason` `stop`, or `length` when it hit the ceiling (never read); a `fast_verify` row is a readout, `max_tokens` 1, never retried. A `fast` row is one readout: `max_tokens` 1 (a label answer's number code: its digits + 1; a hits readout: 3 on the one-digit path, the digits + 2 on the number path), `attempt` 1 (never retried), `finish_reason` usually `length` (the budget is the one token). A `resolve` row (`resolve/<name>#<k>`) is one continuation readout of a fast hits count on the number path — the readout's prompt plus the prefilled branch — never retried, never measured. An `escalate` row is an adaptive criterion's reasoned scoring call on the escalation model (`model_id` is that model's), retried on a parse failure like any scoring call. An `answer` row is a hits or label answer's reasoned call ([§ Answers](#answers--optionsanswer)) and an `escalate_answer` row its adaptive escalation: the scoring call's budget, retried on a parse failure, never measured (no logprobs / samples) |
+| `label` / `kind` | The call site's label (`fast/<name>`, `fast_reversed/<name>`, `resolve/<name>#1`, `escalate/<name>`, `escalate_answer/<name>`, `score/<name>`, `answer/<name>`, `bbox/<name>#2`, `bbox_fast/<name>#1`, `refine_marks_fast/<name>#1`, `verify_partial_fast/<name>#1`, `reference/select#3`, …) and its kind — the same `fast` / `resolve` / `escalate` / `escalate_answer` / `score` / `answer` / `ask` / `refine` / `verify` / `fast_ask` / `fast_refine` / `fast_verify` / `select` / `describe` / `other` the metrics use. The box loop under `options.boxes.mode: "fast"` writes `bbox_fast/` (kind `fast_ask`), `refine_fast/` and `refine_marks_fast/` (kind `fast_refine`), `verify_fast/` and `verify_partial_fast/` (kind `fast_verify`): a `fast_ask` or grid `refine_fast` row is the reasoned loop's JSON call with reasoning off (parse retries kept); a `refine_marks_fast` row is the marks number(s), greedy, posted once, `max_tokens` the `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS` ceiling, `finish_reason` `stop`, or `length` when it hit the ceiling (never read); a `fast_verify` row is a readout, `max_tokens` 1, never retried. A `fast` row is one readout: `max_tokens` 1 (a label answer's number code: its digits + 1; a hits readout: 3 on the one-digit path, the digits + 2 on the number path), `attempt` 1 (never retried), `finish_reason` usually `length` (the budget is the one token); a debiased label answer writes two, `fast/<name>` and `fast_reversed/<name>` (its labels listed in reverse). A `resolve` row (`resolve/<name>#<k>`) is one continuation readout of a fast hits count on the number path — the readout's prompt plus the prefilled branch — never retried, never measured. An `escalate` row is an adaptive criterion's reasoned scoring call on the escalation model (`model_id` is that model's), retried on a parse failure like any scoring call. An `answer` row is a hits or label answer's reasoned call ([§ Answers](#answers--optionsanswer)) and an `escalate_answer` row its adaptive escalation: the scoring call's budget, retried on a parse failure, never measured (no logprobs / samples) |
 | `criterion` / `item` / `document` | The unit it was for. A selection call has its `item` and `document` but **no** `criterion` — it is made once per item on behalf of every criterion there; a `scope: "document"` unit has `item` `null`; a reference's describe call has none of them |
 | `attempt` | 1-based parse-retry number (`MAX_LLM_RETRIES`) |
 | `model_id` | The registry id (`models.yaml`) the request was addressed to; `null` on rows written before the registry |
@@ -3086,7 +3111,8 @@ and a reasoned hits or label call (kind `answer`) is never measured — its
 confidence is the stated number. An entry's `fast.calibration.hits` (the
 one-digit path only) / `.label.yesno` / `.label.choice` / `.label.levels` is
 applied to its readouts when set; `--mode fast` below fits and checks the
-`rating` answer type only (fitting the others is a later phase). A rating's
+`rating` answer type, and with `--answer yesno` / `choice` the label kind's
+(*Fitting a label readout* below); hits and levels are not fitted yet. A rating's
 measured bands, and a fast rating's verdict, are read under the criterion's
 own pass block.
 
@@ -3262,9 +3288,74 @@ failed: LLMCallError`). This holds in both modes.
 
 `--samples`, the `--deliberate-*` knobs and `--export-labels` belong to the
 default mode, which `--mode fast` leaves unchanged; `--temperature`,
-`--no-fit`, `--max-unseen-mass` and `--escalate-below` belong to
-`--mode fast` — without it they are an argument error, never silently
-ignored.
+`--no-fit`, `--max-unseen-mass`, `--escalate-below`, `--answer`, `--bias` and
+`--hints` belong to `--mode fast` — without it they are an argument error,
+never silently ignored.
+
+**Fitting a label readout — `--answer yesno | choice`** (ZT-603 phase 5).
+`--answer` (default `rating`, everything above) asks each criterion as a
+LABEL answer and fits that kind's `fast.calibration.label.<kind>` and
+`fast.escalate_below.label.<kind>`:
+
+```bash
+# Tune: fit (yes / no on the presence pairs; PASS = yes, FAIL = no, MARGINAL left out)
+docker exec classifier uv run --no-sync python bin/confidence_calibration.py --mode fast \
+  --answer yesno --docs /data/calibration/zt603/docs/tune \
+  --criteria /data/calibration/zt603/criteria.run2.json \
+  --labels /data/calibration/zt603/labels/labels.json --model qwen3.8-solo \
+  --concurrency 1 --out /data/calibration/zt603/runs/yesno_tune.json
+# Holdout: the tune run's T, bias and threshold — never refit
+docker exec classifier uv run --no-sync python bin/confidence_calibration.py --mode fast \
+  --answer yesno --docs /data/calibration/zt603/docs/holdout \
+  --criteria /data/calibration/zt603/criteria.run2.json \
+  --labels /data/calibration/zt603/labels/labels.json --model qwen3.8-solo \
+  --temperature 1.4 --bias -0.3 --escalate-below 75 \
+  --concurrency 1 --out /data/calibration/zt603/runs/yesno_holdout.json
+```
+
+* **What is asked.** *yesno*: every criterion as `{"type": "label", "kind":
+  "yesno"}` (its own `yes_means` / `no_means` kept; its `hint` dropped — a
+  label takes no rubric), only those whose `options.hint` is in `--hints`
+  (default `presence`: "is the feature there?" is the natural yes / no); the
+  truth from `--labels` — PASS = yes, FAIL = no, MARGINAL left out (strict),
+  or `yes` / `no` as written. *choice*: each criterion carries its own
+  choice `options.answer` (judged when it sends `pass.labels`), and the truth
+  is the right label's text (matched as a label is — case, spaces, quotes and
+  brackets ignored).
+* **Three readouts per unit**: the labels as listed (`fast/<name>`), the same
+  prompt with the labels REVERSED (`fast_reversed/<name>` — both from one
+  `options.answer.debias` pass; a refused first readout posts no second) and
+  the reasoned label answer on the escalation model. Each record keeps both
+  readouts' own data (`readouts.given` / `.reversed`: status, `probs` /
+  `logprobs` keyed by the readout's symbol, `coverage`, `unseen_bound`,
+  seconds), the reasoned answer's `{index, confidence}` and the truth as a
+  label INDEX — no label text.
+* **The fit** runs on the given-order readouts (the order production asks
+  in): *yesno* a **Platt** `(T, bias)` — the log loss of the truth under
+  `sigmoid(logit(P(yes)) / T + bias)`, a grid over the temperatures × biases
+  -4..4, then Newton steps from the best cell; *choice* a temperature over its
+  letters (a number-code readout is never calibrated, so it is left out). The
+  rows, the escalation curve and the suggested `escalate_below` follow the
+  rating's rules over the label readout's confidence (judged: the verdict
+  side's probability), "right" meaning the label equals the truth. The block
+  is `calibration: {label: {yesno: {temperature, bias, n, fitted_on,
+  ground_truth}}}` beside `escalate_below: {label: {yesno: N}}`.
+* **The holdout** takes `--temperature T` (and, yesno, `--bias B`; 0 when
+  unset) with `--escalate-below N`, or `--no-fit` (the entry's own
+  `label.<kind>` and `escalate_below.label.<kind>`), and ends with the same
+  PASS / FAIL line as the rating's.
+* **Order stability** — printed and in `summary.order_stability`, over the
+  units read in BOTH orders: the **flip rate** (the likelier label differs
+  between the orders), the **mean |ΔP(yes)|** (for choice the mean total
+  variation of the two distributions), the **first-position lean** (the mean
+  over both orders of P(the first-listed label) − 1 / the labels: positive =
+  the model favours whatever is listed first — what debias cancels), and the
+  accuracy, AUROC, ECE and Brier of the given, the reversed and the debiased
+  answer (their mean, each calibrated first), raw and calibrated. A split is
+  one run (its `--docs`); `order_stability(records)` takes several runs'
+  records for a total.
+* It prints counts and rates only — never a criterion, a label, a page or
+  anything the model wrote.
 
 ## Fast mode — a one-token readout
 
@@ -3416,7 +3507,9 @@ digits 0-9 when a label is itself a readout letter, or, above the model's
 `label_cap` (`GET /models` → `fast.label_cap`), number codes 10-99 /
 100-999 written over 2-3 tokens and read digit by digit
 (`common.logprobs.code_distribution`) — and judged by its `pass.labels`
-instead of the bands. A hits answer's readout reads a count: one digit 0-9
+instead of the bands. A yesno or choice answer with `debias: true` reads the
+labels twice, as listed and reversed, and answers from the mean of the two
+([§ Answers](#answers--optionsanswer), *Debias*). A hits answer's readout reads a count: one digit 0-9
 ("9 or more") on a model without `fast.prefill`, or, on one with it, the
 number written out (`common.logprobs.number_step`), each digit branch the
 model did not write resolved by a short prefilled continuation readout
@@ -3491,6 +3584,7 @@ completes. The first three count in
 | `probability cap reached: the count was not settled — 0.03 stayed on digit branches the resolution did not read (2 of fast.prefill.max_calls 8 continuations used; branches under fast.prefill.min_mass 0.005 are not followed, and a failed continuation is not retried) (fast.max_unseen_mass 0.02); mode 'adaptive' escalates such a count; mode 'reasoned' states it — use mode 'reasoned' for this criterion` (`reason="cap"`) | A hits count whose unsettled mass holds the cap, told part by part, each with what moves it: sendable branches the continuations did not read (`fast.prefill.max_calls` / `min_mass`), branches written after whitespace (no continuation can send them), counts past the readout's digits (`CLASSIFIER_HITS_CAP` sets them), a one-digit answer's run past its digit, unlisted digits (`fast.top_logprobs`) | Send it `adaptive` (it escalates) or `reasoned`; raise what its part names |
 | `readout incomplete: coverage 0.43 < 0.5 (models.yaml fast.min_coverage; the model wrote '2' — after 1 continuation(s), which read part of their branches' mass as no number (a ',' or '.' after a digit: 1,200, 1.5)) — use mode 'reasoned' for this criterion` (`reason="coverage"`) | A number-path count whose continuations read too much of their branches' mass as no number (the `1,` of `1,200`) | Send it `adaptive` or `reasoned` |
 | `readout incomplete: coverage 0.38 < 0.5 (models.yaml fast.min_coverage; the model wrote '1' — a one-digit answer that runs past its digit is outside coverage) — use mode 'reasoned' for this criterion` (`reason="coverage"`) | A one-digit hits readout whose model wrote more than one digit | Send it `adaptive` or `reasoned`, or use a model with `fast.prefill` (the number path) |
+| `readout incomplete: coverage 0.31 < 0.5 (models.yaml fast.min_coverage; the model wrote 'I') (the reversed-order readout of a debiased answer) — use mode 'reasoned' for this criterion` (any refusal above, then the order) | One of a debiased label answer's two readouts was refused or capped — either order is the readout's failure (a half-debiased answer would be the biased one); a refused given readout posts no reversed one | Send it `adaptive` (it escalates) or `reasoned`, or drop `debias` |
 
 Any other transport failure (a timeout, a 5xx) is the usual `model 'X' call
 failed: …`, and a 2xx whose body is not JSON (a proxy's error page, a
@@ -3729,8 +3823,8 @@ unit's `detail.escalation`.
 
 **Tuning `escalate_below`.** The default 80 is a guess until it is measured
 (`hits` and the label kinds — `yesno`, `choice`, `levels` — are 80 on both
-fast entries; the tool below measures `rating` only, and fitting the others
-is a later phase).
+fast entries until fitted; the tool below measures `rating`, and with
+`--answer yesno` / `choice` that label kind's).
 `qwen3.8-solo`'s is measured (2026-11-16, the ZT-603 evaluation set, escalating
 to `muse-glimmer`): 50, with the readout temperature 1.834. On the 140-pair
 holdout adaptive answered 88.6% right against the reasoned 89.3% (the floor
@@ -3843,7 +3937,7 @@ detector carry none):
 | a rating under `score: false` | `{"type": "rating", "pass": null}` |
 | nothing on `text`, or `{"type": "hits"}` judged | `{"type": "hits", "pass": {"min": 1}, "up_to": null}` |
 | hits under `score: false` | `{"type": "hits", "pass": null, "up_to": <as sent, or null>}` |
-| a label | `{"type": "label", "kind": …, the labels as `{"label", "means"}` (`means` `null` when not given), "pass": {"labels": [...]}}` — `pass.labels` in label order, yesno's default filled in when judged |
+| a label | `{"type": "label", "kind": …, the labels as `{"label", "means"}` (`means` `null` when not given), "pass": {"labels": [...]}}` — `pass.labels` in label order, yesno's default filled in when judged; a yesno or choice adds `"debias"` (`false` when unset — part of the identity: a debiased answer is another measurement) |
 
 A resolved rating line stays as sent (an int stays an int, a decimal a
 float). It is part of the criterion's **identity** (`identity()`) in that
@@ -3866,7 +3960,7 @@ cv / detector: `ANSWER_FIXED_RATING`):
 |---|---|
 | `rating` | `a rating answer is {"type": "rating", "pass": {"min": 1-10, "marginal_min": 1-10}} — pass optional (min 7, marginal_min 4 when unset; marginal_min <= min, equal = no MARGINAL band; decimals allowed), none under score: false; it aggregates by any, worst / all or mean` |
 | `hits` | `a hits answer is {"type": "hits", "pass": {"min": 1-1000}} (min 1 when unset), or under score: false {"type": "hits", "up_to": 1-1000} (llm only: counts below up_to are resolved exactly and up_to or more is one bucket — "9+" at up_to 9); it aggregates by any, worst / all, mean or sum` |
-| `label` | `a label answer is {"type": "label", "kind": "yesno" \| "choice" \| "levels", …, "pass": {"labels": [...]}} — yesno: yes_means?, no_means?, pass labels ["yes"] (the default) or ["no"]; choice: labels (2+); levels: levels (2+, lowest first); choice / levels need pass unless score: false; it aggregates by any, worst / all or mean (an unjudged choice by mean only)` |
+| `label` | `a label answer is {"type": "label", "kind": "yesno" \| "choice" \| "levels", …, "pass": {"labels": [...]}} — yesno: yes_means?, no_means?, pass labels ["yes"] (the default) or ["no"], debias? (true: mode fast / adaptive only); choice: labels (2+), debias? (true: mode fast / adaptive only); levels: levels (2+, lowest first); choice / levels need pass unless score: false; it aggregates by any, worst / all or mean (an unjudged choice by mean only)` |
 | `cv` / `detector` | `options.answer: a cv criterion is judged in a fixed rating — the 1-10 score its OpenCV detector's curve (or its fallback) gives, PASS 7 and up, MARGINAL 4 to under 7, FAIL under 4 — and takes no options.answer; aggregate it by any, worst / all or mean; use an llm criterion for hits or a label` (detector: "the 1-10 score its best box earns") |
 
 ### Labels, and the caps
@@ -4032,9 +4126,11 @@ escalation failed errors the unit.
 mass). An entry's fitted `fast.calibration.label.<kind>` is applied first —
 `yesno` by Platt scaling, `sigmoid(logit(p_yes) / temperature + bias)`,
 `choice` / `levels` by a temperature over the listed symbols — and
-`calibrated` is then true; never on number codes. Fitting label calibrations
-is a later phase (`bin/confidence_calibration.py` fits `rating`), so every
-label readout is raw today. Then:
+`calibrated` is then true; never on number codes. `bin/confidence_calibration.py
+--mode fast --answer yesno | choice` fits `label.yesno` / `label.choice`
+([§ Confidence](#confidence--measured-then-calibrated)); until a value is set
+in `models.yaml` every label readout is raw. A debiased answer (below)
+calibrates each of its two readouts, then takes their mean. Then:
 
 * **judged**: P(pass) = the sum of `p` over the `pass` labels, **rounded to 4
   decimals first** — what `detail.unit.bands.PASS` stores and every later
@@ -4053,6 +4149,88 @@ A **stated** answer (reasoned, or an adaptive escalation) is the written
 label: judged, score 10 when it is a `pass` label and 1 otherwise (its
 `detail.unit` is one-hot: `bands.PASS` 1.0 / 0.0); its confidence is the
 stated number.
+
+### Debias — both orders (`options.answer.debias`)
+
+A readout can lean toward whatever label is listed FIRST. `"debias": true`
+on a label **yesno** or **choice** answer in mode **`fast`** or
+**`adaptive`** cancels that lean (ZT-603 phase 5):
+
+```json
+{"name": "This document is an electric utility bill",
+ "options": {"model": "qwen3.8-solo", "mode": "fast",
+             "answer": {"type": "label", "kind": "yesno", "debias": true}}}
+```
+
+1. **Two readouts**, posted once each, in this order: the labels as listed
+   (label `fast/<name>`), then the same prompt with the list REVERSED (label
+   `fast_reversed/<name>`, call kind `fast` too). The symbols name POSITIONS
+   (`readout_scheme` is the same for both orders), so in the reversed prompt
+   `A` is the last label:
+
+   ```
+   Answer yes or no:          Answer yes or no:
+     A = yes                    A = no
+     B = no                     B = yes
+   ```
+
+   The prompts differ only in the list after `CRITERION:` — the system
+   prompt, the image and the text block are one cached prefix, so the second
+   readout costs about 1.1-1.2× one (it is one more `llm_calls` row and one
+   more slot of the model's `max_concurrent`).
+2. **Map back, calibrate each.** Each readout's probabilities are mapped back
+   to the labels and calibrated on their own by the kind's
+   `fast.calibration.label` leaf (yesno Platt, choice a temperature; never on
+   number codes, which read in both orders like letters).
+3. **The mean.** The answer's distribution (`detail.unit`) is the mean of the
+   two CALIBRATED readouts; its label is the likeliest (judged: on the verdict's side) and its
+   confidence that side's mean probability. The judgement, the reason, the
+   adaptive signal and the box gate (a yesno answered yes) all read the mean.
+4. **Either order refused** (incomplete, or the probability cap) is the
+   readout's failure — `fast`: the unit errors, its message ending *(the
+   reversed-order readout of a debiased answer)*; `adaptive`: it escalates,
+   with that as `detail.escalation.why`. A half-debiased answer would be the
+   biased one.
+
+`detail.answer` keeps its keys, computed from the mean (`coverage` the lower
+of the two readouts', `unseen_bound` the higher, `tokens` both added), and
+adds **`orders`** — each readout's own data, unchanged, in call order:
+
+```json
+"orders": [
+  {"order": "given", "distribution": {"yes": 0.7, "no": 0.3}, "coverage": 1.0,
+   "unseen_bound": 0.0, "calibrated": false},
+  {"order": "reversed", "distribution": {"yes": 0.3, "no": 0.7}, "coverage": 1.0,
+   "unseen_bound": 0.0, "calibrated": false}
+]
+```
+
+(a model that always favours `A` at 0.7: given P(yes) 0.7, reversed 0.3 —
+the mean 0.5, a tie, which FAILS, where the plain readout said yes at 70.)
+Each `distribution` is that readout's RAW probabilities in label order (mapped
+back from its positions), before any calibration; `calibrated` says whether
+the kind's `fast.calibration.label` leaf was applied to it when the answer was
+formed. So the answer's distribution is recomputable from `orders` plus the
+entry's `models.yaml` calibration: calibrate each, then take the mean (with no
+leaf, the plain mean of the two). An `any` / `worst` / `all` level keeps a member's whole
+(`orders` included); a `mean` level has none (each member's is in
+`items[]`).
+
+* **Where it is refused** (400s, worded in `config.py`, ending with the
+  kind's accepted schema): `debias: true` with `options.mode` unset or
+  `reasoned` — *options: answer.debias reads the labels in both orders from
+  two fast readouts, and options.mode 'reasoned' makes no readout (a reasoned
+  call states one answer); set options.mode 'fast' or 'adaptive', or drop
+  debias; …*; the key on a `levels` answer (listed lowest first — reversing
+  would change what the order means), a rating or a hits answer, on `llm` and
+  `text` — *options.answer: answer.debias is not a label levels field: debias
+  reads a label list in both orders and averages the two readouts, which only
+  a label yesno or choice takes (…); …*; a value other than `true`, `false`
+  or `null`. `debias: false` is accepted in every mode.
+* **`options_used.answer.debias`** is always there on a yesno or choice
+  (`false` when unset) and part of the identity.
+* **`GET /answer-types`** → `types.label.kinds.<kind>.allows.debias` says
+  where it applies and what it costs.
 
 ### Hits — a count
 
@@ -4238,12 +4416,13 @@ into `classifier.schemas.json` as `$defs.answer_detail` (a union on `type`):
 | `index` | Its position in the labels (yesno: 0 = yes; levels: 0 = the lowest) |
 | `confidence` | 0-100 — a readout, judged: the verdict side's probability; unjudged: the label's; stated: the stated number; under `any` / `worst` the kept member's, under `mean` the mixture's (its P(verdict side), or its label's probability unjudged) |
 | `source` | `readout` \| `stated`; under `mean` the members' common source, else `mixed` |
-| `calibrated` | The kind's `fast.calibration.label` was applied (under `mean`: every member's was) |
-| `coverage` | The readout's coverage — the probability on the listed symbols (codes: on valid code paths); `null` stated; under `mean` the lowest |
-| `unseen_bound` | The readout's estimate of what it could not place (codes: unresolved + unlisted); `null` stated; under `mean` the highest |
+| `calibrated` | The kind's `fast.calibration.label` was applied (a debiased answer: to each readout; under `mean`: every member's was) |
+| `coverage` | The readout's coverage — the probability on the listed symbols (codes: on valid code paths; debiased: the lower of the two); `null` stated; under `mean` the lowest |
+| `unseen_bound` | The readout's estimate of what it could not place (codes: unresolved + unlisted; debiased: the higher of the two); `null` stated; under `mean` the highest |
 | `readout` | `letters` \| `digits` \| `codes`; `null` stated (or members that differ) |
-| `tokens` | Generated positions read (1 for letters / digits; a code's digits plus any lead); `null` stated and under `mean` |
+| `tokens` | Generated positions read (1 for letters / digits; a code's digits plus any lead; debiased: both readouts'); `null` stated and under `mean` |
 | `stated_defaulted` | A stated answer's confidence was missing and made up (50); `null` for a readout |
+| `orders` | Only on a debiased readout (`options.answer.debias`): its two readouts in call order, `[{order: given \| reversed, distribution: {label: p}, coverage, unseen_bound, calibrated}]` — each one's own data: its RAW distribution (before any calibration) and whether the kind's calibration was applied to it (the answer is the mean of the calibrated readouts); kept by any / worst, not by a `mean` level ([§ Debias](#debias--both-orders-optionsanswerdebias)) |
 
 ### How each type aggregates
 
@@ -4448,10 +4627,11 @@ its own `fast.alphabet` in `models.yaml` (e.g. the 26 capitals: `label_cap`
 26, codes above). `qwen3.5-4b`'s unchosen first digits (up to 0.0165) sit
 near the 0.02 cap, so its codes readouts will cap more often — send large
 lists to it `adaptive` or `reasoned`. These probes checked the mechanics, not
-accuracy: how often a label readout agrees with `reasoned` is measured on the
-evaluation set in a later phase (with the label calibrations and
-thresholds), so compare on your own criteria before moving a production list
-to `fast`.
+accuracy: how often a yes / no readout agrees with `reasoned` is measured on
+the evaluation set by `bin/confidence_calibration.py --answer yesno` (ZT-603
+phase 5: the Platt calibration, its threshold and order stability; choice
+needs a labelled set of its own), so compare on your own criteria before
+moving a production list to `fast`.
 
 ### Measured on the box — hits readouts (2026-11-17)
 
@@ -5238,7 +5418,10 @@ says fast, and a reasoned score by a fast loop when it does.
   (`llm.confidence.rate_readout`) under a two-band block whose both lines are
   `CLASSIFIER_LLM_BBOX_VERIFY_PASS`, built at call time from that one value —
   never the criterion's pass block (the verify judges a location, not the
-  criterion), and with no calibration. The attempt is accepted when the scores
+  criterion). The entry's `fast.calibration.verify` temperature, when fitted
+  (`--fit-verify` below), scales the ten digits first, so the band rule reads
+  the calibrated masses; unset, the raw readout decides as before, and the
+  partial readout is never calibrated. The attempt is accepted when the scores
   at or over the line hold more probability than those under it (a tie
   rejects), and `verify_score` is the likeliest score on the winning side, so
   the acceptance line `verify_score ≥ VERIFY_PASS` is the reasoned one. At the
@@ -5288,7 +5471,7 @@ each key absent on a reasoned attempt, so a reasoned record is unchanged:
 | Key | When | What |
 |---|---|---|
 | `mode` | every fast attempt | `"fast"` |
-| `verify_readout` | the visibility readout was read, or refused with a readout | `{"distribution": {"1": p, …, "10": p}, "coverage", "unseen_bound"}` — every score present, keyed as a fast rating's `detail.confidence.distribution` |
+| `verify_readout` | the visibility readout was read, or refused with a readout | `{"distribution": {"1": p, …, "10": p}, "coverage", "unseen_bound"}` — the RAW readout, every score present, keyed as a fast rating's `detail.confidence.distribution`; on an entry with `fast.calibration.verify` also `"calibrated"`: `true` when that temperature rated it, `false` when the readout was refused or held no mass |
 | `verify_partial_readout` | the partial readout was read, or refused with a readout | `{"distribution": {"yes": p, "no": p}, "coverage", "unseen_bound"}` |
 | `verify_error` / `verify_partial_error` | that readout was refused, read with no probability on its labels, or its call failed | the service's sentence, never model words: the refusal's summary without the token the model wrote (*readout incomplete: coverage 0.31 < 0.5 (models.yaml fast.min_coverage)*), *readout incomplete: no probability on the labels (coverage 0; models.yaml fast.min_coverage 0.0 let it through)*, or the call error's message |
 | `marks_tokens` | a fast marks call answered with logprobs (fallbacks included) | `[{"token", "p"}, …]` — the answer as written, end token included where listed; the model's own words, so the bin tools copy only the `p` list |
@@ -5811,6 +5994,47 @@ docker exec classifier uv run --no-sync python bin/grounding_experiment.py --max
          /data/grounding_ops/p4_ge_C_grid.json,/data/grounding_holdout/p4_ge_C_grid.json
 ```
 
+#### Calibrating the fast verify — `--fit-verify`
+
+The fast verify accepts a box when P(score ≥ `CLASSIFIER_LLM_BBOX_VERIFY_PASS`)
+holds more than the scores under it — read off the raw readout unless the
+entry has `fast.calibration.verify` (ZT-603 phase 5). `--fit-verify` fits
+that temperature from the gate's own FAST-side files, with no model call:
+
+```bash
+docker exec classifier uv run --no-sync python bin/grounding_experiment.py \
+  --fit-verify /data/grounding_ops/p4_ge_C_grid.json,/data/grounding_ops/p4_ge_C_marks.json \
+               /data/grounding_holdout/p4_ge_C_grid.json,/data/grounding_holdout/p4_ge_C_marks.json \
+  --truth-sets /data/grounding_ops/truth.json,/data/grounding_holdout/truth.json
+```
+
+* **FIT** then **CHECK**: two comma lists of `--out` files of either tool
+  (one tool per side), each side's truth file in `--truth-sets` in that order.
+  Fit on the first set's loop-only files (the clean, one-at-a-time
+  measurement), check on the holdout's. A reasoned record, a record without
+  `box_mode` or a guided loop-only record is refused.
+* **Each attempt whose verify was read and rated** is labelled: 1 when its box
+  is a HIT (its centre in one of the criterion's truth boxes — the gate's
+  rule), 0 for a miss or any box on an absent pair. A refused verify (it is
+  rejected whatever the calibration), a `size_mismatch` or errored run, a
+  pair the truth does not name and a box-less attempt are left out and
+  counted.
+* **The fit**: the temperature on the rating's grid (0.25-8, 1.0 included)
+  that minimises the log loss of that label under P(score ≥ the line | T) —
+  the recorded raw distribution softmaxed at T, then production's band rule.
+* **The check** (and the same for FIT): log loss, ECE and Brier raw vs
+  calibrated, and the band rule's acceptance — right boxes accepted, wrong
+  ones rejected — at both.
+* **The block**: `calibration: {verify: {temperature, n, fitted_on,
+  ground_truth: zt527}}` (`--ground-truth` names another). It prints counts
+  and rates only. The records keep the distribution to 4 decimals, so a digit
+  recorded as 0 is read as unseen.
+* **Before keeping it**, re-run the gate's fast arms with the leaf set: the
+  calibration changes which boxes a fast loop accepts. It stays if the gate is
+  no worse than with the raw rule; otherwise the leaf comes out of
+  `models.yaml` (no code changes either way). A record written under it says
+  so (`verify_readout.calibrated`), and its distribution is still the raw one.
+
 ### The box loop's options — per criterion
 
 The loop is `options.boxes` on an `llm` criterion, and its settings are per
@@ -6181,7 +6405,8 @@ curl http://localhost:4001/v1/classifier/models -H "Authorization: Bearer sk-123
      "fast": {"top_logprobs": 20, "min_coverage": 0.5, "max_unseen_mass": 0.02,
               "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "label_cap": 19,
               "calibrated": {"rating": false, "hits": false,
-                             "label": {"yesno": false, "choice": false, "levels": false}},
+                             "label": {"yesno": false, "choice": false, "levels": false},
+                             "verify": false},
               "escalate_below": {"rating": 80, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
               "prefill": null}},
     {"id": "qwen3.8-solo",
@@ -6194,7 +6419,8 @@ curl http://localhost:4001/v1/classifier/models -H "Authorization: Bearer sk-123
      "fast": {"top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
               "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "label_cap": 52,
               "calibrated": {"rating": true, "hits": false,
-                             "label": {"yesno": false, "choice": false, "levels": false}},
+                             "label": {"yesno": false, "choice": false, "levels": false},
+                             "verify": false},
               "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
               "prefill": {"min_mass": 0.005, "max_calls": 8, "end_tokens": ["<|im_end|>", "<|endoftext|>"]}}}
   ]
@@ -6216,8 +6442,9 @@ calibrated, escalate_below, prefill}`: `alphabet` the letters a label
 answer's labels are read with, `label_cap` = min(its length, `top_logprobs`
 − 1) — the most labels a label answer reads with one letter each, above
 which its readout writes number codes ([§ Answers](#answers--optionsanswer))
-— `calibrated` `{rating, hits, label: {yesno, choice, levels}}`, true where a
-`fast.calibration` is fitted (`rating` on `qwen3.8-solo` today),
+— `calibrated` `{rating, hits, label: {yesno, choice, levels}, verify}`, true where a
+`fast.calibration` is fitted (`rating` on `qwen3.8-solo` today; `verify` the
+box loop's fast verify),
 `escalate_below` the same nesting, the threshold in force for each (`80`
 unless the entry sets one; a fitted `rating` one holds for the default bands
 only), and `prefill` `null` (a fast hits count reads one digit) or
@@ -6585,7 +6812,7 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
 | `caps` | THIS container's limits: `hits_max` (`CLASSIFIER_HITS_CAP` — a hits `pass.min` / `up_to`), `min_labels`, `max_labels` (`CLASSIFIER_ANSWER_MAX_LABELS`), `fast_max_labels` (the most labels a fast / adaptive readout can number), `label_chars`, `means_chars`, `list_chars` |
 | `unit` | What `detail.unit` / `aggregate.units` report (`config.UNIT_NOTE`; `GET /criterion-types` → `answer.unit` serves it too) |
 | `result` | `unit` — `detail.unit`'s keys per answer type (`units.UNIT_DETAIL`); `answer` — `detail.answer`'s keys for `hits` and `label` (`llm.answers.HITS_DETAIL` / `LABEL_DETAIL`), each key with its `kind`, `description`, `nullable` and `when` |
-| `types.<type>` | One declaration each: `description`, `answer_schema` (its request model's JSON schema), `accepts` (the sentence every refusal of the type ends with — the same text), `pass_rule`, `defaults` (the resolved pass block when judged), `rules` (the aggregate rules it takes), `aggregate` (its default rules per criterion type — the same constants `GET /criterion-types` `aggregate.defaults` reads; rating on llm: `by_hint`), `judging` (`pass`, `verdict`, `score`, `confidence`, `score_false`), `readout` (`fast`, `reasoned`, and `paths`: rating `digits`; hits `digit` / `number`; label `letters` / `digits` / `codes` / `label_cap`), `allows` (`hint`, `boxes`, `references`, `score_false`), `signal_floor` (the lowest readout confidence the adaptive signal can be) and `result` (where the answer is in a unit's `detail`); `label` adds `kinds` — `yesno`, `choice`, `levels`, each with its own `description`, `answer_schema`, `accepts`, `pass_rule`, `defaults`, `readout` and `allows` |
+| `types.<type>` | One declaration each: `description`, `answer_schema` (its request model's JSON schema), `accepts` (the sentence every refusal of the type ends with — the same text), `pass_rule`, `defaults` (the resolved pass block when judged), `rules` (the aggregate rules it takes), `aggregate` (its default rules per criterion type — the same constants `GET /criterion-types` `aggregate.defaults` reads; rating on llm: `by_hint`), `judging` (`pass`, `verdict`, `score`, `confidence`, `score_false`), `readout` (`fast`, `reasoned`, and `paths`: rating `digits`; hits `digit` / `number`; label `letters` / `digits` / `codes` / `label_cap`), `allows` (`hint`, `boxes`, `references`, `score_false`, `debias` — yesno and choice in mode fast / adaptive only, two readouts), `signal_floor` (the lowest readout confidence the adaptive signal can be) and `result` (where the answer is in a unit's `detail`); `label` adds `kinds` — `yesno`, `choice`, `levels`, each with its own `description`, `answer_schema`, `accepts`, `pass_rule`, `defaults`, `readout` and `allows` |
 
 ---
 

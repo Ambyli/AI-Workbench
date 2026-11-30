@@ -173,7 +173,11 @@
 #                          min(len(alphabet), top_logprobs - 1)) a number
 #                          code (10-99 up to 90 labels, 100-999 up to 900)
 #                          over 2-3 tokens, read digit by digit
-#                          (common.logprobs.code_distribution); a HITS count
+#                          (common.logprobs.code_distribution) — a yesno or
+#                          choice with options.answer.debias reads it twice,
+#                          the labels as listed and reversed (label
+#                          fast_reversed/<name>), and answers from the mean
+#                          of the two, each calibrated first; a HITS count
 #                          is one digit 0-9 ("9 or more" = 9) when every
 #                          count the criterion needs is under 9 and the entry
 #                          has no `prefill`, else — only on an entry WITH
@@ -262,18 +266,30 @@
 #     calibration          {} (default: the raw readout is reported) | keyed
 #                          by options.answer type, then a label's kind:
 #                          {rating, hits, label: {yesno, choice, levels}},
-#                          each optional, each {temperature, n, fitted_on,
-#                          ground_truth} (label.yesno adds `bias`) — p ∝
-#                          exp(logprob / temperature) before the verdict is
-#                          read (yesno: Platt, sigmoid(logit(p) /
-#                          temperature + bias); never applied to a label
+#                          plus `verify`, each optional, each {temperature,
+#                          n, fitted_on, ground_truth} (label.yesno adds
+#                          `bias`) — p ∝ exp(logprob / temperature) before
+#                          the verdict is read (yesno: Platt, sigmoid(logit(p)
+#                          / temperature + bias); never applied to a label
 #                          number-code readout or a hits number readout —
-#                          only to one-token readouts). Fitted and printed
-#                          by bin/confidence_calibration.py --mode fast for
-#                          rating (a log-loss temperature on labelled pages;
-#                          hits and label are fitted in a later phase, and
-#                          applied here when set). Re-fit after a model,
-#                          prompt or template change
+#                          only to one-token readouts; a debiased label
+#                          answer's two readouts each). Fitted and printed
+#                          by bin/confidence_calibration.py --mode fast: the
+#                          rating's (a log-loss temperature on labelled
+#                          pages), with --answer yesno label.yesno (Platt on
+#                          presence pairs) and with --answer choice
+#                          label.choice; hits and levels are not fitted (they
+#                          are applied here when set). `verify` is the BOX
+#                          loop's fast verify readout (options.boxes.mode
+#                          fast), not an answer type — no escalate_below: its
+#                          temperature scales the ten digits before the band
+#                          rule reads P(score >= the verify line,
+#                          CLASSIFIER_LLM_BBOX_VERIFY_PASS);
+#                          bin/grounding_experiment.py --fit-verify
+#                          fits it from the box-mode gate's fast-side files,
+#                          and the gate's fast arms are re-run before it
+#                          stays. Re-fit after a model, prompt or template
+#                          change
 #     escalate_below       the same nesting ({rating, hits, label: {yesno,
 #                          choice, levels}}), each 0-100: an options.mode
 #                          "adaptive" criterion on this entry escalates to
@@ -289,8 +305,9 @@
 #                          otherwise). Set it from
 #                          bin/confidence_calibration.py --mode fast's
 #                          escalation curve (escalation rate vs accuracy vs
-#                          model-seconds per threshold), which prints it
-#                          beside the calibration; refit both together
+#                          model-seconds per threshold; --answer yesno /
+#                          choice for label.<kind>), which prints it beside
+#                          the calibration; refit both together
 #     prefill              absent (default) | {extra_body, min_mass,
 #                          max_calls, end_tokens} — this entry's server
 #                          continues a prefilled final assistant message, so

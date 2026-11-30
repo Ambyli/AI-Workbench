@@ -305,7 +305,10 @@ readout_incomplete = Counter(
 
 # label prefix -> call kind. The callers' labels are "score/<name>",
 # "score/<name>/ref<k>", "fast/<name>" (a readout, call_readout — a hits or
-# label answer's first readout included), "resolve/<name>#<k>" (a hits
+# label answer's first readout included), "fast_reversed/<name>" (a debiased
+# label answer's second readout, its labels listed in reverse — kind fast like
+# the first; its own first segment, so a criterion NAMED "reversed/x", whose
+# readout is "fast/reversed/x", never reads as one), "resolve/<name>#<k>" (a hits
 # readout's prefilled continuation, call_hits_readout — never measured, not a
 # scoring kind), "escalate/<name>" (an adaptive criterion's
 # reasoned scoring call on the escalation model), "answer/<name>" (a hits or
@@ -325,6 +328,7 @@ readout_incomplete = Counter(
 # shares) so its tokens are attributed. Two prefixes may share a kind.
 _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
     ("fast/", "fast"),
+    ("fast_reversed/", "fast"),
     ("resolve/", "resolve"),
     ("escalate/", "escalate"),
     ("escalate_answer/", "escalate_answer"),
@@ -924,7 +928,8 @@ async def call_readout(
     a slot. It goes through ``_post`` like every call, so it holds a slot of
     the model's ``max_concurrent``, is timed and token-counted, and is
     written as one ``llm_calls`` row; start ``label`` with ``fast/`` (call
-    kind ``fast``). The logprob payload is dropped once read.
+    kind ``fast``; a debiased label answer's reversed readout ``fast_reversed/``,
+    kind ``fast`` too). The logprob payload is dropped once read.
 
     The response is read at the entry's ``confidence.logprobs.entries_path``
     / ``top_key`` (where this provider keeps the entries) with

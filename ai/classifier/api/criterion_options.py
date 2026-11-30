@@ -180,6 +180,7 @@ from config import (
     ANSWER_BOXES_REFUSED,
     ANSWER_CATALOG,
     ANSWER_CRITERION_TYPES,
+    ANSWER_DEBIAS_NEEDS_READOUT,
     ANSWER_FIELD_DESCRIPTION,
     ANSWER_HINT_REFUSED,
     ANSWER_FIXED_RATING,
@@ -720,6 +721,17 @@ class LLMOptions(_Options):
         ]
         if sent:
             raise ValueError(BOX_MODE_FAST_GUIDED.format(sent=", ".join(sent)))
+        return self
+
+    @model_validator(mode="after")
+    def _debias_needs_a_readout(self) -> "LLMOptions":
+        """``answer.debias: true`` reads the labels in both orders from two readouts: on a
+        criterion that makes none (mode reasoned or unset) it would do nothing — refused on
+        the VALUE (false is the default, accepted in every mode)."""
+        if llm_answers.is_debiased(self.answer) and self.mode not in READOUT_MODES:
+            raise ValueError(ANSWER_DEBIAS_NEEDS_READOUT.format(
+                mode=self.mode or DEFAULT_MODE,
+                accepts=llm_answers.accepts("label", llm_answers.kind_of(self.answer))))
         return self
 
     @model_validator(mode="after")

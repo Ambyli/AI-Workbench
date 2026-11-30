@@ -430,6 +430,7 @@ def build_llm_prompt(
     style: str = DEFAULT_MODE,
     answer: Optional[dict] = None,
     scheme: Optional[Union["llm_answers.ReadoutScheme", "llm_answers.HitsScheme"]] = None,
+    reverse: bool = False,
 ) -> dict:
     """Assemble the chat completion request for ONE criterion.
 
@@ -472,7 +473,10 @@ def build_llm_prompt(
     ``FAST_CODES_SYSTEM_LINE`` for number codes); ``fast.strip_markers``
     removed from every label and meaning too; ``fast_body(max_tokens=
     scheme.max_tokens)``. A hits or label answer is never reference-guided,
-    and the hint's rubric is not used.
+    and the hint's rubric is not used. ``reverse`` (a fast label answer only —
+    ``options.answer.debias``'s second readout) lists the labels LAST FIRST with the
+    same symbols by position (``A`` names the last label): the same builder, the list
+    reversed; the prefix up to the list is unchanged, so the server's cache serves it.
 
     The user text is laid out context line → DOCUMENT TEXT block → rubric →
     ``CRITERION:`` → instructions + answer scaffold, so system prompt, image,
@@ -510,6 +514,7 @@ def build_llm_prompt(
         style:          "reasoned" (default) | "fast".
         answer:         The resolved options.answer (None = the rating).
         scheme:         A fast hits / label answer's readout scheme.
+        reverse:        A fast label answer's labels listed in reverse (debias).
 
     Returns:
         A dict ready to POST to the model's chat-completions endpoint.
@@ -517,7 +522,8 @@ def build_llm_prompt(
     Raises:
         ValueError: ``style`` is unknown, or "fast" with references or on a
             model without a ``fast:`` block; a hits / label ``answer`` with
-            references, or fast without its ``scheme``.
+            references, or fast without its ``scheme``; ``reverse`` off a fast label
+            answer.
     """
     spec = _model(model)
     if style not in PROMPT_STYLES:
@@ -525,6 +531,8 @@ def build_llm_prompt(
     fast = style == "fast"
     label = llm_answers.is_label(answer)
     hits = llm_answers.is_hits(answer)
+    if reverse and not (fast and label):
+        raise ValueError("only a fast label answer's list is read reversed (debias)")
     if (label or hits) and references:
         raise ValueError("a hits or label answer is never reference-guided")
     if label and fast and not isinstance(scheme, llm_answers.ReadoutScheme):
@@ -598,6 +606,12 @@ def build_llm_prompt(
             build = _fast_hits_prompt if fast else _hits_prompt
         else:
             build = _fast_label_prompt if fast else _label_prompt
+        if reverse:
+            return _fast_label_prompt(
+                spec, image_b64, name, document_text, answer, scheme,
+                context_line=context_line, text_block=text_block, text_only_page=text_only_page,
+                reverse=True,
+            )
         return build(
             spec, image_b64, name, document_text, answer, scheme,
             context_line=context_line, text_block=text_block, text_only_page=text_only_page,
@@ -817,6 +831,7 @@ def _fast_label_prompt(
     context_line: str,
     text_block: str,
     text_only_page: bool,
+    reverse: bool = False,
 ) -> dict:
     """``build_llm_prompt(style="fast", answer=<label>, scheme=...)``'s
     readout: the prefix, ``CRITERION:``, one ``FAST_LABEL_LINE`` per
@@ -826,12 +841,13 @@ def _fast_label_prompt(
     ``FAST_CODES_SYSTEM_LINE`` for number codes), no reasoning line;
     ``fast.strip_markers`` removed from every label and meaning (the name
     and the text arrive stripped); ``fast_body(max_tokens=
-    scheme.max_tokens)``."""
+    scheme.max_tokens)``. ``reverse``: the labels listed last first
+    (``_fast_label_list``), everything else the same."""
     user_text = (
         f"{context_line}"
         f"{text_block}\n\n"
         f"CRITERION: {name}\n\n"
-        + _fast_label_list(spec, answer, scheme)
+        + _fast_label_list(spec, answer, scheme, reverse=reverse)
     )
     source_sentence = (
         FAST_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
@@ -848,16 +864,21 @@ def _fast_label_prompt(
     )
 
 
-def _fast_label_list(spec: ModelSpec, answer: dict, scheme: "llm_answers.ReadoutScheme") -> str:
+def _fast_label_list(spec: ModelSpec, answer: dict, scheme: "llm_answers.ReadoutScheme", *,
+                     reverse: bool = False) -> str:
     """A fast label readout's answer list and instruction: ``LABEL_HEADINGS`` for the
     answer's kind, one ``FAST_LABEL_LINE`` (``FAST_LABEL_MEANS_LINE`` with a meaning) per
     label — its scheme symbol, then the label as plain text — with ``fast.strip_markers``
     removed from every label and meaning, then ``FAST_LABEL_INSTRUCTION[scheme.kind]``.
+    ``reverse`` lists the labels last first, the symbols still in position order (a
+    debiased answer's second readout; ``llm.answers.label_probs`` maps them back).
     Shared by ``_fast_label_prompt`` and the fast verify's partial readout."""
     markers = spec.fast.strip_markers
     items = llm_answers.labels_of(answer)
     if len(scheme.symbols) != len(items):
         raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(items)} labels")
+    if reverse:
+        items = items[::-1]
     lines = []
     for symbol, item in zip(scheme.symbols, items):
         label = strip_markers(item["label"], markers)

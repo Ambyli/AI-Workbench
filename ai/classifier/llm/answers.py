@@ -15,6 +15,8 @@ rating, ``text`` its hits — ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``):
                       default when judged) or ``["no"]``;
               choice  one of ``labels`` (each a string or ``{label, means}``); ``pass.labels``
                       the labels that PASS;
+                      (yesno and choice take ``debias`` — mode fast / adaptive only: the
+                      readout in both orders, averaged);
               levels  one of ``levels``, LOWEST FIRST; ``pass.labels`` any subset (a middle
                       band works).
 
@@ -46,7 +48,12 @@ Everything here is pure (no I/O, no model call) and imports only ``config``, pyd
     hits_scheme()     how a fast readout reads a hits answer's count on a model (one digit, or
                       the number written out with prefilled continuations — ``fast.prefill``)
                       — shared by the submit check and the run.
-    rate_label() / stated_label_detail() / match_label()   a label answer's ``detail.answer``.
+    rate_label() / stated_label_detail() / match_label()   a label answer's ``detail.answer``
+                      (``rate_label(reversed_readout=)``: a DEBIASED yesno / choice —
+                      ``options.answer.debias`` — read in both orders, each readout calibrated
+                      by ``label_probs``, the answer their mean; ``orders`` keeps each).
+    label_probs() / judge_distribution()   one readout's label-order distribution, and the
+                      judgement read off one (shared with ``bin/confidence_calibration.py``).
     rate_hits() / stated_hits_detail()                      a hits answer's ``detail.answer``.
     pick() / combine() an aggregate's ``detail.answer``.
     LABEL_DETAIL / HITS_DETAIL   ``detail.answer``'s declared keys, per type.
@@ -79,6 +86,8 @@ from config import (
     ANSWER_APPLIES_TO,
     ANSWER_CODE_TIERS,
     ANSWER_CODES_MAX_LABELS,
+    ANSWER_DEBIAS_KIND,
+    ANSWER_DEBIAS_WHY,
     ANSWER_FIELD_EXPECTED,
     ANSWER_FIELD_TYPE,
     ANSWER_GOT,
@@ -124,6 +133,8 @@ from config import (
     CONFIDENCE_MAX,
     CONFIDENCE_MIN,
     CRITERION_ACCEPTS,
+    DEBIAS_KINDS,
+    DEBIAS_ORDERS,
     DEFAULT_ANSWER_TYPE_BY_CRITERION,
     DETAIL_FLOAT_DECIMALS,
     FAST_CODES_EXTRA_TOKENS,
@@ -245,6 +256,16 @@ class HitsAnswer(_Answer):
                     "up_to or more is one bucket.")
 
 
+# options.answer.debias on the kinds that take it (config.DEBIAS_KINDS) — filled in (false) by
+# resolve() only, never here, so a dump re-validates.
+_DEBIAS_DESCRIPTION = (
+    "mode fast / adaptive only (true on a reasoned criterion is a 400): read the labels in both "
+    "orders — as listed and reversed, two readouts (the second shares the cached prefix) — "
+    "calibrate each, and answer from their mean, which cancels a lean toward the first-listed "
+    "label; detail.answer.orders keeps each readout. Unset = false."
+)
+
+
 class YesNoAnswer(_Answer):
     """Yes or no."""
 
@@ -255,6 +276,7 @@ class YesNoAnswer(_Answer):
     pass_: Optional[LabelPass] = Field(
         default=None, alias="pass",
         description='{labels: ["yes"] or ["no"]} — the answer that PASSES; ["yes"] when judged and unset.')
+    debias: Optional[bool] = Field(default=None, description=_DEBIAS_DESCRIPTION)
 
 
 class ChoiceAnswer(_Answer):
@@ -267,6 +289,7 @@ class ChoiceAnswer(_Answer):
     pass_: Optional[LabelPass] = Field(
         default=None, alias="pass",
         description="{labels} — the labels that PASS (not all of them); unset needs score: false.")
+    debias: Optional[bool] = Field(default=None, description=_DEBIAS_DESCRIPTION)
 
 
 class LevelsAnswer(_Answer):
@@ -305,6 +328,9 @@ _MODELS: dict[tuple[str, Optional[str]], type] = {
 }
 # A choice's / levels' list key, by kind (yesno's labels are fixed).
 _LIST_KEYS: dict[str, str] = {"choice": "labels", "levels": "levels"}
+# The debias field (the kinds in config.DEBIAS_KINDS have it; anywhere else it is
+# config.ANSWER_DEBIAS_KIND).
+_DEBIAS_KEY = "debias"
 # Each type's pass keys.
 _PASS_KEYS: dict[str, tuple[str, ...]] = {
     "rating": tuple(RatingPass.model_fields),
@@ -379,6 +405,12 @@ def is_label(answer: Any) -> bool:
 def is_hits(answer: Any) -> bool:
     """Whether ``answer`` (a model, a resolved dict or None) is a hits answer."""
     return _field(answer, "type") == "hits"
+
+
+def is_debiased(answer: Any) -> bool:
+    """Whether ``answer`` (a model, a resolved dict or None) is a label yesno / choice with
+    ``debias`` true — read in both orders (:func:`rate_label`'s ``reversed_readout``)."""
+    return is_label(answer) and kind_of(answer) in DEBIAS_KINDS and _field(answer, _DEBIAS_KEY) is True
 
 
 def reports_answer(criterion_type: str, answer: Any) -> bool:
@@ -507,8 +539,11 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
     a pass block or ``up_to`` ends with the type's accepted schema). Null, a model instance and
     anything this lets through go on to pydantic unchanged. In order: an object;
     a known ``type`` the criterion type takes; a label's known ``kind``; only the type / kind's
-    keys; ``up_to`` on text; ``pass`` an object of the type's keys, each of its type and range;
-    a hits ``up_to``; a label's items (phase 3's checks).
+    keys (``debias`` off a label yesno / choice is ``config.ANSWER_DEBIAS_KIND``); ``debias`` a
+    bool or null; ``up_to`` on text; ``pass`` an object of the type's keys, each of its type and
+    range; a hits ``up_to``; a label's items (phase 3's checks). Whether ``debias: true`` has a
+    readout to debias (the criterion's mode) is the options model's check
+    (``config.ANSWER_DEBIAS_NEEDS_READOUT``).
 
     Raises:
         ValueError: The shape is wrong.
@@ -544,7 +579,14 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
         if key in _LIST_KEYS.values() and kind in ANSWER_LIST_KEY_HINTS:
             raise ValueError(ANSWER_LIST_KEY.format(key=key, what=what, hint=ANSWER_LIST_KEY_HINTS[kind],
                                                     accepts=accepted))
+        if key == _DEBIAS_KEY:
+            raise ValueError(ANSWER_DEBIAS_KIND.format(what=what, why=ANSWER_DEBIAS_WHY[what],
+                                                       accepts=accepted))
         raise ValueError(ANSWER_UNKNOWN_KEY.format(key=key, what=what, accepts=accepted))
+    debias = value.get(_DEBIAS_KEY)
+    if debias is not None and not isinstance(debias, bool):
+        raise ValueError(ANSWER_FIELD_TYPE.format(key=_DEBIAS_KEY, expected=ANSWER_FIELD_EXPECTED[_DEBIAS_KEY],
+                                                  got=_describe(debias), accepts=accepted))
     if type_ == "hits" and criterion_type == "text" and value.get("up_to") is not None:
         raise ValueError(HITS_UP_TO_TEXT.format(accepts=accepted))
     block = value.get("pass")
@@ -800,6 +842,14 @@ _REASONED_HITS = (
 _NO_REFERENCES = f"no — a reference records reasoned {SCORE_LO}-{SCORE_HI} answers"
 # choice's / levels' description: the labels maximum, by its env var.
 _MAX_LABELS_NOTE = f"at most {ANSWER_MAX_LABELS_ENV} — caps.max_labels"
+# A kind's `allows.debias` when it takes options.answer.debias (config.DEBIAS_KINDS).
+_DEBIAS_ALLOWED = (
+    "yes, mode fast / adaptive only (true on a reasoned criterion is a 400): two readouts — the "
+    "labels as listed, then reversed (label fast_reversed/<name>, call kind fast; the second "
+    "shares the cached prefix, about 1.1-1.2x one readout) — each calibrated by the kind's "
+    "fast.calibration.label leaf, then averaged; either refused or capped is the readout's "
+    "failure (fast: the unit errors; adaptive: it escalates); detail.answer.orders keeps both"
+)
 
 
 @answer_spec(AnswerSpec(
@@ -828,6 +878,7 @@ _MAX_LABELS_NOTE = f"at most {ANSWER_MAX_LABELS_ENV} — caps.max_labels"
         "boxes": "yes (llm) — the loop runs when the score reaches the criterion's pass.min",
         "references": "yes (reasoned llm)",
         "score_false": "yes — geometry only (llm needs boxes); detail.unit null",
+        "debias": "no — a 1-10 score has no list to reverse (a 400)",
     },
     signal_floor=ANSWER_SIGNAL_FLOORS["rating"],
     result="detail.confidence (llm) and detail.unit",
@@ -869,6 +920,7 @@ def _resolve_rating(answer: RatingAnswer, judged: bool) -> dict:
         "references": _NO_REFERENCES,
         "score_false": "yes — reports the count without judging; up_to (llm) the range a readout "
                        "resolves",
+        "debias": "no — a count has no list to reverse (a 400)",
     },
     signal_floor=ANSWER_SIGNAL_FLOORS["hits"],
     result="detail.answer (llm; text: the match record) and detail.unit",
@@ -905,6 +957,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
             "boxes": f"yes — located where the answer is {YESNO_LABELS[0]}, judged or not",
             "references": _NO_REFERENCES,
             "score_false": f"yes — reports {YESNO_LABELS[0]} / {YESNO_LABELS[1]} without judging",
+            "debias": _DEBIAS_ALLOWED,
         },
     ),
     KindSpec(
@@ -922,6 +975,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
             "boxes": "no — a choice names no single feature",
             "references": _NO_REFERENCES,
             "score_false": "yes — reports the label without judging; aggregates by mean only",
+            "debias": _DEBIAS_ALLOWED,
         },
     ),
     KindSpec(
@@ -943,6 +997,8 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
             "references": _NO_REFERENCES,
             "score_false": "yes — reports the level without judging; any / worst take the highest / "
                            "lowest",
+            "debias": "no — levels are listed lowest first, and reversing them would change what the "
+                      "order means (a 400)",
         },
     ),
 )
@@ -963,6 +1019,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
         "references": _NO_REFERENCES,
         "score_false": "yes — reports the label without judging (an unjudged choice aggregates by "
                        "mean only)",
+        "debias": "yesno and choice, mode fast / adaptive only — see kinds.<kind>.allows.debias",
     },
     signal_floor=ANSWER_SIGNAL_FLOORS["label"],
     result="detail.answer and detail.unit",
@@ -985,6 +1042,7 @@ def _resolve_label(answer: Any, judged: bool) -> dict:
             "yes_means": _clean_or_none(answer.yes_means),
             "no_means": _clean_or_none(answer.no_means),
             "pass": None if labels is None else {"labels": labels},
+            _DEBIAS_KEY: bool(answer.debias),
         }
     key = _LIST_KEYS[kind]
     items = []
@@ -995,7 +1053,10 @@ def _resolve_label(answer: Any, judged: bool) -> dict:
     if sent is not None:
         keys = {label_key(p) for p in sent}
         block = {"labels": [item["label"] for item in items if label_key(item["label"]) in keys]}
-    return {"type": "label", "kind": kind, key: items, "pass": block}
+    out = {"type": "label", "kind": kind, key: items, "pass": block}
+    if kind in DEBIAS_KINDS:
+        out[_DEBIAS_KEY] = bool(answer.debias)
+    return out
 
 
 def resolve(answer: Any, judged: bool, *, criterion_type: str) -> dict:
@@ -1009,7 +1070,9 @@ def resolve(answer: Any, judged: bool, *, criterion_type: str) -> dict:
         ``{type, pass: null, up_to}`` unjudged;
       * label → ``{type, kind, yes_means, no_means | labels | levels, pass}``: every label and
         meaning :func:`clean` (a blank meaning None); ``pass`` ``{labels}`` the canonical label
-        texts IN LABEL ORDER, yesno's default when judged and unset, else null.
+        texts IN LABEL ORDER, yesno's default when judged and unset, else null; a yesno or a
+        choice (``config.DEBIAS_KINDS``) adds ``debias`` (false when unset) — a debiased answer is
+        another measurement, so it is part of the identity.
 
     ``"pass": {}`` (or a block missing a key) resolves as unset.
     """
@@ -1264,15 +1327,18 @@ def hits_scheme(resolved: Mapping[str, Any], aggregate: Mapping[str, Any], judge
 @dataclass(frozen=True)
 class AnswerField:
     """One ``detail.answer`` key (``analysis.llm_eval`` wraps each as a
-    ``FieldSpec``; ``kind`` is one of ``result_specs.KINDS``)."""
+    ``FieldSpec``; ``kind`` is one of ``result_specs.KINDS``). ``when`` — the key is present
+    only then (None: always)."""
 
     kind: str
     description: str
     nullable: bool = False
+    when: Optional[str] = None
 
     def as_dict(self) -> dict[str, Any]:
         return {"kind": self.kind, "description": self.description,
-                **({"nullable": True} if self.nullable else {})}
+                **({"nullable": True} if self.nullable else {}),
+                **({"when": self.when} if self.when else {})}
 
 
 # A label's distribution and P(pass) live in detail.unit (its `distribution`, `bands.PASS`), not
@@ -1292,24 +1358,39 @@ LABEL_DETAIL: dict[str, AnswerField] = {
         "string", "readout | stated; an aggregate under mean: the members' common source, else "
                   "mixed."),
     "calibrated": AnswerField(
-        "boolean", "The kind's fast.calibration.label was applied (never on a number-code readout); "
-                   "under mean: every member's was."),
+        "boolean", "The kind's fast.calibration.label was applied (never on a number-code readout; "
+                   "a debiased answer: to each readout, before the mean); under mean: every "
+                   "member's was."),
     "coverage": AnswerField(
-        "number", "The readout's coverage (the probability on the labels / on valid codes); null "
-                  "for a stated answer; under mean the lowest.", nullable=True),
+        "number", "The readout's coverage (the probability on the labels / on valid codes; a "
+                  "debiased answer: the lower of its two readouts'); null for a stated answer; "
+                  "under mean the lowest.", nullable=True),
     "unseen_bound": AnswerField(
         "number", "The readout's estimate of what it could not place (codes: unresolved + "
-                  "unlisted); null for a stated answer; under mean the highest.", nullable=True),
+                  "unlisted; a debiased answer: the higher of its two readouts'); null for a "
+                  "stated answer; under mean the highest.", nullable=True),
     "readout": AnswerField(
         "string", "letters | digits | codes — how the readout named the labels; null for a stated "
                   "answer (or members that differ).", nullable=True),
     "tokens": AnswerField(
         "integer", "The generated positions read (1 for letters / digits; a code's digits, plus any "
-                   "lead); null for a stated answer and under mean.", nullable=True),
+                   "lead; a debiased answer: both readouts' added); null for a stated answer and "
+                   "under mean.", nullable=True),
     "stated_defaulted": AnswerField(
         "boolean", f"A stated answer's confidence was missing and made up "
                    f"({STATED_CONFIDENCE_DEFAULT}); null for a readout.",
         nullable=True),
+    "orders": AnswerField(
+        "array", "A debiased readout's two readouts, in call order — [{order: "
+                 + " | ".join(DEBIAS_ORDERS) + ", distribution: {label: p} in label order (the "
+                 "readout's RAW probabilities, mapped back from its positions, before any "
+                 "calibration), coverage, unseen_bound, calibrated (the kind's fast.calibration.label "
+                 "was applied to it when the answer was formed)}] — each readout's own data, "
+                 "unchanged; the answer's distribution (detail.unit) is the mean of the two "
+                 "CALIBRATED readouts, recomputable from these and the entry's calibration. Kept by "
+                 "any / worst / all (the member whole), not by a mean level (each member's is in "
+                 "items[]).",
+        when="options.answer.debias is true and a readout answered"),
 }
 HITS_DETAIL: dict[str, AnswerField] = {
     "type": AnswerField("string", "hits."),
@@ -1391,6 +1472,16 @@ def _judge(p: Sequence[float], labels: Sequence[str], pass_labels: Optional[Sequ
             "score": None, "verdict": None}
 
 
+def judge_distribution(p: Sequence[float], answer: Mapping[str, Any], *, judged: bool) -> dict:
+    """The judgement :func:`rate_label` reads off a label-order distribution ``p`` of the
+    RESOLVED ``answer`` — ``{index, confidence, pass_probability, score, verdict}`` (judged:
+    P(pass) rounded first, the label the likeliest on the verdict's side; unjudged: the
+    argmax) — for a caller that rates recorded readouts the way production does
+    (``bin/confidence_calibration.py --answer``)."""
+    labels = [item["label"] for item in labels_of(answer)]
+    return _judge(list(p), labels, pass_of(answer) if judged else None)
+
+
 def _label_unit(p: Sequence[float], index: int, labels: Sequence[str],
                 pass_labels: Optional[Sequence[str]], kind: str) -> "units.Unit":
     """A label answer's unit (ZT-603 phase 3b): the picked label's ``index`` (``_judge``'s
@@ -1406,7 +1497,8 @@ def _label_unit(p: Sequence[float], index: int, labels: Sequence[str],
 
 
 def _label_detail(kind: str, labels: Sequence[str], judged: dict, **rest: Any) -> dict:
-    """A label ``detail.answer`` in ``LABEL_DETAIL``'s key order."""
+    """A label ``detail.answer`` in ``LABEL_DETAIL``'s key order — every key, a ``when`` key
+    (``orders``) only when given."""
     out = {
         "type": "label",
         "kind": kind,
@@ -1415,7 +1507,7 @@ def _label_detail(kind: str, labels: Sequence[str], judged: dict, **rest: Any) -
         "confidence": judged["confidence"],
         **rest,
     }
-    return {key: out[key] for key in LABEL_DETAIL}
+    return {key: out[key] for key, f in LABEL_DETAIL.items() if f.when is None or key in out}
 
 
 def _top(p: Sequence[float], labels: Sequence[str]) -> str:
@@ -1425,17 +1517,75 @@ def _top(p: Sequence[float], labels: Sequence[str]) -> str:
         for i in order)
 
 
+def label_probs(readout: Any, scheme: ReadoutScheme, kind: str, calibration: Any = None, *,
+                reverse: bool = False) -> tuple[list[float], bool]:
+    """One readout's distribution over a label answer's labels, IN LABEL ORDER, and whether
+    ``calibration`` was applied: ``(p, calibrated)``.
+
+    The scheme names its symbols by POSITION (``scheme.symbols[i]`` is the i-th label as the
+    prompt listed them), so a ``reverse`` readout — the labels listed last first
+    (``build_llm_prompt(reverse=True)``) — reads its position ``i`` as label ``n - 1 - i``.
+    ``calibration`` (the entry's ``fast.calibration.label.<kind>``, or None) is applied to the
+    readout itself, before anything else reads it — never on number codes (a code's joint
+    probability over 2-3 positions is not what a letter calibration was fitted on): ``yesno``
+    by Platt on P(yes) (``common.logprobs.platt``; P(no) = 1 - P(yes)), ``choice`` / ``levels``
+    by a temperature over the seen symbols (``softmax_temperature``). The given order is
+    what :func:`rate_label` has always read, number for number."""
+    by_position = [float(readout.probs.get(sym, 0.0)) for sym in scheme.symbols]
+    calibrated = False
+    if calibration is not None and scheme.kind != "codes":
+        t = float(calibration.temperature)
+        if kind == "yesno":
+            yes_at = len(by_position) - 1 if reverse else 0
+            p_yes = platt(by_position[yes_at], t, float(getattr(calibration, "bias", 0.0) or 0.0))
+            return [p_yes, 1.0 - p_yes], True
+        symbols = set(scheme.symbols)
+        seen = {sym: lp for sym, lp in readout.logprobs.items() if sym in symbols}
+        scaled = softmax_temperature(seen, t)
+        by_position = [float(scaled.get(sym, 0.0)) for sym in scheme.symbols]
+        calibrated = True
+    return (by_position[::-1] if reverse else by_position), calibrated
+
+
+def _readout_tokens(readout: Any, scheme: ReadoutScheme) -> int:
+    """The generated positions a readout read (a code's own count; else the scheme's)."""
+    tokens = getattr(readout, "tokens", None)
+    return int(tokens) if tokens is not None else scheme.max_tokens
+
+
+def _order_entry(order: str, raw: Sequence[float], calibrated: bool, readout: Any,
+                 labels: Sequence[str]) -> dict[str, Any]:
+    """One ``detail.answer.orders`` entry: the readout's own data, unchanged — its RAW
+    distribution in label order (``label_probs`` with no calibration), its coverage and unseen
+    bound — and ``calibrated``: whether the kind's calibration was applied to it when the answer
+    was formed (the answer's distribution is the mean of the CALIBRATED readouts, so it is
+    recomputable from these plus the entry's ``fast.calibration.label.<kind>``)."""
+    return {
+        "order": order,
+        "distribution": {label: _r(raw[i]) for i, label in enumerate(labels)},
+        "coverage": _r(readout.coverage),
+        "unseen_bound": _r(readout.unseen_bound),
+        "calibrated": calibrated,
+    }
+
+
 def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *, judged: bool,
-               calibration: Any = None) -> dict[str, Any]:
+               calibration: Any = None, reversed_readout: Any = None) -> dict[str, Any]:
     """A label answer from a believed readout (``llm.client.call_readout``'s
     ``OptionReadout`` for letters / digits, ``CodeReadout`` for codes).
 
     ``answer`` is the RESOLVED answer; ``calibration`` the entry's
-    ``fast.calibration.label.<kind>`` or None — applied only on letters / digits
-    (a code's joint probability over 2-3 positions is not what a letter
-    calibration was fitted on): yesno by Platt, choice / levels by
-    temperature over the seen symbols. ``judged`` is the criterion's
-    ``score`` (a judged answer also needs its ``pass``).
+    ``fast.calibration.label.<kind>`` or None — applied by :func:`label_probs` (yesno by Platt,
+    choice / levels by temperature over the seen symbols; never on codes). ``judged`` is the
+    criterion's ``score`` (a judged answer also needs its ``pass``).
+
+    ``reversed_readout`` — a DEBIASED answer (``options.answer.debias``): the same prompt with
+    the labels listed in reverse (the same ``scheme``: its symbols name positions). Each
+    readout is mapped back to the labels and calibrated on its own, then the answer's
+    distribution is their MEAN — what everything below reads (the judgement, the reason, the
+    unit, the adaptive signal); ``detail.answer`` keeps each readout's own data in ``orders``
+    (its RAW distribution, and whether the calibration was applied to it), ``coverage`` the
+    lower of the two, ``unseen_bound`` the higher, ``tokens`` both added.
 
     Returns ``{score, verdict, confidence, reason, label, index, signal,
     detail, unit}`` — ``signal`` (the adaptive threshold's input) is
@@ -1446,19 +1596,26 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
     labels = [item["label"] for item in labels_of(answer)]
     if len(scheme.symbols) != len(labels):
         raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(labels)} labels")
-    p = [float(readout.probs.get(sym, 0.0)) for sym in scheme.symbols]
-    calibrated = False
-    if calibration is not None and scheme.kind != "codes":
-        t = float(calibration.temperature)
-        if kind == "yesno":
-            p_yes = platt(p[0], t, float(getattr(calibration, "bias", 0.0) or 0.0))
-            p = [p_yes, 1.0 - p_yes]
-        else:
-            symbols = set(scheme.symbols)
-            seen = {sym: lp for sym, lp in readout.logprobs.items() if sym in symbols}
-            scaled = softmax_temperature(seen, t)
-            p = [float(scaled.get(sym, 0.0)) for sym in scheme.symbols]
-        calibrated = True
+    p, calibrated = label_probs(readout, scheme, kind, calibration)
+    coverage, unseen_bound = readout.coverage, readout.unseen_bound
+    tokens = _readout_tokens(readout, scheme)
+    extra: dict[str, Any] = {}
+    if reversed_readout is not None:
+        given_order, reversed_order = DEBIAS_ORDERS
+        p_reversed, calibrated_reversed = label_probs(reversed_readout, scheme, kind, calibration,
+                                                      reverse=True)
+        # `orders` keeps each readout RAW (D4'); the mean below is of the calibrated ones (F3).
+        raw_given, _ = label_probs(readout, scheme, kind)
+        raw_reversed, _ = label_probs(reversed_readout, scheme, kind, reverse=True)
+        extra["orders"] = [
+            _order_entry(given_order, raw_given, calibrated, readout, labels),
+            _order_entry(reversed_order, raw_reversed, calibrated_reversed, reversed_readout, labels),
+        ]
+        p = [(a + b) / 2.0 for a, b in zip(p, p_reversed)]
+        calibrated = calibrated and calibrated_reversed
+        coverage = min(readout.coverage, reversed_readout.coverage)
+        unseen_bound = max(readout.unseen_bound, reversed_readout.unseen_bound)
+        tokens += _readout_tokens(reversed_readout, scheme)
     pass_labels = pass_of(answer) if judged else None
     judgement = _judge(p, labels, pass_labels)
     if judgement["pass_probability"] is not None:
@@ -1466,16 +1623,16 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
                                           decimals=DETAIL_FLOAT_DECIMALS)
     else:
         reason = FAST_LABEL_REASON_UNJUDGED.format(top=_top(p, labels))
-    tokens = getattr(readout, "tokens", None)
     detail = _label_detail(
         kind, labels, judgement,
         source="readout",
         calibrated=calibrated,
-        coverage=_r(readout.coverage),
-        unseen_bound=_r(readout.unseen_bound),
+        coverage=_r(coverage),
+        unseen_bound=_r(unseen_bound),
         readout=scheme.kind,
-        tokens=int(tokens) if tokens is not None else scheme.max_tokens,
+        tokens=tokens,
         stated_defaulted=None,
+        **extra,
     )
     return {
         "score": judgement["score"],

@@ -59,7 +59,10 @@ its unwritten digit branches resolved by prefilled continuations
 ``llm.client.call_readout(hits=…)``; label ``resolve/<name>#k`` for each
 continuation) and rated by ``llm.answers.rate_hits``; a label one letter /
 digit per label, or a number code above the model's ``label_cap``
-(``llm.answers.readout_scheme``) rated by ``llm.answers.rate_label``;
+(``llm.answers.readout_scheme``) rated by ``llm.answers.rate_label`` — a
+yesno / choice with ``options.answer.debias`` read twice, the labels as
+listed and reversed (label ``fast_reversed/<name>``), each calibrated, the
+answer their mean (``detail.answer.orders`` keeps each);
 adaptive, that readout and, when its signal is under
 ``fast.escalate_below_for(hits | label, kind)``, the answer's reasoned call on
 the escalation model (label ``escalate_answer/<name>``). A judged hits answer
@@ -212,6 +215,8 @@ from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_BOTH_FAILED,
     BOX_MODE_FAST_NOT_GUIDED_NOTE,
+    DEBIAS_ORDERS,
+    DEBIAS_READOUT_REFUSED,
     DETAIL_FLOAT_DECIMALS,
     ESCALATION_NO_TEXT,
     ESCALATION_UNAVAILABLE_AT_RUN,
@@ -373,7 +378,7 @@ def combine_answers(answers: list[dict], context: Optional[RebuildContext]) -> d
 # `type` of the two (common.apidocs.generate.union_on; test_api_schemas.py), which LLM_RESULT's
 # `answer` references (`ref`).
 LABEL_DETAIL_FIELDS: dict[str, FieldSpec] = {
-    key: FieldSpec(f.description, f.kind, nullable=f.nullable)
+    key: FieldSpec(f.description, f.kind, nullable=f.nullable, when=f.when)
     for key, f in llm_answers.LABEL_DETAIL.items()
 }
 HITS_DETAIL_FIELDS: dict[str, FieldSpec] = {
@@ -445,7 +450,9 @@ LLM_RESULT = ResultSpec(
             "hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, "
             "unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, "
             "label, index, confidence, source, calibrated, coverage, unseen_bound, readout, "
-            "tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET "
+            "tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), "
+            "`orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on "
+            "`type`; GET "
             "/answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A "
             "readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or "
             "adaptive when it escalated — `source` says which). Rebuilt at every aggregate level "
@@ -972,7 +979,14 @@ async def _answer_readout(
         letter, number codes above the entry's ``label_cap``): ONE ``call_readout`` (label
         ``fast/<name>``, kind ``fast``), then ``llm.answers.rate_label`` — after the entry's
         ``fast.calibration.label.<kind>`` when one is fitted (never on codes). ``rated`` is
-        ``{score, verdict, confidence, reason, label, index, signal, detail, unit}``.
+        ``{score, verdict, confidence, reason, label, index, signal, detail, unit}``. A
+        DEBIASED yesno / choice (``options.answer.debias``) posts TWO readouts, in order: the
+        labels as listed (``fast/<name>``), then reversed (``build_llm_prompt(reverse=True)``,
+        label ``fast_reversed/<name>``, kind ``fast``; the same scheme — its symbols name
+        positions); either refused or capped raises that refusal, named by its order
+        (``config.DEBIAS_READOUT_REFUSED``: fast fails the unit, adaptive escalates — a given
+        readout refused posts no reversed one); ``rate_label(reversed_readout=)`` calibrates
+        each, then reads their mean. The ``readout`` returned is the given order's.
 
     ``detail`` = ``detail.answer``.
 
@@ -1015,27 +1029,65 @@ async def _answer_readout(
             READOUT_SCHEME_CHANGED.format(model=spec.id, why=exc.message(name, spec.id))
             + FAST_UNIT_ERROR_FIX
         ) from exc
-    prompt = build_llm_prompt(
-        page_b64, name, opts["hint"], text,
-        document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
-        answer=answer, scheme=scheme,
-    )
-    readout = await llm_client.call_readout(
-        prompt, labels=scheme.symbols, label=f"fast/{name}", model=spec,
-        codes=(scheme.code_lo, scheme.code_hi) if scheme.code_lo is not None else None,
-    )
-    rated = llm_answers.rate_label(
-        readout, scheme, answer, judged=judged,
-        calibration=spec.fast.calibration_for("label", llm_answers.kind_of(answer)),
-    )
-    # Its own line: the rating's prints a score with %d, which an unjudged
-    # label does not have.
+    codes = (scheme.code_lo, scheme.code_hi) if scheme.code_lo is not None else None
+    calibration = spec.fast.calibration_for("label", llm_answers.kind_of(answer))
+
+    def label_prompt(reverse: bool) -> dict:
+        return build_llm_prompt(
+            page_b64, name, opts["hint"], text,
+            document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
+            answer=answer, scheme=scheme, **({"reverse": True} if reverse else {}),
+        )
+
+    if not llm_answers.is_debiased(answer):
+        readout = await llm_client.call_readout(
+            label_prompt(False), labels=scheme.symbols, label=f"fast/{name}", model=spec,
+            codes=codes,
+        )
+        rated = llm_answers.rate_label(readout, scheme, answer, judged=judged, calibration=calibration)
+        # Its own line: the rating's prints a score with %d, which an unjudged
+        # label does not have.
+        logger.info(
+            "llm_eval: '%s' label fast readout (%s) on %s → %r (%s, confidence %d, coverage %.3f)",
+            name, scheme.kind, spec.id, rated["label"], rated["verdict"], rated["confidence"],
+            readout.coverage,
+        )
+        return rated, readout
+    # Debiased (options.answer.debias): the labels as listed, then reversed — each its own
+    # readout, posted once, in that order (the second shares the first's cached prefix: the
+    # prompts differ only in the list). Either refused or capped is the readout's failure
+    # (named by its order); the answer is the mean of the two, each calibrated first.
+    given_order, reversed_order = DEBIAS_ORDERS
+    given = await _order_readout(
+        label_prompt(False), scheme, label=f"fast/{name}", spec=spec, codes=codes,
+        order=given_order)
+    reversed_ = await _order_readout(
+        label_prompt(True), scheme, label=f"fast_reversed/{name}", spec=spec, codes=codes,
+        order=reversed_order)
+    rated = llm_answers.rate_label(given, scheme, answer, judged=judged, calibration=calibration,
+                                   reversed_readout=reversed_)
     logger.info(
-        "llm_eval: '%s' label fast readout (%s) on %s → %r (%s, confidence %d, coverage %.3f)",
-        name, scheme.kind, spec.id, rated["label"], rated["verdict"], rated["confidence"],
-        readout.coverage,
+        "llm_eval: '%s' debiased label fast readouts (%s) on %s → %r (%s, confidence %d, "
+        "coverage %.3f / %.3f)", name, scheme.kind, spec.id, rated["label"], rated["verdict"],
+        rated["confidence"], given.coverage, reversed_.coverage,
     )
-    return rated, readout
+    return rated, given
+
+
+async def _order_readout(prompt: dict, scheme: Any, *, label: str, spec: ModelSpec,
+                         codes: Optional[tuple[int, int]], order: str) -> Any:
+    """One readout of a debiased label answer (``order``: ``config.DEBIAS_ORDERS``):
+    ``llm.client.call_readout``, its refusal re-raised as the same class (so fast and
+    adaptive treat it as any refused readout: ``reason``, the readout) with its summary —
+    and its ``service_summary`` — naming the order (``config.DEBIAS_READOUT_REFUSED``)."""
+    try:
+        return await llm_client.call_readout(prompt, labels=scheme.symbols, label=label,
+                                             model=spec, codes=codes)
+    except llm_client.ReadoutIncomplete as exc:
+        summary = DEBIAS_READOUT_REFUSED.format(summary=exc.summary, order=order)
+        raise type(exc)(summary, summary=summary, readout=exc.readout,
+                        service_summary=DEBIAS_READOUT_REFUSED.format(
+                            summary=exc.service_summary, order=order)) from exc
 
 
 def _answer(rated: dict) -> dict:
@@ -1289,8 +1341,12 @@ async def _adaptive(
         "confidence": rated["confidence"] if rated is not None else None,
         "label": rated.get("label") if rated is not None else None,
         "count": rated.get("count") if rated is not None else None,
+        # A hits or label answer's detail.answer.coverage (its readout's, rounded — a debiased
+        # answer's the lower of its two); the rating's readout, or a refused one's, rounded.
         "coverage": (
-            round(float(readout.coverage), DETAIL_FLOAT_DECIMALS) if readout is not None else None
+            rated["detail"]["coverage"] if typed and rated is not None
+            else round(float(readout.coverage), DETAIL_FLOAT_DECIMALS) if readout is not None
+            else None
         ),
     }
     if typed:

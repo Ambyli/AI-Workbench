@@ -318,6 +318,29 @@ a filled sentence or any model text. ``--context FILE[,…]`` (only with
 file's cells are split by ``config`` too (its guided and unguided runs are
 never pooled).
 
+``--fit-verify FIT[,…] CHECK[,…] --truth-sets FIT_TRUTH,CHECK_TRUTH`` (ZT-603
+phase 5; ``--ground-truth``, default ``zt527``) fits ``models.yaml``
+``fast.calibration.verify`` — the box loop's fast verify readout's temperature —
+from FAST-side ``--out`` files of either tool (one tool per side; a reasoned
+record, a record without ``box_mode`` or a guided loop-only record is refused),
+running no model. Each fast attempt whose verify was READ and rated
+(``verify_readout`` without ``verify_error``) is labelled from its side's truth
+file: 1 when its box is a HIT (the box's centre in one of the criterion's truth
+boxes, the gate's own rule), 0 for a miss or any box on an absent pair; a
+``size_mismatch`` / errored run, a pair the truth does not name, a refused
+verify and a box-less attempt are left out and counted. The temperature is the
+``config.CALIBRATION_TEMPERATURE_GRID`` value (the rating's grid) with the least
+log loss of that label under P(score ≥ ``CLASSIFIER_LLM_BBOX_VERIFY_PASS`` | T) —
+the recorded RAW distribution softmaxed at T, the band rule production applies
+(``llm.confidence.rate_readout`` under ``llm.boxes._verify_fast_pass()``) — on
+FIT's attempts; CHECK's are then reported raw vs calibrated: log loss, ECE (10
+bins), Brier, and the band rule's acceptance (right boxes accepted, wrong boxes
+rejected). Fit on the first set's loop-only files, check on the holdout's. It
+prints counts and rates and the block ``calibration: {verify: {temperature, n,
+fitted_on, ground_truth}}`` — never a record, a page, a criterion or a reason.
+The records hold the distribution rounded to 4 decimals (a digit rounded to 0 is
+read as unseen), so the fit reads what was recorded, not the raw logprobs.
+
 What it prints, per configuration, per criterion and overall:
 
     attempt-1 valid     how often the FIRST box survived validation. This is
@@ -468,6 +491,7 @@ import sys
 import time
 import zlib
 from collections import Counter
+from types import SimpleNamespace
 from typing import Any
 
 # The classifier's modules import each other by bare name (the container's
@@ -479,17 +503,21 @@ from common.vision import PageGeometry, Region  # noqa: E402
 from detector import client as detector_client  # noqa: E402
 from llm import boxes as llm_boxes  # noqa: E402
 from llm import client as llm_client  # noqa: E402
+from llm import confidence as llm_confidence  # noqa: E402
 from llm import usage as llm_usage  # noqa: E402
 from config import (  # noqa: E402
     BOX_ASK_NO_ANSWER,
     BOX_MODE_FAST_GUIDED,
     BOX_MODES,
     BOX_REFINE_NO_ANSWER,
+    CALIBRATION_TEMPERATURE_GRID,
     DEFAULT_BOX_MODE,
     FAST_MARKS_CEILING,
     FAST_MARKS_EMPTY,
     FAST_MARKS_NONE,
     FAST_MARKS_NOT_NUMBERS,
+    FAST_SCORE_OFFSET,
+    FAST_VERIFY_CALIBRATION,
     GROUNDING_DEFAULT_CRITERIA,
     GROUNDING_GATE_BOOTSTRAP_DRAWS,
     GROUNDING_GATE_BOOTSTRAP_SEED,
@@ -2540,6 +2568,257 @@ def run_gate(reasoned_arg: str, fast_arg: str, *, max_rate_loss: float,
     return GATE_EXIT[result["verdict"]]
 
 
+# ---------------------------------------------------------------------------
+# --fit-verify: the fast verify's calibration from the gate's own records
+# (ZT-603 phase 5, brief § 4.3) — no model calls
+# ---------------------------------------------------------------------------
+
+# Attempt-level metrics: the reliability bins (ECE), the floor on a logged probability.
+FIT_VERIFY_BINS = 10
+FIT_VERIFY_LOG_FLOOR = 1e-12
+FIT_VERIFY_DEFAULT_GROUND_TRUTH = "zt527"
+# Why a fast attempt is left out of the fit / check, as the summary counts it.
+FIT_VERIFY_LEFT_OUT = ("size_mismatch", "errored", "no_truth", "unrated", "no_box")
+
+
+def verify_attempts(path: pathlib.Path, truth: dict[str, Truth]) -> tuple[str, list[dict], Counter]:
+    """``(tool, attempts, left_out)`` — every fast verify of a FAST-side ``--out`` file (either
+    tool's) that was READ and rated, labelled by ``truth`` (``_load_truth``'s): ``{distribution
+    (the attempt's raw {"1".."10": p}), accept (1: the attempt's box is a HIT — its centre in
+    one of the criterion's truth boxes, the gate's hit rule; 0: a miss, or any box on an
+    absent pair), score (the recorded verify_score), calibrated (the record's, or None)}``.
+    Left out, counted by ``FIT_VERIFY_LEFT_OUT``: a ``size_mismatch`` or errored run, a pair
+    the truth does not name, a verify that was refused or held no mass (``verify_error`` — a
+    calibration cannot change its outcome), an attempt without a box.
+
+    Refused (exits): a file of neither tool, a record without ``box_mode``, a REASONED record
+    (the fit reads fast-side files), a loop-only record whose ``config`` is not ``off``."""
+    tool, data = _gate_file(path)
+    attempts: list[dict] = []
+    left_out: Counter = Counter()
+    for record in data["records"]:
+        if not isinstance(record, dict) or "box_mode" not in record:
+            raise SystemExit(f"--fit-verify: {path}: a record has no box_mode — a file from before "
+                             "ZT-603 phase 4")
+        if record["box_mode"] != "fast":
+            raise SystemExit(f"--fit-verify: {path} holds a {record['box_mode']!r} record — the fit "
+                             "reads the fast verify's readouts: fast-side files only")
+        if tool == "loop" and record.get("config") != "off":
+            raise SystemExit(f"--fit-verify: {path}: a loop-only record ran configuration "
+                             f"{record.get('config')!r}; the fast loop is unguided (--configs off)")
+        if record.get("status") == "size_mismatch":
+            left_out["size_mismatch"] += 1
+            continue
+        if _errored(tool, record):
+            left_out["errored"] += 1
+            continue
+        entry = truth.get(record.get("image")) or {"criteria": {}, "decoys": {}, "absent": []}
+        criterion = record.get("criterion")
+        absent = criterion in entry.get("absent", ())
+        copies = entry["criteria"].get(criterion) or []
+        if not absent and not copies:
+            left_out["no_truth"] += len([a for a in record.get("attempt_log") or []
+                                         if isinstance(a, dict) and a.get("verify_readout")])
+            continue
+        for attempt in record.get("attempt_log") or []:
+            readout = attempt.get("verify_readout") if isinstance(attempt, dict) else None
+            if not isinstance(readout, dict):
+                continue
+            if attempt.get("verify_error") or attempt.get("verify_score") is None:
+                left_out["unrated"] += 1
+                continue
+            box = attempt.get("bbox_px")
+            if not box:
+                left_out["no_box"] += 1
+                continue
+            hit = not absent and any(_inside(_centre(box), copy) for copy in copies)
+            attempts.append({"distribution": dict(readout["distribution"]), "accept": 1 if hit else 0,
+                             "score": attempt["verify_score"], "calibrated": readout.get("calibrated")})
+    return tool, attempts, left_out
+
+
+def _verify_side(arg: str, truth_path: pathlib.Path) -> dict:
+    """One ``--fit-verify`` side: its files (a comma list, one tool), their attempts."""
+    paths = [pathlib.Path(p.strip()) for p in arg.split(",") if p.strip()]
+    if not paths:
+        raise SystemExit("--fit-verify: a side names no file")
+    truth = _load_truth(truth_path)
+    side = {"tool": "", "paths": paths, "attempts": [], "left_out": Counter()}
+    for path in paths:
+        tool, attempts, left_out = verify_attempts(path, truth)
+        if side["tool"] and tool != side["tool"]:
+            raise SystemExit(f"--fit-verify: {path} is {_TOOLS[tool]}, the side's other files are "
+                             f"{_TOOLS[side['tool']]} — one tool per side")
+        side["tool"] = tool
+        side["attempts"] += attempts
+        side["left_out"] += left_out
+    return side
+
+
+def _verify_readout(distribution: dict) -> Any:
+    """A recorded verify readout as ``llm.confidence.rate_readout`` reads one: its renormalised
+    ``probs`` by digit, and — what a temperature scales — the log of each seen one (a constant
+    shift of the raw logprobs, which a softmax ignores)."""
+    probs = {str(int(score) - FAST_SCORE_OFFSET): float(p) for score, p in distribution.items()}
+    return SimpleNamespace(probs=probs, logprobs={d: math.log(p) for d, p in probs.items() if p > 0},
+                           coverage=1.0, unseen_bound=0.0)
+
+
+def _accepted(distribution: dict, temperature: float) -> bool:
+    """Production's acceptance of the readout under ``temperature`` (its verify score at or
+    over the line)."""
+    readout = _verify_readout(distribution)
+    calibration = None if temperature == 1.0 else SimpleNamespace(temperature=temperature)
+    rated = llm_confidence.rate_readout(readout, llm_boxes._verify_fast_pass(), calibration)
+    return int(rated["score"]) >= llm_boxes.LLM_BBOX_VERIFY_PASS
+
+
+def _verify_log_loss(attempts: list[dict], temperature: float) -> float:
+    total = 0.0
+    for a in attempts:
+        q = _accept_q(a, temperature)
+        total -= math.log(max(FIT_VERIFY_LOG_FLOOR, q if a["accept"] else 1.0 - q))
+    return total / len(attempts)
+
+
+def _accept_q(attempt: dict, temperature: float) -> float:
+    """P(score >= the line) of one attempt, unrounded (the softmax of its digits' logs)."""
+    readout = _verify_readout(attempt["distribution"])
+    if temperature == 1.0:
+        probs = readout.probs
+        total = sum(probs.values())
+        probs = {d: p / total for d, p in probs.items()} if total > 0 else probs
+    else:
+        from common.logprobs import softmax_temperature
+
+        probs = softmax_temperature(readout.logprobs, temperature)
+    return sum(p for d, p in probs.items() if int(d) + FAST_SCORE_OFFSET >= llm_boxes.LLM_BBOX_VERIFY_PASS)
+
+
+def fit_verify_temperature(attempts: list[dict]) -> dict | None:
+    """The ``config.CALIBRATION_TEMPERATURE_GRID`` value with the least log loss of
+    ``accept`` under P(score >= the line | T) — the rating's grid (a tie to the one nearest 1).
+    None without attempts."""
+    if not attempts:
+        return None
+    losses = {t: _verify_log_loss(attempts, t) for t in CALIBRATION_TEMPERATURE_GRID}
+    best = min(CALIBRATION_TEMPERATURE_GRID, key=lambda t: (round(losses[t], 12), abs(math.log(t))))
+    return {"temperature": best, "log_loss": round(losses[best], 4),
+            "log_loss_raw": round(_verify_log_loss(attempts, 1.0), 4), "n": len(attempts)}
+
+
+def verify_check(attempts: list[dict], temperature: float) -> dict:
+    """One side's attempt-level numbers at ``temperature``: ``n``, ``log_loss``, ``ece``
+    (``FIT_VERIFY_BINS`` bins), ``brier`` of P(accept) against the truth, and the band rule's
+    acceptance — ``right_boxes`` / ``right_accepted`` (a hit accepted) and ``wrong_boxes`` /
+    ``wrong_rejected`` (a miss rejected), counts and rates. Aggregates only."""
+    n = len(attempts)
+    if not n:
+        return {"n": 0}
+    qs = [_accept_q(a, temperature) for a in attempts]
+    ys = [a["accept"] for a in attempts]
+    bins: dict[int, list[int]] = {}
+    for i, q in enumerate(qs):
+        bins.setdefault(min(FIT_VERIFY_BINS - 1, max(0, int(q * FIT_VERIFY_BINS))), []).append(i)
+    ece = sum(len(idx) / n * abs(statistics.fmean(ys[i] for i in idx) - statistics.fmean(qs[i] for i in idx))
+              for idx in bins.values())
+    accepted = [_accepted(a["distribution"], temperature) for a in attempts]
+    right = sum(ys)
+    wrong = n - right
+    right_accepted = sum(1 for a, y in zip(accepted, ys) if a and y)
+    wrong_rejected = sum(1 for a, y in zip(accepted, ys) if not a and not y)
+    return {
+        "n": n,
+        "log_loss": round(_verify_log_loss(attempts, temperature), 4),
+        "ece": round(ece, 4),
+        "brier": round(statistics.fmean((q - y) ** 2 for q, y in zip(qs, ys)), 4),
+        "right_boxes": right,
+        "right_accepted": right_accepted,
+        "right_accepted_rate": round(right_accepted / right, 4) if right else None,
+        "wrong_boxes": wrong,
+        "wrong_rejected": wrong_rejected,
+        "wrong_rejected_rate": round(wrong_rejected / wrong, 4) if wrong else None,
+    }
+
+
+def fit_verify(fit_arg: str, check_arg: str, truth_sets: str, *,
+               ground_truth: str = FIT_VERIFY_DEFAULT_GROUND_TRUTH) -> dict:
+    """``--fit-verify FIT CHECK --truth-sets FIT_TRUTH,CHECK_TRUTH``: the temperature fitted on
+    FIT's attempts, then checked on CHECK's — raw vs calibrated — and the block for
+    ``models.yaml`` (``fast.calibration.verify``). Prints counts and rates only (never a
+    record, a page, a criterion or a reason) and returns the summary."""
+    truths = [pathlib.Path(p.strip()) for p in (truth_sets or "").split(",") if p.strip()]
+    if len(truths) != 2:
+        raise SystemExit("--fit-verify needs --truth-sets FIT_TRUTH,CHECK_TRUTH: the truth file of "
+                         "each side's set, in that order")
+    fit_side = _verify_side(fit_arg, truths[0])
+    check_side = _verify_side(check_arg, truths[1])
+    fit = fit_verify_temperature(fit_side["attempts"])
+    temperature = fit["temperature"] if fit else 1.0
+    summary = {
+        "fit": fit,
+        "sides": {
+            name: {"tool": side["tool"], "files": [str(p) for p in side["paths"]],
+                   "attempts": len(side["attempts"]),
+                   "right_boxes": sum(a["accept"] for a in side["attempts"]),
+                   "already_calibrated": sum(1 for a in side["attempts"] if a["calibrated"]),
+                   # The recomputed raw rule against each attempt's recorded score (rounded
+                   # records: a disagreement is a readout on the line).
+                   "raw_rule_disagrees": sum(
+                       1 for a in side["attempts"] if a["calibrated"] is None
+                       and _accepted(a["distribution"], 1.0)
+                       != (a["score"] >= llm_boxes.LLM_BBOX_VERIFY_PASS)),
+                   "left_out": {k: side["left_out"].get(k, 0) for k in FIT_VERIFY_LEFT_OUT}}
+            for name, side in (("fit", fit_side), ("check", check_side))
+        },
+        "check": {"raw": verify_check(check_side["attempts"], 1.0),
+                  "calibrated": verify_check(check_side["attempts"], temperature)},
+        "fit_side": {"raw": verify_check(fit_side["attempts"], 1.0),
+                     "calibrated": verify_check(fit_side["attempts"], temperature)},
+        "block": None if fit is None else {
+            FAST_VERIFY_CALIBRATION: {"temperature": temperature, "n": fit["n"],
+                                      "fitted_on": time.strftime("%Y-%m-%d"), "ground_truth": ground_truth}},
+    }
+    _print_fit_verify(summary)
+    return summary
+
+
+def _print_fit_verify(summary: dict) -> None:
+    for name, side in summary["sides"].items():
+        left = ", ".join(f"{k} {v}" for k, v in side["left_out"].items() if v) or "none"
+        print(f"{name.upper()} ({_TOOLS[side['tool']] if side['tool'] else 'no files'}, "
+              f"{len(side['files'])} file(s)): {side['attempts']} rated fast verifies, "
+              f"{side['right_boxes']} right boxes; left out: {left}; already calibrated "
+              f"{side['already_calibrated']}; raw rule vs the recorded score: "
+              f"{side['raw_rule_disagrees']} disagree")
+    fit = summary["fit"]
+    if fit is None:
+        print("\nNo fit: the FIT side holds no rated fast verify with a truth.")
+        return
+    print(f"\ntemperature {fit['temperature']}: log loss {fit['log_loss']} (raw {fit['log_loss_raw']}) "
+          f"on {fit['n']} FIT attempts")
+    header = (f"{'':<18}{'n':>6}{'log loss':>10}{'ece':>8}{'brier':>8}{'right accepted':>18}"
+              f"{'wrong rejected':>18}")
+    for title, block in (("CHECK (holdout)", summary["check"]), ("FIT", summary["fit_side"])):
+        print(f"\n{title}:")
+        print(header)
+        for variant, row in block.items():
+            label = "raw" if variant == "raw" else f"calibrated T={fit['temperature']}"
+            if not row.get("n"):
+                print(f"{label:<18}{0:>6}")
+                continue
+            accepted = f"{row['right_accepted']}/{row['right_boxes']} ({_pct(row['right_accepted_rate'])})"
+            rejected = f"{row['wrong_rejected']}/{row['wrong_boxes']} ({_pct(row['wrong_rejected_rate'])})"
+            print(f"{label:<18}{row['n']:>6}{row['log_loss']:>10}{row['ece']:>8}{row['brier']:>8}"
+                  f"{accepted:>18}{rejected:>18}")
+    leaf = summary["block"][FAST_VERIFY_CALIBRATION]
+    fields = ", ".join(f'{k}: "{v}"' if k == "fitted_on" else f"{k}: {v}" for k, v in leaf.items())
+    print("\nThe block (merge under the entry's `fast:` in models.yaml, then `docker restart "
+          "classifier`; re-run the gate's fast arms before keeping it):\n")
+    print("      calibration:")
+    print(f"        {FAST_VERIFY_CALIBRATION}: {{{fields}}}")
+
+
 def main(argv: list[str] | None = None) -> None:
     fixtures = _repo_fixture_dir()
     parser = argparse.ArgumentParser(
@@ -2635,6 +2914,24 @@ def main(argv: list[str] | None = None) -> None:
              "1 FAIL, 2 INCONCLUSIVE; runs no model",
     )
     parser.add_argument(
+        "--fit-verify", nargs=2, default=None, metavar=("FIT", "CHECK"),
+        help="fit models.yaml fast.calibration.verify — the box loop's fast verify readout's "
+             "temperature — from FAST-side --out files (comma lists, one tool per side; this "
+             "tool's or reference_box_assess.py's): the log loss of 'the box is a hit' under "
+             "P(score >= CLASSIFIER_LLM_BBOX_VERIFY_PASS | T) on FIT's attempts, checked on "
+             "CHECK's (log loss, ECE, Brier, right boxes accepted, wrong ones rejected, raw vs "
+             "calibrated); needs --truth-sets; prints counts and rates and the block, runs no model",
+    )
+    parser.add_argument(
+        "--truth-sets", default=None, metavar="FIT_TRUTH,CHECK_TRUTH",
+        help="with --fit-verify: each side's truth file (--truth's shape), in that order",
+    )
+    parser.add_argument(
+        "--ground-truth", default=FIT_VERIFY_DEFAULT_GROUND_TRUTH,
+        help="with --fit-verify: the block's ground_truth "
+             f"(default {FIT_VERIFY_DEFAULT_GROUND_TRUTH})",
+    )
+    parser.add_argument(
         "--max-rate-loss", type=float, default=None, metavar="DELTA",
         help="with --gate: the tolerance δ a fast rate may be worse by "
              f"(default {GROUNDING_GATE_MAX_RATE_LOSS:g})",
@@ -2691,6 +2988,17 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.gate is None and (args.context or args.max_rate_loss is not None):
         parser.error("--context and --max-rate-loss only go with --gate")
+    if args.fit_verify is None and (args.truth_sets
+                                    or args.ground_truth != FIT_VERIFY_DEFAULT_GROUND_TRUTH):
+        parser.error("--truth-sets and --ground-truth only go with --fit-verify")
+    if args.fit_verify is not None:
+        if args.gate is not None:
+            parser.error("--fit-verify and --gate are separate runs")
+        if not args.truth_sets:
+            parser.error("--fit-verify needs --truth-sets FIT_TRUTH,CHECK_TRUTH")
+        fit_verify(args.fit_verify[0], args.fit_verify[1], args.truth_sets,
+                   ground_truth=args.ground_truth)
+        return
     if args.gate is not None:
         delta = GROUNDING_GATE_MAX_RATE_LOSS if args.max_rate_loss is None else args.max_rate_loss
         if not 0.0 <= delta < 1.0:

@@ -11,15 +11,16 @@ criterion AND for each of its per-unit ``items`` entries:
 
   * no key outside the declaration; every always-present key present;
   * ``metric`` / ``value`` follow the declared rule (a detail key for text and
-    detector, a measurement for cv, the score for llm — null under
-    ``score: false``);
+    detector, a measurement for cv, the score for llm — under ``score: false``
+    too; null only for a label without a verdict);
   * an aggregate carries exactly the ``aggregate_detail`` block; the
     stable-keys shape -- told from the detail's own keys, as the published
     schema tells it (``result_shape.whole_only_keys``), never from its rule
     alone -- keeps only the type's stable and rebuilt keys, and which shape
-    an aggregate gets follows both levels' rules and ``score`` (a scored
-    ``mean``'s stable keys, kept whole by a documents-level any / worst /
-    all; an unscored aggregate's whole member under every rule);
+    an aggregate gets follows both levels' rules and whether the answer has a
+    verdict -- never ``score`` (a judged ``mean``'s stable keys, kept whole by
+    a documents-level any / worst / all; a label without a verdict keeps its
+    first member whole under ``mean``);
   * the llm ``detail.confidence`` block (``llm.confidence.BLOCK_KEYS``) from
     a logprob-carrying response and from the fallback (on the checked-in
     registry with its default measuring logprobs, ``muse_logprobs``) and on
@@ -96,16 +97,17 @@ def detector(monkeypatch):
 
 
 def _stable_shape(detail, method: str) -> bool:
-    """Whether ``detail`` is in the stable-keys shape a scored ``mean`` keeps
+    """Whether ``detail`` is in the stable-keys shape a judged ``mean`` keeps
     -- told from its own keys, as the published schema tells it
     (``result_shape.whole_only_keys``): an ``aggregate`` block and none of
-    the keys only a whole detail carries. Never from its rule alone (an
-    unscored ``mean`` keeps a member's whole detail; a documents-level any /
-    worst / all keeps a pages ``mean``'s stable-keys one)."""
+    the keys only a whole detail carries. Never from its rule alone (a
+    ``mean`` of a label without a verdict keeps a member's whole detail; a
+    documents-level any / worst / all keeps a pages ``mean``'s stable-keys
+    one)."""
     return "aggregate" in detail and not set(detail) & set(whole_only_keys(specs()[method]))
 
 
-def _check(detail, method: str, *, score=None, scored=True, aggregated=False):
+def _check(detail, method: str, *, score=None, aggregated=False):
     """Assert one ``detail`` matches its type's declaration."""
     spec = specs()[method]
     assert isinstance(detail, dict), detail
@@ -129,17 +131,25 @@ def _check(detail, method: str, *, score=None, scored=True, aggregated=False):
     if method == "cv" and "measurements" in detail:
         assert detail["value"] == detail["measurements"][detail["metric"]]
     if method == "llm" and not aggregated:
-        assert detail["value"] == (score if scored else None)
+        # The score, whatever `score` says (null only for a label without a verdict).
+        assert detail["value"] == score
     if aggregated:
         assert set(detail["aggregate"]) == set(AGGREGATE_BLOCK)
     else:
         assert "aggregate" not in detail
 
 
+def _has_verdict(entry) -> bool:
+    """Whether a criterion entry's answer has a verdict (``CriterionInput.has_verdict``): all but a
+    label choice / levels whose resolved ``pass`` is null — never its ``scored``."""
+    answer = (entry.get("options_used") or {}).get("answer")
+    return not (isinstance(answer, dict) and answer.get("type") == "label" and answer.get("pass") is None)
+
+
 def _check_shape_choice(entry):
     """Which shape an aggregate's ``detail`` is in follows both levels'
-    rules and ``score`` (``analysis.aggregate.aggregate_level``) -- what the
-    schema's ``whole_detail_entry`` / ``scored_mean_entry`` and its
+    rules and whether the answer has a verdict (``analysis.aggregate.aggregate_level``) --
+    what the schema's ``whole_detail_entry`` / ``judged_mean_entry`` and its
     ``whole_`` / ``mean_detail_aggregate`` blocks admit."""
     detail = entry["detail"]
     block = detail["aggregate"]
@@ -151,15 +161,15 @@ def _check_shape_choice(entry):
         assert not stable, (block, sorted(detail))
         assert (block["from"] is None) is (block["rule"] in ("mean", "sum")), block
         return
-    if not entry["scored"]:
-        # Unjudged: the first member's whole detail, under every rule (`mean` too).
+    if not _has_verdict(entry):
+        # No verdict: the first member's whole detail, under every rule (`mean` too).
         assert not stable and block["from"] is not None, (block, sorted(detail))
     elif block["rule"] == "mean":
-        # A scored mean keeps no one member's detail.
+        # A judged mean keeps no one member's detail — under score: false too.
         assert stable and block["from"] is None, (block, sorted(detail))
     elif stable:
         # Kept whole by a documents-level any / worst / all: a document whose
-        # pages a scored `mean` aggregated.
+        # pages a judged `mean` aggregated.
         assert block["rule"] in ("any", "worst", "all") and block["level"] == "documents", block
         assert entry["aggregate_used"]["pages"] == "mean", entry["aggregate_used"]
 
@@ -167,13 +177,12 @@ def _check_shape_choice(entry):
 def _check_criterion(entry, *, scored=True, aggregated=False):
     assert entry["status"] == "ok", entry
     assert entry["scored"] is scored, entry["scored"]
-    _check(entry["detail"], entry["method"], score=entry["score"], scored=scored,
-           aggregated=aggregated)
+    _check(entry["detail"], entry["method"], score=entry["score"], aggregated=aggregated)
     if aggregated:
         _check_shape_choice(entry)
     for unit in entry.get("items") or []:
         if unit["status"] == "ok":
-            _check(unit["detail"], entry["method"], score=unit["score"], scored=scored)
+            _check(unit["detail"], entry["method"], score=unit["score"])
 
 
 # ---------------------------------------------------------------------------
@@ -187,12 +196,13 @@ def test_llm_scored(model):
     assert _entries(r)["has a meter"]["detail"]["value"] == 8
 
 
-def test_llm_score_false_reports_no_value(model):
+def test_llm_score_false_reports_its_value(model):
+    """score: false only leaves the overall (ZT-603): the score and detail.value stay."""
     c = CriterionInput(name="the meter", type="llm", score=False,
                        options={"hint": "presence", "boxes": True})
     entry = _entries(_run([_doc(_png(), "p.png")], [c]))["the meter"]
     _check_criterion(entry, scored=False)
-    assert entry["score"] is None and entry["detail"]["value"] is None
+    assert entry["score"] == 8 and entry["detail"]["value"] == 8
 
 
 def test_text_hit_and_miss():
@@ -289,7 +299,7 @@ def test_llm_any_across_documents(model):
     assert entry["detail"]["value"] == 8
 
 
-# Criteria that can locate (`score: false` needs geometry: CriterionInput.can_locate).
+# Criteria that can locate (the llm loop's boxes, a text search, the detector, a cv feature).
 _LOCATING = {
     "llm": ("has a meter", {"hint": "presence", "boxes": True}),
     "text": ("Net 30", {}),
@@ -300,15 +310,15 @@ _LOCATING = {
 
 @pytest.mark.parametrize("type_", list(_LOCATING))
 @pytest.mark.parametrize("pages, documents, scored, shape", [
-    ("mean", "mean", False, "whole"),   # unjudged: a member kept whole under `mean`
-    ("any", "mean", False, "whole"),
+    ("mean", "mean", False, "stable"),  # score: false changes no shape: a judged mean
+    ("any", "mean", False, "stable"),
     ("mean", "any", True, "stable"),    # a documents `any` keeps a pages mean whole
-], ids=["unscored-mean-mean", "unscored-any-mean", "scored-mean-any"])
+], ids=["score_false-mean-mean", "score_false-any-mean", "scored-mean-any"])
 def test_mixed_rules_keep_the_declared_shape(model, detector, type_, pages, documents, scored,
                                              shape):
-    """The detail's shape follows both levels' rules and ``score``, not the
-    top-level rule: `_check` tells the shapes apart by their keys, as the
-    schema does, over two two-page documents (both levels combine two)."""
+    """The detail's shape follows both levels' rules and whether the answer has a verdict —
+    never ``score`` — not the top-level rule: `_check` tells the shapes apart by their keys, as
+    the schema does, over two two-page documents (both levels combine two)."""
     from pathlib import Path
 
     pdf = (Path(__file__).parent / "documents" / "invoice_two_page.pdf").read_bytes()

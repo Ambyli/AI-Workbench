@@ -139,15 +139,15 @@ def test_what_the_request_accepts():
 
 
 def test_the_resolved_form():
-    yes = resolve({"type": "label", "kind": "yesno"}, True, criterion_type="llm")
+    yes = resolve({"type": "label", "kind": "yesno"}, criterion_type="llm")
     assert list(yes) == ["type", "kind", "yes_means", "no_means", "pass", "debias"] and yes["debias"] is False
-    assert resolve(YESNO, True, criterion_type="llm")["debias"] is True
-    choice = resolve(CHOICE, False, criterion_type="llm")
+    assert resolve(YESNO, criterion_type="llm")["debias"] is True
+    choice = resolve(CHOICE, criterion_type="llm")
     assert list(choice) == ["type", "kind", "labels", "pass", "debias"] and choice["debias"] is True
-    levels = resolve({"type": "label", "kind": "levels", "levels": ["a1", "b1"]}, False, criterion_type="llm")
+    levels = resolve({"type": "label", "kind": "levels", "levels": ["a1", "b1"]}, criterion_type="llm")
     assert "debias" not in levels
     for answer in (yes, choice):                   # the resolved form is a valid input
-        assert resolve(answer, True, criterion_type="llm")["debias"] is answer["debias"]
+        assert resolve(answer, criterion_type="llm")["debias"] is answer["debias"]
     assert llm_answers.is_debiased(choice) and not llm_answers.is_debiased(yes)
     assert not llm_answers.is_debiased(levels) and not llm_answers.is_debiased(None)
 
@@ -196,7 +196,7 @@ FAST52 = SimpleNamespace(alphabet=config.FAST_DEFAULT_ALPHABET, label_cap=52, st
 
 
 def test_label_probs_reads_a_reversed_readout_by_position():
-    answer = resolve(CHOICE, True, criterion_type="llm")
+    answer = resolve(CHOICE, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     assert scheme.symbols == ("A", "B", "C")            # the same symbols in both orders
     readout = _readout({"A": 0.6, "B": 0.3, "C": 0.1})
@@ -214,7 +214,7 @@ def test_debiased_distribution_is_the_plain_mean():
 
 
 def test_a_debiased_yesno_is_the_raw_mean_even_with_a_platt_leaf():
-    answer = resolve({"type": "label", "kind": "yesno", "debias": True}, True, criterion_type="llm")
+    answer = resolve({"type": "label", "kind": "yesno", "debias": True}, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     calibration = SimpleNamespace(temperature=2.0, bias=-0.5)
     given = _readout({"A": 0.8, "B": 0.2})               # P(yes) 0.8
@@ -241,14 +241,14 @@ def test_a_debiased_yesno_is_the_raw_mean_even_with_a_platt_leaf():
     ]
     assert list(detail) == list(llm_answers.LABEL_DETAIL)         # every key, `orders` last
     # The same leaf on the same given readout WITHOUT debias is applied, as before.
-    plain = rate_label(given, scheme, resolve({"type": "label", "kind": "yesno"}, True, criterion_type="llm"),
+    plain = rate_label(given, scheme, resolve({"type": "label", "kind": "yesno"}, criterion_type="llm"),
                        judged=True, calibration=calibration)
     assert plain["detail"]["calibrated"] is True
     assert float(plain["unit"].p_pass) == pytest.approx(p_given)
 
 
 def test_a_debiased_choice_is_the_raw_mean_even_with_a_temperature_leaf():
-    answer = resolve(CHOICE, False, criterion_type="llm")
+    answer = resolve(CHOICE, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     calibration = SimpleNamespace(temperature=0.5)
     given = _readout({"A": 0.5, "B": 0.3, "C": 0.2})
@@ -273,7 +273,7 @@ def test_a_debiased_choice_is_the_raw_mean_even_with_a_temperature_leaf():
 
 
 def test_an_undebiased_rate_label_is_unchanged():
-    answer = resolve({"type": "label", "kind": "yesno"}, True, criterion_type="llm")
+    answer = resolve({"type": "label", "kind": "yesno"}, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     rated = rate_label(_readout({"A": 0.7, "B": 0.3}), scheme, answer, judged=True)
     assert "orders" not in rated["detail"] and list(rated["detail"]) == ALWAYS
@@ -281,7 +281,7 @@ def test_an_undebiased_rate_label_is_unchanged():
 
 
 def test_coverage_unseen_and_tokens_of_a_debiased_answer():
-    answer = resolve(YESNO, True, criterion_type="llm")
+    answer = resolve(YESNO, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     rated = rate_label(_readout({"A": 0.9, "B": 0.1}, coverage=0.95, unseen=0.001), scheme, answer,
                        judged=True, reversed_readout=_readout({"A": 0.2, "B": 0.8}, coverage=0.8, unseen=0.004))
@@ -549,7 +549,7 @@ def test_a_debiased_result_validates_against_the_published_schema(e2e, monkeypat
 def test_a_mean_level_keeps_no_orders_and_any_keeps_the_member_whole():
     from test_label_answers import _combined
 
-    answer = resolve(YESNO, True, criterion_type="llm")
+    answer = resolve(YESNO, criterion_type="llm")
     scheme = readout_scheme(answer, FAST52)
     members = [rate_label(_readout({"A": a, "B": 1 - a}), scheme, answer, judged=True,
                           reversed_readout=_readout({"A": 1 - a, "B": a})) for a in (0.9, 0.2)]

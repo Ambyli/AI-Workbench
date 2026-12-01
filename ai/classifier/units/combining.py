@@ -27,10 +27,11 @@ from units.unit import Unit
 
 def pick(units: Sequence[Unit], rule: str, *, judged: bool) -> int:
     """The index of the member an ``any`` / ``worst`` (``all``) level keeps — its outcome whole:
-    rating the first max / min score; hits :func:`pick_hits`; label, judged, the
+    rating the first max / min score; hits :func:`pick_hits`; label, judged (``judged``: the
+    answer has a verdict — ``units.has_verdict``, never the criterion's ``score``), the
     first member that passes (any) / fails (worst), else the first — by the members' VERDICTS,
-    never a stored probability; label, unjudged, the first highest / lowest level (yesno: yes
-    over no).
+    never a stored probability; label, unjudged (a levels without ``pass.labels``), the first
+    highest / lowest level (yesno: yes over no).
 
     Raises:
         ValueError: No members, a rule other than any / worst / all, an unjudged choice.

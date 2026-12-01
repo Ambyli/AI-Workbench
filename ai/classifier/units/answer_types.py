@@ -3,11 +3,13 @@
 
 :func:`answer_type_of` (rating / hits / label, against ``config.ANSWER_TYPES_BY_CRITERION`` and
 ``DEFAULT_ANSWER_TYPE_BY_CRITERION``), :func:`kind_of`, :func:`pass_block` (the resolved pass
-block, every key filled in), :func:`rating_pass` / :func:`rating_lines` (the block a rating
-verdict is computed under, and its lines), :func:`labels_of` / :func:`pass_indexes` (a label
-answer's labels and its pass labels' indexes), :func:`reporting` (what reporting and combining a
-criterion's units needs) and :func:`hits_need` (the count from which on every value is one
-answer, "C or more").
+block, every key filled in — None when the answer has no verdict), :func:`has_verdict` (THE test
+for "does this criterion have its own verdict": a property of its resolved answer, never of its
+``score``, which only says whether it counts toward the overall — ``analysis.weighting``),
+:func:`rating_pass` / :func:`rating_lines` (the block a rating verdict is computed under, and its
+lines), :func:`labels_of` / :func:`pass_indexes` (a label answer's labels and its pass labels'
+indexes), :func:`reporting` (what reporting and combining a criterion's units needs) and
+:func:`hits_need` (the count from which on every value is one answer, "C or more").
 
 Read at submit (``api.schemas``, ``api.criterion_options``, ``api.reference_schemas``), by
 ``llm.answers`` / ``llm.validate``, the evaluators, the scheduler, the aggregator, the weighting
@@ -64,13 +66,12 @@ def kind_of(answer: Any) -> Optional[str]:
     return _field(answer, "kind") if _field(answer, "type") == "label" else None
 
 
-def pass_block(criterion_type: str, resolved_options: Optional[Mapping], judged: bool) -> Optional[dict]:
+def pass_block(criterion_type: str, resolved_options: Optional[Mapping]) -> Optional[dict]:
     """The criterion's resolved pass block for its answer type, every key filled in — rating
     ``{"min", "marginal_min"}``, hits ``{"min"}``, label ``{"labels"}`` (yesno ``["yes"]``
-    unless sent) — or None when unjudged (``score: false`` sends no pass). cv / detector:
-    ``DEFAULT_RATING_PASS``."""
-    if not judged:
-        return None
+    unless sent) — or None when the answer has NO verdict: a choice / levels without
+    ``pass.labels`` (the one answer without one). cv / detector: ``DEFAULT_RATING_PASS``.
+    ``score`` plays no part (it only says whether the criterion counts toward the overall)."""
     answer = (resolved_options or {}).get("answer") if criterion_type in ANSWER_TYPES_BY_CRITERION else None
     type_ = answer_type_of(criterion_type, answer)
     sent = _field(answer, "pass") or {}
@@ -83,14 +84,23 @@ def pass_block(criterion_type: str, resolved_options: Optional[Mapping], judged:
     labels = sent.get("labels")
     if labels is None and kind_of(answer) == "yesno":
         labels = list(YESNO_DEFAULT_PASS)
-    return {"labels": list(labels) if labels is not None else None}
+    return None if labels is None else {"labels": list(labels)}
 
 
-def rating_pass(criterion_type: str, resolved_options: Optional[Mapping], judged: bool) -> dict:
+def has_verdict(criterion_type: str, resolved_options: Optional[Mapping]) -> bool:
+    """Whether a criterion has its OWN verdict — THE predicate (``CriterionInput.has_verdict``
+    asks it): a property of its resolved answer, never of ``score``. A rating (llm, text, cv,
+    detector), a hits count and a label yesno always have one; a label choice / levels only with
+    ``pass.labels``. Without one the criterion reports its answer with score and verdict null,
+    so it can neither count toward the overall nor be a ``depends_on`` target."""
+    return pass_block(criterion_type, resolved_options) is not None
+
+
+def rating_pass(criterion_type: str, resolved_options: Optional[Mapping]) -> dict:
     """The rating pass block a rating verdict is computed under: the criterion's when it is a
-    judged rating, else ``DEFAULT_RATING_PASS`` (a rating judged then withheld under ``score:
-    false``, the box gate's default)."""
-    block = pass_block(criterion_type, resolved_options, judged)
+    rating, else ``DEFAULT_RATING_PASS`` (a hits or label answer has no rating block — the box
+    gate's default)."""
+    block = pass_block(criterion_type, resolved_options)
     if block is None or "marginal_min" not in block:
         return dict(DEFAULT_RATING_PASS)
     return block
@@ -114,8 +124,8 @@ def labels_of(answer: Any) -> Optional[list[str]]:
 
 
 def pass_indexes(answer: Any, block: Optional[Mapping]) -> Optional[list[int]]:
-    """The indexes of a judged label answer's pass labels (its resolved ``pass.labels`` —
-    canonical texts, so equality matches); None when unjudged or off a label."""
+    """The indexes of a label answer's pass labels (its resolved ``pass.labels`` — canonical
+    texts, so equality matches); None without a verdict or off a label."""
     labels = labels_of(answer)
     if labels is None or block is None or block.get("labels") is None:
         return None
@@ -123,14 +133,14 @@ def pass_indexes(answer: Any, block: Optional[Mapping]) -> Optional[list[int]]:
     return [i for i, label in enumerate(labels) if label in wanted]
 
 
-def reporting(criterion_type: str, resolved_options: Optional[Mapping], judged: bool) -> dict:
+def reporting(criterion_type: str, resolved_options: Optional[Mapping]) -> dict:
     """What reporting and combining a criterion's units needs, from its RESOLVED options:
     ``{"block", "labels", "options", "pass_indexes"}`` — the pass block (:func:`pass_block`;
-    None unjudged), a label answer's labels (None otherwise), the text options a text hits
-    verdict reads (:func:`judge_hits_text`; None off text) and a judged label's pass indexes."""
+    None without a verdict), a label answer's labels (None otherwise), the text options a text
+    hits verdict reads (:func:`judge_hits_text`; None off text) and a label's pass indexes."""
     resolved_options = resolved_options or {}
     answer = resolved_options.get("answer") if criterion_type in ANSWER_TYPES_BY_CRITERION else None
-    block = pass_block(criterion_type, resolved_options, judged)
+    block = pass_block(criterion_type, resolved_options)
     return {
         "block": block,
         "labels": labels_of(answer),
@@ -149,14 +159,10 @@ def _lines(unit_type: str, block: Optional[Mapping]) -> list[Fraction]:
     return []
 
 
-def hits_need(resolved_answer: Optional[Mapping], aggregate: Mapping[str, Any], judged: bool) -> Optional[int]:
-    """The count from which on every value is ONE answer, "C or more": judged
-    with no ``mean`` level, ``pass.min``; judged under a mean, None (a mean moves with any
-    member's true count); unjudged, ``up_to`` (None when not sent: the number itself)."""
-    if judged:
-        if "mean" in (aggregate or {}).values():
-            return None
-        block = _field(resolved_answer, "pass") or {}
-        return int(block.get("min") if block.get("min") is not None else HITS_DEFAULT_PASS_MIN)
+def hits_need(resolved_answer: Optional[Mapping]) -> Optional[int]:
+    """The count from which on every value is ONE answer, "C or more", for an llm hits answer:
+    its ``up_to`` when sent, else None — every count read in full (nothing is lost; the verdict
+    is read from that count). ``up_to`` is at or above ``pass.min`` and never under a mean level
+    (both refused at submit), so the "up_to or more" bucket always sits on the PASS side."""
     up_to = _field(resolved_answer, "up_to")
     return None if up_to is None else int(up_to)

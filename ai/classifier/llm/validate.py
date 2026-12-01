@@ -182,8 +182,9 @@ def _match(texts: tuple[str, ...], answer: Mapping[str, Any]) -> int:
 def label_validator(name: str, answer: Mapping[str, Any], judged: bool):
     """A ``call_model`` validator for a label answer's reasoned call
     (label ``answer/<name>`` or ``escalate_answer/<name>``): ``answer`` is
-    the RESOLVED ``options.answer`` and ``judged`` the criterion's
-    ``score``.
+    the RESOLVED ``options.answer`` and ``judged`` whether it has a verdict
+    (``units.has_verdict`` — a choice / levels without ``pass.labels`` has
+    none), never the criterion's ``score``.
 
     The model's ``answer`` (``_answer_texts``, each spelling in turn) is
     matched to a label by ``llm.answers.match_label`` (``label_key``
@@ -191,8 +192,8 @@ def label_validator(name: str, answer: Mapping[str, Any], judged: bool):
     ':' at the ends ignored; no fuzzy matching);
     the confidence is :func:`clamp_confidence`'s. Judged: score
     ``SCORE_HI`` when the label is in ``pass.labels``, else ``SCORE_LO``, and
-    the verdict from it (PASS / FAIL — ``units.judge_label``); unjudged: both
-    None.
+    the verdict from it (PASS / FAIL — ``units.judge_label``); without a
+    verdict: both None.
 
     Returns ``{score, verdict, confidence, reason, stated_defaulted, label,
     index}`` (``label`` the canonical text).
@@ -250,16 +251,15 @@ def _count(value: Any) -> int:
     raise ValueError(f"'count' must be a whole number, got {str(value)[:60]}")
 
 
-def hits_validator(name: str, answer: Mapping[str, Any], judged: bool):
+def hits_validator(name: str, answer: Mapping[str, Any]):
     """A ``call_model`` validator for a hits answer's reasoned call (label ``answer/<name>``
-    or ``escalate_answer/<name>``): ``answer`` is the RESOLVED ``options.answer`` and
-    ``judged`` the criterion's ``score``.
+    or ``escalate_answer/<name>``): ``answer`` is the RESOLVED ``options.answer``.
 
     The model's ``count`` must be a whole number (:func:`_count` — ``3``, ``3.0`` and ``"3"``
     are 3); anything else is a retry, never made up. The confidence is
-    :func:`clamp_confidence`'s. Judged: ``units.judge_hits_llm`` against ``pass.min`` (PASS
-    ``SCORE_HI`` / FAIL ``SCORE_LO``); unjudged: score and verdict None. A stated count is
-    exact: it states no cap.
+    :func:`clamp_confidence`'s. The verdict (a hits answer always has one):
+    ``units.judge_hits_llm`` against ``pass.min`` (PASS ``SCORE_HI`` / FAIL ``SCORE_LO``). A
+    stated count is exact: it states no cap.
 
     Returns ``{score, verdict, confidence, reason, stated_defaulted, count}``.
 
@@ -267,7 +267,7 @@ def hits_validator(name: str, answer: Mapping[str, Any], judged: bool):
         ValueError: Not an object with a whole-number ``count`` (``call_model`` retries, then
             ``AnswerUnparsed``).
     """
-    block = units.pass_block("llm", {"answer": answer}, judged)
+    block = units.pass_block("llm", {"answer": answer})
 
     def _validate(raw: Any) -> dict:
         if not isinstance(raw, dict) or "count" not in raw:
@@ -275,9 +275,7 @@ def hits_validator(name: str, answer: Mapping[str, Any], judged: bool):
         count = _count(raw["count"])
         confidence, stated_defaulted = clamp_confidence(raw)
         reason = raw.get("reason")
-        score = verdict = None
-        if block is not None:
-            score, verdict = units.judge_hits_llm(count, block)
+        score, verdict = units.judge_hits_llm(count, block)
         return {
             "score": score,
             "verdict": verdict,

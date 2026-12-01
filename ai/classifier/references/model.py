@@ -38,7 +38,7 @@ name. ``input.key`` is the ONE part of a ready record that changes: PATCH
 found, not what it teaches.
 
 ``expected`` is ``{score, verdict, reason, source: caller | pipeline}`` (None
-for a ``score: false`` criterion, or when nothing answered it); ``observed``
+when nothing answered it); ``observed``
 is what the pipeline itself answered (None when the caller supplied
 everything and it did not run); ``regions`` are in ORIGINAL page pixels;
 ``region_source`` is ``caller`` | ``pipeline`` | ``whole_page``.

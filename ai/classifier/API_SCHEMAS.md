@@ -1221,7 +1221,7 @@ Response `200` (`application/json`):
             "defaults": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The resolved pass block when judged and unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+              "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
             },
             "rules": {
               "type": "array",
@@ -1232,7 +1232,7 @@ Response `200` (`application/json`):
             "aggregate": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged})"
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
             },
             "judging": {
               "type": "object",
@@ -1310,7 +1310,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1362,7 +1362,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1414,7 +1414,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1475,7 +1475,7 @@ Response `200` (`application/json`):
             "defaults": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The resolved pass block when judged and unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+              "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
             },
             "rules": {
               "type": "array",
@@ -1486,7 +1486,7 @@ Response `200` (`application/json`):
             "aggregate": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged})"
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
             },
             "judging": {
               "type": "object",
@@ -1564,7 +1564,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1616,7 +1616,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1668,7 +1668,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1729,7 +1729,7 @@ Response `200` (`application/json`):
             "defaults": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The resolved pass block when judged and unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+              "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
             },
             "rules": {
               "type": "array",
@@ -1740,7 +1740,7 @@ Response `200` (`application/json`):
             "aggregate": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged})"
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
             },
             "judging": {
               "type": "object",
@@ -1818,7 +1818,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1870,7 +1870,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -1922,7 +1922,7 @@ Response `200` (`application/json`):
                     "defaults": {
                       "type": "object",
                       "additionalProperties": true,
-                      "description": "What resolve() fills in when judged and unset (yesno: pass {labels: [\"yes\"]})"
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
                     },
                     "readout": {
                       "type": "object",
@@ -2425,11 +2425,11 @@ Request body (`application/json`):
               {"type": "null"}
             ],
             "default": null,
-            "description": "Name of another SCORED criterion that must PASS first. Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
+            "description": "Name of another criterion that must PASS first — one with its own verdict (score: false is fine; a choice / levels without pass.labels has none). Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
           },
           "score": {
             "default": true,
-            "description": "false = report without judging: the criterion still produces regions — and an llm hits or label options.answer still reports its count or label (detail.answer), a text criterion its matches — but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that can produce neither geometry nor an answer to report.",
+            "description": "Whether the criterion counts toward the overall weighted score and verdict (default true). false leaves it out of the overall and changes nothing else: it is evaluated, judged and reported exactly as with true — its score, verdict, confidence, detail.unit, any detail.answer and regions. Required (false) by a label choice / levels without pass.labels, which has no verdict to count.",
             "type": "boolean"
           },
           "options": {
@@ -2559,7 +2559,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_jobs"}
 ```
 
-Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId`
 
@@ -2571,7 +2571,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_job"}
 ```
 
-Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`scored_mean_entry`](#def-scored_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId/progress`
 
@@ -2846,11 +2846,11 @@ Request body (`application/json`):
                   {"type": "null"}
                 ],
                 "default": null,
-                "description": "Name of another SCORED criterion that must PASS first. Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
+                "description": "Name of another criterion that must PASS first — one with its own verdict (score: false is fine; a choice / levels without pass.labels has none). Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
               },
               "score": {
                 "default": true,
-                "description": "false = report without judging: the criterion still produces regions — and an llm hits or label options.answer still reports its count or label (detail.answer), a text criterion its matches — but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that can produce neither geometry nor an answer to report.",
+                "description": "Whether the criterion counts toward the overall weighted score and verdict (default true). false leaves it out of the overall and changes nothing else: it is evaluated, judged and reported exactly as with true — its score, verdict, confidence, detail.unit, any detail.answer and regions. Required (false) by a label choice / levels without pass.labels, which has no verdict to count.",
                 "type": "boolean"
               },
               "options": {
@@ -4138,7 +4138,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "level": {"enum": ["pages", "documents"]},
     "from": {
       "type": ["string", "null"],
-      "description": "The member whose detail this is: the chosen one (any / worst / all, under `score: false` too), or the first under an unjudged mean of a rating or a label; null under a scored mean of a rating or a label, an llm hits judged mean / sum, and a text hits mean / sum"
+      "description": "The member whose detail this is: the chosen one (any / worst / all), or the first under a mean of a label without a verdict (a choice / levels without pass.labels); null under a mean of a rating or of a label with a verdict, an llm hits mean / sum, and a text hits mean / sum"
     },
     "values": {
       "type": "object",
@@ -4148,17 +4148,12 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "units": {
       "type": "object",
       "additionalProperties": {
-        "anyOf": [
-          {"type": "null"},
-          {
-            "allOf": [
-              {"$ref": "#/$defs/unit_detail"},
-              {"$ref": "#/$defs/unit_detail_values"}
-            ]
-          }
+        "allOf": [
+          {"$ref": "#/$defs/unit_detail"},
+          {"$ref": "#/$defs/unit_detail_values"}
         ]
       },
-      "description": "Each counted member's unit, by member label, as it was handed up: its detail.unit unchanged and — a member that is itself a level (a document over its pages) — its own members' under `units`, nested; null for a rating under score: false"
+      "description": "Each counted member's unit, by member label, as it was handed up: its detail.unit unchanged and — a member that is itself a level (a document over its pages) — its own members' under `units`, nested"
     }
   }
 }
@@ -4850,7 +4845,10 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         }
       ]
     },
-    "scored": {"type": "boolean", "description": "The criterion's `score` flag"},
+    "scored": {
+      "type": "boolean",
+      "description": "The criterion's `score` flag: whether it counts toward the overall weighted score and verdict — nothing else (a `score: false` criterion is judged and reported in full)"
+    },
     "score": {
       "type": ["number", "null"],
       "minimum": 1,
@@ -5065,7 +5063,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       }
     },
     {
-      "if": {"$ref": "#/$defs/scored_mean_entry"},
+      "if": {"$ref": "#/$defs/judged_mean_entry"},
       "then": {
         "properties": {
           "detail": {
@@ -5080,7 +5078,57 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         }
       }
     },
-    {"$ref": "#/$defs/unit_type_entry"}
+    {"$ref": "#/$defs/unit_type_entry"},
+    {
+      "description": "An answer with a verdict (every one but `no_verdict_entry`) reports its score and verdict on the entry and on every ok item, whatever `scored` says",
+      "if": {
+        "required": ["status"],
+        "properties": {
+          "status": {"const": "ok"}
+        },
+        "not": {"$ref": "#/$defs/no_verdict_entry"}
+      },
+      "then": {
+        "properties": {
+          "score": {"type": "number"},
+          "verdict": {"enum": ["PASS", "MARGINAL", "FAIL"]},
+          "items": {
+            "items": {
+              "if": {
+                "required": ["status"],
+                "properties": {
+                  "status": {"const": "ok"}
+                }
+              },
+              "then": {
+                "properties": {
+                  "score": {"type": "number"},
+                  "verdict": {"enum": ["PASS", "MARGINAL", "FAIL"]}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "An answer without a verdict (`no_verdict_entry`) reports no score or verdict",
+      "if": {"$ref": "#/$defs/no_verdict_entry"},
+      "then": {
+        "properties": {
+          "score": {"type": "null"},
+          "verdict": {"type": "null"},
+          "items": {
+            "items": {
+              "properties": {
+                "score": {"type": "null"},
+                "verdict": {"type": "null"}
+              }
+            }
+          }
+        }
+      }
+    }
   ]
 }
 ```
@@ -5125,11 +5173,11 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         {"type": "null"}
       ],
       "default": null,
-      "description": "Name of another SCORED criterion that must PASS first. Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
+      "description": "Name of another criterion that must PASS first — one with its own verdict (score: false is fine; a choice / levels without pass.labels has none). Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
     },
     "score": {
       "default": true,
-      "description": "false = report without judging: the criterion still produces regions — and an llm hits or label options.answer still reports its count or label (detail.answer), a text criterion its matches — but is excluded from the weighted score and the verdict, and its score / verdict / confidence are null. Refused for a criterion that can produce neither geometry nor an answer to report.",
+      "description": "Whether the criterion counts toward the overall weighted score and verdict (default true). false leaves it out of the overall and changes nothing else: it is evaluated, judged and reported exactly as with true — its score, verdict, confidence, detail.unit, any detail.answer and regions. Required (false) by a label choice / levels without pass.labels, which has no verdict to count.",
       "type": "boolean"
     },
     "options": {"default": null, "description": "Type-specific options; see GET /criterion-types."}
@@ -5286,7 +5334,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$comment": "generated from analysis.result_specs.specs()['cv'] — do not edit",
-  "description": "The `detail` of a criterion answered by `cv`, in the full shape (`detail_cv`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) -- or null (skipped, errored)",
+  "description": "The `detail` of a criterion answered by `cv`, in the full shape (`detail_cv`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; `mean` too for a label without a verdict) -- or null (skipped, errored)",
   "anyOf": [
     {"type": "null"},
     {
@@ -5324,7 +5372,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": "number",
-      "description": "The headline number: under a scored `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
+      "description": "The headline number: under a `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
     },
     "detector": {"type": "string", "description": "The OpenCV function that ran"},
     "measurements": {
@@ -5352,11 +5400,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": true
     },
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5373,7 +5418,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['cv'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `cv` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `cv` criterion aggregated by a judged `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": [
     "metric",
@@ -5389,7 +5434,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": "number",
-      "description": "The headline number: under a scored `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
+      "description": "The headline number: under a `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
     },
     "detector": {"type": "string", "description": "The OpenCV function that ran"},
     "thresholds": {
@@ -5408,11 +5453,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": true
     },
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5436,17 +5478,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": "number",
-      "description": "The headline number: under a scored `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
+      "description": "The headline number: under a `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
     },
     "detector_matches": {"type": "integer", "description": "Boxes found at or above min_score"},
     "best_score": {"type": "number", "description": "The best box's confidence, 0-1; 0 when none"},
     "min_score": {"type": "number", "description": "The confidence floor used"},
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5463,22 +5502,19 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['detector'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `detector` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `detector` criterion aggregated by a judged `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": ["metric", "value", "min_score", "unit", "aggregate"],
   "properties": {
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": "number",
-      "description": "The headline number: under a scored `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
+      "description": "The headline number: under a `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
     },
     "min_score": {"type": "number", "description": "The confidence floor used"},
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5502,7 +5538,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": ["number", "null"],
-      "description": "The model's score, 1-10 — null for a `score: false` criterion, whose judgement is not reported; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer) judged: 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s)"
+      "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
     },
     "hint": {
       "type": "string",
@@ -5522,13 +5558,13 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": true
     },
     "confidence": {
-      "type": ["object", "null"],
-      "description": "How sure the model was, measured per models.yaml `confidence.method` (llm.confidence): `{method, source: logprobs | sampling | stated | readout, headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: {\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, unresolved: [{values, mass}], samples: null | {asked, answered, agreement, stated_mean}, note}` — the distribution keys are null when source is `stated`; under options.mode 'fast' method and source are `readout` (the one-token readout's digit probabilities, score = digit + 1), `stated` is null, headline is `readout` (or `calibrated` after the entry's fast.calibration.rating), and the block adds `unseen_bound` (an estimate of what the digits missing from the top-k hold); under options.mode 'adaptive' it is the readout's block when the readout stood and the escalation model's measured block when it escalated; the whole block is null for a `score: false` criterion (present only when the answer is the 1-10 rating (options.answer unset or rating))",
+      "type": "object",
+      "description": "How sure the model was, measured per models.yaml `confidence.method` (llm.confidence): `{method, source: logprobs | sampling | stated | readout, headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: {\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, unresolved: [{values, mass}], samples: null | {asked, answered, agreement, stated_mean}, note}` — the distribution keys are null when source is `stated`; under options.mode 'fast' method and source are `readout` (the one-token readout's digit probabilities, score = digit + 1), `stated` is null, headline is `readout` (or `calibrated` after the entry's fast.calibration.rating), and the block adds `unseen_bound` (an estimate of what the digits missing from the top-k hold); under options.mode 'adaptive' it is the readout's block when the readout stood and the escalation model's measured block when it escalated (present only when the answer is the 1-10 rating (options.answer unset or rating))",
       "additionalProperties": true
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence; kept under `mean` and under `score: false` (a count or a label, not a judgement) (present only when options.answer is hits or label)"
+      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits or label)"
     },
     "mode": {
       "type": "string",
@@ -5536,12 +5572,12 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "escalation": {
       "type": "object",
-      "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's confidence (null when the readout was incomplete / capped, and under `score: false` for the 1-10 rating; a hits or label answer keeps it — unjudged it is its count's or label's own probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false; under `score: false` an unparseable answer is not quoted), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, count, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict under `score: false` — confidence too for the rating; `label` a label answer's label, `count` a hits answer's count, null otherwise) (present only when options.mode was 'adaptive')",
+      "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's confidence (null when the readout was incomplete / capped; a label without a verdict — a choice / levels without pass.labels — its label's own probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, count, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict for a label without a verdict; `label` a label answer's label, `count` a hits answer's count, null otherwise) (present only when options.mode was 'adaptive')",
       "additionalProperties": true
     },
     "escalations": {
       "type": "object",
-      "description": "What the adaptive mode did across the pages this result covers: `{units, escalated, escalation_failed, readout_failed, why: {confidence, incomplete, cap}, models, summary}` — `units` the pages counted (a unit counts itself, units 1; an aggregate sums its members', so a criterion's are its documents' pages added; an errored or skipped unit is excluded, as from the aggregate's `values`), `escalated` those the escalation model answered, `escalation_failed` those whose escalation failed (the readout's answer stood), `readout_failed` those whose readout could not be read (incomplete / capped — each escalated), `why` each page that escalated or tried to, by reason (they add up to escalated + escalation_failed), `models` the escalation model ids that answered, `summary` e.g. 'escalated on 2 of 5 pages' (+ ' and 1 escalation failed'). Rebuilt at every aggregate level from all its members, under every rule (never one member's), and kept under `mean` and under `score: false` (counts, not a judgement) (present only when options.mode was 'adaptive')",
+      "description": "What the adaptive mode did across the pages this result covers: `{units, escalated, escalation_failed, readout_failed, why: {confidence, incomplete, cap}, models, summary}` — `units` the pages counted (a unit counts itself, units 1; an aggregate sums its members', so a criterion's are its documents' pages added; an errored or skipped unit is excluded, as from the aggregate's `values`), `escalated` those the escalation model answered, `escalation_failed` those whose escalation failed (the readout's answer stood), `readout_failed` those whose readout could not be read (incomplete / capped — each escalated), `why` each page that escalated or tried to, by reason (they add up to escalated + escalation_failed), `models` the escalation model ids that answered, `summary` e.g. 'escalated on 2 of 5 pages' (+ ' and 1 escalation failed'). Rebuilt at every aggregate level from all its members, under every rule (never one member's), and kept under `mean` (present only when options.mode was 'adaptive')",
       "additionalProperties": true
     },
     "reference": {
@@ -5550,11 +5586,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": true
     },
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5571,14 +5604,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['llm'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `llm` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `llm` criterion aggregated by a judged `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": ["metric", "value", "model", "image_sent", "unit", "aggregate"],
   "properties": {
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": ["number", "null"],
-      "description": "The model's score, 1-10 — null for a `score: false` criterion, whose judgement is not reported; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer) judged: 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s)"
+      "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
     },
     "hint": {
       "type": "string",
@@ -5594,7 +5627,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence; kept under `mean` and under `score: false` (a count or a label, not a judgement) (present only when options.answer is hits or label)"
+      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits or label)"
     },
     "mode": {
       "type": "string",
@@ -5602,15 +5635,12 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "escalations": {
       "type": "object",
-      "description": "What the adaptive mode did across the pages this result covers: `{units, escalated, escalation_failed, readout_failed, why: {confidence, incomplete, cap}, models, summary}` — `units` the pages counted (a unit counts itself, units 1; an aggregate sums its members', so a criterion's are its documents' pages added; an errored or skipped unit is excluded, as from the aggregate's `values`), `escalated` those the escalation model answered, `escalation_failed` those whose escalation failed (the readout's answer stood), `readout_failed` those whose readout could not be read (incomplete / capped — each escalated), `why` each page that escalated or tried to, by reason (they add up to escalated + escalation_failed), `models` the escalation model ids that answered, `summary` e.g. 'escalated on 2 of 5 pages' (+ ' and 1 escalation failed'). Rebuilt at every aggregate level from all its members, under every rule (never one member's), and kept under `mean` and under `score: false` (counts, not a judgement) (present only when options.mode was 'adaptive')",
+      "description": "What the adaptive mode did across the pages this result covers: `{units, escalated, escalation_failed, readout_failed, why: {confidence, incomplete, cap}, models, summary}` — `units` the pages counted (a unit counts itself, units 1; an aggregate sums its members', so a criterion's are its documents' pages added; an errored or skipped unit is excluded, as from the aggregate's `values`), `escalated` those the escalation model answered, `escalation_failed` those whose escalation failed (the readout's answer stood), `readout_failed` those whose readout could not be read (incomplete / capped — each escalated), `why` each page that escalated or tried to, by reason (they add up to escalated + escalation_failed), `models` the escalation model ids that answered, `summary` e.g. 'escalated on 2 of 5 pages' (+ ' and 1 escalation failed'). Rebuilt at every aggregate level from all its members, under every rule (never one member's), and kept under `mean` (present only when options.mode was 'adaptive')",
       "additionalProperties": true
     },
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5649,11 +5679,11 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": "number",
-      "description": "The headline number: under a scored `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
+      "description": "The headline number: under a `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
     },
     "found": {
       "type": "boolean",
-      "description": "Whether count reached answer.pass.min (unjudged, or a rating answer: 1)"
+      "description": "Whether count reached answer.pass.min (a rating answer: 1)"
     },
     "count": {
       "type": "number",
@@ -5676,7 +5706,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "case_sensitive": {"type": "boolean", "description": "Whether matching was case-sensitive"},
     "pass_min": {
       "type": ["integer", "null"],
-      "description": "answer.pass.min — the hits a judged hits answer needs to PASS; null unjudged (score: false) and for a rating answer"
+      "description": "answer.pass.min — the hits a hits answer needs to PASS; null for a rating answer"
     },
     "fuzzy_threshold": {
       "type": ["number", "null"],
@@ -5699,11 +5729,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "description": "Items the hits landed on (present only when options.scope is document)"
     },
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5720,7 +5747,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 {
   "$comment": "generated from analysis.result_specs.specs()['text'], the stable keys a `mean` keeps — do not edit",
   "type": "object",
-  "description": "`detail` of a `text` criterion aggregated by a scored `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
+  "description": "`detail` of a `text` criterion aggregated by a judged `mean` (and kept whole by a documents-level any / worst / all that chose a document whose pages it aggregated): only the stable keys, the rebuilt keys (from every member), `metric`, `value` (the members' mean) and `aggregate`",
   "additionalProperties": false,
   "required": [
     "metric",
@@ -5737,14 +5764,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": "number",
-      "description": "The headline number: under a scored `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
+      "description": "The headline number: under a `mean` of a rating, the mean of the members' values; under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen member's"
     },
     "mode": {"type": "string", "description": "The match mode used"},
     "pattern": {"type": "string", "description": "What was searched for"},
     "case_sensitive": {"type": "boolean", "description": "Whether matching was case-sensitive"},
     "pass_min": {
       "type": ["integer", "null"],
-      "description": "answer.pass.min — the hits a judged hits answer needs to PASS; null unjudged (score: false) and for a rating answer"
+      "description": "answer.pass.min — the hits a hits answer needs to PASS; null for a rating answer"
     },
     "fuzzy_threshold": {
       "type": ["number", "null"],
@@ -5759,11 +5786,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "description": "What joined the pages (present only when options.scope is document)"
     },
     "unit": {
-      "anyOf": [
-        {"$ref": "#/$defs/unit_detail"},
-        {"type": "null"}
-      ],
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. Null for a rating under `score: false` (the judgement is withheld)."
+      "$ref": "#/$defs/unit_detail",
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -5804,7 +5828,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$comment": "generated from analysis.result_specs.specs()['detector'] — do not edit",
-  "description": "The `detail` of a criterion answered by `detector`, in the full shape (`detail_detector`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) -- or null (skipped, errored)",
+  "description": "The `detail` of a criterion answered by `detector`, in the full shape (`detail_detector`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; `mean` too for a label without a verdict) -- or null (skipped, errored)",
   "anyOf": [
     {"type": "null"},
     {
@@ -5956,11 +5980,11 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "censored": {
       "type": "boolean",
-      "description": "The count is a lower bound ('9 or more'): the readout's 'C or more' bucket, at or above everything the judgement (or up_to) needs; under mean / sum, when any member's is."
+      "description": "The count is a lower bound ('9 or more'): the readout's 'C or more' bucket (up_to, or the one-digit path's 9), at or above pass.min; under mean / sum, when any member's is."
     },
     "confidence": {
       "type": "integer",
-      "description": "0-100. A readout, judged: 100 × the probability on the verdict's side (may be under 50); score: false: 100 × the count's own bucket; a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean / sum the members' lowest (a text hits sum's rule)."
+      "description": "0-100. A readout: 100 × the probability on the verdict's side (may be under 50); a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean / sum the members' lowest (a text hits sum's rule)."
     },
     "source": {
       "type": "string",
@@ -6067,8 +6091,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "description": "P(count): the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else an interval holding the mass somewhere inside — the unit's own, every bucket kept; one point for a text search or a stated count. (present only when a unit (an aggregate level reports its rule's result only))"
     },
     "bands": {
-      "type": ["object", "null"],
-      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. Null when unjudged (score: false). llm: PASS, FAIL, unsettled — P(count >= pass.min); text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict. (present only when a unit (an aggregate level reports its rule's result only))",
+      "type": "object",
+      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. llm: PASS, FAIL, unsettled — P(count >= pass.min); text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict. (present only when a unit (an aggregate level reports its rule's result only))",
       "additionalProperties": true
     },
     "rule": {
@@ -6339,6 +6363,28 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-judged_mean_entry"></a>`judged_mean_entry`
+
+```json
+{
+  "description": "Holds for a criterion entry with a verdict (not `no_verdict_entry` — `score` plays no part) whose `detail` was aggregated by `mean` or `sum`: it combines its members and keeps no one member's detail, so `from` is null (analysis.aggregate.aggregate_level)",
+  "not": {"$ref": "#/$defs/no_verdict_entry"},
+  "properties": {
+    "detail": {
+      "required": ["aggregate"],
+      "properties": {
+        "aggregate": {
+          "required": ["rule"],
+          "properties": {
+            "rule": {"enum": ["mean", "sum"]}
+          }
+        }
+      }
+    }
+  }
+}
+```
+
 ### <a id="def-label_answer_detail"></a>`label_answer_detail`
 
 ```json
@@ -6374,7 +6420,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "confidence": {
       "type": "integer",
-      "description": "0-100. A readout, judged: 100 × the probability on the verdict's side; score: false: 100 × the label's probability; a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean the mixture's, the same way."
+      "description": "0-100. A readout: 100 × the probability on the verdict's side — without a verdict (a choice / levels without pass.labels) 100 × the label's probability; a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean the mixture's, the same way."
     },
     "source": {
       "type": "string",
@@ -6426,7 +6472,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "kind": {"type": "string", "description": "yesno, choice or levels."},
     "point": {
       "type": "string",
-      "description": "The label the verdict was judged from (judged: the most probable label on the verdict's side; unjudged: the most probable)."
+      "description": "The label the verdict was judged from (the most probable label on the verdict's side; without a verdict — a choice / levels without pass.labels — the most probable)."
     },
     "distribution": {
       "type": "object",
@@ -6435,7 +6481,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "bands": {
       "type": ["object", "null"],
-      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. Null when unjudged (score: false). PASS, FAIL — P(pass), which PASSes over 0.5 (rounded first): a unit's own, the kept member's (any / worst), the mixture's (mean).",
+      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. PASS, FAIL — P(pass), which PASSes over 0.5 (rounded first): a unit's own, the kept member's (any / worst), the mixture's (mean). Null for a choice / levels without pass.labels (no verdict).",
       "additionalProperties": true
     },
     "rule": {
@@ -6794,7 +6840,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "`detail.aggregate` of an llm detail in the stable-keys shape: `mean_detail_aggregate`, or an llm hits answer's judged `sum` (`from` null)",
+  "description": "`detail.aggregate` of an llm detail in the stable-keys shape: `mean_detail_aggregate`, or an llm hits answer's `sum` (`from` null)",
   "anyOf": [
     {"$ref": "#/$defs/mean_detail_aggregate"},
     {
@@ -6813,7 +6859,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$comment": "generated from analysis.result_specs.specs()['llm'] — do not edit",
-  "description": "The `detail` of a criterion answered by `llm`, in the full shape (`detail_llm`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) -- or null (skipped, errored)",
+  "description": "The `detail` of a criterion answered by `llm`, in the full shape (`detail_llm`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; `mean` too for a label without a verdict) -- or null (skipped, errored)",
   "anyOf": [
     {"type": "null"},
     {
@@ -6944,7 +6990,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$ref": "#/$defs/aggregate_block",
-  "description": "`detail.aggregate` of a detail in the stable-keys shape: a scored `mean`'s (rule `mean`, `from` null), or a documents-level any / worst / all that kept whole the chosen document's own answer, a pages-level `mean`, and names it in `from` (analysis.aggregate.aggregate_level)",
+  "description": "`detail.aggregate` of a detail in the stable-keys shape: a judged `mean`'s (rule `mean`, `from` null), or a documents-level any / worst / all that kept whole the chosen document's own answer, a pages-level `mean`, and names it in `from` (analysis.aggregate.aggregate_level)",
   "anyOf": [
     {
       "properties": {
@@ -7171,6 +7217,29 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-no_verdict_entry"></a>`no_verdict_entry`
+
+```json
+{
+  "description": "Holds for a criterion entry whose answer has no verdict of its own: a label choice / levels without pass.labels (`options_used.answer.pass` null), accepted only with `score: false` — its score and verdict are null (api.schemas.CriterionInput.has_verdict)",
+  "required": ["options_used"],
+  "properties": {
+    "options_used": {
+      "required": ["answer"],
+      "properties": {
+        "answer": {
+          "required": ["type", "pass"],
+          "properties": {
+            "type": {"const": "label"},
+            "pass": {"type": "null"}
+          }
+        }
+      }
+    }
+  }
+}
+```
+
 ### <a id="def-ocr_layer"></a>`ocr_layer`
 
 ```json
@@ -7296,8 +7365,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "description": "P(score): the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else an interval holding the mass somewhere inside — the unit's own, every bucket kept; one point when nothing was measured (a stated answer, a cv / detector score). (present only when a unit (an aggregate level reports its rule's result only))"
     },
     "bands": {
-      "type": ["object", "null"],
-      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. Null when unjudged (score: false). PASS, MARGINAL (absent when the block has no MARGINAL band), FAIL, unsettled. (present only when a unit (an aggregate level reports its rule's result only))",
+      "type": "object",
+      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. PASS, MARGINAL (absent when the block has no MARGINAL band), FAIL, unsettled. (present only when a unit (an aggregate level reports its rule's result only))",
       "additionalProperties": true
     },
     "rule": {
@@ -7508,28 +7577,6 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
-### <a id="def-scored_mean_entry"></a>`scored_mean_entry`
-
-```json
-{
-  "description": "Holds for a scored criterion entry whose `detail` was aggregated by `mean` or `sum`: it combines its members and keeps no one member's detail, so `from` is null (analysis.aggregate.aggregate_level)",
-  "properties": {
-    "scored": {"const": true},
-    "detail": {
-      "required": ["aggregate"],
-      "properties": {
-        "aggregate": {
-          "required": ["rule"],
-          "properties": {
-            "rule": {"enum": ["mean", "sum"]}
-          }
-        }
-      }
-    }
-  }
-}
-```
-
 ### <a id="def-text_detail"></a>`text_detail`
 
 ```json
@@ -7643,7 +7690,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$comment": "generated from analysis.result_specs.specs()['text'] — do not edit",
-  "description": "The `detail` of a criterion answered by `text`, in the full shape (`detail_text`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; every rule under `score: false`) or a hits `mean` / `sum`'s whole match record -- or null (skipped, errored)",
+  "description": "The `detail` of a criterion answered by `text`, in the full shape (`detail_text`) -- a unit's own, a member's kept whole by an aggregate (any / worst / all; `mean` too for a label without a verdict) or a hits `mean` / `sum`'s whole match record -- or null (skipped, errored)",
   "anyOf": [
     {"type": "null"},
     {
@@ -7716,7 +7763,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL — and never `units`. An aggregate level carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up)",
+  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up)",
   "allOf": [
     {
       "if": {
@@ -7742,37 +7789,27 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
             }
           },
           "bands": {
-            "anyOf": [
-              {"type": "null"},
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["PASS", "FAIL", "unsettled"],
-                "properties": {
-                  "PASS": {"type": "number", "minimum": 0, "maximum": 1},
-                  "MARGINAL": {"type": "number", "minimum": 0, "maximum": 1},
-                  "FAIL": {"type": "number", "minimum": 0, "maximum": 1},
-                  "unsettled": {"type": "number", "minimum": 0, "maximum": 1}
-                }
-              }
-            ]
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["PASS", "FAIL", "unsettled"],
+            "properties": {
+              "PASS": {"type": "number", "minimum": 0, "maximum": 1},
+              "MARGINAL": {"type": "number", "minimum": 0, "maximum": 1},
+              "FAIL": {"type": "number", "minimum": 0, "maximum": 1},
+              "unsettled": {"type": "number", "minimum": 0, "maximum": 1}
+            }
           },
           "rule": {"enum": ["any", "worst", "mean"]},
           "units": {
             "type": "object",
             "additionalProperties": {
-              "anyOf": [
-                {"type": "null"},
+              "allOf": [
+                {"$ref": "#/$defs/unit_detail"},
+                {"$ref": "#/$defs/unit_detail_values"},
                 {
-                  "allOf": [
-                    {"$ref": "#/$defs/unit_detail"},
-                    {"$ref": "#/$defs/unit_detail_values"},
-                    {
-                      "properties": {
-                        "type": {"const": "rating"}
-                      }
-                    }
-                  ]
+                  "properties": {
+                    "type": {"const": "rating"}
+                  }
                 }
               ]
             }
@@ -7806,37 +7843,27 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
             }
           },
           "bands": {
-            "anyOf": [
-              {"type": "null"},
-              {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["PASS", "FAIL"],
-                "properties": {
-                  "PASS": {"type": "number", "minimum": 0, "maximum": 1},
-                  "MARGINAL": {"type": "number", "minimum": 0, "maximum": 1},
-                  "FAIL": {"type": "number", "minimum": 0, "maximum": 1},
-                  "unsettled": {"type": "number", "minimum": 0, "maximum": 1}
-                }
-              }
-            ]
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["PASS", "FAIL"],
+            "properties": {
+              "PASS": {"type": "number", "minimum": 0, "maximum": 1},
+              "MARGINAL": {"type": "number", "minimum": 0, "maximum": 1},
+              "FAIL": {"type": "number", "minimum": 0, "maximum": 1},
+              "unsettled": {"type": "number", "minimum": 0, "maximum": 1}
+            }
           },
           "rule": {"enum": ["any", "worst", "mean", "sum"]},
           "units": {
             "type": "object",
             "additionalProperties": {
-              "anyOf": [
-                {"type": "null"},
+              "allOf": [
+                {"$ref": "#/$defs/unit_detail"},
+                {"$ref": "#/$defs/unit_detail_values"},
                 {
-                  "allOf": [
-                    {"$ref": "#/$defs/unit_detail"},
-                    {"$ref": "#/$defs/unit_detail_values"},
-                    {
-                      "properties": {
-                        "type": {"const": "hits"}
-                      }
-                    }
-                  ]
+                  "properties": {
+                    "type": {"const": "hits"}
+                  }
                 }
               ]
             }
@@ -7888,19 +7915,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 "units": {
                   "type": "object",
                   "additionalProperties": {
-                    "anyOf": [
-                      {"type": "null"},
+                    "allOf": [
+                      {"$ref": "#/$defs/unit_detail"},
+                      {"$ref": "#/$defs/unit_detail_values"},
                       {
-                        "allOf": [
-                          {"$ref": "#/$defs/unit_detail"},
-                          {"$ref": "#/$defs/unit_detail_values"},
-                          {
-                            "properties": {
-                              "type": {"const": "label"},
-                              "kind": {"const": "yesno"}
-                            }
-                          }
-                        ]
+                        "properties": {
+                          "type": {"const": "label"},
+                          "kind": {"const": "yesno"}
+                        }
                       }
                     ]
                   }
@@ -7920,19 +7942,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 "units": {
                   "type": "object",
                   "additionalProperties": {
-                    "anyOf": [
-                      {"type": "null"},
+                    "allOf": [
+                      {"$ref": "#/$defs/unit_detail"},
+                      {"$ref": "#/$defs/unit_detail_values"},
                       {
-                        "allOf": [
-                          {"$ref": "#/$defs/unit_detail"},
-                          {"$ref": "#/$defs/unit_detail_values"},
-                          {
-                            "properties": {
-                              "type": {"const": "label"},
-                              "kind": {"const": "choice"}
-                            }
-                          }
-                        ]
+                        "properties": {
+                          "type": {"const": "label"},
+                          "kind": {"const": "choice"}
+                        }
                       }
                     ]
                   }
@@ -7952,19 +7969,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 "units": {
                   "type": "object",
                   "additionalProperties": {
-                    "anyOf": [
-                      {"type": "null"},
+                    "allOf": [
+                      {"$ref": "#/$defs/unit_detail"},
+                      {"$ref": "#/$defs/unit_detail_values"},
                       {
-                        "allOf": [
-                          {"$ref": "#/$defs/unit_detail"},
-                          {"$ref": "#/$defs/unit_detail_values"},
-                          {
-                            "properties": {
-                              "type": {"const": "label"},
-                              "kind": {"const": "levels"}
-                            }
-                          }
-                        ]
+                        "properties": {
+                          "type": {"const": "label"},
+                          "kind": {"const": "levels"}
+                        }
                       }
                     ]
                   }
@@ -8077,7 +8089,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`) or null, its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) and a label's `kind` the option's kind; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `rule`, no `units`) — units.report / units.handed_up",
+  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) and a label's `kind` the option's kind; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `rule`, no `units`) — units.report / units.handed_up",
   "allOf": [
     {
       "properties": {
@@ -8086,23 +8098,13 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
             "unit": {
               "allOf": [
                 {
-                  "anyOf": [
-                    {"type": "null"},
-                    {
-                      "allOf": [
-                        {"$ref": "#/$defs/unit_detail"},
-                        {"$ref": "#/$defs/unit_detail_values"}
-                      ]
-                    }
+                  "allOf": [
+                    {"$ref": "#/$defs/unit_detail"},
+                    {"$ref": "#/$defs/unit_detail_values"}
                   ]
                 },
                 {
-                  "anyOf": [
-                    {"type": "null"},
-                    {
-                      "not": {"required": ["units"]}
-                    }
-                  ]
+                  "not": {"required": ["units"]}
                 }
               ]
             },
@@ -8110,14 +8112,9 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
               "properties": {
                 "units": {
                   "additionalProperties": {
-                    "anyOf": [
-                      {"type": "null"},
-                      {
-                        "allOf": [
-                          {"$ref": "#/$defs/unit_detail"},
-                          {"$ref": "#/$defs/unit_detail_values"}
-                        ]
-                      }
+                    "allOf": [
+                      {"$ref": "#/$defs/unit_detail"},
+                      {"$ref": "#/$defs/unit_detail_values"}
                     ]
                   }
                 }
@@ -8133,28 +8130,18 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                   "unit": {
                     "allOf": [
                       {
-                        "anyOf": [
-                          {"type": "null"},
-                          {
-                            "allOf": [
-                              {"$ref": "#/$defs/unit_detail"},
-                              {"$ref": "#/$defs/unit_detail_values"}
-                            ]
-                          }
+                        "allOf": [
+                          {"$ref": "#/$defs/unit_detail"},
+                          {"$ref": "#/$defs/unit_detail_values"}
                         ]
                       },
                       {
-                        "anyOf": [
-                          {"type": "null"},
-                          {
-                            "not": {
-                              "anyOf": [
-                                {"required": ["rule"]},
-                                {"required": ["units"]}
-                              ]
-                            }
-                          }
-                        ]
+                        "not": {
+                          "anyOf": [
+                            {"required": ["rule"]},
+                            {"required": ["units"]}
+                          ]
+                        }
                       }
                     ]
                   }
@@ -8689,7 +8676,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$ref": "#/$defs/aggregate_block",
-  "description": "`detail.aggregate` of a detail in the full shape: any rule, but not a scored `mean`'s (rule `mean` with `from` null) -- an unjudged (`score: false`) aggregate keeps its first member's whole detail under every rule, `mean` included, and `from` names it; any / worst / all always name the member kept (analysis.aggregate.aggregate_level)",
+  "description": "`detail.aggregate` of a detail in the full shape: any rule, but not a judged `mean`'s (rule `mean` with `from` null) -- a label without a verdict (a choice / levels without pass.labels) keeps its first member's whole detail under `mean`, and `from` names it; any / worst / all always name the member kept (analysis.aggregate.aggregate_level)",
   "if": {
     "required": ["rule"],
     "properties": {
@@ -8715,13 +8702,9 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "Holds for a criterion entry whose `detail` can only be in the full shape (or null), whatever its keys: `score: false` (an unjudged aggregate keeps a member's whole detail under every rule), or a documents-level any / worst / all when the `pages` rule is neither `mean` nor `sum` (null under `scope: \"document\"`) -- only a scored pages `mean` hands the documents level a stable-keys answer to keep whole (a document of one page passes its page's full detail through) (analysis.aggregate.aggregate_level)",
+  "description": "Holds for a criterion entry whose `detail` can only be in the full shape (or null), whatever its keys: a label without a verdict (`no_verdict_entry`: its `mean` keeps a member's whole detail), or a documents-level any / worst / all when the `pages` rule is neither `mean` nor `sum` (null under `scope: \"document\"`) -- only a judged pages `mean` hands the documents level a stable-keys answer to keep whole (a document of one page passes its page's full detail through) (analysis.aggregate.aggregate_level)",
   "anyOf": [
-    {
-      "properties": {
-        "scored": {"const": false}
-      }
-    },
+    {"$ref": "#/$defs/no_verdict_entry"},
     {
       "properties": {
         "detail": {

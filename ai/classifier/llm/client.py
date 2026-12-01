@@ -422,10 +422,8 @@ class LLMCallError(RuntimeError):
 
 class AnswerUnparsed(LLMCallError):
     """The ``MAX_LLM_RETRIES`` unparseable answers case of
-    :class:`LLMCallError`. Its message quotes the start of the model's last
-    answer — which can carry a verdict and a confidence — so a caller that
-    must not report a judgement (an adaptive ``score: false`` unit's
-    ``detail.escalation.error``) tells it apart by type."""
+    :class:`LLMCallError`, told apart by type. Its message quotes the start of
+    the model's last answer."""
 
 
 class ReadoutIncomplete(RuntimeError):

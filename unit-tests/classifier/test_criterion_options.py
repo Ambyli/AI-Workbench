@@ -180,12 +180,22 @@ def test_chains_are_fine():
     assert [c.depends_on for c in request.criteria] == [None, "a", "b"]
 
 
-def test_depending_on_an_unscored_criterion_is_refused():
-    message = _error(
+def test_depending_on_a_score_false_criterion_is_accepted():
+    """score: false only leaves the overall: the target still has its verdict, so it gates."""
+    request = _request(
         {"name": "where", "type": "text", "score": False},
         {"name": "b", "depends_on": "where"},
     )
-    assert "has score: false" in message
+    assert request.criteria[0].has_verdict() and request.criteria[1].depends_on == "where"
+
+
+def test_depending_on_a_criterion_without_a_verdict_is_refused():
+    choice = {"type": "label", "kind": "choice", "labels": ["a", "b"]}
+    message = _error(
+        {"name": "which", "score": False, "options": {"answer": choice}},
+        {"name": "b", "depends_on": "which"},
+    )
+    assert config.DEPENDS_ON_NO_VERDICT.format(name="b", target="which") in message
 
 
 @pytest.mark.parametrize(
@@ -197,8 +207,11 @@ def test_depending_on_an_unscored_criterion_is_refused():
          "options": {"fallback": "llm"}},                       # llm fallback, no boxes
     ],
 )
-def test_score_false_without_geometry_is_refused(criterion):
-    assert "cannot produce any geometry" in _error(criterion)
+def test_score_false_without_geometry_is_accepted(criterion):
+    """No geometry, no answer to report: score: false is still a judged, reported criterion — it
+    only leaves the overall (ZT-603), so the old "would return nothing" refusal is gone."""
+    c = _request(criterion).criteria[0]
+    assert c.score is False and c.has_verdict()
 
 
 def test_quality_with_the_box_loop_is_refused_before_the_geometry_rule():
@@ -282,8 +295,13 @@ def test_document_list_refusals(body, fragment):
           "options": {"answer": {"type": "hits", "up_to": 5}}}, ("sum", "sum")),
         ({"name": "x", "type": "llm", "options": {"answer": {"type": "label", "kind": "yesno"}}},
          ("worst", "worst")),
+        # score: false changes no default: a yesno has its verdict, so worst / worst; only a
+        # choice / levels without pass.labels (no verdict) defaults to mean / mean.
         ({"name": "x", "type": "llm", "score": False,
-          "options": {"answer": {"type": "label", "kind": "yesno"}}}, ("mean", "mean")),
+          "options": {"answer": {"type": "label", "kind": "yesno"}}}, ("worst", "worst")),
+        ({"name": "x", "type": "llm", "score": False,
+          "options": {"answer": {"type": "label", "kind": "levels", "levels": ["a", "b"]}}},
+         ("mean", "mean")),
     ],
 )
 def test_aggregate_defaults_follow_the_table(criterion, expected):

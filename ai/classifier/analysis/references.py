@@ -465,7 +465,7 @@ class JobReferences:
                                   note="this criterion was not in the submitted plan")
         if self.mode == "auto":
             return self._auto_guide(c, entry, options, item)
-        block = units.rating_pass(c.type, c.resolved_options(), c.score)
+        block = units.rating_pass(c.type, c.resolved_options())
         examples = [rejudged(e, block) for e in entry.get("examples") or []]
         matched = entry["matched"]
         rule = (
@@ -567,7 +567,7 @@ class JobReferences:
         by, value = entry["matched_by"], entry["matched"]
         target = value.casefold().strip()
         by_ref = self.plan.get("examples_by_key" if by == "key" else "examples") or {}
-        block = units.rating_pass(c.type, c.resolved_options(), c.score)
+        block = units.rating_pass(c.type, c.resolved_options())
         examples = []
         for match in record["matches"]:
             if match["confidence"] < REFERENCE_AUTO_MIN_CONFIDENCE:

@@ -340,7 +340,7 @@
       }
     }
   },
-  "text_blocks.png — locate without judging (score: false)": {
+  "text_blocks.png — left out of the overall (score: false)": {
     "criteria": {
       "has text": {
         "verdict": null,
@@ -536,7 +536,7 @@
       }
     }
   },
-  "photo_of_letter.png — locate without judging, mixed types": {
+  "photo_of_letter.png — left out of the overall, mixed types": {
     "criteria": {
       "Notice to Owner": {
         "verdict": null,

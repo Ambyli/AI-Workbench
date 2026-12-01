@@ -30,9 +30,14 @@ item's own per-criterion outcomes (each item's ``overall_score`` /
 document-scope ``text`` criterion has no per-item outcome, so the per-item
 pass lists it under ``excluded`` as not applicable.
 
-What counts: a criterion with ``score: true`` and ``status: "ok"``. Excluded:
+What counts: a criterion with ``score: true`` and ``status: "ok"``. ``score``
+means only "counts toward the overall" — read here, by the pipeline's
+``scored`` echo and by the submit check that a verdict-less answer cannot count
+(``CriterionInput._check_answer``), nowhere else; whether a criterion has its
+own verdict is its answer's (``CriterionInput.has_verdict``). Excluded:
 
-  * ``score: false``   — located, not judged;
+  * ``score: false``   — the caller left it out of the overall; it is still
+    evaluated, judged and reported in full;
   * ``status: "skipped"`` — not applicable, or its dependency did not pass;
     excluding it (rather than scoring it 1) is what keeps "not applicable"
     from dragging the document down for the wrong reason;
@@ -115,7 +120,7 @@ def compute_weighted_score(
             # A rating is normalised from ITS pass block (the identity at the default one); a
             # hits / label score (10 / 1, a text near miss 1-6) is on the default scale already.
             score = _criterion_score(c, o)
-            normalised = (units.normalised_score(score, units.rating_pass(c.type, c.resolved_options(), c.score))
+            normalised = (units.normalised_score(score, units.rating_pass(c.type, c.resolved_options()))
                           if c.answer_type() == "rating" else score)
             weight = exact(c.weight)
             rows[c.name] = (c, o, score, normalised, weight)

@@ -1041,11 +1041,11 @@ def annotate_case(result: CaseResult) -> list[str]:
 #   POST /assess   criteria = [{the amount-due line, type "llm", score: false,
 #                               options: {hint "presence", boxes true}}]
 #
-# `score: false` locates without judging. The service still makes the one
-# scoring call, because the enforcement loop gates on its presence score,
-# then clears the judgement from the result. The loop runs — ask on the gridded page, refine on a
-# zoomed crop, verify the crop — and returns every attempt. No judgement
-# is reported, only geometry: which attempt was accepted, its box, and every
+# `score: false` only keeps it out of the overall verdict (ZT-603: its
+# judgement is reported). The service makes the one scoring call, because the
+# enforcement loop gates on its presence score. The loop runs — ask on the gridded page, refine on a
+# zoomed crop, verify the crop — and returns every attempt. The report reads
+# the geometry: which attempt was accepted, its box, and every
 # rejected one. The report draws all of them on the original page (accepted
 # dotted and filled — the stroke every `llm` region gets — rejected dashed and
 # unfilled, straight from what the model said), plus a zoomed
@@ -1162,8 +1162,8 @@ def run_utility_bill_pipeline(
         path="/v1/classifier/assess",
         description=(
             "One /assess call with one `llm` criterion, score: false and "
-            "options.boxes on. The service makes the scoring call it gates on, "
-            "clears the judgement, and runs the enforcement loop: ask on the page with a labelled 0-1000 grid drawn on it, refine on "
+            "options.boxes on. The service makes the scoring call it gates on "
+            "(reported; score: false only leaves the overall) and runs the enforcement loop: ask on the page with a labelled 0-1000 grid drawn on it, refine on "
             "a zoomed crop of the original, verify the crop alone. Every attempt comes "
             "back; the accepted one is dotted and filled in the picture, rejected ones "
             "dashed and unfilled. "

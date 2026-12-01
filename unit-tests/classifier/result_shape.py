@@ -36,7 +36,8 @@ def whole_only_keys(spec) -> list:
     A detail with an ``aggregate`` block and none of these keys is in the
     stable-keys shape; any other is whole. Never tell them apart by the
     aggregate's rule alone: which shape a result gets follows both levels'
-    rules and ``score`` (``analysis.aggregate.aggregate_level``).
+    rules and whether the answer has a verdict -- never ``score``
+    (``analysis.aggregate.aggregate_level``).
 
     ``spec`` is a type's ``analysis.result_specs.ResultSpec``.
     """

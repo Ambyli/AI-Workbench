@@ -59,39 +59,47 @@ def test_kind_of():
     assert units.kind_of({"type": "hits"}) is None and units.kind_of(None) is None
 
 
-@pytest.mark.parametrize("criterion_type, options, judged, want", [
-    ("llm", {"answer": None}, True, {"min": 7, "marginal_min": 4}),
-    ("llm", {"answer": {"type": "rating", "pass": {"min": 8.5}}}, True, {"min": 8.5, "marginal_min": 4}),
-    ("llm", {"answer": {"type": "rating", "pass": {}}}, True, {"min": 7, "marginal_min": 4}),
-    ("llm", {"answer": {"type": "hits", "pass": None}}, True, {"min": 1}),
-    ("text", {"answer": {"type": "hits", "pass": {"min": 3}}}, True, {"min": 3}),
-    ("llm", {"answer": {"type": "label", "kind": "yesno", "pass": None}}, True, {"labels": ["yes"]}),
-    ("llm", {"answer": {"type": "label", "kind": "choice", "pass": {"labels": ["a"]}}}, True, {"labels": ["a"]}),
-    ("cv", {}, True, {"min": 7, "marginal_min": 4}),
-    ("detector", {}, True, {"min": 7, "marginal_min": 4}),
-    ("llm", {"answer": None}, False, None),
-    ("text", {"answer": {"type": "hits", "up_to": None}}, False, None),
+@pytest.mark.parametrize("criterion_type, options, want", [
+    ("llm", {"answer": None}, {"min": 7, "marginal_min": 4}),
+    ("llm", {"answer": {"type": "rating", "pass": {"min": 8.5}}}, {"min": 8.5, "marginal_min": 4}),
+    ("llm", {"answer": {"type": "rating", "pass": {}}}, {"min": 7, "marginal_min": 4}),
+    ("llm", {"answer": {"type": "rating", "pass": None}}, {"min": 7, "marginal_min": 4}),
+    ("llm", {"answer": {"type": "hits", "pass": None}}, {"min": 1}),
+    ("text", {"answer": {"type": "hits", "pass": {"min": 3}}}, {"min": 3}),
+    ("text", {"answer": {"type": "hits", "up_to": None}}, {"min": 1}),
+    ("llm", {"answer": {"type": "label", "kind": "yesno", "pass": None}}, {"labels": ["yes"]}),
+    ("llm", {"answer": {"type": "label", "kind": "choice", "pass": {"labels": ["a"]}}}, {"labels": ["a"]}),
+    ("cv", {}, {"min": 7, "marginal_min": 4}),
+    ("detector", {}, {"min": 7, "marginal_min": 4}),
+    # The one answer without a verdict: a choice / levels without pass.labels.
+    ("llm", {"answer": {"type": "label", "kind": "choice", "pass": None}}, None),
+    ("llm", {"answer": {"type": "label", "kind": "levels", "pass": {}}}, None),
 ])
-def test_pass_block(criterion_type, options, judged, want):
-    assert units.pass_block(criterion_type, options, judged) == want
+def test_pass_block(criterion_type, options, want):
+    """The resolved pass block — read off the answer alone, never the criterion's score (ZT-603:
+    score only leaves the overall). None exactly when the answer has no verdict
+    (units.has_verdict)."""
+    assert units.pass_block(criterion_type, options) == want
+    assert units.has_verdict(criterion_type, options) is (want is not None)
 
 
 def test_rating_pass_defaults_where_no_rating_judges():
-    assert units.rating_pass("llm", {"answer": {"type": "rating", "pass": {"min": 9}}}, True) == {
+    assert units.rating_pass("llm", {"answer": {"type": "rating", "pass": {"min": 9}}}) == {
         "min": 9, "marginal_min": 4}
-    assert units.rating_pass("llm", {"answer": {"type": "rating"}}, False) == DEFAULT_RATING_PASS
-    assert units.rating_pass("llm", {"answer": {"type": "hits"}}, True) == DEFAULT_RATING_PASS
+    assert units.rating_pass("llm", {"answer": {"type": "rating"}}) == DEFAULT_RATING_PASS
+    assert units.rating_pass("llm", {"answer": {"type": "hits"}}) == DEFAULT_RATING_PASS
 
 
-@pytest.mark.parametrize("answer, aggregate, judged, want", [
-    ({"type": "hits", "pass": {"min": 1}}, {"pages": "sum", "documents": "sum"}, True, 1),
-    ({"type": "hits", "pass": {"min": 12}}, {"pages": "any", "documents": "worst"}, True, 12),
-    ({"type": "hits", "pass": {"min": 3}}, {"pages": "mean", "documents": "sum"}, True, None),
-    ({"type": "hits", "pass": None, "up_to": 9}, {"pages": "sum", "documents": "sum"}, False, 9),
-    ({"type": "hits", "pass": None, "up_to": None}, {"pages": "mean", "documents": "mean"}, False, None),
+@pytest.mark.parametrize("answer, want", [
+    # A count is read in full (ZT-603, S2) — pass.min no longer caps it — or up to up_to.
+    ({"type": "hits", "pass": {"min": 1}}, None),
+    ({"type": "hits", "pass": {"min": 12}}, None),
+    ({"type": "hits", "pass": {"min": 3}, "up_to": 9}, 9),
+    ({"type": "hits", "pass": None, "up_to": 9}, 9),
+    ({"type": "hits", "pass": None, "up_to": None}, None),
 ])
-def test_hits_need(answer, aggregate, judged, want):
-    assert units.hits_need(answer, aggregate, judged) == want
+def test_hits_need(answer, want):
+    assert units.hits_need(answer) == want
 
 
 # ---------------------------------------------------------------------------------------------
@@ -478,12 +486,13 @@ def test_every_report_matches_its_declaration():
                          DEFAULT_RATING_PASS)
     reps = [
         units.report(units.rating_unit(F(27, 4)), DEFAULT_RATING_PASS),
-        units.report(units.rating_unit(8), None),
+        # A rating / hits unit always has its block (score: false withholds none, ZT-603).
+        units.report(units.rating_unit(8), {"min": 9, "marginal_min": 5}),
         level,
         units.handed_up({"unit": level, "aggregate": {"units": {"item 0": None, "item 1": None}}}),
         units.report(units.hits_unit(3, units.from_buckets([(3, 3, 0.9), (9, None, 0.1)])), {"min": 3}),
         units.report(units.hits_unit(F(1, 2), best_ratio=0.9), {"min": 1}, options=_text_opts("fuzzy", 1)),
-        units.report(units.hits_unit(4), None),
+        units.report(units.hits_unit(4), {"min": 5}),
         units.report(units.combine([units.hits_unit(4), units.hits_unit(2)], "sum", judged=True), {"min": 3}),
         units.report(_label(0.6), yes, labels=["yes", "no"]),
         units.report(units.combine(two, "any", judged=True), yes, labels=["yes", "no"]),
@@ -500,7 +509,7 @@ def test_every_report_matches_its_declaration():
 def test_handed_up_nests_a_levels_members():
     """A member's unit as its level hands it up: its detail.unit unchanged, and a member that is
     itself a level its own members' units under ``units`` — so every unit of every level reaches
-    the result; a member with no unit (a rating under score: false) hands up null."""
+    the result; a member with no unit hands up null."""
     page = units.report(units.rating_unit(8), DEFAULT_RATING_PASS)
     assert units.handed_up({"unit": page, "metric": "score"}) == page
     level = {"unit": {"type": "rating", "point": 7.5, "rule": "mean"},
@@ -588,7 +597,7 @@ def test_the_accepted_schema_sentences():
         assert config.CRITERION_ACCEPTS[t] == config.ANSWER_FIXED_RATING[t]
     for name in ("TEXT_ANSWER_TYPE_REFUSED", "ANSWER_KIND_UNKNOWN", "ANSWER_PASS_SHAPE", "ANSWER_PASS_KEY",
                  "RATING_PASS_OUT_OF_RANGE", "RATING_PASS_ORDER", "HITS_OUT_OF_RANGE", "HITS_UP_TO_TEXT",
-                 "HITS_UP_TO_JUDGED", "HITS_NEEDS_PREFILL",
+                 "HITS_UP_TO_BELOW_PASS", "HITS_UP_TO_MEAN", "HITS_NEEDS_PREFILL",
                  "ADAPTIVE_RATING_PASS_THRESHOLD", "AGGREGATE_RULE_REFUSED"):
         assert "{accepts" in getattr(config, name), name
 
@@ -730,9 +739,11 @@ def test_the_unit_guard_fails_an_ok_outcome_without_a_unit_alone(scripted, monke
     assert all(o.unit is not None for o in runs["other"].outcomes.values())
 
 
-def test_score_false_withholds_a_rating_unit_and_keeps_a_hits_or_label_unit(scripted, monkeypatch):
-    """The guard runs first, so a rating under score: false (its unit withheld afterwards with
-    the judgement) passes it; a hits count and a label are the report and stay."""
+def test_score_false_withholds_nothing(scripted, monkeypatch):
+    """score: false only leaves the overall (ZT-603): a rating keeps its score, verdict,
+    confidence, unit and detail.value; a text count its judgement; a label choice without
+    pass.labels has no verdict of its own (score / verdict null) but keeps its unit and its
+    confidence — its answer, not its score, decides that."""
     raw = [
         {"name": "has a meter", "type": "llm", "score": False, "options": {"hint": "presence", "boxes": True}},
         {"name": "Net 30", "type": "text", "score": False},
@@ -741,11 +752,29 @@ def test_score_false_withholds_a_rating_unit_and_keeps_a_hits_or_label_unit(scri
     ]
     result, runs = _run_units(monkeypatch, (DOC_A,), raw)
     for outcome in runs["has a meter"].outcomes.values():
-        assert outcome.status == "ok" and outcome.score is None and outcome.unit is None
+        assert outcome.status == "ok" and outcome.unit.type == "rating"
+        assert None not in (outcome.score, outcome.verdict, outcome.confidence)
+        assert outcome.detail["value"] == outcome.score and outcome.detail["confidence"] is not None
+        assert outcome.detail["unit"]["type"] == "rating" and outcome.detail["unit"]["bands"] is not None
     for outcome in runs["Net 30"].outcomes.values():
         assert outcome.status == "ok" and outcome.unit.type == "hits" and outcome.unit.point == outcome.detail["count"]
+        assert None not in (outcome.score, outcome.verdict) and outcome.detail["pass_min"] == 1
     for outcome in runs["which document"].outcomes.values():
         assert outcome.status == "ok" and outcome.unit.type == "label" and outcome.unit.passed is None
+        assert (outcome.score, outcome.verdict) == (None, None) and outcome.confidence is not None
+    # Left out of the overall, all three: nothing counted.
+    assert result["assessment"]["weighted_score_breakdown"] is None
+    # The Operations Assistant's contract: with every criterion score: false the overall score and
+    # verdict stay null; `scored` stays the `score` flag (false — "counts toward the overall");
+    # a verdict, where the answer has one, stays PASS / MARGINAL / FAIL.
+    assessment = result["assessment"]
+    assert (assessment["overall_score"], assessment["overall_verdict"]) == (None, None)
+    entries = assessment["per_criterion_scores"]
+    assert all(entries[c["name"]]["scored"] is False for c in raw)
+    for name in ("has a meter", "Net 30"):
+        for e in [entries[name], *(entries[name].get("items") or [])]:
+            assert e["verdict"] in ("PASS", "MARGINAL", "FAIL"), (name, e["verdict"])
+    assert entries["which document"]["verdict"] is None
 
 
 # ── The text evaluator: hits against pass.min, the record, the reasons, the rating ──────────
@@ -753,7 +782,7 @@ def test_score_false_withholds_a_rating_unit_and_keeps_a_hits_or_label_unit(scri
 
 def test_the_text_record_and_reasons(scripted, monkeypatch):
     """The record's pass_min and the absent tail "min N"; the shortfall sentence, the
-    scores unchanged (contains 1 FAIL, fuzzy 6 MARGINAL); unjudged: pass_min null."""
+    scores unchanged (contains 1 FAIL, fuzzy 6 MARGINAL); score: false changes none of it."""
     raw = [
         {"name": "Notice to Owner", "type": "text"},
         {"name": "absent", "type": "text", "options": {"pattern": "Lien Waiver"}},
@@ -762,7 +791,7 @@ def test_the_text_record_and_reasons(scripted, monkeypatch):
         {"name": "short fuzzy", "type": "text",
          "options": {"pattern": "Notice to Owner", "match": "fuzzy",
                      "answer": {"type": "hits", "pass": {"min": 2}}}},
-        {"name": "unjudged absent", "type": "text", "score": False, "options": {"pattern": "Lien Waiver"}},
+        {"name": "score false absent", "type": "text", "score": False, "options": {"pattern": "Lien Waiver"}},
     ]
     result, runs = _run_units(monkeypatch, (["Payment Terms: Net 30", "Notice to Owner"],), raw)
 
@@ -780,9 +809,10 @@ def test_the_text_record_and_reasons(scripted, monkeypatch):
     fuzzy = unit_on("short fuzzy", 1)
     assert (fuzzy.score, fuzzy.verdict) == (6, "MARGINAL")
     assert fuzzy.reason == "Found 1x via fuzzy match (best ratio 1.00), under min 2."
-    unjudged = unit_on("unjudged absent", 0)
-    assert unjudged.detail["pass_min"] is None and unjudged.reason.endswith("(contains match).")
-    assert unjudged.unit.type == "hits" and unjudged.unit.point == 0
+    score_false = unit_on("score false absent", 0)
+    assert score_false.detail["pass_min"] == 1 and score_false.reason.endswith("(contains match, min 1).")
+    assert (score_false.score, score_false.verdict) == (1, "FAIL")
+    assert score_false.unit.type == "hits" and score_false.unit.point == 0
 
 
 @pytest.mark.parametrize("ratio, block, score, verdict", [
@@ -800,8 +830,7 @@ def test_a_text_rating_is_judged_by_its_pass_block(ratio, block, score, verdict)
 
     opts = {"match": "fuzzy", "fuzzy_threshold": 0.85, "pattern": "Notice to Owner",
             "answer": {"type": "rating", "pass": block}}
-    got_score, got_verdict, reason, unit = text_eval.judge(1 if ratio >= 0.85 else 0, ratio, opts, 100,
-                                                           judged=True)
+    got_score, got_verdict, reason, unit = text_eval.judge(1 if ratio >= 0.85 else 0, ratio, opts, 100)
     assert (got_score, got_verdict) == (score, verdict)
     assert unit.type == "rating" and unit.point == units.rate_closeness(ratio, opts)
     if ratio >= 0.85:
@@ -814,8 +843,8 @@ def test_a_text_rating_of_an_exact_mode_is_ten_or_one():
     from analysis import text_eval
 
     opts = {"match": "contains", "fuzzy_threshold": 0.85, "pattern": "Net 30", "answer": {"type": "rating"}}
-    assert text_eval.judge(2, 1.0, opts, 50, judged=True)[:2] == (10, "PASS")
-    score, verdict, reason, unit = text_eval.judge(0, 0.0, opts, 50, judged=True)
+    assert text_eval.judge(2, 1.0, opts, 50)[:2] == (10, "PASS")
+    score, verdict, reason, unit = text_eval.judge(0, 0.0, opts, 50)
     assert (score, verdict, unit.point) == (1, "FAIL", 1)
     assert reason == "'Net 30' not found in 50 characters of document text (contains match)."
 
@@ -883,10 +912,10 @@ def _holds(c, verdict, score, point, *, best_ratio=None, stored=False) -> bool:
     label's text)."""
     from utils import exact
 
-    how = units.reporting(c.type, c.resolved_options(), c.score)
+    how = units.reporting(c.type, c.resolved_options())
     answer_type = c.answer_type()
     if answer_type == "rating":
-        return verdict == units.judge_rating(exact(point), units.rating_pass(c.type, c.resolved_options(), True))
+        return verdict == units.judge_rating(exact(point), units.rating_pass(c.type, c.resolved_options()))
     if answer_type == "hits" and c.type == "llm":
         return verdict == ("PASS" if exact(point) >= exact(how["block"]["min"]) else "FAIL")
     if answer_type == "hits":
@@ -928,10 +957,13 @@ def _step8_criteria(bases=_STEP8_BASES) -> list:
 
 
 def test_the_invariant_holds_on_every_unit_and_aggregate(counted, monkeypatch):
-    """The invariant, strict: every scored unit and aggregate, in memory and re-read from the stored
+    """The invariant, strict: every judged unit and aggregate, in memory and re-read from the stored
     result (the side-preserving storage keeps it true at the stored precision). cv and
-    detector find their detector by the criterion's name, so each runs once."""
-    raw = _step8_criteria() + [
+    detector find their detector by the criterion's name, so each runs once. A score: false copy
+    of a rating, an llm hits count and a yesno holds it too (score only leaves the overall)."""
+    score_false = [{**c, "name": f"{c['name']} (score false)", "score": False}
+                   for c in _step8_criteria([_STEP8_BASES[0], _STEP8_BASES[3], _STEP8_BASES[7]])]
+    raw = _step8_criteria() + score_false + [
         {"name": "exposure", "type": "cv", "options": {"aggregate": {"pages": "mean", "documents": "mean"}}},
         {"name": "has bicycle", "type": "detector", "options": {"aggregate": {"pages": "worst", "documents": "mean"}}},
     ]
@@ -940,7 +972,7 @@ def test_the_invariant_holds_on_every_unit_and_aggregate(counted, monkeypatch):
     checked = {"memory": 0, "stored": 0}
     for name, run in runs.items():
         c = run.criterion
-        if not c.score:
+        if not c.has_verdict():
             continue
         agg = aggregated[name]
         for o in [*run.outcomes.values(), *agg.per_document, agg.final]:
@@ -962,18 +994,25 @@ def test_the_invariant_holds_on_every_unit_and_aggregate(counted, monkeypatch):
     assert {c.answer_type() for run in runs.values() for c in [run.criterion]} == {"rating", "hits", "label"}
 
 
-def test_an_aggregate_of_unjudged_ratings_has_no_unit_and_nothing_errors(counted, monkeypatch):
+def test_an_aggregate_of_score_false_ratings_is_judged_and_keeps_every_unit(counted, monkeypatch):
+    """score: false only leaves the overall: a rating's units are kept and judged at every level
+    (its mean judged once from the exact mean), exactly as under score: true."""
     raw = [{"name": "has a meter", "type": "llm", "score": False,
             "options": {"hint": "presence", "boxes": True, "aggregate": {"pages": "mean", "documents": "mean"}}},
            {"name": "Net 30 rated", "type": "text", "score": False,
             "options": {"pattern": "Net 30", "answer": {"type": "rating"}}},
            {"name": "exposure", "type": "cv", "score": False}]
     result, runs, aggregated, _ = _run_all(monkeypatch, (DOC_A, DOC_B), raw)
+    criteria = {name: run.criterion for name, run in runs.items()}
     for name, entry in result["assessment"]["per_criterion_scores"].items():
         assert entry["status"] == "ok", (name, entry["error"])
-        assert entry["detail"]["unit"] is None and all(u["detail"]["unit"] is None for u in entry["items"]), name
-        assert set(entry["detail"]["aggregate"]["units"].values()) == {None}, name
-        assert aggregated[name].final.unit is None
+        assert entry["scored"] is False and entry["verdict"] is not None and entry["score"] is not None
+        assert entry["detail"]["unit"] is not None and all(u["detail"]["unit"] is not None for u in entry["items"]), name
+        assert all(u is not None for u in entry["detail"]["aggregate"]["units"].values()), name
+        final = aggregated[name].final
+        assert final.unit is not None and _holds(criteria[name], final.verdict, final.score, final.unit.point), name
+    # Every one left out of the overall.
+    assert result["assessment"]["weighted_score_breakdown"] is None
 
 
 def test_pages_outcome_and_per_document_agree_for_every_rule(counted, monkeypatch):
@@ -1043,7 +1082,7 @@ def _weighted(rows, **criterion):
     for name, score, point, answer in rows:
         options = {"answer": answer} if answer else {}
         c = CriterionInput.model_validate({"name": name, "type": "llm", "options": options, **criterion})
-        block = units.rating_pass("llm", c.resolved_options(), True)
+        block = units.rating_pass("llm", c.resolved_options())
         verdict = units.judge_rating(point, block)
         criteria.append(c)
         outcomes[name] = Outcome(status="ok", method="llm", score=score, verdict=verdict, confidence=80,
@@ -1076,6 +1115,40 @@ def test_the_weighting_normalises_each_criterions_own_bands():
     out = _weighted([("a", 9, 9, {"type": "rating"}), ("b", 5, 5, None)])
     assert out["weighted_score_breakdown"]["per_criterion"]["a"]["normalised"] == 9
     assert out["overall_score"] == 7 and out["overall_verdict"] == "PASS"
+
+
+def test_score_false_leaves_the_overall_and_only_the_overall():
+    """The Operations Assistant's contract (ZT-603): a score: false criterion now carries its
+    judgement, and the weighting still ignores it — every criterion score: false leaves the
+    overall score, verdict and breakdown null (nothing counted) and the request complete; an
+    error or an incomplete outcome on a score: false criterion never makes the request
+    incomplete (one on a scored criterion does)."""
+    from analysis.outcome import Outcome
+    from analysis.weighting import compute_weighted_score
+    from api.schemas import CriterionInput
+
+    def crit(name: str, score: bool = True) -> CriterionInput:
+        return CriterionInput.model_validate({"name": name, "type": "llm", "score": score})
+
+    def ok(point: int) -> Outcome:
+        return Outcome(status="ok", method="llm", score=point, verdict=units.judge_rating(point, DEFAULT_RATING_PASS),
+                       confidence=80, reason="r", detail={}, unit=units.rating_unit(point))
+
+    error = Outcome(status="error", method="llm", reason="r", error="boom")
+    # Every criterion score: false, each judged (a PASS and a FAIL): nothing counted.
+    out = compute_weighted_score([crit("a", False), crit("b", False)], {"a": ok(9), "b": ok(2)})
+    assert out == {"overall_score": None, "overall_verdict": None, "complete": True,
+                   "weighted_score_breakdown": None}
+    # An error, or an incomplete outcome, on a score: false criterion leaves `complete` alone.
+    for bad in (error, replace(ok(2), complete=False)):
+        out = compute_weighted_score([crit("a"), crit("b", False)], {"a": ok(9), "b": bad})
+        assert (out["overall_score"], out["overall_verdict"], out["complete"]) == (9, "PASS", True)
+        breakdown = out["weighted_score_breakdown"]
+        assert breakdown["excluded"] == {"b": "score: false"} and breakdown["partial"] is False
+    # One on a scored criterion makes the request incomplete: overall null, breakdown partial.
+    out = compute_weighted_score([crit("a"), crit("b")], {"a": ok(9), "b": error})
+    assert (out["overall_score"], out["overall_verdict"], out["complete"]) == (None, None, False)
+    assert out["weighted_score_breakdown"]["partial"] is True
 
 
 # ── Every member's unit is handed up; each level's confidence is its formula's ────────
@@ -1171,7 +1244,7 @@ def test_a_text_hits_verdict_is_read_again_from_aggregate_units_alone(counted, m
     for name, entry in result["assessment"]["per_criterion_scores"].items():
         assert entry["status"] == "ok", (name, entry["error"])
         c = runs[name].criterion
-        opts = units.reporting(c.type, c.resolved_options(), c.score)["options"]
+        opts = units.reporting(c.type, c.resolved_options())["options"]
         used = entry["aggregate_used"]
         block = entry["detail"]["aggregate"]
         handed = []
@@ -1237,7 +1310,7 @@ def test_a_levels_confidence_is_its_formula(counted, monkeypatch):
             level = aggregated[name].per_document[g.index]
             confidences = [m.confidence for m in members if m.confidence is not None]
             if which in ("any", "worst"):
-                want = members[units.pick([m.unit for m in members], which, judged=c.score)].confidence
+                want = members[units.pick([m.unit for m in members], which, judged=c.has_verdict())].confidence
             elif c.answer_type() == "label":
                 want = units.label_confidence(level.unit)
             elif c.answer_type() == "hits":

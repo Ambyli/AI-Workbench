@@ -34,8 +34,8 @@ Adding a new detector
 Process flow position: ``get_detector`` is called for each type="cv" criterion
 by ``analysis.cv_eval`` (the detector then runs on the page's working image in
 a worker thread; a name with no match uses the criterion's ``options.fallback``)
-and by ``api.criterion_options`` (whether a ``score: false`` cv criterion can
-produce geometry). A document with no page image (.txt / .docx) skips cv
+and by ``api.criterion_options`` (whether a ``cv`` name falls back to the llm).
+A document with no page image (.txt / .docx) skips cv
 criteria. ``REGISTRY`` is also read by ``api.introspection`` for
 GET /cv-detectors.
 """

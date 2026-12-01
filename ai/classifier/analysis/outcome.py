@@ -66,9 +66,7 @@ class Outcome:
                       at an aggregate the level's result (its rule's); in memory only,
                       never serialized (the result reports it as
                       ``detail.unit``). Every evaluator sets it on an ``ok``
-                      outcome (``analysis.scheduler`` refuses one without);
-                      ``score: false`` withholds a RATING unit with the
-                      judgement (None), a hits or label unit stays.
+                      outcome (``analysis.scheduler`` refuses one without).
     """
 
     status: str = "ok"

@@ -21,7 +21,7 @@ Pinned here:
   * **label_key** — THE normalisation (case, spaces, brackets, quotes, '.'
     and ':' at either end); uniqueness and ``pass`` by it.
   * **resolve** — the canonical, valid-input form: labels cleaned, ``pass`` in
-    label order, yesno's default pass only when judged.
+    label order, yesno's default pass always (``score`` plays no part).
   * **readout_scheme** — letters up to label_cap, codes above it (the
     scale-up comes first, D11), digits when a label is a letter, every
     collision named.
@@ -30,7 +30,7 @@ Pinned here:
     calibration (Platt / temperature; never codes), the reason line.
   * **pick / combine** — judged any / worst pick by the members' VERDICTS
     (``units.pick``) and keep the picked member's answer whole — its own
-    confidence and probability (phase 3); unjudged levels / yesno order;
+    confidence and probability (phase 3); levels / yesno order without a verdict;
     a mean mixes distributions (a stated answer votes one-hot), nests, and
     takes the mixture's P(pass) and confidence. The distribution and P(pass)
     are ``detail.unit``'s.
@@ -44,18 +44,19 @@ Pinned here:
     ``strip_markers`` in fast only, a rating answer byte-identical.
   * **The request** — every named 400 as its formatted fragment (no union
     tag, no doubled location), the labels maximum read at call time, what is
-    accepted (score: false with no geometry, a yesno + boxes, a txt-only
-    request), the payload round trip, ``resolve(judged)``, identity, the
+    accepted (score: false with no geometry, a pass block under score:
+    false, a yesno + boxes, a txt-only request), the payload round trip,
+    ``resolve()`` (never by score), identity, the
     readout scheme at submit (D11: the scale-up first) and at run time.
-  * **End to end** — fast judged yesno / unjudged choice / a levels band, a
+  * **End to end** — fast judged yesno / a choice without a verdict / a levels band, a
     reasoned choice (kind ``answer``), number codes and their cap, the box
     gate (a yesno answered yes, never a score), adaptive (stands, escalates
-    to ``escalate_answer/``, keeps an unjudged signal, a failed escalation,
+    to ``escalate_answer/``, keeps a verdict-less signal, a failed escalation,
     the per-type threshold), references (never guided; POST /references and
     ``from_job`` refuse typed criteria).
   * **Aggregation** — judged any / worst = max / min by score (a stored 0.5
     fails), a mean mixes and is never MARGINAL (vote shares for stated
-    members), unjudged levels / yesno order, an unjudged choice's mean, the
+    members), verdict-less levels order, a verdict-less choice's mean, the
     documents level nests, the escalations tally beside ``answer``.
   * **Discovery** — each typed spec's aggregate = ``default_aggregate``;
     ``GET /answer-types`` / ``GET /criterion-types``; typed results validate
@@ -132,8 +133,8 @@ def _ok(answer):
     return _Opts.model_validate({"answer": answer}).answer
 
 
-def _resolved(answer, judged=True) -> dict:
-    return resolve(_ok(answer), judged, criterion_type="llm")
+def _resolved(answer) -> dict:
+    return resolve(_ok(answer), criterion_type="llm")
 
 
 def _fast(label_cap: int, alphabet: str = config.FAST_DEFAULT_ALPHABET):
@@ -165,9 +166,9 @@ UTILITY = {"type": "label", "kind": "choice", "labels": ["utility bill", "permit
 LEVELS = {"type": "label", "kind": "levels", "levels": ["poor", "ok", "good", "great"], "pass": {"labels": ["ok"]}}
 
 
-def _block(answer: dict, judged: bool = True):
-    """A resolved label answer's pass block (``units.pass_block``; None unjudged)."""
-    return units.pass_block("llm", {"answer": answer}, judged)
+def _block(answer: dict):
+    """A resolved label answer's pass block (``units.pass_block``; None without a verdict)."""
+    return units.pass_block("llm", {"answer": answer})
 
 
 def _labels(answer: dict) -> list:
@@ -180,9 +181,9 @@ def _p_pass(unit, answer: dict) -> float:
     return round(units.bands(unit, _block(answer))["PASS"], config.DETAIL_FLOAT_DECIMALS)
 
 
-def _distribution(unit, answer: dict, judged: bool = True) -> dict:
+def _distribution(unit, answer: dict) -> dict:
     """{label: p} — phase 3's detail.answer.probabilities, now detail.unit.distribution."""
-    return units.report(unit, _block(answer, judged), labels=_labels(answer))["distribution"]
+    return units.report(unit, _block(answer), labels=_labels(answer))["distribution"]
 
 
 # ---------------------------------------------------------------------------
@@ -217,9 +218,11 @@ def test_pass_is_dumped_under_its_alias_and_pass_underscore_is_refused():
 def test_rating_and_null():
     assert _ok(None) is None
     assert _ok({"type": "rating"}).type == "rating"
-    assert resolve(_ok({"type": "rating"}), True, criterion_type="llm") == {
+    assert resolve(_ok({"type": "rating"}), criterion_type="llm") == {
         "type": "rating", "pass": {"min": config.SCORE_PASS_MIN, "marginal_min": config.SCORE_MARGINAL_MIN}}
-    assert resolve(None, False, criterion_type="llm") == {"type": "rating", "pass": None}
+    # A rating always has its verdict: the null answer resolves to the default bands too.
+    assert resolve(None, criterion_type="llm") == {
+        "type": "rating", "pass": {"min": config.SCORE_PASS_MIN, "marginal_min": config.SCORE_MARGINAL_MIN}}
     assert not llm_answers.is_label(None) and not llm_answers.is_label({"type": "rating"})
     assert llm_answers.is_label({"type": "label", "kind": "yesno"}) and llm_answers.is_hits({"type": "hits"})
     assert llm_answers.type_of(None, "llm") == "rating" and llm_answers.type_of(None, "text") == "hits"
@@ -357,9 +360,11 @@ def test_label_key(a, b):
 
 
 def test_resolve_fills_in_and_canonicalises():
-    assert _resolved(YESNO, judged=True) == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None,
-                                             "pass": {"labels": ["yes"]}, "debias": False}
-    assert _resolved(YESNO, judged=False)["pass"] is None
+    assert _resolved(YESNO) == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None,
+                                "pass": {"labels": ["yes"]}, "debias": False}
+    # A choice / levels without pass.labels has no verdict: its pass stays null.
+    assert _resolved({**UTILITY, "pass": None})["pass"] is None
+    assert _resolved({**UTILITY, "pass": {}})["pass"] is None
     assert _resolved({"type": "label", "kind": "yesno", "pass": {"labels": ["NO"]}})["pass"] == {"labels": ["no"]}
     assert _resolved({"type": "label", "kind": "yesno", "yes_means": "  a  stamp ", "no_means": "   "}) == {
         "type": "label", "kind": "yesno", "yes_means": "a stamp", "no_means": None, "pass": {"labels": ["yes"]},
@@ -371,11 +376,11 @@ def test_resolve_fills_in_and_canonicalises():
                       "labels": [{"label": "PG&E", "means": None}, {"label": "utility bill", "means": "x y"},
                                  {"label": "c", "means": None}],
                       "pass": {"labels": ["PG&E", "c"]}, "debias": False}      # label order, canonical spelling
-    levels = _resolved({"type": "label", "kind": "levels", "levels": ["low", "mid", "high"], "pass": {"labels": ["mid"]}}, judged=False)
+    levels = _resolved({"type": "label", "kind": "levels", "levels": ["low", "mid", "high"], "pass": {"labels": ["mid"]}})
     assert levels["levels"][1] == {"label": "mid", "means": None} and levels["pass"] == {"labels": ["mid"]}
     # The resolved form is a valid input, and resolving it again is the same.
     for answer in (choice, levels, _resolved(YESNO)):
-        assert resolve(answer, True, criterion_type="llm") == answer
+        assert resolve(answer, criterion_type="llm") == answer
     # Two criteria differing only in pass order (or label spelling) resolve alike.
     assert _resolved({"type": "label", "kind": "choice", "labels": ["a", "b", "c"], "pass": {"labels": ["b", "a"]}}) == \
         _resolved({"type": "label", "kind": "choice", "labels": ["a", "b ", " c"], "pass": {"labels": ["a", "b"]}})
@@ -519,7 +524,7 @@ def test_the_verdict_is_read_from_the_rounded_pass_probability(p_yes, verdict, l
 
 
 def test_an_unjudged_readout_reports_the_argmax_and_no_judgement():
-    answer = _resolved({**UTILITY, "pass": None}, judged=False)
+    answer = _resolved({**UTILITY, "pass": None})
     rated = rate_label(_readout({"A": 0.2, "B": 0.4, "C": 0.4}), readout_scheme(answer, _fast(52)), answer,
                        judged=False)
     assert (rated["score"], rated["verdict"]) == (None, None)
@@ -527,7 +532,8 @@ def test_an_unjudged_readout_reports_the_argmax_and_no_judgement():
     assert rated["reason"] == ("Fast readout (no reasoning): 'permit' 0.4000, 'other' 0.4000, "
                                "'utility bill' 0.2000.")
     assert "pass_probability" not in rated["detail"] and units.bands(rated["unit"], None) is None
-    # A judged criterion's answer rated with judged=False (score: false) is unjudged too.
+    # rate_label's `judged` is the caller's predicate (CriterionInput.has_verdict): read with
+    # judged=False, even an answer with a pass block reads no verdict.
     judged_answer = _resolved(UTILITY)
     assert rate_label(_readout({"A": 0.9, "B": 0.1}), readout_scheme(judged_answer, _fast(52)),
                       judged_answer, judged=False)["verdict"] is None
@@ -614,7 +620,7 @@ def test_the_box_gate_reads_yes_only():
 
 
 def _rated(answer, probs, *, judged=True):
-    resolved = _resolved(answer, judged)
+    resolved = _resolved(answer)
     scheme = readout_scheme(resolved, _fast(52))
     return rate_label(_readout(dict(zip(scheme.symbols, probs))), scheme, resolved, judged=judged)
 
@@ -628,7 +634,7 @@ def _member(answer, probs, *, judged=True, **over):
 def _combined(members: list, rule: str, answer: dict, judged: bool):
     """A level's ``(result unit, chosen)`` over rated members — what analysis.aggregate hands
     ``llm.answers.combine`` (``units.combine`` / ``units.pick``)."""
-    block = _block(answer, judged)
+    block = _block(answer)
     unit = units.combine([m["unit"] for m in members], rule, judged=judged,
                          pass_indexes=units.pass_indexes(answer, block))
     chosen = (units.pick([m["unit"] for m in members], rule, judged=judged)
@@ -710,7 +716,7 @@ def test_a_judged_mean_is_the_mixture_and_never_marginal():
 
 def test_an_unjudged_choice_mean():
     choice = {**UTILITY, "pass": None}
-    answer = _resolved(choice, judged=False)
+    answer = _resolved(choice)
     members = [_rated(choice, [0.2, 0.7, 0.1], judged=False), _rated(choice, [0.6, 0.3, 0.1], judged=False)]
     unit, _ = _combined(members, "mean", answer, False)
     mean = combine([m["detail"] for m in members], rule="mean", answer=answer, judged=False, unit=unit)
@@ -786,6 +792,17 @@ def test_the_answer_types_payload():
     assert kinds["yesno"]["defaults"] == {"pass": {"labels": ["yes"]}} and kinds["choice"]["defaults"] == {}
     assert kinds["choice"]["accepts"] == config.ANSWER_ACCEPTS_KIND["choice"]
     assert kinds["yesno"]["answer_schema"]["properties"]["kind"]["const"] == "yesno"
+    # score: false only leaves the overall verdict — on every type and kind it withholds nothing
+    # (a choice / levels adds that its verdict needs pass.labels).
+    assert config.ANSWER_ALLOWS_SCORE_FALSE == (
+        "yes — leaves the overall verdict; its own answer, verdict and unit are reported")
+    for name in config.ANSWER_TYPES:
+        assert payload["types"][name]["allows"]["score_false"] == config.ANSWER_ALLOWS_SCORE_FALSE
+        assert payload["types"][name]["judging"]["score_false"].startswith(config.ANSWER_SCORE_FALSE_JUDGING)
+    assert kinds["yesno"]["allows"]["score_false"] == config.ANSWER_ALLOWS_SCORE_FALSE
+    for kind in ("choice", "levels"):
+        assert kinds[kind]["allows"]["score_false"] == config.ANSWER_ALLOWS_SCORE_FALSE_LIST
+        assert kinds[kind]["allows"]["score_false"].startswith(config.ANSWER_ALLOWS_SCORE_FALSE)
     json.dumps(payload)                                   # JSON-serialisable as served
 
 
@@ -943,10 +960,10 @@ def test_the_label_validator_confidence_and_judgement():
     assert defaulted["reason"] == ""
     clamped = validate({"answer": "permit", "confidence": 140, "reason": 7})
     assert clamped["confidence"] == 100 and clamped["reason"] == "7"
-    unjudged = label_validator("q", _resolved({**UTILITY, "pass": None}, judged=False), False)
+    unjudged = label_validator("q", _resolved({**UTILITY, "pass": None}), False)
     out = unjudged({"answer": "other", "confidence": 65})
     assert (out["score"], out["verdict"], out["label"], out["index"]) == (None, None, "other", 2)
-    # A judged answer validated as unjudged (score: false) reports no judgement either.
+    # `judged` is the caller's predicate (CriterionInput.has_verdict): False reads no verdict.
     assert label_validator("q", _resolved(UTILITY), False)({"answer": "permit"})["verdict"] is None
 
 
@@ -1165,7 +1182,7 @@ def test_the_typed_prompt_refusals(checked_in):
 
 
 # ===========================================================================
-# The request (api/): the field, its rules, resolve(judged), identity, the
+# The request (api/): the field, its rules, resolve(), identity, the
 # readout scheme at submit, the payload round trip
 # ===========================================================================
 
@@ -1299,21 +1316,20 @@ REQUEST_400 = [
      A + config.ANSWER_PASS_REQUIRED.format(name="q", kind="choice", accepts=_ACC_KIND["choice"])),
     (_c(answer=_LEVELS_LH), A + config.ANSWER_PASS_REQUIRED.format(name="q", kind="levels",
                                                                    accepts=_ACC_KIND["levels"])),
-    (_c(score=False, answer=_choice_answer(_LABELS, ["permit"])),
-     A + config.ANSWER_PASS_WITH_SCORE_FALSE.format(name="q", accepts=_ACC_KIND["choice"])),
-    (_c(score=False, answer={**_YESNO, "pass": {"labels": ["no"]}}),
-     A + config.ANSWER_PASS_WITH_SCORE_FALSE.format(name="q", accepts=_ACC_KIND["yesno"])),
-    (_c(score=False, answer={"type": "rating", "pass": {}}),
-     A + config.ANSWER_PASS_WITH_SCORE_FALSE.format(name="q", accepts=_ACC["rating"])),
-    (_c(score=False, answer={"type": "hits", "pass": {"min": 2}}),
-     A + config.ANSWER_PASS_WITH_SCORE_FALSE.format(name="q", accepts=_ACC["hits"])),
-    (_c(answer={"type": "hits", "up_to": 20}),
-     A + config.HITS_UP_TO_JUDGED.format(name="q", accepts=_ACC["hits"])),
-    # An empty pass: judged, "nothing could PASS"; under score: false, "drop pass".
+    # up_to (any llm hits answer): never under pass.min, never with a mean level.
+    (_c(answer={"type": "hits", "pass": {"min": 5}, "up_to": 3}),
+     A + config.HITS_UP_TO_BELOW_PASS.format(name="q", up_to=3, min=5, accepts=_ACC["hits"])),
+    (_c(score=False, answer={"type": "hits", "pass": {"min": 5}, "up_to": 4}),
+     A + config.HITS_UP_TO_BELOW_PASS.format(name="q", up_to=4, min=5, accepts=_ACC["hits"])),
+    (_c(aggregate="mean", answer={"type": "hits", "up_to": 9}),
+     "options.aggregate: " + config.HITS_UP_TO_MEAN.format(name="q", accepts=_ACC["hits"])),
+    (_c(score=False, aggregate={"documents": "mean"}, answer={"type": "hits", "up_to": 9}),
+     "options.aggregate: " + config.HITS_UP_TO_MEAN.format(name="q", accepts=_ACC["hits"])),
+    # An empty pass: "nothing could PASS", whatever score says.
     (_c(answer=_choice_answer(_LABELS, [])),
      A + config.ANSWER_PASS_EMPTY.format(name="q", accepts=_ACC_KIND["choice"])),
     (_c(score=False, answer=_choice_answer(_LABELS, [])),
-     A + config.ANSWER_PASS_WITH_SCORE_FALSE.format(name="q", accepts=_ACC_KIND["choice"])),
+     A + config.ANSWER_PASS_EMPTY.format(name="q", accepts=_ACC_KIND["choice"])),
     (_c(score=False, aggregate="any", answer=_choice_answer(_LABELS)),
      "options.aggregate: " + config.ANSWER_UNJUDGED_CHOICE_MEAN_ONLY.format(name="q", accepts=_ACC_KIND["choice"])),
     (_c(score=False, aggregate={"documents": "worst"}, answer=_choice_answer(_LABELS)),
@@ -1359,11 +1375,59 @@ def test_what_the_request_accepts(checked_in):
         {"name": "depends", "depends_on": "hint auto", "options": {"answer": _choice_answer(_LABELS, ["permit"])}},
         _c("label item", answer=_choice_answer([{"label": "x"}, {"label": "y", "means": None}], ["x"])),
         _c("null fields", answer={"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": None}),
+        # score: false only leaves the overall: a pass block is accepted under it, on every type.
+        _c("choice pass, score false", score=False, answer=_choice_answer(_LABELS, ["permit"])),
+        _c("yesno pass, score false", score=False, answer={**_YESNO, "pass": {"labels": ["no"]}}),
+        _c("hits pass, score false", score=False, answer={"type": "hits", "pass": {"min": 2}}),
+        # up_to on a judged count: at or above pass.min, by any / worst / sum.
+        _c("hits up_to", answer={"type": "hits", "up_to": 20}),
+        _c("hits up_to at min", aggregate="worst", answer={"type": "hits", "pass": {"min": 4}, "up_to": 4}),
     ]})
-    assert [c.reports_answer() for c in ok.criteria] == [True] * 9
+    assert [c.reports_answer() for c in ok.criteria] == [True] * 14
     assert not any(c.guided_by_llm() for c in ok.criteria)
-    # The geometry rule still refuses a rating criterion with nothing to report.
-    assert "give it a hits or label options.answer" in _request_error(_c(score=False))
+    by_name = {c.name: c for c in ok.criteria}
+    # Whether a criterion has its own verdict is its answer's, never its score.
+    assert by_name["unjudged yesno boxes"].has_verdict() and by_name["unjudged levels"].has_verdict() is False
+    assert by_name["unjudged choice"].has_verdict() is False
+    assert by_name["choice pass, score false"].has_verdict() and by_name["hits pass, score false"].has_verdict()
+    assert by_name["choice pass, score false"].resolved_options()["answer"]["pass"] == {"labels": ["permit"]}
+    # A rating under score: false with nothing to locate is accepted too (it is judged and
+    # reported; only the overall leaves it out) — the "would return nothing" refusal is gone.
+    rating = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
+        _c(score=False), _c("pass block", score=False, answer={"type": "rating", "pass": {}})]})
+    assert all(c.has_verdict() for c in rating.criteria)
+
+
+def test_a_verdictless_choice_needs_score_false(checked_in):
+    """A choice / levels without pass.labels has no verdict, so it cannot count toward the
+    overall: with score true it is the reworded ANSWER_PASS_REQUIRED; with score false it runs
+    and reports its label without a verdict."""
+    message = _request_error(_c(answer=_choice_answer(_LABELS)))
+    assert A + config.ANSWER_PASS_REQUIRED.format(name="q", kind="choice", accepts=_ACC_KIND["choice"]) in message
+    assert "has no verdict, so it cannot count toward the overall verdict" in message
+    assert "classify without judging" not in message
+    ok = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
+        _c(score=False, answer=_choice_answer(_LABELS))]})
+    assert ok.criteria[0].has_verdict() is False
+
+
+def test_depends_on_a_score_false_gate_and_never_a_verdictless_one(checked_in):
+    """depends_on may name a score: false criterion (it has its own verdict); one with no verdict
+    (a choice / levels without pass.labels) is the reworded 400."""
+    ok = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
+        _c("gate", score=False, answer={"type": "label", "kind": "yesno"}),
+        {"name": "rated", "depends_on": "gate", "options": {}},
+        _c("hits gate", score=False, answer={"type": "hits", "pass": {"min": 2}}),
+        {"name": "after hits", "depends_on": "hits gate", "options": {}},
+        _c("rating gate", score=False),
+        {"name": "after rating", "depends_on": "rating gate", "options": {}},
+    ]})
+    assert [c.depends_on for c in ok.criteria][1::2] == ["gate", "hits gate", "rating gate"]
+    message = _request_error(
+        _c("kind", score=False, answer=_choice_answer(_LABELS)),
+        {"name": "rated", "depends_on": "kind", "options": {}})
+    assert config.DEPENDS_ON_NO_VERDICT.format(name="rated", target="kind") in message
+    assert "score: false" not in config.DEPENDS_ON_NO_VERDICT
 
 
 def test_a_text_only_request_takes_an_unjudged_typed_answer(checked_in):
@@ -1373,15 +1437,18 @@ def test_a_text_only_request_takes_an_unjudged_typed_answer(checked_in):
     req = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
         _c("kind", score=False, answer=_choice_answer(_LABELS))]})
     _check_documents(req, text)                          # a label needs no page image
-    blind = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
+    # score: false no longer asks for a page image: a criterion that would locate is evaluated
+    # as with score: true (its box loop skips a page with no image), never refused.
+    located = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
         _c("where", score=False, boxes=True, hint="presence")]})
-    with pytest.raises(Exception, match="need a page image to locate on"):
-        _check_documents(blind, text)
+    _check_documents(located, text)
 
 
 ROUND_TRIP = [
     {"name": "judged yesno", "options": {"answer": {"type": "label", "kind": "yesno"}}},
-    {"name": "unjudged yesno", "score": False, "options": {"answer": {"type": "label", "kind": "yesno", "no_means": " gas  bill "}}},
+    {"name": "score false yesno", "score": False, "options": {"answer": {"type": "label", "kind": "yesno", "no_means": " gas  bill "}}},
+    {"name": "unjudged choice", "score": False, "options": {"answer": {"type": "label", "kind": "choice",
+                                                                         "labels": ["a", "b"]}}},
     {"name": "choice", "options": {"answer": {"type": "label", "kind": "choice", "labels": [
         " PG&E", {"label": "SCE", "means": "  Southern  California Edison "}, {"label": "other"}],
         "pass": {"labels": ["sce", "pg&e"]}}}},
@@ -1402,8 +1469,8 @@ def test_typed_criteria_round_trip_through_the_payload(checked_in):
     assert [c.resolved_options() for c in again] == [c.resolved_options() for c in req.criteria]
     assert [c.model_dump() for c in again] == payload["criteria"]
     # The alias is the dumped key; null everywhere it was not sent.
-    assert dumped[2]["options"]["answer"]["pass"] == {"labels": ["sce", "pg&e"]} and "pass_" not in json.dumps(dumped)
-    assert [c["options"]["answer"] for c in dumped][4:] == [{"type": "rating", "pass": None}, None]
+    assert dumped[3]["options"]["answer"]["pass"] == {"labels": ["sce", "pg&e"]} and "pass_" not in json.dumps(dumped)
+    assert [c["options"]["answer"] for c in dumped][5:] == [{"type": "rating", "pass": None}, None]
     assert all("answer" in c["options"] for c in dumped)
     # options_used.answer is itself a valid input, resolving to itself (resolve() is the
     # canonical valid-input form).
@@ -1424,10 +1491,14 @@ def test_resolve_fills_in_the_canonical_answer_and_its_aggregate(checked_in):
     assert judged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]},
                                 "debias": False}
     assert judged["aggregate"] == config.LABEL_AGGREGATE["judged"]
-    unjudged = by_name["unjudged yesno"].resolved_options()
-    assert unjudged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": "gas bill", "pass": None,
-                                  "debias": False}
-    assert unjudged["aggregate"] == config.LABEL_AGGREGATE["unjudged"]
+    # score: false resolves exactly as score: true: a yesno keeps its default pass and the
+    # judged aggregate; only a choice / levels without pass.labels has no verdict.
+    score_false = by_name["score false yesno"].resolved_options()
+    assert score_false["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": "gas bill",
+                                     "pass": {"labels": ["yes"]}, "debias": False}
+    assert score_false["aggregate"] == config.LABEL_AGGREGATE["judged"]
+    unjudged = by_name["unjudged choice"].resolved_options()
+    assert unjudged["answer"]["pass"] is None and unjudged["aggregate"] == config.LABEL_AGGREGATE["unjudged"]
     choice = by_name["choice"].resolved_options()["answer"]
     assert choice == {"type": "label", "kind": "choice", "labels": [
         {"label": "PG&E", "means": None}, {"label": "SCE", "means": "Southern California Edison"},
@@ -1643,14 +1714,46 @@ def test_a_fast_judged_yesno(e2e, monkeypatch):
 def test_a_fast_unjudged_choice_reports_its_label(e2e, monkeypatch):
     monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"utility bill": 0.15, "permit": 0.8, "other": 0.05}}))
     entry = _run([_c(score=False, model="quick", mode="fast", answer=_choice_answer(UTILITY_LABELS))])["q"]
-    assert (entry["score"], entry["verdict"], entry["confidence"]) == (None, None, None)
-    # The labels' line is not a judgement: it stays (never FAST_REASON_UNJUDGED).
+    # No pass.labels: no verdict (score and verdict null); its confidence is the label's own
+    # probability — nothing is withheld.
+    assert (entry["score"], entry["verdict"], entry["confidence"]) == (None, None, 80)
+    # The labels' line, without a P(pass).
     assert entry["reason"] == config.FAST_LABEL_REASON_UNJUDGED.format(
         top="'permit' 0.8000, 'utility bill' 0.1500, 'other' 0.0500")
     answer = entry["detail"]["answer"]
     assert (answer["label"], answer["index"], answer["confidence"]) == ("permit", 1, 80)
     assert entry["detail"]["unit"]["bands"] is None and entry["detail"]["unit"]["point"] == "permit"
     assert entry["detail"]["value"] is None
+
+
+@pytest.mark.parametrize("answer, probs, verdict, score, confidence", [
+    ({"type": "label", "kind": "yesno"}, {"yes": 0.9, "no": 0.1}, "PASS", 10, 90),
+    ({"type": "label", "kind": "yesno", "pass": {"labels": ["no"]}}, {"yes": 0.9, "no": 0.1}, "FAIL", 1, 90),
+    ({"type": "label", "kind": "choice", "labels": UTILITY_LABELS, "pass": {"labels": ["permit"]}},
+     {"utility bill": 0.15, "permit": 0.8, "other": 0.05}, "PASS", 10, 80),
+])
+def test_a_score_false_label_keeps_its_verdict_and_leaves_the_overall(e2e, monkeypatch, answer, probs,
+                                                                      verdict, score, confidence):
+    """score: false only leaves the overall: a yesno, and a choice with pass.labels, keep their
+    score, verdict, confidence, value and bands — and the overall is the other criterion's."""
+    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    criteria = [CriterionInput.model_validate(c) for c in (
+        _c(score=False, model="quick", mode="fast", answer=answer),
+        {"name": "counted", "options": {"model": "quick", "mode": "fast", "answer": {"type": "label", "kind": "yesno"}}},
+    )]
+    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": probs, "counted": {"yes": 0.2, "no": 0.8}}))
+    result = asyncio.run(analysis.analyze_document(doc, criteria))
+    assessment = result["assessment"]
+    entry = assessment["per_criterion_scores"]["q"]
+    assert entry["scored"] is False
+    assert (entry["score"], entry["verdict"], entry["confidence"]) == (score, verdict, confidence)
+    assert entry["detail"]["value"] == score
+    assert entry["detail"]["unit"]["bands"] is not None
+    assert entry["reason"].startswith("Fast readout (no reasoning): ") and "P(pass)" in entry["reason"]
+    # The overall is the counted criterion's alone (a FAIL, 1).
+    breakdown = assessment["weighted_score_breakdown"]
+    assert breakdown["excluded"] == {"q": "score: false"} and list(breakdown["per_criterion"]) == ["counted"]
+    assert (assessment["overall_score"], assessment["overall_verdict"]) == (1, "FAIL")
 
 
 def test_fast_levels_with_a_middle_band(e2e, monkeypatch):
@@ -1729,8 +1832,8 @@ def test_the_scheme_is_recomputed_at_run_time(e2e, monkeypatch):
     (True, None, "yes", True, "PASS"),
     (True, ["no"], "yes", True, "FAIL"),       # scores 1 — and still locates: it said yes
     (True, ["no"], "no", False, "PASS"),       # scores 10 — and never boxes what it said is absent
-    (False, None, "yes", True, None),          # unjudged: locates on yes
-    (False, None, "no", False, None),
+    (False, None, "yes", True, "PASS"),        # score: false: judged as with true, locates on yes
+    (False, None, "no", False, "FAIL"),
 ])
 def test_the_typed_box_gate_reads_the_answer(e2e, monkeypatch, score, pass_, said, located, verdict):
     answer = {"type": "label", "kind": "yesno", **({"pass": {"labels": pass_}} if pass_ else {})}
@@ -1792,13 +1895,14 @@ def test_an_unjudged_typed_escalation_keeps_its_signal(e2e, monkeypatch):
     monkeypatch.setattr(llm_client, "_send", model)
     entry = _run([_c(score=False, model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS))])["q"]
     escalation = entry["detail"]["escalation"]
-    # The label's probability is not a judgement: the signal, the readout's
-    # confidence and label stay after clear_judgement; score / verdict null.
+    # A choice without pass.labels has no verdict: score / verdict null; the signal, the
+    # readout's confidence and label are its label's probability.
     assert escalation["signal"] == 50
     assert escalation["why"] == config.ESCALATION_WHY_CONFIDENCE.format(signal=50, threshold=80)
     assert escalation["fast"] == {"model": "quick", "score": None, "verdict": None, "confidence": 50,
                                   "label": "utility bill", "count": None, "coverage": 1.0}
-    assert (entry["score"], entry["confidence"], entry["detail"]["answer"]["label"]) == (None, None, "permit")
+    # The escalation's stated confidence stands (nothing is withheld); no verdict to read.
+    assert (entry["score"], entry["confidence"], entry["detail"]["answer"]["label"]) == (None, 70, "permit")
     assert entry["detail"]["unit"]["bands"] is None
 
 
@@ -1919,17 +2023,17 @@ def _read(c: CriterionInput, probs: list[float], **kw) -> dict:
     """A readout over ``c``'s labels, rated: ``{score, verdict, confidence, detail, unit, …}``."""
     answer = c.resolved_options()["answer"]
     scheme = readout_scheme(answer, _fast(52))
-    return rate_label(_readout(dict(zip(scheme.symbols, probs)), **kw), scheme, answer, judged=c.score)
+    return rate_label(_readout(dict(zip(scheme.symbols, probs)), **kw), scheme, answer, judged=c.has_verdict())
 
 
 def _said(c: CriterionInput, index: int, confidence=80) -> dict:
     """A stated answer, in :func:`_read`'s shape."""
     answer = c.resolved_options()["answer"]
     parsed = {"index": index, "confidence": confidence, "stated_defaulted": False}
-    unit = llm_answers.stated_label_unit(parsed, answer, c.score)
-    score, verdict = units.judge_label(1.0 if unit.passed else 0.0) if c.score else (None, None)
+    unit = llm_answers.stated_label_unit(parsed, answer, c.has_verdict())
+    score, verdict = units.judge_label(1.0 if unit.passed else 0.0) if c.has_verdict() else (None, None)
     return {"score": score, "verdict": verdict, "confidence": confidence,
-            "detail": stated_label_detail(parsed, answer, c.score), "unit": unit}
+            "detail": stated_label_detail(parsed, answer, c.has_verdict()), "unit": unit}
 
 
 def _unit(c: CriterionInput, member: dict, escalations=None) -> Outcome:
@@ -1943,7 +2047,7 @@ def _unit(c: CriterionInput, member: dict, escalations=None) -> Outcome:
     if escalations is not None:
         detail["escalations"] = escalations
     return _attach(c, Outcome(status="ok", method="llm", score=member["score"], verdict=member["verdict"],
-                              confidence=member["detail"]["confidence"] if c.score else None, reason="r",
+                              confidence=member["detail"]["confidence"], reason="r",
                               detail=with_metric(detail, "llm", member["score"]), unit=member["unit"]))
 
 
@@ -2010,24 +2114,31 @@ def test_a_judged_mean_mixes_and_is_never_marginal(e2e):
     assert voted.detail["unit"]["bands"] == {"PASS": 0.6667, "FAIL": 0.3333} and voted.confidence == 67
 
 
-def test_unjudged_levels_and_yesno_order_and_choice_means(e2e):
+def test_verdictless_levels_order_a_score_false_yesno_judges_and_choice_means(e2e):
+    # A levels without pass.labels (score: false, which it needs) has no verdict: any / worst by
+    # its order.
     levels = _criterion(LEVELS3, score=False, aggregate="any")
+    assert levels.has_verdict() is False
     details = [_read(levels, [0.1, 0.8, 0.1]), _read(levels, [0.05, 0.05, 0.9]), _read(levels, [0.9, 0.05, 0.05])]
     assert _level(levels, "any", details).detail["answer"]["label"] == "high"
     worst = _level(levels, "worst", details)
     assert worst.detail["answer"]["label"] == "low" and worst.score is None and worst.verdict is None
+    # A yesno always has its verdict — under score: false too: any / worst by the verdicts.
     yesno = _criterion({"type": "label", "kind": "yesno"}, score=False, aggregate="any")
+    assert yesno.has_verdict()
     said = [_read(yesno, [0.2, 0.8]), _read(yesno, [0.7, 0.3])]
-    assert _level(yesno, "any", said).detail["answer"]["label"] == "yes"
-    assert _level(yesno, "worst", said).detail["answer"]["label"] == "no"
+    best = _level(yesno, "any", said)
+    assert best.detail["answer"]["label"] == "yes" and (best.score, best.verdict) == (10, "PASS")
+    low = _level(yesno, "worst", said)
+    assert low.detail["answer"]["label"] == "no" and (low.score, low.verdict) == (1, "FAIL")
     choice = _criterion(CHOICE3, score=False)
     out = _level(choice, "mean", [_read(choice, [0.6, 0.3, 0.1]), _read(choice, [0.1, 0.8, 0.1])])
-    # Unjudged mean: the first member's whole detail (as every score: false
-    # aggregate), its answer the mixture, no judgement.
+    # A verdict-less mean: the first member's whole detail, its answer the mixture, no verdict;
+    # its confidence the mixture's P(its label), 0.55 (nothing is withheld).
     assert out.detail["aggregate"]["from"] == "item 0" and "text_sent" in out.detail
     assert out.detail["answer"]["label"] == "permit" and "pass_probability" not in out.detail["answer"]
     assert out.detail["unit"]["bands"] is None
-    assert (out.score, out.verdict, out.confidence) == (None, None, None)
+    assert (out.score, out.verdict, out.confidence) == (None, None, 55)
     with pytest.raises(ValueError, match="aggregates by mean"):
         units.pick([_read(choice, [0.6, 0.3, 0.1])["unit"]] * 2, "any", judged=False)
 
@@ -2083,8 +2194,8 @@ def test_each_spec_serves_the_default_aggregate():
     for judged in (True, False):
         assert specs["label"].aggregate["llm"]["judged" if judged else "unjudged"] == default_aggregate(
             "llm", answer_type="label", judged=judged)
-        for ct in ("llm", "text"):
-            assert specs["hits"].aggregate[ct] == default_aggregate(ct, answer_type="hits", judged=judged)
+    for ct in ("llm", "text"):
+        assert specs["hits"].aggregate[ct] == default_aggregate(ct, answer_type="hits")
     assert specs["rating"].aggregate["text"] == default_aggregate("text", answer_type="rating")
     assert specs["rating"].aggregate["llm"] == {"by_hint": config.RATING_AGGREGATE_POINTER}
     assert default_aggregate("llm", "presence", answer_type="rating") == {"pages": "any", "documents": "all"}
@@ -2111,7 +2222,10 @@ def test_get_answer_types_and_criterion_types(checked_in):
     assert aggregate["rules"]["mean"] == config.AGGREGATE_RULE_MEAN
     assert aggregate["label_answers"] == config.LABEL_AGGREGATE_NOTE
     assert aggregate["defaults"]["llm (label, judged)"] == config.LABEL_AGGREGATE["judged"]
-    assert aggregate["defaults"]["llm (label, score: false)"] == config.LABEL_AGGREGATE["unjudged"]
+    assert aggregate["defaults"]["llm (label choice / levels, no pass.labels)"] == config.LABEL_AGGREGATE["unjudged"]
+    assert "llm (label, score: false)" not in aggregate["defaults"]
+    # The score / depends_on descriptions say what score means now (only the overall).
+    assert types["shared_fields"]["score"].startswith("bool (default true); false = leave the criterion out")
     assert aggregate["defaults"]["llm (hits)"] == config.HITS_AGGREGATE
     llm = types["types"]["llm"]
     assert llm["caps"]["answer_labels"] == config.ANSWER_MAX_LABELS
@@ -2181,7 +2295,7 @@ def test_a_raw_label_and_its_resolved_form_key_alike():
     # pass names a label whose ':' sits beside an odd space (no false "not one of the labels").
     resolved = _resolved({"type": "label", "kind": "choice", "labels": [f"Tier 1:{nbsp}", "Tier 2"], "pass": {"labels": ["Tier 1"]}})
     assert resolved["labels"][0]["label"] == "Tier 1:" and resolved["pass"] == {"labels": ["Tier 1:"]}
-    assert resolve(resolved, True, criterion_type="llm") == resolved               # the resolved form is a valid input
+    assert resolve(resolved, criterion_type="llm") == resolved               # the resolved form is a valid input
     # Compatibility forms fold: a fullwidth letter is that letter.
     assert "repeats a label" in _refused({"type": "label", "kind": "choice", "labels": ["\uff21", "a"], "pass": {"labels": ["a"]}})
 

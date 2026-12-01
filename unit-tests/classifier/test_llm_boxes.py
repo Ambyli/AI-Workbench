@@ -919,8 +919,9 @@ def test_pipeline_verdict_is_unchanged_by_an_exhausted_loop(monkeypatch):
     assert entry["regions"] and all(r["attrs"]["accepted"] is False for r in entry["regions"])
 
 
-def test_score_false_locates_without_judging(monkeypatch):
-    """/locate's job: the presence call gates the loop, then is thrown away."""
+def test_score_false_locates_and_keeps_its_judgement(monkeypatch):
+    """/locate's job: the presence call gates the loop, and — score: false only leaving the
+    overall (ZT-603) — its judgement is reported too."""
     scoring = []
     result, model = _analyze(
         monkeypatch,
@@ -931,7 +932,7 @@ def test_score_false_locates_without_judging(monkeypatch):
     )
     entry = _entry(result)
     assert scoring == ["score/has solar panels"]  # the gate still ran
-    assert entry["score"] is None and entry["verdict"] is None and entry["confidence"] is None
+    assert entry["score"] is not None and entry["verdict"] == "PASS" and entry["confidence"] is not None
     assert entry["scored"] is False
     assert entry["localization"]["accepted_attempt"] == 1
     assert entry["regions"][0]["source"] == "llm"

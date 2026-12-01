@@ -292,7 +292,7 @@ def _criteria_to_run(
     run = []
     for c in criteria:
         sup = supplied.get(c.name) or {}
-        has_answer = "breakdown" in sup or not c.score
+        has_answer = "breakdown" in sup
         has_regions = "regions" in sup
         if has_answer and has_regions:
             continue

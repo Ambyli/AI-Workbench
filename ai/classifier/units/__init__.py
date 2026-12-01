@@ -20,7 +20,7 @@ by :func:`handed_up`), so a stored result keeps what a corrected formula would n
     distribution.py   a unit's distribution — Bucket, Dist, from_buckets, from_probs,
                       point_dist, likeliest
     unit.py           the unit — Unit, and its builders rating_unit, hits_unit, label_unit
-    answer_types.py   answer types and pass blocks — answer_type_of, kind_of, pass_block,
+    answer_types.py   answer types and pass blocks — answer_type_of, kind_of, pass_block, has_verdict,
                       rating_pass, rating_lines, hits_need, labels_of, pass_indexes, reporting
     judging.py        a verdict read off a unit — judge_rating, judge_hits_llm,
                       judge_hits_text, rate_closeness, judge_label, rating_bands, bands,
@@ -52,6 +52,7 @@ reaches a call made inside the package.
 
 from units.answer_types import (
     answer_type_of,
+    has_verdict,
     hits_need,
     kind_of,
     labels_of,
@@ -94,6 +95,7 @@ __all__ = [
     "rating_unit",
     # answer_types
     "answer_type_of",
+    "has_verdict",
     "hits_need",
     "kind_of",
     "labels_of",

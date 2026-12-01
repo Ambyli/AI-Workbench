@@ -29,8 +29,8 @@ request rather than a job that fails in a worker a minute later:
      ``queue.check_room`` — at CLASSIFIER_QUEUE_LIMIT open jobs it is a 429
      with a Retry-After, and none of the work below is done;
   1. validate the request (per-type options, caps, text patterns, unique
-     names, dependencies, cycles, ``score: false`` only where there is
-     geometry or a hits / label answer, the static reference rules, the ``model``
+     names, dependencies on criteria with a verdict, cycles, the static
+     reference rules, the ``model``
      / ``options.model`` ids and what each criterion's effective model can
      do — boxes and references need vision, ``options.mode: "fast"`` /
      ``"adaptive"`` need a ``fast:`` block (and a label answer labels the
@@ -51,9 +51,7 @@ request rather than a job that fails in a worker a minute later:
      count is read from the cross-reference table without rendering, every
      other kind (an SVG included) is one page. The sum is the job's ITEM
      count, capped at CLASSIFIER_MAX_ITEMS inclusively; over it is a 400
-     naming each document's pages. A ``score: false`` criterion is refused
-     when NO document has a page image, unless it reports a hits or label
-     answer (``options.answer`` — its count or label needs no image); a ``detector``
+     naming each document's pages. A ``detector``
      criterion is refused when DETECTOR_URL is unset; a criterion on a
      text-only model (or an
      adaptive one whose escalation model is text-only) is refused when a
@@ -68,7 +66,8 @@ request rather than a job that fails in a worker a minute later:
      write the payload, flip the row to "pending", wake a worker —
      ``_enqueue`` — and return 202.
 
-Geometry without judgement is ``score: false`` on a criterion here.
+A criterion left out of the overall verdict is ``score: false`` here (it is
+still evaluated, judged and reported in full).
 
 Process flow position: the top of the stack. Mounted by ``main``; hands work
 to ``jobs.queue``.
@@ -328,17 +327,6 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
             f"CLASSIFIER_MAX_ITEMS={MAX_ITEMS} ({breakdown}). Every page of every "
             "document is one item; split the request."
         )
-
-    if all(d.kind in ("txt", "docx") for d in submitted):
-        # A hits or label answer is reported without a page image; only
-        # geometry needs one.
-        blind = [c.name for c in model.criteria if not c.score and not c.reports_answer()]
-        if blind:
-            kinds = sorted({d.kind for d in submitted})
-            raise _bad(
-                f"score: false criteria {blind} need a page image to locate on, and "
-                f"no document in this request has one ({', '.join(kinds)})"
-            )
 
     if not detector_client.is_configured():
         needs = [

@@ -25,8 +25,7 @@ runs) and criterion keys unique within the reference
 a breakdown verdict that disagrees with its score under the named
 criterion's resolved rating pass block (``units.judge_rating`` — the default
 bands unless its ``options.answer`` sends a pass block; checked with the
-criteria, ``ReferenceRequest.check_keys``); a breakdown for a ``score: false``
-criterion; a request-level ``mode`` and a criterion with ``options.mode: "fast"``
+criteria, ``ReferenceRequest.check_keys``); a request-level ``mode`` and a criterion with ``options.mode: "fast"``
 or ``"adaptive"`` (a reference records reasoned 1-10 answers —
 ``config.REFERENCE_REFUSES_READOUT_MODE``), or with an llm hits or label
 ``options.answer`` (``config.REFERENCE_REFUSES_ANSWER``; a rating with a pass
@@ -295,11 +294,12 @@ class ReferenceRequest(_Meta):
         return self
 
     def check_keys(self, names: list[str], by_name: dict[str, CriterionInput]) -> None:
-        """Every breakdown / regions key names a criterion; no breakdown for a
-        ``score: false`` criterion; each breakdown's verdict agrees with its score under
-        the named criterion's resolved rating pass block (``units.judge_rating``), and an
-        omitted one is filled in from it. Raises ValueError. Called again by the
-        endpoint once ``from_job`` has supplied the criteria."""
+        """Every breakdown / regions key names a criterion; each breakdown's verdict agrees
+        with its score under the named criterion's resolved rating pass block
+        (``units.judge_rating``), and an omitted one is filled in from it — a ``score:
+        false`` criterion's like any other (``score`` only leaves the overall). Raises
+        ValueError. Called again by the endpoint once ``from_job`` has supplied the
+        criteria."""
         known = set(names)
         for field, keys in (("breakdown", self.breakdown), ("regions", self.regions)):
             stray = sorted(k for k in keys if k not in known)
@@ -308,14 +308,9 @@ class ReferenceRequest(_Meta):
                     f"{field} names {stray}, which are not criteria of this reference "
                     f"(known: {sorted(known)})"
                 )
-        unscored = sorted(k for k in self.breakdown if not by_name[k].score)
-        if unscored:
-            raise ValueError(
-                f"breakdown for {unscored}: a score: false criterion has no expected answer"
-            )
         for name, bd in self.breakdown.items():
             c = by_name[name]
-            block = units.rating_pass(c.type, c.resolved_options(), c.score)
+            block = units.rating_pass(c.type, c.resolved_options())
             derived = units.judge_rating(bd.score, block)
             if bd.verdict is not None and bd.verdict != derived:
                 raise ValueError(

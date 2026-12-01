@@ -383,7 +383,10 @@ def _submit(client, criteria, *, document=None):
         ([{"name": "a"}, {"name": "a"}], "duplicate criterion name"),
         ([{"name": "a", "depends_on": "nope"}], "not a criterion in this request"),
         ([{"name": "a", "depends_on": "b"}, {"name": "b", "depends_on": "a"}], "dependency cycle"),
-        ([{"name": "a", "type": "llm", "score": False}], "cannot produce any geometry"),
+        # depends_on a criterion without a verdict (a choice without pass.labels — ZT-603).
+        ([{"name": "a", "type": "llm", "score": False,
+           "options": {"answer": {"type": "label", "kind": "choice", "labels": ["x", "y"]}}},
+          {"name": "b", "depends_on": "a"}], "which has no verdict"),
         ([], "at least 1 item"),
     ],
 )
@@ -393,10 +396,21 @@ def test_validation_400s(client, criteria, fragment):
     assert fragment in r.json()["detail"]
 
 
-def test_score_false_on_a_text_only_document_is_refused(client):
-    r = _submit(client, [{"name": "a", "type": "text", "score": False}])
-    assert r.status_code == 400
-    assert "need a page image" in r.json()["detail"]
+def test_score_false_on_a_text_only_document_is_judged_and_left_out_of_the_overall(client, model):
+    """score: false only leaves the overall (ZT-603): a text-only request is accepted — the old
+    "need a page image" and "cannot produce any geometry" refusals are gone — and each criterion
+    is judged and reported as with score: true."""
+    job = _run_json(client, {"type": "text", "data": "hello world"}, [
+        {"name": "hello", "type": "text", "score": False},
+        {"name": "a", "type": "llm", "score": False},
+    ])
+    entries = _entries(job)
+    assert entries["hello"]["scored"] is False
+    assert (entries["hello"]["score"], entries["hello"]["verdict"]) == (10, "PASS")
+    assert entries["a"]["scored"] is False
+    assert (entries["a"]["score"], entries["a"]["verdict"]) == (9, "PASS")
+    assessment = job["result"]["assessment"]
+    assert assessment["overall_score"] is None and assessment["overall_verdict"] is None
 
 
 def test_detector_criteria_need_a_configured_detector(client):

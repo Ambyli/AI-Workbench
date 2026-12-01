@@ -547,7 +547,7 @@ def test_the_fast_scale_is_the_anchors_on_digits(solo):
 
 def test_the_partial_answer_is_the_default_yesno_label():
     assert llm_prompts._PARTIAL_ANSWER == llm_answers.resolve(
-        {"type": "label", "kind": "yesno"}, False, criterion_type="llm")
+        {"type": "label", "kind": "yesno"}, criterion_type="llm")
     assert llm_answers.kind_of(llm_prompts._PARTIAL_ANSWER) == "yesno"
     assert [item["label"] for item in llm_answers.labels_of(llm_prompts._PARTIAL_ANSWER)] == list(
         config.YESNO_LABELS)

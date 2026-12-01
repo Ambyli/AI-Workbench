@@ -184,7 +184,7 @@ def list_answer_types():
     (``llm.answers``): each type's request schema (``answer_schema``, from
     its pydantic model), the defaults ``resolve()`` fills in, its ``pass``
     rule, how fast and reasoned modes read it, what it allows (hint, boxes,
-    references, ``score: false``), its default aggregate rules, the adaptive
+    references, what ``score: false`` does), its default aggregate rules, the adaptive
     signal's floor and where its answer is in a result. Beside them: THIS
     container's caps (``max_labels`` is ``CLASSIFIER_ANSWER_MAX_LABELS``),
     how each type is judged, the readouts (a rating's digits, a hits count's
@@ -310,8 +310,7 @@ def list_document_kinds():
             "has_page_images": False,
             "native_text": True,
             "notes": "No rendered surface — cv and detector criteria are SKIPPED, the "
-                     "llm call is text-only, and score:false criteria are refused "
-                     "when no document in the request has a page image.",
+                     "llm call is text-only, and the box loop never runs.",
         },
         {
             "kind": "docx",

@@ -1056,22 +1056,29 @@ def test_the_box_loop_runs_reasoned_after_a_fast_score(registry, monkeypatch):
     assert entry["localization"]["accepted_attempt"] == 1
 
 
-def test_score_false_clears_a_fast_judgement(registry, monkeypatch):
+def test_score_false_keeps_a_fast_judgement(registry, monkeypatch):
+    """score: false only leaves the overall (ZT-603): the readout's score, verdict, band line,
+    measured block and value all stay — the entry is the score: true one but for `scored`."""
     from llm import boxes as llm_boxes
 
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    monkeypatch.setattr(llm_client, "_send", Model())
-    c = CriterionInput.model_validate({"name": "has a house", "score": False, "options": {
-        "hint": "presence", "boxes": True, "model": "quick", "mode": "fast"}})
-    entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
-    assert entry["score"] is None and entry["detail"]["value"] is None
-    assert entry["detail"]["confidence"] is None and entry["detail"]["mode"] == "fast"
-    # The band line IS the judgement: the reason keeps no band probabilities.
-    assert entry["reason"] == config.FAST_REASON_UNJUDGED == "Fast readout (no reasoning)."
-    assert not any(band in entry["reason"] for band in ("PASS", "MARGINAL", "FAIL"))
-    # The loop still ran on the readout's (withheld) score.
+    entries = {}
+    for score in (False, True):
+        monkeypatch.setattr(llm_client, "_send", Model())
+        c = CriterionInput.model_validate({"name": "has a house", "score": score, "options": {
+            "hint": "presence", "boxes": True, "model": "quick", "mode": "fast"}})
+        entries[score] = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
+    entry = entries[False]
+    assert entry["score"] is not None and entry["detail"]["value"] == entry["score"]
+    assert entry["detail"]["confidence"] is not None and entry["detail"]["mode"] == "fast"
+    # The band line is reported as with score: true.
+    assert entry["reason"].startswith("Fast readout (no reasoning): PASS ")
+    assert not hasattr(config, "FAST_REASON_UNJUDGED")
+    # The loop ran on the readout's score.
     assert entry["localization"]["accepted_attempt"] == 1
+    assert {k: v for k, v in entry.items() if k != "scored"} == {
+        k: v for k, v in entries[True].items() if k != "scored"}
 
 
 def test_a_calibrated_entry_reports_a_calibrated_headline(registry, monkeypatch):

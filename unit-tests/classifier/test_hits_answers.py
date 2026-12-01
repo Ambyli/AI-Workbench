@@ -6,13 +6,16 @@ The label answers' tests are ``test_label_answers.py``; the text criterion's hit
 Pinned here (the llm layer, and — ``analysis.llm_eval``'s hits paths — end to end through
 ``analysis.analyze_document``):
 
-  * **The path** — ``units.hits_need`` / ``llm.answers.hits_scheme`` over judged (min 1 / 9 /
-    10, every rule pair incl. a mean) and unjudged (``up_to`` none / 5 / 9 / 10 / 50), with and
-    without ``fast.prefill``: the path, the cap and the token budget; ``HitsSchemeError``'s
-    sentence; the submit check (``HITS_NEEDS_PREFILL``).
+  * **The path** — ``units.hits_need`` / ``llm.answers.hits_scheme``: every count read in full
+    (``up_to`` none) or up to ``up_to`` (5 / 9 / 10 / 50) — whatever ``pass.min`` or ``score``
+    say (ZT-603: a count is always read in full; a hits answer always has its verdict) — with
+    and without ``fast.prefill``: the path, the cap and the token budget; ``HitsSchemeError``'s
+    sentence; the submit check (``HITS_NEEDS_PREFILL``, and ``up_to`` under ``pass.min`` or with
+    a mean level).
   * **rate_hits** — the point is the likeliest value or "C or more" bucket (never an
-    unresolved branch); censored; judged confidence from its own bands (under 50 allowed);
-    unjudged; calibration on the one-digit path only; the reasons; ``HITS_DETAIL``'s keys.
+    unresolved branch); censored; the confidence from its own bands (under 50 allowed); an
+    ``up_to`` count judged too; calibration on the one-digit path only; the reasons;
+    ``HITS_DETAIL``'s keys.
   * **The reasoned validator** — ``3`` / ``3.0`` / ``"3"`` accepted, everything else retried;
     a missing confidence is ``stated_defaulted``; kind ``answer`` through ``call_model``.
   * **The prompts** — ``HITS_GOLDEN`` (reasoned) and ``FAST_HITS_GOLDEN`` (digit, number, a
@@ -26,13 +29,14 @@ Pinned here (the llm layer, and — ``analysis.llm_eval``'s hits paths — end t
     the cap (``HITS_CAP_SUMMARY``, its parts each naming what moves them); the number path
     refused on a model without ``fast.prefill``.
   * **combine** — a hits level's ``detail.answer`` by text hits' formulas (sum / mean / any).
-  * **End to end** — fast judged / unjudged digit (``up_to`` 9 → the one-digit path), the number
-    path's continuations (kind ``resolve`` in ``llm_calls`` and the metric; ``up_to`` 10 → "10+"),
+  * **End to end** — fast digit, ``score: false`` judged alike (``up_to`` 9 → the one-digit
+    path), the number path's continuations (kind ``resolve`` in ``llm_calls`` and the metric; a
+    judged count resolved past ``pass.min``; ``up_to`` 10 → "10+"),
     a run-past digit and the cap → a fast unit error, a registry that lost ``fast.prefill`` →
     ``READOUT_SCHEME_CHANGED``, reasoned (kind ``answer``), adaptive (stands / escalates on
     confidence, run-past and cap / keeps the readout when the escalation fails), a fast ``sum``
-    over two documents. Every aggregate rule judged and unjudged at both levels against the
-    published schema: ``test_api_schemas.py`` (``llm-hits``).
+    over two documents. Every aggregate rule at both levels against the published schema:
+    ``test_api_schemas.py`` (``llm-hits``).
 """
 
 from __future__ import annotations
@@ -127,11 +131,8 @@ def _without_prefill(model_id: str):
     return parse_registry(data, path=llm_models.DEFAULT_PATH).get(model_id)
 
 
-def _resolved(answer, judged=True) -> dict:
-    return resolve(answer, judged, criterion_type="llm")
-
-
-SUMS = {"pages": "sum", "documents": "sum"}
+def _resolved(answer) -> dict:
+    return resolve(answer, criterion_type="llm")
 
 
 def _nr(values, *, bucket=0.0, cap=None, unresolved=(), steps=1, tokens=2, unlisted=0.0) -> NumberReadout:
@@ -152,49 +153,45 @@ DIGIT = HitsScheme(kind="digit", cap=config.HITS_DIGIT_TOP, max_tokens=config.HI
 # ===========================================================================
 
 
-@pytest.mark.parametrize("answer, judged, aggregate, need", [
-    ({"type": "hits"}, True, SUMS, config.HITS_DEFAULT_PASS_MIN),
-    ({"type": "hits", "pass": {"min": 9}}, True, {"pages": "any", "documents": "worst"}, 9),
-    ({"type": "hits", "pass": {"min": 10}}, True, {"pages": "all", "documents": "sum"}, 10),
-    ({"type": "hits", "pass": {"min": 3}}, True, {"pages": "mean", "documents": "sum"}, None),
-    ({"type": "hits", "pass": {"min": 3}}, True, {"pages": "sum", "documents": "mean"}, None),
-    ({"type": "hits"}, False, SUMS, None),
-    ({"type": "hits", "up_to": 5}, False, SUMS, 5),
-    ({"type": "hits", "up_to": 9}, False, {"pages": "mean", "documents": "mean"}, 9),
-    ({"type": "hits", "up_to": 10}, False, SUMS, 10),
-    ({"type": "hits", "up_to": 50}, False, SUMS, 50),
+@pytest.mark.parametrize("answer, need", [
+    # Every count in full — pass.min no longer caps the readout (ZT-603: nothing is lost).
+    ({"type": "hits"}, None),
+    ({"type": "hits", "pass": {"min": 9}}, None),
+    ({"type": "hits", "pass": {"min": 10}}, None),
+    # up_to, at or above pass.min: counts under it exact, up_to or more one bucket.
+    ({"type": "hits", "up_to": 5}, 5),
+    ({"type": "hits", "pass": {"min": 3}, "up_to": 9}, 9),
+    ({"type": "hits", "up_to": 10}, 10),
+    ({"type": "hits", "up_to": 50}, 50),
 ])
-def test_the_need(answer, judged, aggregate, need):
-    resolved = _resolved(answer, judged)
-    assert units.hits_need(resolved, aggregate, judged) == need
+def test_the_need(answer, need):
+    assert units.hits_need(_resolved(answer)) == need
 
 
-@pytest.mark.parametrize("answer, judged, aggregate, digit, reason", [
+@pytest.mark.parametrize("answer, digit, reason", [
     # (the one-digit path without fast.prefill?, else HitsSchemeError's reason)
-    ({"type": "hits"}, True, SUMS, True, None),
-    ({"type": "hits", "pass": {"min": 9}}, True, {"pages": "any", "documents": "all"}, True, None),
-    ({"type": "hits", "pass": {"min": 10}}, True, SUMS, False, "judged"),
-    ({"type": "hits", "pass": {"min": 1}}, True, {"pages": "mean", "documents": "sum"}, False, "mean"),
-    ({"type": "hits"}, False, SUMS, False, "unjudged"),
-    ({"type": "hits", "up_to": 5}, False, SUMS, True, None),
-    ({"type": "hits", "up_to": 9}, False, SUMS, True, None),
-    ({"type": "hits", "up_to": 10}, False, SUMS, False, "up_to"),
-    ({"type": "hits", "up_to": 50}, False, SUMS, False, "up_to"),
+    ({"type": "hits"}, False, "every"),
+    ({"type": "hits", "pass": {"min": 1}}, False, "every"),
+    ({"type": "hits", "pass": {"min": 9}}, False, "every"),
+    ({"type": "hits", "up_to": 5}, True, None),
+    ({"type": "hits", "pass": {"min": 3}, "up_to": 9}, True, None),
+    ({"type": "hits", "up_to": 10}, False, "up_to"),
+    ({"type": "hits", "up_to": 50}, False, "up_to"),
 ])
-def test_the_path_and_the_cap(registry, answer, judged, aggregate, digit, reason):
-    resolved = _resolved(answer, judged)
-    need = units.hits_need(resolved, aggregate, judged)
+def test_the_path_and_the_cap(registry, answer, digit, reason):
+    resolved = _resolved(answer)
+    need = units.hits_need(resolved)
     # With fast.prefill: ALWAYS the number path, its "C or more" bucket at the need.
     for model_id in ("pf", "tight"):
-        scheme = hits_scheme(resolved, aggregate, judged, registry.get(model_id).fast)
+        scheme = hits_scheme(resolved, registry.get(model_id).fast)
         assert scheme == HitsScheme(kind="number", cap=need, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=need)
     fast = registry.get("dg").fast
     if digit:
-        assert hits_scheme(resolved, aggregate, judged, fast) == HitsScheme(
+        assert hits_scheme(resolved, fast) == HitsScheme(
             kind="digit", cap=config.HITS_DIGIT_TOP, max_tokens=config.HITS_DIGIT_MAX_TOKENS, need=need)
     else:
         with pytest.raises(HitsSchemeError) as info:
-            hits_scheme(resolved, aggregate, judged, fast)
+            hits_scheme(resolved, fast)
         assert (info.value.need, info.value.reason) == (need, reason)
 
 
@@ -205,16 +202,20 @@ def test_the_budgets_spell_out_config():
 
 
 def test_the_scheme_error_sentence():
-    err = HitsSchemeError(10, "judged")
+    err = HitsSchemeError(10, "up_to")
     assert err.message("q", "dg", ["pf", "tight"]) == config.HITS_NEEDS_PREFILL.format(
-        name="q", need="every count under pass.min 10", ids=["pf", "tight"], model="dg",
+        name="q", need="every count under up_to 10", ids=["pf", "tight"], model="dg",
         accepts=config.ANSWER_ACCEPTS["hits"])
-    assert "(GET /models: none)" in HitsSchemeError(None, "mean").message("q", "dg", [])
-    assert "every count exactly (a mean level)" in HitsSchemeError(None, "mean").message("q", "dg", [])
-    assert "the count exactly (score: false, no up_to)" in HitsSchemeError(None, "unjudged").message("q", "x", [])
-    assert "every count under up_to 50" in HitsSchemeError(50, "up_to").message("q", "x", [])
-    with pytest.raises(ValueError, match="unknown hits need"):
-        HitsSchemeError(3, "censored")
+    assert "(GET /models: none)" in HitsSchemeError(None, "every").message("q", "dg", [])
+    assert "every count exactly (no up_to)" in HitsSchemeError(None, "every").message("q", "dg", [])
+    assert set(config.HITS_NEED_WORDING) == {"up_to", "every"}
+    # The advice names up_to, never a judged pass.min or score: false.
+    assert "send an up_to of 9 or less" in err.message("q", "dg", [])
+    for word in ("judged", "unjudged", "score: false", "pass.min"):
+        assert word not in config.HITS_NEEDS_PREFILL and word not in "".join(config.HITS_NEED_WORDING.values())
+    for old in ("judged", "mean", "unjudged", "censored"):
+        with pytest.raises(ValueError, match="unknown hits need"):
+            HitsSchemeError(3, old)
 
 
 # ── at submit (api/schemas.check_model_rules) ──────────────────────────────
@@ -241,17 +242,18 @@ def test_the_number_path_without_prefill_is_a_400_at_submit(checked_in, mode):
     message = _request_error(_hits_criterion({"type": "hits", "pass": {"min": 10}}, mode=mode,
                                              model="qwen3.5-4b"))
     assert config.HITS_NEEDS_PREFILL.format(
-        name="q", need="every count under pass.min 10", ids=["qwen3.8-solo"], model="qwen3.5-4b",
+        name="q", need="every count exactly (no up_to)", ids=["qwen3.8-solo"], model="qwen3.5-4b",
         accepts=config.ANSWER_ACCEPTS["hits"]) in message
-    mean = _request_error(_hits_criterion({"type": "hits", "pass": {"min": 2}}, mode=mode,
-                                          model="qwen3.5-4b", aggregate={"pages": "mean"}))
-    assert "every count exactly (a mean level)" in mean
-    unjudged = _request_error(_hits_criterion({"type": "hits", "up_to": 12}, score=False, mode=mode,
-                                              model="qwen3.5-4b"))
-    assert "every count under up_to 12" in unjudged
-    # What fits one digit (on the model without prefill), and every reasoned count, is accepted.
+    # A count is read in full: a judged pass.min of 9 or less no longer fits one digit by itself.
+    for answer in ({"type": "hits"}, {"type": "hits", "pass": {"min": 3}}):
+        assert "every count exactly (no up_to)" in _request_error(
+            _hits_criterion(answer, mode=mode, model="qwen3.5-4b"))
+    up_to = _request_error(_hits_criterion({"type": "hits", "up_to": 12}, mode=mode, model="qwen3.5-4b"))
+    assert "every count under up_to 12" in up_to
+    # What fits one digit (up_to 9 or less, on the model without prefill), whatever score says,
+    # and every reasoned count, is accepted.
     AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
-        _hits_criterion({"type": "hits", "pass": {"min": 9}}, mode=mode, model="qwen3.5-4b"),
+        _hits_criterion({"type": "hits", "pass": {"min": 9}, "up_to": 9}, mode=mode, model="qwen3.5-4b"),
         {**_hits_criterion({"type": "hits", "up_to": 9}, score=False, mode=mode, model="qwen3.5-4b"), "name": "u"},
         {**_hits_criterion({"type": "hits", "pass": {"min": 10}}, mode="reasoned"), "name": "r"}]})
 
@@ -272,7 +274,7 @@ def test_a_prefill_model_takes_the_number_path_at_submit(with_prefill):
 
 def test_a_judged_digit_readout():
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
-    rated = rate_hits(_nr({3: 0.8, 2: 0.15, 4: 0.05}, cap=9), DIGIT, resolved, judged=True)
+    rated = rate_hits(_nr({3: 0.8, 2: 0.15, 4: 0.05}, cap=9), DIGIT, resolved)
     assert (rated["score"], rated["verdict"], rated["count"]) == (config.SCORE_HI, "PASS", 3)
     assert rated["confidence"] == rated["signal"] == 85                    # P(count >= 3)
     assert rated["reason"] == "Fast readout (no reasoning): 3 0.8000, 2 0.1500, 4 0.0500; P(count >= 3) 0.8500."
@@ -289,7 +291,7 @@ def test_a_judged_digit_readout():
 def test_a_judged_confidence_may_be_under_half():
     # The likeliest count FAILs, but only 45% of its own mass is on the FAIL side.
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
-    rated = rate_hits(_nr({2: 0.45, 3: 0.3, 4: 0.25}, cap=9), DIGIT, resolved, judged=True)
+    rated = rate_hits(_nr({2: 0.45, 3: 0.3, 4: 0.25}, cap=9), DIGIT, resolved)
     assert (rated["verdict"], rated["count"], rated["confidence"]) == ("FAIL", 2, 45)
     assert rated["score"] == config.SCORE_LO
     assert rated["reason"].endswith("; P(count >= 3) 0.5500.")
@@ -297,18 +299,20 @@ def test_a_judged_confidence_may_be_under_half():
 
 def test_the_nine_or_more_bucket_is_censored():
     resolved = _resolved({"type": "hits", "pass": {"min": 9}})
-    rated = rate_hits(_nr({8: 0.2}, bucket=0.8, cap=9), DIGIT, resolved, judged=True)
+    rated = rate_hits(_nr({8: 0.2}, bucket=0.8, cap=9), DIGIT, resolved)
     assert (rated["count"], rated["verdict"], rated["confidence"]) == (9, "PASS", 80)
     assert rated["detail"]["censored"] is True and rated["unit"].censored is True
     assert rated["reason"] == "Fast readout (no reasoning): 9+ 0.8000, 8 0.2000; P(count >= 9) 0.8000."
 
 
-def test_an_unjudged_readout_reports_the_count_and_its_own_bucket():
-    resolved = _resolved({"type": "hits", "up_to": 5}, judged=False)
-    rated = rate_hits(_nr({1: 0.2, 2: 0.7}, bucket=0.1, cap=9), DIGIT, resolved, judged=False)
-    assert (rated["score"], rated["verdict"], rated["count"], rated["confidence"]) == (None, None, 2, 70)
-    assert rated["reason"] == "Fast readout (no reasoning): 2 0.7000, 1 0.2000, 9+ 0.1000."
-    assert units.bands(rated["unit"], None) is None
+def test_an_up_to_readout_is_judged_too():
+    # A hits answer always has its verdict (ZT-603 — score: false withholds nothing): an up_to
+    # count is judged against its pass.min (1 unset) like any other.
+    resolved = _resolved({"type": "hits", "up_to": 5})
+    rated = rate_hits(_nr({1: 0.2, 2: 0.7}, bucket=0.1, cap=9), DIGIT, resolved)
+    assert (rated["score"], rated["verdict"], rated["count"], rated["confidence"]) == (config.SCORE_HI, "PASS", 2, 100)
+    assert rated["reason"] == "Fast readout (no reasoning): 2 0.7000, 1 0.2000, 9+ 0.1000; P(count >= 1) 1.0000."
+    assert units.bands(rated["unit"], {"min": 1}) == pytest.approx({"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0})
 
 
 def test_an_unresolved_branch_is_never_the_point():
@@ -316,21 +320,23 @@ def test_an_unresolved_branch_is_never_the_point():
     scheme = HitsScheme(kind="number", cap=None, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=None)
     readout = _nr({1: 0.3, 12: 0.25}, unresolved=(OpenMass(text="4", lo=4, mass=0.45, resolvable=False),),
                   steps=3, tokens=5)
-    rated = rate_hits(readout, scheme, _resolved({"type": "hits"}, judged=False), judged=False)
-    assert (rated["count"], rated["confidence"], rated["detail"]["censored"]) == (1, 30, False)
+    rated = rate_hits(readout, scheme, _resolved({"type": "hits"}))
+    # Judged at min 1: every bucket, the open branch included, is on the PASS side.
+    assert (rated["count"], rated["confidence"], rated["detail"]["censored"]) == (1, 100, False)
     assert rated["detail"]["unresolved_mass"] == 0.45 and rated["detail"]["unseen_bound"] == 0.45
     assert (rated["detail"]["readout"], rated["detail"]["calls"], rated["detail"]["tokens"]) == ("number", 3, 5)
-    assert rated["reason"] == "Fast readout (no reasoning): 4+ 0.4500, 1 0.3000, 12 0.2500."
+    assert rated["reason"] == ("Fast readout (no reasoning): 4+ 0.4500, 1 0.3000, 12 0.2500; "
+                               "P(count >= 1) 1.0000.")
     # Judged at min 3: the open branch is certainly >= 3 — on the PASS side, yet never the point.
-    judged = rate_hits(readout, scheme, _resolved({"type": "hits", "pass": {"min": 3}}), judged=True)
+    judged = rate_hits(readout, scheme, _resolved({"type": "hits", "pass": {"min": 3}}))
     assert (judged["count"], judged["verdict"], judged["confidence"]) == (1, "FAIL", 30)
 
 
 def test_a_capped_number_reads_its_bucket():
-    # Judged min 10 on the number path: "10 or more" is ONE bucket, exact for the verdict.
+    # min 10, up_to 10 on the number path: "10 or more" is ONE bucket, exact for the verdict.
     scheme = HitsScheme(kind="number", cap=10, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=10)
     rated = rate_hits(_nr({1: 0.18, 2: 0.36}, bucket=0.46, cap=10, steps=2), scheme,
-                      _resolved({"type": "hits", "pass": {"min": 10}}), judged=True)
+                      _resolved({"type": "hits", "pass": {"min": 10}, "up_to": 10}))
     assert (rated["count"], rated["verdict"], rated["confidence"]) == (10, "PASS", 46)
     assert rated["detail"]["censored"] is True and rated["detail"]["calls"] == 2
 
@@ -339,7 +345,7 @@ def test_calibration_on_the_digit_path_only():
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
     readout = _nr({3: 0.8, 2: 0.15, 4: 0.05}, cap=9)
     cal = llm_models.FastCalibration(temperature=2.0)
-    rated = rate_hits(readout, DIGIT, resolved, judged=True, calibration=cal)
+    rated = rate_hits(readout, DIGIT, resolved, calibration=cal)
     root = {d: math.sqrt(p) for d, p in {3: 0.8, 2: 0.15, 4: 0.05}.items()}
     z = sum(root.values())
     assert rated["detail"]["calibrated"] is True
@@ -347,16 +353,16 @@ def test_calibration_on_the_digit_path_only():
     assert rated["count"] == 3
     # The bucket digit stays the bucket after scaling.
     nine = rate_hits(_nr({8: 0.3}, bucket=0.7, cap=9), DIGIT, _resolved({"type": "hits", "pass": {"min": 9}}),
-                     judged=True, calibration=cal)
+                     calibration=cal)
     assert nine["detail"]["censored"] is True and nine["count"] == 9
     number = HitsScheme(kind="number", cap=3, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=3)
-    plain = rate_hits(_nr({2: 0.15}, bucket=0.85, cap=3), number, resolved, judged=True, calibration=cal)
+    plain = rate_hits(_nr({2: 0.15}, bucket=0.85, cap=3), number, resolved, calibration=cal)
     assert plain["detail"]["calibrated"] is False and plain["confidence"] == 85
 
 
 def test_an_empty_readout_is_refused():
     with pytest.raises(ValueError, match="no mass"):
-        rate_hits(_nr({}), DIGIT, _resolved({"type": "hits"}), judged=True)
+        rate_hits(_nr({}), DIGIT, _resolved({"type": "hits"}))
 
 
 # ===========================================================================
@@ -366,7 +372,7 @@ def test_an_empty_readout_is_refused():
 
 @pytest.mark.parametrize("count, read", [(3, 3), (3.0, 3), ("3", 3), (" 12 ", 12), (0, 0), ("0", 0)])
 def test_a_whole_number_is_read(count, read):
-    parsed = hits_validator("q", _resolved({"type": "hits", "pass": {"min": 3}}), True)(
+    parsed = hits_validator("q", _resolved({"type": "hits", "pass": {"min": 3}}))(
         {"count": count, "confidence": 70, "reason": "three stamps"})
     assert parsed == {"score": config.SCORE_HI if read >= 3 else config.SCORE_LO,
                       "verdict": "PASS" if read >= 3 else "FAIL", "confidence": 70,
@@ -380,23 +386,23 @@ def test_a_whole_number_is_read(count, read):
 ])
 def test_anything_else_is_a_retry(raw):
     with pytest.raises(ValueError):
-        hits_validator("q", _resolved({"type": "hits"}), True)(raw)
+        hits_validator("q", _resolved({"type": "hits"}))(raw)
 
 
-def test_a_missing_confidence_is_defaulted_and_unjudged_has_no_verdict():
-    judged = hits_validator("q", _resolved({"type": "hits", "pass": {"min": 2}}), True)({"count": 1})
+def test_a_missing_confidence_is_defaulted_and_every_count_has_a_verdict():
+    judged = hits_validator("q", _resolved({"type": "hits", "pass": {"min": 2}}))({"count": 1})
     assert judged["stated_defaulted"] is True and judged["confidence"] == config.STATED_CONFIDENCE_DEFAULT
     assert (judged["verdict"], judged["reason"]) == ("FAIL", "")
-    unjudged = hits_validator("q", _resolved({"type": "hits"}, judged=False), False)(
-        {"count": 4, "confidence": 140, "reason": 7})
-    assert (unjudged["score"], unjudged["verdict"], unjudged["count"]) == (None, None, 4)
-    assert (unjudged["confidence"], unjudged["reason"]) == (100, "7")
+    # An unset pass is min 1: a stated count always has its verdict (score: false withholds none).
+    default = hits_validator("q", _resolved({"type": "hits"}))({"count": 4, "confidence": 140, "reason": 7})
+    assert (default["score"], default["verdict"], default["count"]) == (config.SCORE_HI, "PASS", 4)
+    assert (default["confidence"], default["reason"]) == (100, "7")
 
 
 def test_the_stated_detail_and_unit():
     parsed = {"score": config.SCORE_HI, "verdict": "PASS", "confidence": 60, "reason": "r",
               "stated_defaulted": True, "count": 4}
-    detail = llm_answers.stated_hits_detail(parsed, _resolved({"type": "hits"}), True)
+    detail = llm_answers.stated_hits_detail(parsed)
     assert detail == {"type": "hits", "count": 4, "censored": False, "confidence": 60, "source": "stated",
                       "calibrated": False, "coverage": None, "unseen_bound": None, "unresolved_mass": None,
                       "readout": None, "calls": None, "tokens": None, "stated_defaulted": True}
@@ -439,7 +445,7 @@ def test_a_reasoned_count_is_one_answer_call(registry, monkeypatch):
     resolved = _resolved({"type": "hits", "pass": {"min": 2}})
     out = asyncio.run(llm_client.call_model(
         spec.body([{"role": "user", "content": "q"}], "answer"), label="answer/q",
-        validator=hits_validator("q", resolved, True), model=spec))
+        validator=hits_validator("q", resolved), model=spec))
     assert len(script.calls) == 1 and out["count"] == 3 and out["verdict"] == "PASS"
     assert "logprobs" not in script.calls[0] and script.calls[0]["response_format"] == {"type": "json_object"}
 
@@ -451,7 +457,7 @@ def test_a_count_in_words_is_retried_then_unparsed(registry, monkeypatch):
     with pytest.raises(llm_client.AnswerUnparsed):
         asyncio.run(llm_client.call_model(
             spec.body([{"role": "user", "content": "q"}], "answer"), label="escalate_answer/q",
-            validator=hits_validator("q", _resolved({"type": "hits"}), True), model=spec))
+            validator=hits_validator("q", _resolved({"type": "hits"})), model=spec))
     assert len(script.calls) == config.MAX_LLM_RETRIES
 
 
@@ -469,7 +475,10 @@ def _text(prompt: dict) -> str:
 
 
 H_JUDGED = {"type": "hits", "pass": {"min": 3}}
-H_UNJUDGED = {"type": "hits", "up_to": 5}
+# The one-digit path on an entry without fast.prefill needs an up_to of 9 or less (ZT-603: a
+# count is read in full otherwise); the prompt bytes never carry up_to or pass.
+H_DIGIT = {"type": "hits", "pass": {"min": 3}, "up_to": 9}
+H_UP_TO = {"type": "hits", "up_to": 5}
 IMG = ("ZmFrZQ==", "How many signatures are on the page?")
 PDF = ("ZmFrZQ==", "How many meters are listed?", "auto", "Meter 1 … Meter 2 … Total due $5")
 
@@ -479,42 +488,41 @@ PDF = ("ZmFrZQ==", "How many meters are listed?", "auto", "Meter 1 … Meter 2 �
 # HITS_INSTRUCTION, FAST_HITS_INSTRUCTION) and llm/prompts.py HITS_SCAFFOLD; regenerate on
 # purpose, and say so.
 HITS_GOLDEN = [
-    ("muse-glimmer", IMG, {}, H_JUDGED, True, "83312c49ecf0e15ae1b25d49e6c1bdcfd8332a6106f2eaca34e29b76c5a66c9c"),
-    ("qwen3.8-solo", PDF, {"document_kind": "pdf"}, H_UNJUDGED, False, "b3d13ed841fdbd4c1951b4586c2f9c5c98c87a5bffec4ca42c20f3694d1b7c2e"),
+    ("muse-glimmer", IMG, {}, H_JUDGED, "83312c49ecf0e15ae1b25d49e6c1bdcfd8332a6106f2eaca34e29b76c5a66c9c"),
+    ("qwen3.8-solo", PDF, {"document_kind": "pdf"}, H_UP_TO, "b3d13ed841fdbd4c1951b4586c2f9c5c98c87a5bffec4ca42c20f3694d1b7c2e"),
     # A text-only entry on a page with an image: SCORING_ANSWER_TEXT_ONLY_SENTENCE.
-    ("qwen3.5-4b", PDF, {"document_kind": "pdf"}, H_JUDGED, True, "aee71d36120f598c3aaddd0c62dd9a04dddf55a159e5b1b2fba30842403def26"),
+    ("qwen3.5-4b", PDF, {"document_kind": "pdf"}, H_JUDGED, "aee71d36120f598c3aaddd0c62dd9a04dddf55a159e5b1b2fba30842403def26"),
 ]
 # The fast readouts: the one digit (an image page; a text-only entry — max_tokens
 # HITS_DIGIT_MAX_TOKENS, 3), the number (qwen3.8-solo, which has fast.prefill), and a
 # continuation body (the number prompt plus "[4").
 FAST_HITS_GOLDEN = [
-    ("qwen3.8-solo", IMG, {}, H_JUDGED, True, "digit", None, "4164c509548c590263e0dfd5fc62b9b21366736b40aa3d8ff7a2fe552b616272"),
-    ("qwen3.5-4b", PDF, {"document_kind": "pdf"}, H_UNJUDGED, False, "digit", None, "1889fc0cce961776fb7fbe6b26f22e26b71a027c37fccd37dc344606d6746296"),
-    ("qwen3.8-solo", PDF, {"document_kind": "pdf"}, {"type": "hits", "pass": {"min": 12}}, True, "number", None,
+    ("qwen3.8-solo", IMG, {}, H_DIGIT, "digit", None, "4164c509548c590263e0dfd5fc62b9b21366736b40aa3d8ff7a2fe552b616272"),
+    ("qwen3.5-4b", PDF, {"document_kind": "pdf"}, H_UP_TO, "digit", None, "1889fc0cce961776fb7fbe6b26f22e26b71a027c37fccd37dc344606d6746296"),
+    ("qwen3.8-solo", PDF, {"document_kind": "pdf"}, {"type": "hits", "pass": {"min": 12}}, "number", None,
      "b4c79d420856d1f5555ba5f606a89590a1c3c9a6472531672ddb2fd6d92befc7"),
-    ("qwen3.8-solo", PDF, {"document_kind": "pdf"}, {"type": "hits", "pass": {"min": 12}}, True, "number", "[4",
+    ("qwen3.8-solo", PDF, {"document_kind": "pdf"}, {"type": "hits", "pass": {"min": 12}}, "number", "[4",
      "1824a45bf1ba2a6ecdf58b0eb15e7f79ddd0947dcf08719f641892aff79c4b57"),
 ]
 
 
-@pytest.mark.parametrize("model_id, args, kwargs, answer, judged, digest", HITS_GOLDEN)
-def test_the_reasoned_hits_prompt_is_pinned(checked_in, model_id, args, kwargs, answer, judged, digest):
-    prompt = build_llm_prompt(*args, **kwargs, model=checked_in.get(model_id), answer=_resolved(answer, judged))
+@pytest.mark.parametrize("model_id, args, kwargs, answer, digest", HITS_GOLDEN)
+def test_the_reasoned_hits_prompt_is_pinned(checked_in, model_id, args, kwargs, answer, digest):
+    prompt = build_llm_prompt(*args, **kwargs, model=checked_in.get(model_id), answer=_resolved(answer))
     assert _hash(prompt) == digest
 
 
-@pytest.mark.parametrize("model_id, args, kwargs, answer, judged, kind, prefill, digest", FAST_HITS_GOLDEN)
-def test_the_fast_hits_prompt_is_pinned(with_prefill, model_id, args, kwargs, answer, judged, kind, prefill,
-                                        digest):
+@pytest.mark.parametrize("model_id, args, kwargs, answer, kind, prefill, digest", FAST_HITS_GOLDEN)
+def test_the_fast_hits_prompt_is_pinned(with_prefill, model_id, args, kwargs, answer, kind, prefill, digest):
     spec = with_prefill.get(model_id)
-    resolved = _resolved(answer, judged)
+    resolved = _resolved(answer)
     if kind == "digit":
         # The one-digit path needs an entry without fast.prefill: qwen3.5-4b has none (its box
         # probe failed); qwen3.8-solo's is taken away (the prompt bytes do not depend on it).
         fast = _without_prefill(model_id).fast if model_id == "qwen3.8-solo" else spec.fast
     else:
         fast = spec.fast
-    scheme = hits_scheme(resolved, SUMS, judged, fast)
+    scheme = hits_scheme(resolved, fast)
     assert scheme.kind == kind
     prompt = build_llm_prompt(*args, **kwargs, model=spec, style="fast", answer=resolved, scheme=scheme)
     assert prompt["max_tokens"] == scheme.max_tokens
@@ -539,15 +547,15 @@ def test_a_hits_prompt_shares_the_page_prefix(with_prefill):
     assert list(HITS_SCAFFOLD) == ["count", "confidence", "reason"]
     assert hits["max_tokens"] == spec.max_tokens["score"] and "logprobs" not in hits
     assert hits["response_format"] == {"type": "json_object"}
-    # The reasoned prompt states no cap: judged or not, any pass, the same bytes.
-    assert build_llm_prompt(*PDF, document_kind="pdf", model=spec, answer=_resolved(H_UNJUDGED, False)) == hits
+    # The reasoned prompt states no cap: any pass, any up_to, the same bytes.
+    assert build_llm_prompt(*PDF, document_kind="pdf", model=spec, answer=_resolved(H_UP_TO)) == hits
     # Fast: the same prefix; one digit under FAST_SYSTEM_LINE, the number under FAST_CODES_SYSTEM_LINE.
     rating_fast = build_llm_prompt(*PDF, document_kind="pdf", model=spec, style="fast")
-    for answer, kind, line in ((H_JUDGED, "digit", config.FAST_SYSTEM_LINE),
+    for answer, kind, line in ((H_DIGIT, "digit", config.FAST_SYSTEM_LINE),
                                ({"type": "hits", "pass": {"min": 12}}, "number", config.FAST_CODES_SYSTEM_LINE)):
         resolved = _resolved(answer)
-        scheme = (hits_scheme(resolved, SUMS, True, _without_prefill("qwen3.8-solo").fast) if kind == "digit"
-                  else hits_scheme(resolved, SUMS, True, spec.fast))
+        scheme = (hits_scheme(resolved, _without_prefill("qwen3.8-solo").fast) if kind == "digit"
+                  else hits_scheme(resolved, spec.fast))
         fast = build_llm_prompt(*PDF, document_kind="pdf", model=spec, style="fast", answer=resolved, scheme=scheme)
         assert fast["messages"][0]["content"].endswith(line)
         assert fast["messages"][1]["content"][0] == rating_fast["messages"][1]["content"][0]
@@ -559,7 +567,7 @@ def test_a_hits_prompt_shares_the_page_prefix(with_prefill):
 def test_a_continuation_body_is_the_readout_plus_the_prefill(with_prefill):
     spec = with_prefill.get("qwen3.8-solo")
     resolved = _resolved({"type": "hits", "pass": {"min": 12}})
-    scheme = hits_scheme(resolved, SUMS, True, spec.fast)
+    scheme = hits_scheme(resolved, spec.fast)
     first = build_llm_prompt(*PDF, document_kind="pdf", model=spec, style="fast", answer=resolved, scheme=scheme)
     body = spec.prefill_body(first["messages"], "[4", max_tokens=5)
     assert body["messages"][:-1] == first["messages"]                              # the prefix, byte for byte
@@ -579,7 +587,7 @@ def test_a_continuation_body_is_the_readout_plus_the_prefill(with_prefill):
 def test_strip_markers_leave_a_fast_hits_prompt_only(checked_in):
     spec = checked_in.get("qwen3.8-solo")
     resolved = _resolved(H_JUDGED)
-    scheme = hits_scheme(resolved, SUMS, True, spec.fast)
+    scheme = hits_scheme(resolved, spec.fast)
     fast = _text(build_llm_prompt("ZmFrZQ==", "<|think_low|>stamps", model=spec, style="fast", answer=resolved,
                                   scheme=scheme))
     assert "CRITERION: stamps" in fast and "<|think" not in fast
@@ -671,32 +679,34 @@ def test_the_resolve_call_kind():
 
 def test_a_digit_readout(registry, monkeypatch):
     spec = registry.get("dg")
-    resolved = _resolved({"type": "hits", "pass": {"min": 3}})
-    scheme = hits_scheme(resolved, SUMS, True, spec.fast)
+    resolved = _resolved(H_DIGIT)
+    scheme = hits_scheme(resolved, spec.fast)
     readout, send = _run(spec, scheme, {"": _stream([("3", 0.8), ("2", 0.15), ("4", 0.05)], [(END, 1.0)])},
                          monkeypatch)
     # The digit, with a lead token's and the run-past position's room (1 + 2 x FAST_CODES_EXTRA_TOKENS).
     assert len(send.calls) == 1 and send.calls[0]["max_tokens"] == 3 and not send.prefills
     assert readout.values == pytest.approx({3: 0.8, 2: 0.15, 4: 0.05})
     assert (readout.cap, readout.steps, readout.unresolved_mass) == (9, 1, 0.0)
-    rated = rate_hits(readout, scheme, resolved, judged=True)
+    rated = rate_hits(readout, scheme, resolved)
     assert (rated["count"], rated["verdict"], rated["confidence"]) == (3, "PASS", 85)
     assert rated["detail"]["readout"] == "digit" and rated["detail"]["calls"] == 1
 
 
 def test_the_digit_nine_is_nine_or_more(registry, monkeypatch):
     spec = registry.get("dg")
-    resolved = _resolved({"type": "hits", "up_to": 9}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits", "up_to": 9})
+    scheme = hits_scheme(resolved, spec.fast)
     readout, _ = _run(spec, scheme, {"": _stream([("9", 0.7), ("8", 0.3)], [(END, 1.0)])}, monkeypatch)
-    rated = rate_hits(readout, scheme, resolved, judged=False)
-    assert (rated["count"], rated["detail"]["censored"], rated["confidence"]) == (9, True, 70)
-    assert rated["reason"] == "Fast readout (no reasoning): 9+ 0.7000, 8 0.3000."
+    rated = rate_hits(readout, scheme, resolved)
+    # Judged at pass.min 1 (unset): "9 or more" is at or above it.
+    assert (rated["count"], rated["detail"]["censored"], rated["verdict"]) == (9, True, "PASS")
+    assert rated["confidence"] == 100
+    assert rated["reason"] == "Fast readout (no reasoning): 9+ 0.7000, 8 0.3000; P(count >= 1) 1.0000."
 
 
 def test_a_digit_that_runs_past_is_incomplete(registry, monkeypatch):
     spec = registry.get("dg")
-    scheme = hits_scheme(_resolved({"type": "hits"}), SUMS, True, spec.fast)
+    scheme = hits_scheme(_resolved({"type": "hits", "up_to": 9}), spec.fast)
     before = _incomplete("dg", "coverage")
     with pytest.raises(llm_client.ReadoutIncomplete) as info:
         _run(spec, scheme, {"": _stream([("1", 0.9), ("2", 0.1)], [("2", 0.6), (END, 0.4)])}, monkeypatch)
@@ -709,7 +719,7 @@ def test_a_digit_that_runs_past_is_incomplete(registry, monkeypatch):
 
 def test_an_answer_that_is_not_a_number_is_incomplete(registry, monkeypatch):
     spec = registry.get("pf")
-    scheme = hits_scheme(_resolved({"type": "hits"}), SUMS, True, spec.fast)
+    scheme = hits_scheme(_resolved({"type": "hits"}), spec.fast)
     with pytest.raises(llm_client.ReadoutIncomplete) as info:
         _run(spec, scheme, {"": _stream([("There", 0.7), ("3", 0.3)], [(" are", 1.0)])}, monkeypatch)
     assert info.value.summary.startswith("readout incomplete: coverage 0.30 < 0.5")
@@ -718,8 +728,8 @@ def test_an_answer_that_is_not_a_number_is_incomplete(registry, monkeypatch):
 
 def test_the_number_path_resolves_its_branches(registry, monkeypatch):
     spec = registry.get("pf")
-    resolved = _resolved({"type": "hits"}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits"})
+    scheme = hits_scheme(resolved, spec.fast)
     assert (scheme.kind, scheme.cap) == ("number", None)
     resolves = _seconds("resolve", "pf")
     readout, send = _run(spec, scheme, {
@@ -740,15 +750,16 @@ def test_the_number_path_resolves_its_branches(registry, monkeypatch):
         assert body["messages"][:-1] == first["messages"]
         assert body["continue_final_message"] is True and body["add_generation_prompt"] is False
     assert _seconds("resolve", "pf") == resolves + 2
-    rated = rate_hits(readout, scheme, resolved, judged=False)
-    assert (rated["count"], rated["confidence"], rated["detail"]["calls"]) == (12, 68, 3)
-    assert rated["reason"] == "Fast readout (no reasoning): 12 0.6800, 1 0.1700, 4 0.1350."
+    rated = rate_hits(readout, scheme, resolved)
+    assert (rated["count"], rated["verdict"], rated["confidence"], rated["detail"]["calls"]) == (12, "PASS", 100, 3)
+    assert rated["reason"] == ("Fast readout (no reasoning): 12 0.6800, 1 0.1700, 4 0.1350; "
+                               "P(count >= 1) 1.0000.")
 
 
 def test_a_continuation_prefills_the_exact_branch_text(registry, monkeypatch):
     spec = registry.get("pf")
-    resolved = _resolved({"type": "hits"}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits"})
+    scheme = hits_scheme(resolved, spec.fast)
     readout, send = _run(spec, scheme, {
         # A "[" lead: "1]" written; "4" unwritten — its branch's text is "[4", lead kept.
         "": _stream([("[", 1.0)], [("1", 0.8), ("4", 0.2)], [("]", 1.0)]),
@@ -761,23 +772,44 @@ def test_a_continuation_prefills_the_exact_branch_text(registry, monkeypatch):
     assert readout.lead == "[" and readout.steps == 3
 
 
-def test_a_bucket_needs_no_continuation(registry, monkeypatch):
-    # Judged min 3 on the number path: "4" at the first position is already "3 or more".
+def test_a_judged_count_resolves_past_pass_min(registry, monkeypatch):
+    # ZT-603 (S2): a count is read in full, judged or not — min 3 on the number path no longer
+    # makes "4" a "3 or more" bucket: its branch (4, 40-something, …) is resolved by a
+    # continuation, and the verdict is read from the full count.
     spec = registry.get("pf")
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
-    scheme = hits_scheme(resolved, SUMS, True, spec.fast)
+    scheme = hits_scheme(resolved, spec.fast)
+    assert (scheme.kind, scheme.cap, scheme.need) == ("number", None, None)
+    readout, send = _run(spec, scheme, {
+        "": _stream([("1", 0.7), ("4", 0.3)], [(END, 1.0)]),
+        "4": _stream([(END, 0.9), ("2", 0.1)]),
+        "42": _stream([(END, 1.0)]),
+    }, monkeypatch)
+    assert send.prefills == ["4", "42"]
+    assert readout.values == pytest.approx({1: 0.7, 4: 0.27, 42: 0.03})
+    assert readout.bucket == 0.0 and readout.unresolved_mass == 0.0 and readout.steps == 3
+    rated = rate_hits(readout, scheme, resolved)
+    assert (rated["count"], rated["verdict"], rated["confidence"]) == (1, "FAIL", 70)
+    assert rated["detail"]["calls"] == 3 and rated["detail"]["censored"] is False
+
+
+def test_up_to_is_a_bucket_that_needs_no_continuation(registry, monkeypatch):
+    # up_to 3 (at pass.min 3) on the number path: "4" at the first position is "3 or more".
+    spec = registry.get("pf")
+    resolved = _resolved({"type": "hits", "pass": {"min": 3}, "up_to": 3})
+    scheme = hits_scheme(resolved, spec.fast)
     assert (scheme.kind, scheme.cap) == ("number", 3)
     readout, send = _run(spec, scheme, {"": _stream([("1", 0.7), ("4", 0.3)], [(END, 1.0)])}, monkeypatch)
     assert send.prefills == [] and readout.values == pytest.approx({1: 0.7})
     assert readout.bucket == pytest.approx(0.3) and readout.unresolved_mass == 0.0
-    rated = rate_hits(readout, scheme, resolved, judged=True)
+    rated = rate_hits(readout, scheme, resolved)
     assert (rated["count"], rated["verdict"], rated["confidence"]) == (1, "FAIL", 70)
 
 
 def test_a_whitespace_led_twin_is_never_posted(registry, monkeypatch):
     spec = registry.get("pf")
-    resolved = _resolved({"type": "hits"}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits"})
+    scheme = hits_scheme(resolved, spec.fast)
     readout, send = _run(spec, scheme, {
         "": _stream([("1", 0.85), ("4", 0.14), (" 4", 0.01)], [(END, 1.0)]),
         "4": _stream([(END, 1.0)]),
@@ -790,8 +822,8 @@ def test_a_whitespace_led_twin_is_never_posted(registry, monkeypatch):
 
 def test_a_branch_under_min_mass_is_not_followed(registry, monkeypatch):
     spec = registry.get("pf")
-    resolved = _resolved({"type": "hits"}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits"})
+    scheme = hits_scheme(resolved, spec.fast)
     small = spec.fast.prefill.min_mass * 0.8
     readout, send = _run(spec, scheme, {
         "": _stream([("2", 1.0 - small), ("7", small)], [(END, 1.0)]),
@@ -802,8 +834,8 @@ def test_a_branch_under_min_mass_is_not_followed(registry, monkeypatch):
 
 def test_max_calls_stops_the_resolution_and_the_cap_decides(registry, monkeypatch):
     spec = registry.get("tight")
-    resolved = _resolved({"type": "hits"}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits"})
+    scheme = hits_scheme(resolved, spec.fast)
     before = _incomplete("tight", "cap")
     send = _Tree({
         "": _stream([("1", 0.5), ("2", 0.2), ("3", 0.2), ("4", 0.1)], [(END, 1.0)]),
@@ -823,8 +855,8 @@ def test_max_calls_stops_the_resolution_and_the_cap_decides(registry, monkeypatc
 
 def test_a_failed_continuation_is_left_open(registry, monkeypatch):
     spec = registry.get("pf")
-    resolved = _resolved({"type": "hits"}, judged=False)
-    scheme = hits_scheme(resolved, SUMS, False, spec.fast)
+    resolved = _resolved({"type": "hits"})
+    scheme = hits_scheme(resolved, spec.fast)
     errors = _seconds("resolve", "pf", "error")
     readout, send = _run(spec, scheme, {
         "": _stream([("1", 0.99), ("4", 0.01)], [(END, 1.0)]),
@@ -840,7 +872,7 @@ def test_a_failed_continuation_is_left_open(registry, monkeypatch):
 
 def test_a_digit_cap_names_the_unlisted_digits(registry, monkeypatch):
     spec = registry.get("dg")
-    scheme = hits_scheme(_resolved({"type": "hits"}), SUMS, True, spec.fast)
+    scheme = hits_scheme(_resolved({"type": "hits", "up_to": 9}), spec.fast)
     with pytest.raises(llm_client.ReadoutCapped) as info:
         # 0.9 on digits, a non-number's 0.1 outside coverage — the unlisted digits could hold it.
         _run(spec, scheme, {"": _stream([("1", 0.6), ("2", 0.3), ("x", 0.1)], [(END, 1.0)])}, monkeypatch)
@@ -853,7 +885,7 @@ def test_a_digit_run_past_under_the_coverage_line_is_the_cap(registry, monkeypat
     # The probe's qwen3.8-solo shape on a 12-dot page: "1" at 0.81, then the end, but 0.12 of the
     # stream ran on into "12" -- over fast.min_coverage, so only the cap can catch it (it does).
     spec = registry.get("dg")
-    scheme = hits_scheme(_resolved({"type": "hits", "pass": {"min": 3}}), SUMS, True, spec.fast)
+    scheme = hits_scheme(_resolved(H_DIGIT), spec.fast)
     before = _incomplete("dg", "cap")
     first = [("1", 0.81), ("9", 0.12)] + [(d, 0.00875) for d in "02345678"]
     with pytest.raises(llm_client.ReadoutCapped) as info:
@@ -870,7 +902,7 @@ def test_a_lead_token_leaves_room_to_see_a_run_past(registry, monkeypatch):
     # "[" then "1" then "2": the digit path's allowance reaches the position after the digit, so
     # the run past into 12 is measured (with one token fewer it was never generated).
     spec = registry.get("dg")
-    scheme = hits_scheme(_resolved({"type": "hits"}), SUMS, True, spec.fast)
+    scheme = hits_scheme(_resolved({"type": "hits", "up_to": 9}), spec.fast)
     assert scheme.max_tokens == config.HITS_DIGIT_MAX_TOKENS == 3
     with pytest.raises(llm_client.ReadoutIncomplete):
         _run(spec, scheme, {"": _stream([("[", 1.0)], [("1", 0.95), ("9", 0.05)], [("2", 0.99), ("]", 0.01)])},
@@ -881,7 +913,7 @@ def test_a_cap_names_each_part_with_what_moves_it(registry, monkeypatch):
     # A count of five digits (the ceiling, set by CLASSIFIER_HITS_CAP) and a branch written after
     # whitespace (no continuation can send it): neither part names the prefill knobs.
     spec = registry.get("pf")
-    scheme = hits_scheme(_resolved({"type": "hits"}, judged=False), SUMS, False, spec.fast)
+    scheme = hits_scheme(_resolved({"type": "hits"}), spec.fast)
     digits = [[(d, 1.0)] for d in "1234"]
     with pytest.raises(llm_client.ReadoutCapped) as info:
         _run(spec, scheme, {"": _stream([("1", 0.9), (" 7", 0.1)], *digits, [(END, 1.0)])}, monkeypatch)
@@ -901,7 +933,7 @@ def test_a_continuation_that_reads_no_number_is_incomplete_whichever_digit_was_w
     # ended). Written "1", the comma is on the first readout; written "2", a continuation of "1"
     # reads it. Both are incomplete: the closed coverage (0.43) is checked as the first one is.
     spec = registry.get("pf")
-    scheme = hits_scheme(_resolved({"type": "hits", "pass": {"min": 5}}), SUMS, True, spec.fast)
+    scheme = hits_scheme(_resolved({"type": "hits", "pass": {"min": 5}}), spec.fast)
     with pytest.raises(llm_client.ReadoutIncomplete) as one:
         _run(spec, scheme, {"": _stream([("1", 0.6), ("2", 0.4)], [(",", 0.95), (END, 0.05)])}, monkeypatch)
     assert one.value.readout.coverage == pytest.approx(0.43)
@@ -928,8 +960,7 @@ def test_the_number_path_needs_prefill(registry, monkeypatch):
 
 
 def _stated(count, *, defaulted=False) -> dict:
-    return llm_answers.stated_hits_detail(
-        {"count": count, "confidence": 70, "stated_defaulted": defaulted}, _resolved({"type": "hits"}), True)
+    return llm_answers.stated_hits_detail({"count": count, "confidence": 70, "stated_defaulted": defaulted})
 
 
 def test_a_sum_of_stated_counts():
@@ -944,15 +975,15 @@ def test_a_sum_of_stated_counts():
 
 
 def test_a_mean_of_a_readout_and_a_stated_count():
-    answer = _resolved({"type": "hits"}, judged=False)
+    answer = _resolved({"type": "hits", "pass": {"min": 3}})
     scheme = HitsScheme(kind="number", cap=None, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=None)
-    read = rate_hits(_nr({2: 0.5, 4: 0.5}, steps=2, tokens=3), scheme, answer, judged=False)
-    unit = units.combine([read["unit"], units.hits_unit(5)], "mean", judged=False)
-    out = llm_answers.combine([read["detail"], _stated(5)], rule="mean", answer=answer, judged=False, unit=unit)
+    read = rate_hits(_nr({2: 0.5, 4: 0.5}, steps=2, tokens=3), scheme, answer)
+    unit = units.combine([read["unit"], units.hits_unit(5)], "mean", judged=True)
+    out = llm_answers.combine([read["detail"], _stated(5)], rule="mean", answer=answer, judged=True, unit=unit)
     assert unit.point == Fraction(7, 2) and out["count"] == 3.5
     assert (out["source"], out["readout"], out["calls"], out["tokens"]) == ("mixed", None, 2, None)
     assert (out["coverage"], out["unseen_bound"], out["stated_defaulted"]) == (1.0, 0.0, False)
-    assert out["confidence"] == 50                                      # the members' lowest
+    assert read["confidence"] == 50 and out["confidence"] == 50         # the members' lowest
 
 
 def test_any_keeps_the_chosen_member():
@@ -1034,9 +1065,9 @@ def _entry(result) -> dict:
 def test_a_fast_judged_digit_end_to_end(registry, monkeypatch):
     send = _Answers({"": _stream([("3", 0.8), ("2", 0.15), ("4", 0.05)], [(END, 1.0)])})
     monkeypatch.setattr(llm_client, "_send", send)
-    entry = _entry(_analyze([_hits({"type": "hits", "pass": {"min": 3}}, model="dg", mode="fast")]))
+    entry = _entry(_analyze([_hits(H_DIGIT, model="dg", mode="fast")]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 85)
-    assert entry["options_used"]["answer"] == {"type": "hits", "pass": {"min": 3}, "up_to": None}
+    assert entry["options_used"]["answer"] == {"type": "hits", "pass": {"min": 3}, "up_to": 9}
     detail = entry["detail"]
     assert detail["mode"] == "fast" and "confidence" not in detail and "hint" not in detail
     answer = detail["answer"]
@@ -1050,23 +1081,31 @@ def test_a_fast_judged_digit_end_to_end(registry, monkeypatch):
     assert not send.prefills and not send.reasoned
 
 
-def test_an_unjudged_digit_end_to_end_up_to_nine(registry, monkeypatch):
-    # up_to 9 is the one-digit path: "9" reads "9 or more".
+def test_a_score_false_digit_end_to_end_keeps_its_verdict(registry, monkeypatch):
+    # up_to 9 is the one-digit path: "9" reads "9 or more". score: false only leaves the
+    # overall: the count is judged (pass.min 1) and reported in full — score, verdict,
+    # confidence, value and bands.
     send = _Answers({"": _stream([("9", 0.7), ("8", 0.3)], [(END, 1.0)])})
     monkeypatch.setattr(llm_client, "_send", send)
-    entry = _entry(_analyze([_hits({"type": "hits", "up_to": 9}, score=False, model="dg", mode="fast")]))
-    assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", None, None, None)
+    result = _analyze([_hits({"type": "hits", "up_to": 9}, score=False, model="dg", mode="fast")])
+    entry = _entry(result)
+    assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 100)
+    assert entry["scored"] is False and entry["detail"]["value"] == 10
     answer = entry["detail"]["answer"]
-    assert (answer["count"], answer["censored"], answer["confidence"], answer["readout"]) == (9, True, 70, "digit")
+    assert (answer["count"], answer["censored"], answer["confidence"], answer["readout"]) == (9, True, 100, "digit")
     unit = entry["detail"]["unit"]
-    assert (unit["point"], unit["censored"], unit["bands"]) == (9, True, None)
+    assert (unit["point"], unit["censored"]) == (9, True)
+    assert unit["bands"] == {"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0}
     assert send.calls[0]["max_tokens"] == config.HITS_DIGIT_MAX_TOKENS
+    # Left out of the overall: nothing else counted, so there is none.
+    assessment = result["assessment"]
+    assert assessment["overall_score"] is None and assessment["weighted_score_breakdown"] is None
 
 
 def test_a_digit_that_runs_past_errors_the_fast_unit(registry, monkeypatch):
     monkeypatch.setattr(llm_client, "_send", _Answers(
         {"": _stream([("1", 0.9), ("2", 0.1)], [("2", 0.6), (END, 0.4)])}))
-    entry = _entry(_analyze([_hits({"type": "hits"}, model="dg", mode="fast")]))
+    entry = _entry(_analyze([_hits({"type": "hits", "up_to": 9}, model="dg", mode="fast")]))
     assert entry["status"] == "error" and entry["detail"] is None
     assert "readout incomplete: coverage 0.46 < " in entry["error"]
     assert entry["error"].endswith(config.FAST_UNIT_ERROR_FIX)
@@ -1089,7 +1128,9 @@ def test_the_number_path_end_to_end_resolves_by_continuations(registry, monkeypa
     assert send.prefills == ["4", "40"]
     assert send.calls[0]["max_tokens"] == config.HITS_NUMBER_MAX_TOKENS
     answer = entry["detail"]["answer"]
-    assert (answer["count"], answer["confidence"], answer["readout"], answer["calls"]) == (12, 68, "number", 3)
+    # Judged at pass.min 1 (score: false withholds nothing): every count read is >= 1.
+    assert (answer["count"], answer["confidence"], answer["readout"], answer["calls"]) == (12, 100, "number", 3)
+    assert (entry["score"], entry["verdict"]) == (10, "PASS")
     # Each continuation is its own call of kind `resolve` -- in llm_calls and the metric.
     assert [(r["kind"], r["label"]) for r in rows.rows] == [
         ("fast", "fast/how many meters"), ("resolve", "resolve/how many meters#1"),
@@ -1109,7 +1150,8 @@ def test_up_to_ten_is_the_number_path_ten_or_more(registry, monkeypatch):
     assert entry["status"] == "ok", entry["error"]
     assert send.prefills == ["3"] and send.calls[0]["max_tokens"] == config.HITS_NUMBER_MAX_TOKENS
     answer = entry["detail"]["answer"]
-    assert (answer["count"], answer["censored"], answer["confidence"]) == (10, True, 54)
+    # The "10 or more" bucket, judged at pass.min 1: on the PASS side with everything else.
+    assert (answer["count"], answer["censored"], answer["confidence"]) == (10, True, 100)
     assert entry["detail"]["unit"]["distribution"][-1] == {"lo": 10, "hi": None, "p": 0.54}
 
 
@@ -1174,7 +1216,7 @@ def test_a_reasoned_count_end_to_end(registry, monkeypatch):
 def test_adaptive_hits(registry, monkeypatch, tree, stated, mode, escalated, why):
     send = _Answers(tree, stated=stated)
     monkeypatch.setattr(llm_client, "_send", send)
-    entry = _entry(_analyze([_hits({"type": "hits", "pass": {"min": 3}}, model="dg", mode="adaptive")]))
+    entry = _entry(_analyze([_hits(H_DIGIT, model="dg", mode="adaptive")]))
     assert entry["status"] == "ok", entry["error"]
     detail = entry["detail"]
     escalation = detail["escalation"]
@@ -1196,13 +1238,13 @@ def test_adaptive_hits(registry, monkeypatch, tree, stated, mode, escalated, why
 
 
 def test_a_fast_sum_over_two_documents(registry, monkeypatch):
-    # Judged min 5 under sum / sum: each member needs only "5 or more" -- the digit path. Each
-    # page reads 3 (0.8) or 2 (0.2): FAIL alone, at its own confidence 100 (P(count < 5)). The
-    # documents' counts add to 6, PASS; the level's confidence is the members' lowest (text hits'
-    # rule) and its unit the rule and the count -- each member's own is handed up.
+    # min 5, up_to 5 under sum / sum: each member reads every count under 5 exactly -- the digit
+    # path. Each page reads 3 (0.8) or 2 (0.2): FAIL alone, at its own confidence 100 (P(count <
+    # 5)). The documents' counts add to 6, PASS; the level's confidence is the members' lowest
+    # (text hits' rule) and its unit the rule and the count -- each member's own is handed up.
     monkeypatch.setattr(llm_client, "_send", _Answers(
         {"": _stream([("3", 0.8), ("2", 0.2)], [(END, 1.0)])}))
-    entry = _entry(_analyze([_hits({"type": "hits", "pass": {"min": 5}}, model="dg", mode="fast",
+    entry = _entry(_analyze([_hits({"type": "hits", "pass": {"min": 5}, "up_to": 5}, model="dg", mode="fast",
                                    aggregate={"pages": "sum", "documents": "sum"})], documents=2))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 100)
     detail = entry["detail"]

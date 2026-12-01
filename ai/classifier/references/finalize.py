@@ -9,7 +9,8 @@ merge rules, all here:
   * **Expected answer.** A supplied breakdown wins (``source: "caller"``, or
     ``"pipeline"`` when ``from_job`` supplied the reviewed job's own answer);
     otherwise the pipeline's answer, when it gave one (``"pipeline"``);
-    otherwise none. A ``score: false`` criterion never has one.
+    otherwise none. A ``score: false`` criterion is no different (``score``
+    only leaves an /assess overall).
   * **Regions.** Supplied regions win (``region_source: "caller"`` — drawn
     with the ``manual`` stroke — or ``"pipeline"`` for a job's regions);
     ``[]`` supplied means "the whole page is the example"; otherwise the
@@ -22,7 +23,7 @@ merge rules, all here:
   * **Warnings, not failures**, for answers that disagree ("you said PASS,
     the model scored the example 3 and located nothing"): the caller's
     review is the answer key, and the warning is how they find out the model
-    sees it differently. The one hard failure is a reference where NO scored
+    sees it differently. The one hard failure is a reference where NO
     criterion ended with an expected answer — every model call failed and
     nothing was supplied, so there is nothing to keep.
 
@@ -87,7 +88,7 @@ def merge(
         geometry:         The example page's frame (page 0).
 
     Raises:
-        ReferenceIncomplete: No scored criterion has an expected answer.
+        ReferenceIncomplete: No criterion has an expected answer.
     """
     out: dict[str, dict[str, Any]] = {}
     warnings: list[str] = []
@@ -100,9 +101,7 @@ def merge(
         # ── The expected answer ───────────────────────────────────────────
         expected: Optional[dict[str, Any]] = None
         breakdown = sup.get("breakdown")
-        if not c.score:
-            expected = None
-        elif breakdown:
+        if breakdown:
             expected = {
                 # The number as stored (a decimal score stays a decimal) — never int().
                 "score": units.as_number(breakdown["score"]),
@@ -168,8 +167,7 @@ def merge(
             "usable": bool(llm and expected is not None),
         }
 
-    scored = [c for c in criteria if c.score]
-    if scored and all(out[c.name]["expected"] is None for c in scored):
+    if out and all(entry["expected"] is None for entry in out.values()):
         raise ReferenceIncomplete(
             "no criterion of this reference has an expected answer: nothing was "
             "supplied in `breakdown` and the pipeline answered none of them — "

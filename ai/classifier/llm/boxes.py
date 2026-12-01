@@ -578,8 +578,8 @@ def wants_boxes(hint: str, entry: Any, rating_pass: Mapping[str, Any]) -> bool:
         property of the whole page and boxing it would be a fabrication;
       * the scoring call's score reaches the criterion's PASS line —
         ``rating_pass["min"]``, its resolved rating pass block (the default
-        block, ``config.DEFAULT_RATING_PASS``, under ``score: false``, which
-        sends none). Below it the model has just said the feature is
+        block, ``config.DEFAULT_RATING_PASS``, when none was sent — ``score:
+        false`` changes nothing here). Below it the model has just said the feature is
         absent, and asking the same model where the thing it cannot see is
         produces a guess. It is the criterion's own line, not a service-wide
         one: a separate presence line could locate features the same result

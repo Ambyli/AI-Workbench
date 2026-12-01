@@ -283,18 +283,25 @@ def test_json_single_document_and_both_given(client, model):
     assert r.status_code == 400 and "no document" in r.json()["detail"]
 
 
-def test_score_false_needs_an_image_somewhere_in_the_request(client, model):
+def test_score_false_needs_no_image_in_the_request(client, model):
+    """score: false only leaves the overall (ZT-603): a request with no page image is accepted
+    (the old "no document in this request has one" refusal is gone) and judged; with an image
+    beside it, that item locates as before."""
     locate = [{"name": "Tampa", "type": "text", "score": False}]
-    r = client.post("/assess", json={"documents": [{"type": "text", "data": "Tampa"}] * 2,
-                                     "criteria": locate})
-    assert r.status_code == 400 and "no document in this request has one" in r.json()["detail"]
+    job = _done(client, client.post("/assess", json={"documents": [{"type": "text", "data": "Tampa"}] * 2,
+                                                      "criteria": locate}))
+    entry = _entries(job["result"])["Tampa"]
+    assert entry["scored"] is False and (entry["score"], entry["verdict"]) == (10, "PASS")
+    assert not entry["regions"]
+    assert job["result"]["assessment"]["overall_score"] is None
     job = _done(client, client.post("/assess", json={
         "documents": [{"type": "text", "data": "Tampa"},
                       {"type": "base64", "data": _b64(TWO_PAGE)}],
         "criteria": locate,
     }))
     entry = _entries(job["result"])["Tampa"]
-    assert entry["score"] is None and {r["page"] for r in entry["regions"]} == {1}
+    assert (entry["score"], entry["verdict"]) == (10, "PASS")
+    assert {r["page"] for r in entry["regions"]} == {1}
 
 
 # ---------------------------------------------------------------------------
@@ -425,15 +432,17 @@ def test_every_member_skipped_is_skipped_and_every_member_failed_is_an_error():
     assert out.status == "error" and out.error == "down" and out.complete is False
 
 
-def test_an_unscored_criterion_aggregates_geometry_never_a_judgement():
-    c = CriterionInput(name="x", type="llm", score=False, options={"boxes": True, "hint": "presence"})
-    members = _members(
-        Outcome(method="llm", reason="r0", regions=[Region(page=0, kind="box", points=[(0, 0), (1, 1)], label="x")]),
-        Outcome(method="llm", reason="r1"),
-    )
-    out = aggregate_level(c, "any", members, "item")
-    assert out.score is None and out.verdict is None and out.confidence is None
-    assert len(out.regions) == 1 and out.reason.startswith("Located on 1 of 2 item(s)")
+def test_a_score_false_criterion_aggregates_its_judgement_and_its_geometry():
+    """score: false only leaves the overall (ZT-603): a level judges its members as under score:
+    true — the same outcome — and keeps the union of their geometry."""
+    from dataclasses import replace
+
+    box = Region(page=0, kind="box", points=[(0, 0), (1, 1)], label="x")
+    for score in (False, True):
+        c = CriterionInput(name="x", type="llm", score=score, options={"boxes": True, "hint": "presence"})
+        out = aggregate_level(c, "any", _members(replace(_ok(9), regions=[box]), _ok(3)), "item")
+        assert (out.score, out.verdict) == (9, "PASS") and out.confidence is not None
+        assert len(out.regions) == 1 and out.reason.startswith("any of 2 item(s) → item 0")
 
 
 def test_sum_adds_hit_counts_and_rescores():

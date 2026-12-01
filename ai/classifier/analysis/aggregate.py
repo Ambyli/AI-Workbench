@@ -26,7 +26,8 @@ answer type (``config.ANSWER_RULES``; another is refused at submit):
                  passes — its outcome kept whole. rating: the max score; hits:
                  the max count (a "9 or more" over an exact 9; text: then the
                  higher best ratio); label, judged: the first member that
-                 PASSES, unjudged: the highest level (yes over no)
+                 PASSES, unjudged (a levels without ``pass.labels``): the
+                 highest level
     worst / all  the lowest member, the same way — every member must pass
                  (``all`` is an alias of ``worst``)
     mean         rating: the mean score, unrounded and judged against the
@@ -42,28 +43,32 @@ The branch is by answer type (``CriterionInput.answer_type``):
                     the chosen member whole; mean builds the stable keys,
                     ``value`` the mean of the members' values, its confidence
                     the members' mean
-    _hits_level     text hits, judged or not — any / worst keep the chosen
+    _hits_level     text hits — any / worst keep the chosen
                     member whole (``units.pick_hits``: the count, then the best
                     ratio); mean / sum build ONE full match record (counts
                     combined, the best ratio the max, snippets tagged ``from``),
                     judged by the text rubric (``units.judge_hits_text`` — a
                     near miss of 4-6 is MARGINAL), its confidence the members'
                     lowest, worded by ``text_eval.hits_reason``
-    _answer_level   an llm hits or label answer (``detail.answer``), judged or
-                    not — any / worst keep the chosen member whole, its own
-                    confidence; mean / sum (mean for a label) are judged from
-                    the level's point, the stable keys with ``value`` the score
-                    (unjudged: the first member's whole detail); a hits mean /
-                    sum's confidence is the members' lowest (text hits' rule), a
-                    label mean's the mixture's (phase 3)
-    _located_level  a RATING under ``score: false`` — geometry only, never a
-                    judgement: its units were withheld, so its
-                    ``detail.unit`` is null at every level
+    _answer_level   an llm hits or label answer (``detail.answer``) — any /
+                    worst keep the chosen member whole, its own confidence;
+                    mean / sum (mean for a label) are judged from the level's
+                    point, the stable keys with ``value`` the score (a label
+                    without a verdict: the first member's whole detail, score
+                    and verdict null); a hits mean / sum's confidence is the
+                    members' lowest (text hits' rule), a label mean's the
+                    mixture's (phase 3)
+
+"Judged" here is whether the criterion's answer has a verdict
+(``CriterionInput.has_verdict`` — a choice / levels without ``pass.labels`` has
+none), never its ``score``: a ``score: false`` criterion aggregates exactly as
+a ``score: true`` one (``score`` only leaves the overall, ``analysis.weighting``).
 
 Defaults (``api.criterion_options.default_aggregate``): llm presence and
 detector ``any`` / ``all``; llm quality / auto and cv ``worst`` / ``worst``;
 text hits and llm hits ``sum`` / ``sum``; text rating ``any`` / ``any``; a
-judged label ``worst`` / ``worst``, an unjudged one ``mean`` / ``mean``.
+judged label ``worst`` / ``worst``, a choice / levels without ``pass.labels``
+``mean`` / ``mean``.
 
 The rules around the rules:
 
@@ -76,8 +81,7 @@ The rules around the rules:
     member at all: an error if any member errored, else skipped — so a
     criterion skipped on every item is itself skipped.
   * **Geometry is always the union.** Every member's regions are kept (each
-    already carries its own ``page = item``), whatever the rule picked, and
-    whether or not the criterion is scored.
+    already carries its own ``page = item``), whatever the rule picked.
   * **Rebuilt keys are rebuilt, whatever the rule.** A ``detail`` key
     declared with ``rebuild=`` (``result_specs.FieldSpec`` — every type's
     ``unit``, an adaptive llm criterion's ``escalations`` tally and an llm
@@ -100,8 +104,8 @@ The rules around the rules:
     one.
 
 The reasons are ``config.py``'s (``AGGREGATE_PICK_REASON``, ``_NONE_``,
-``_LOCATED_``, ``_MEAN_REASON``, ``HITS_COMBINED_REASON``,
-``HITS_AGGREGATE_REASON(_JUDGED)``, ``LABEL_AGGREGATE_MEAN_REASON``).
+``_MEAN_REASON``, ``HITS_COMBINED_REASON``, ``HITS_AGGREGATE_REASON``,
+``LABEL_AGGREGATE_MEAN_REASON``).
 
     aggregate_level()     — one level, over labelled members.
     pages_outcome()       — one document's pages, for per-item gating of a
@@ -124,13 +128,11 @@ from analysis import text_eval
 from api.schemas import CriterionInput
 from config import (
     AGGREGATE_ERRORED_TAIL,
-    AGGREGATE_LOCATED_REASON,
     AGGREGATE_MEAN_REASON,
     AGGREGATE_NONE_REASON,
     AGGREGATE_PICK_REASON,
     DETAIL_FLOAT_DECIMALS,
     HITS_AGGREGATE_REASON,
-    HITS_AGGREGATE_REASON_JUDGED,
     HITS_CENSORED_MARK,
     HITS_COMBINED_REASON,
     LABEL_AGGREGATE_MEAN_REASON,
@@ -259,31 +261,27 @@ def aggregate_level(
     level = "pages" if noun == "item" else "documents"
     which = _rule(rule)
     resolved = c.resolved_options()
-    how = units.reporting(c.type, resolved, c.score)
-    answer_type = c.answer_type()
-    # A rating under score: false withheld its units with the judgement: no rule to
-    # apply, geometry only. Every other ok member carries its unit (the scheduler's guard).
-    withheld = answer_type == "rating" and not c.score
-    result: Optional[units.Unit] = None
+    how = units.reporting(c.type, resolved)
+    # Whether the answer has a verdict (a choice / levels without pass.labels has none) —
+    # never the criterion's `score`, which only leaves the overall. Every ok member carries its
+    # unit (the scheduler's guard).
+    judged = how["block"] is not None
+    member_units = [m.outcome.unit for m in ok]
+    result = units.combine(member_units, which, judged=judged, pass_indexes=how["pass_indexes"])
     chosen: Optional[int] = None
-    if not withheld:
-        member_units = [m.outcome.unit for m in ok]
-        result = units.combine(member_units, which, judged=c.score, pass_indexes=how["pass_indexes"])
-        if which in ("any", "worst"):
-            chosen = units.pick(member_units, which, judged=c.score)
+    if which in ("any", "worst"):
+        chosen = units.pick(member_units, which, judged=judged)
     lv = _Level(
         c=c, rule=rule, which=which, ok=ok, noun=noun, tail=tail, level=level,
         method=ok[0].outcome.method, regions=regions, localization=localization,
         complete=complete, how=how,
-        context=RebuildContext(which, level, resolved, c.score, unit=result,
+        context=RebuildContext(which, level, resolved, judged, unit=result,
                                pass_block=how["block"], chosen=chosen, criterion_type=c.type),
     )
     if c.reports_answer():
         return _answer_level(lv, result, chosen)
-    if answer_type == "hits":
+    if c.answer_type() == "hits":
         return _hits_level(lv, result, chosen)
-    if withheld:
-        return _located_level(lv)
     return _rating_level(lv, result, chosen)
 
 
@@ -306,28 +304,8 @@ def _kept(lv: _Level, chosen: int, result: units.Unit) -> Outcome:
     )
 
 
-def _located_level(lv: _Level) -> Outcome:
-    """A rating under ``score: false``: geometry only, never a judgement. The detail keeps its
-    shape (the first member's) with the members' values; ``detail.unit`` null."""
-    rep = lv.ok[0].outcome
-    return replace(
-        rep,
-        score=None, verdict=None, confidence=None,
-        reason=AGGREGATE_LOCATED_REASON.format(
-            located=sum(1 for m in lv.ok if m.outcome.regions), n=len(lv.ok), noun=lv.noun,
-            tail=lv.tail, label=lv.ok[0].label, reason=rep.reason or "",
-        ).strip(),
-        detail=lv.detail(chosen=(lv.ok[0].label, rep.detail)),
-        regions=lv.regions,
-        localization=lv.localization,
-        text_layer=None,
-        complete=lv.complete,
-        unit=None,
-    )
-
-
 def _rating_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
-    """A rating (llm rating, text rating, cv, detector), judged: any / worst keep the member
+    """A rating (llm rating, text rating, cv, detector) — always judged: any / worst keep the member
     with the max / min exact point (the first on a tie); mean is judged once from the exact,
     unrounded mean against the criterion's rating pass block — ``score`` stored on its
     verdict's side of each line (``units.as_number``), ``confidence`` the members' mean,
@@ -361,21 +339,19 @@ def _rating_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
 
 
 def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
-    """A text hits criterion, judged or not. any / worst: the member ``units.pick_hits`` keeps
+    """A text hits criterion — always judged. any / worst: the member ``units.pick_hits`` keeps
     (the first max / min by count, then best ratio — the monotone rubric makes its score the max
     / min score), whole. mean / sum: ONE full match record — ``count`` the level's count (the
     members' added, or their mean; stored on its side of ``pass.min``), ``best_ratio`` the max,
     ``searched_chars`` the sum, the first ``TEXT_AGGREGATE_MAX_SNIPPETS`` snippets tagged
     ``from``, ``text_source`` single / ``mixed`` / ``none`` — judged by ``units.judge_hits_text``
-    (a near miss of 4-6 is MARGINAL), its confidence the members' lowest; unjudged, no
-    judgement."""
+    (a near miss of 4-6 is MARGINAL), its confidence the members' lowest."""
     if lv.which in ("any", "worst"):
         return _kept(lv, chosen, result)
-    c = lv.c
     opts = lv.how["options"]
     block = lv.how["block"]
-    need = text_eval.hits_need(opts, c.score)
-    lines = [block["min"]] if block is not None else []
+    need = text_eval.hits_need(opts)
+    lines = [block["min"]]
     count = units.as_number(result.point, lines)
     best = float(result.best_ratio) if result.best_ratio is not None else 0.0
     details = [m.outcome.detail or {} for m in lv.ok]
@@ -397,21 +373,18 @@ def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcom
         "snippets": snippets,
         "searched_chars": searched,
         "case_sensitive": opts["case_sensitive"],
-        "pass_min": text_eval.pass_min(opts, c.score),
+        "pass_min": text_eval.pass_min(opts),
         "fuzzy_threshold": opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
         "text_source": sources[0] if len(sources) == 1 else ("mixed" if sources else "none"),
     }
     reason = HITS_COMBINED_REASON.format(
         rule=lv.rule, n=len(lv.ok), noun=lv.noun, tail=lv.tail,
-        reason=text_eval.hits_reason(result.point, best, opts, searched, judged=c.score),
+        reason=text_eval.hits_reason(result.point, best, opts, searched),
     )
-    if c.score:
-        # The text hits rubric on the level's count and best ratio — the evaluator's own.
-        score, verdict = units.judge_hits_text(result.point, result.best_ratio, opts)
-        confidences = [m.outcome.confidence for m in lv.ok if m.outcome.confidence is not None]
-        confidence = min(confidences) if confidences else None
-    else:
-        score = verdict = confidence = None
+    # The text hits rubric on the level's count and best ratio — the evaluator's own.
+    score, verdict = units.judge_hits_text(result.point, result.best_ratio, opts)
+    confidences = [m.outcome.confidence for m in lv.ok if m.outcome.confidence is not None]
+    confidence = min(confidences) if confidences else None
     return Outcome(
         status="ok",
         method="text",
@@ -428,17 +401,16 @@ def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcom
 
 
 def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
-    """An llm hits or label answer (``detail.answer``), judged or not — its own branch, run
-    before the geometry-only one (an unjudged answer still reports). any / worst: the member
-    the rule keeps (``units.pick``: a hits count's max / min; a judged label's first passing /
-    failing member — by the members' VERDICTS; an unjudged label's highest / lowest level),
-    whole — its own confidence too. mean / sum (mean for a label): judged once from the level's
-    point — ``score`` 10 / 1, the stable keys with ``value`` that score; unjudged, the FIRST
-    member's whole detail (``from`` names it). ``detail.answer`` is rebuilt
-    (``llm_eval.combine_answers``). The confidence is the formula's: a hits mean / sum
+    """An llm hits or label answer (``detail.answer``) — its own branch. any / worst: the
+    member the rule keeps (``units.pick``: a hits count's max / min; a judged label's first
+    passing / failing member — by the members' VERDICTS; a levels without a verdict, its
+    highest / lowest level), whole — its own confidence too. mean / sum (mean for a label):
+    judged once from the level's point — ``score`` 10 / 1, the stable keys with ``value`` that
+    score; a label without a verdict (a choice / levels without ``pass.labels``), the FIRST
+    member's whole detail (``from`` names it), score and verdict null. ``detail.answer`` is
+    rebuilt (``llm_eval.combine_answers``). The confidence is the formula's: a hits mean / sum
     the members' lowest (a text hits sum's rule), a label mean the mixture's
-    (``units.label_confidence``, phase 3) — null under ``score: false`` at the top level."""
-    c = lv.c
+    (``units.label_confidence``, phase 3 — without a verdict, P(its label))."""
     block = lv.how["block"]
     if lv.which in ("any", "worst"):
         return _kept(lv, chosen, result)
@@ -452,21 +424,20 @@ def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
             p=probs.get(int(result.point), 0.0), decimals=DETAIL_FLOAT_DECIMALS,
         )
     else:
-        wording = HITS_AGGREGATE_REASON_JUDGED if block is not None else HITS_AGGREGATE_REASON
-        lines = [block["min"]] if block is not None else []
-        reason = wording.format(
+        reason = HITS_AGGREGATE_REASON.format(
             rule=lv.rule, n=len(lv.ok), noun=lv.noun, tail=lv.tail,
-            count=units.count_text(result.point, lines),
+            count=units.count_text(result.point, [block["min"]]),
             mark=HITS_CENSORED_MARK if result.censored else "",
-            min=block["min"] if block is not None else None,
+            min=block["min"],
         )
-    if not c.score:
-        # Unjudged: the first member's whole detail, as every score: false aggregate keeps —
-        # its `answer` the level's.
+    if block is None:
+        # A label without a verdict (a choice / levels without pass.labels): the first
+        # member's whole detail — its `answer` the level's — score and verdict null, the
+        # confidence the mixture's P(its label).
         rep = lv.ok[0].outcome
         return replace(
             rep,
-            score=None, verdict=None, confidence=None,
+            score=None, verdict=None, confidence=units.label_confidence(result),
             reason=reason,
             detail=lv.detail(chosen=(lv.ok[0].label, rep.detail)),
             regions=lv.regions,

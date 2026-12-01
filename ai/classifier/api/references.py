@@ -584,7 +584,7 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
                 # The unit's own data, kept in the record for a corrected formula.
                 "unit": (unit.get("detail") or {}).get("unit"),
             }
-            if c.score and unit.get("status") == "ok" and unit.get("score") is not None:
+            if unit.get("status") == "ok" and unit.get("score") is not None:
                 entry["breakdown"] = {
                     # The observed number as stored — never int().
                     "score": units.as_number(unit["score"]), "verdict": unit["verdict"],

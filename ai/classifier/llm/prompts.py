@@ -280,12 +280,10 @@ MARKS_SCAFFOLD: dict = {"reason": "...", "marks": [0]}
 
 # The box loop's fast verify asks "is it cut off?" as its own readout (options.boxes.mode
 # "fast" with verify_partial; build_verify_prompt(style="fast", question="partial")): a yes /
-# no LABEL readout in every respect but its prompt — the default yesno answer, unjudged,
-# resolved once here. Its letters are llm.answers.readout_scheme's and its "yes" is
-# units.judge_label's (llm.boxes reads both); nothing writes them out again.
-_PARTIAL_ANSWER: dict = llm_answers.resolve(
-    {"type": "label", "kind": "yesno"}, False, criterion_type="llm"
-)
+# no LABEL readout in every respect but its prompt — the default yesno answer, resolved once
+# here. Its letters are llm.answers.readout_scheme's and its "yes" is units.judge_label's
+# (llm.boxes reads both); nothing writes them out again.
+_PARTIAL_ANSWER: dict = llm_answers.resolve({"type": "label", "kind": "yesno"}, criterion_type="llm")
 
 # What build_verify_prompt's `question` may ask: the visibility scale (both styles), or —
 # fast only — the partial readout's yes / no.

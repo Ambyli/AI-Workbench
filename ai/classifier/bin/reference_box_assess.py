@@ -19,8 +19,8 @@ pages and truth the production way — over HTTP, with real references, real
                    (expected FAIL, score 1, the region its first decoy box).
                    Each holds one criterion: the production locate criterion
                    as a SCORED copy (same name and ``key``, ``type: llm``,
-                   ``hint: presence``, ``boxes: {}``) — a ``score: false``
-                   criterion never becomes a usable example. Fully supplied
+                   ``hint: presence``, ``boxes: {}``; ``score`` only leaves an
+                   /assess overall, so it changes nothing here). Fully supplied
                    (answer, region, a GENERIC title and description, tag
                    ``zt527-e2e``), so creating one costs no model call. The
                    run refuses to start when the store would pass
@@ -384,8 +384,8 @@ def locate_criterion(
 
 
 def reference_criterion(name: str, key: Optional[str]) -> dict:
-    """A reference's criterion: the locate criterion as a SCORED copy, so it
-    becomes a usable example. No overlay — the box-loop settings are the
+    """A reference's criterion: the locate criterion as a SCORED copy (``score``
+    only leaves an /assess overall). No overlay — the box-loop settings are the
     candidate's, and a reference's criteria may not carry
     ``options.reference``."""
     criterion: dict[str, Any] = {"name": name, "type": "llm", "score": True,

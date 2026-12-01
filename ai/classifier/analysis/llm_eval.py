@@ -16,8 +16,7 @@ token's probabilities (``llm.client.call_readout`` — posted once, never
 retried) and rated by ``llm.confidence.rate_readout``: the band with the most
 mass is the verdict, the most probable score inside it the score,
 ``round(100 × that mass)`` the confidence, a service-written line of the
-band probabilities the reason (for a ``score: false`` criterion, whose
-judgement is not reported, the line without them); ``detail.confidence``
+band probabilities the reason; ``detail.confidence``
 keeps its shape with source ``readout`` (plus ``unseen_bound``). An
 incomplete or capped readout
 fails the unit, naming mode ``reasoned``. A fast criterion is never guided by
@@ -65,9 +64,10 @@ listed and reversed (label ``fast_reversed/<name>``), the answer the mean of
 the two RAW readouts, never calibrated (``detail.answer.orders`` keeps each);
 adaptive, that readout and, when its signal is under
 ``fast.escalate_below_for(hits | label, kind)``, the answer's reasoned call on
-the escalation model (label ``escalate_answer/<name>``). A judged hits answer
-scores 10 / 1 (PASS iff the count reaches ``pass.min``), a judged label 10 / 1
-(PASS iff P(pass) > 0.5); never MARGINAL; its detail carries ``answer``,
+the escalation model (label ``escalate_answer/<name>``). A hits answer
+scores 10 / 1 (PASS iff the count reaches ``pass.min``), a label with a
+verdict 10 / 1 (PASS iff P(pass) > 0.5) — a choice / levels without
+``pass.labels`` has none (score and verdict null); never MARGINAL; its detail carries ``answer``,
 never ``hint`` or ``confidence``. Neither is guided by references; a hits
 answer never locates, a label's box gate is its final answer — a yesno
 answered yes (``llm.answers.wants_boxes``), never a score.
@@ -220,18 +220,14 @@ from config import (
     DETAIL_FLOAT_DECIMALS,
     ESCALATION_NO_TEXT,
     ESCALATION_UNAVAILABLE_AT_RUN,
-    ESCALATION_UNPARSED_UNJUDGED,
     ESCALATION_WHY_CONFIDENCE,
-    ESCALATION_WHY_CONFIDENCE_UNJUDGED,
     ESCALATIONS_FAILED_NOUNS,
     ESCALATIONS_SUMMARY,
     ESCALATIONS_SUMMARY_FAILED,
     ESCALATIONS_UNIT_NOUNS,
     FAST_DIGITS,
-    FAST_REASON_UNJUDGED,
     FAST_UNIT_ERROR_FIX,
     LABEL_PASS_ABOVE,
-    MAX_LLM_RETRIES,
     READOUT_MODES,
     READOUT_SCHEME_CHANGED,
     SCORE_HI,
@@ -359,8 +355,8 @@ def combine_answers(answers: list[dict], context: Optional[RebuildContext]) -> d
     declaration below: ``llm.answers.combine`` over the counted members'
     answers and the level's result unit (``context.unit``, its rule's
     formula), by the level's rule (any / worst keep the member the rule chose,
-    ``context.chosen``), the criterion's RESOLVED answer and whether it is
-    judged. Its own output goes back in, so the levels nest.
+    ``context.chosen``), the criterion's RESOLVED answer and whether it has a
+    verdict. Its own output goes back in, so the levels nest.
 
     Raises:
         ValueError: No ``context`` — a hits or label answer is only aggregated by
@@ -368,7 +364,7 @@ def combine_answers(answers: list[dict], context: Optional[RebuildContext]) -> d
     """
     if context is None:
         raise ValueError("a hits or label answer is rebuilt with its level's context (the rule, "
-                         "the result unit, the resolved answer, whether it is judged)")
+                         "the result unit, the resolved answer, whether it has a verdict)")
     return llm_answers.combine(answers, rule=context.rule, answer=context.options["answer"],
                                judged=context.judged, unit=context.unit, chosen=context.chosen)
 
@@ -400,11 +396,11 @@ LLM_RESULT = ResultSpec(
     fields={
         "metric": METRIC_FIELD,
         "value": FieldSpec(
-            f"The model's score, {SCORE_LO}-{SCORE_HI} — null for a `score: false` criterion, "
-            "whose judgement is not reported; under a rating `mean` the members' mean, unrounded; "
-            "a hits or label answer (options.answer) judged: "
+            f"The model's score, {SCORE_LO}-{SCORE_HI}; under a rating `mean` the members' mean, "
+            "unrounded; a hits or label answer (options.answer): "
             f"{SCORE_HI} PASS / {SCORE_LO} FAIL — under a `mean` / `sum` aggregate too, where it is "
-            f"the aggregate's score (never a mean of the members' {SCORE_HI}s and {SCORE_LO}s)",
+            f"the aggregate's score (never a mean of the members' {SCORE_HI}s and {SCORE_LO}s); "
+            "null for a label choice / levels without pass.labels, which has no verdict",
             "number", nullable=True,
         ),
         "hint": FieldSpec("The rubric the model was asked to use", "string", stable=True,
@@ -440,9 +436,8 @@ LLM_RESULT = ResultSpec(
             "fast.calibration.rating), and the block adds `unseen_bound` (an estimate of "
             "what the digits missing from the top-k hold); under options.mode 'adaptive' "
             "it is the readout's block when the readout stood and the escalation model's "
-            "measured block when it escalated; the whole block is null for a "
-            "`score: false` criterion",
-            "object", nullable=True, when=_RATING_WHEN,
+            "measured block when it escalated",
+            "object", when=_RATING_WHEN,
         ),
         "answer": FieldSpec(
             "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / "
@@ -458,8 +453,7 @@ LLM_RESULT = ResultSpec(
             "adaptive when it escalated — `source` says which). Rebuilt at every aggregate level "
             "by its rule: any / worst / all keep the chosen member's whole (its own confidence); a "
             "hits mean / sum takes the level's count and the members' lowest confidence, a label "
-            "mean the mixture's label and confidence; kept under `mean` and under `score: false` "
-            "(a count or a label, not a judgement)",
+            "mean the mixture's label and confidence",
             "object", when="options.answer is hits or label",
             rebuild=combine_answers, ref="answer_detail",
         ),
@@ -476,16 +470,15 @@ LLM_RESULT = ResultSpec(
             "error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), "
             "`threshold` the 0-100 confidence it escalates under (options.escalate_below, "
             "else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's "
-            "confidence (null when the readout was incomplete / capped, and under "
-            "`score: false` for the 1-10 rating; a hits or label answer keeps it — unjudged it is "
-            "its count's or label's own probability), `why` null | 'confidence 62 < 80' | the readout's "
+            "confidence (null when the readout was incomplete / capped; a label without a verdict — "
+            "a choice / levels without pass.labels — its label's own probability), `why` null | "
+            "'confidence 62 < 80' | the readout's "
             "'readout incomplete: …' / 'probability cap reached: …', `error` null or why "
-            "the escalation failed (the readout's answer then stands, escalated false; "
-            "under `score: false` an unparseable answer is not quoted), "
+            "the escalation failed (the readout's answer then stands, escalated false), "
             "`fast` null or — only when it escalated — the readout it replaced: "
             "`{model, score, verdict, confidence, label, count, coverage}` (score / verdict / "
-            "confidence null when the readout was incomplete, and score / verdict under "
-            "`score: false` — confidence too for the rating; `label` a label answer's label, "
+            "confidence null when the readout was incomplete, and score / verdict for a label "
+            "without a verdict; `label` a label answer's label, "
             "`count` a hits answer's count, null otherwise)",
             "object", when="options.mode was 'adaptive'",
         ),
@@ -502,8 +495,7 @@ LLM_RESULT = ResultSpec(
             "escalation_failed), `models` the escalation model ids that answered, `summary` "
             "e.g. 'escalated on 2 of 5 pages' (+ ' and 1 escalation failed'). Rebuilt at "
             "every aggregate level from all its members, under every rule (never one "
-            "member's), and kept under `mean` and under `score: false` (counts, not a "
-            "judgement)",
+            "member's), and kept under `mean`",
             "object", when="options.mode was 'adaptive'", rebuild=combine_escalations,
         ),
         "reference": REFERENCE_FIELD,
@@ -522,8 +514,7 @@ LLM_RESULT = ResultSpec(
         "Under options.mode 'fast' the answer is a one-token readout: the verdict is the "
         "band with the most probability, the score the most probable score inside it, "
         "the confidence round(100 × that band's probability) and the reason a "
-        "service-written line of the three band probabilities (without them for a "
-        "`score: false` criterion).",
+        "service-written line of the three band probabilities.",
         "Under options.mode 'adaptive' the readout answers unless its confidence is under "
         "the threshold or it could not be read; then the escalation model's reasoned "
         "scoring call answers (detail.model, detail.confidence and every top-level field "
@@ -533,11 +524,11 @@ LLM_RESULT = ResultSpec(
         "page the result covers ('escalated on 2 of 5 pages'); each page's "
         "detail.escalation is in items[].",
         "A hits or label answer (options.answer {type: hits | label}) reports `answer` "
-        "instead of `hint` and `confidence`: judged, a count PASSES at pass.min or more, a "
+        "instead of `hint` and `confidence`: a count PASSES at pass.min or more, a "
         f"label iff its P(pass) — rounded, detail.unit.bands.PASS — is over {LABEL_PASS_ABOVE} "
         f"(score {SCORE_HI}, else FAIL and {SCORE_LO}; never MARGINAL), the top-level "
-        "confidence the answer's; under `score: false` the count or the label is reported "
-        "without a verdict. A label yesno's box loop runs on a yes; a count never locates.",
+        "confidence the answer's; a choice / levels without pass.labels has no verdict and "
+        "reports its label alone. A label yesno's box loop runs on a yes; a count never locates.",
         "Box-loop results are in `localization`, not `detail`.",
         "A cv criterion answered by the llm fallback has this shape, `reference` included.",
     ),
@@ -559,7 +550,8 @@ async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
     """Score ``c`` with one model call (or its guided calls); locate it when
     ``options.boxes``."""
     guide = ctx.references.guide(c, ctx.item) if ctx.references is not None else None
-    return await evaluate_with(c.name, c.resolved_options(), ctx, reference=guide, judged=c.score)
+    return await evaluate_with(c.name, c.resolved_options(), ctx, reference=guide,
+                               judged=c.has_verdict())
 
 
 @result_spec(LLM_RESULT)
@@ -574,18 +566,13 @@ async def evaluate_with(
     """Score under RESOLVED llm options — one call, or the reference-guided
     calls combined — then the loop if asked.
 
-    ``judged`` is the criterion's ``score``. The scheduler clears a ``score:
-    false`` unit's judgement afterwards (``analysis.scheduler._unjudged``) but
-    keeps its reason — a model-written explanation. A fast readout's reason is
-    nothing but its band probabilities, i.e. the judgement, so an unjudged
-    fast unit is given ``config.FAST_REASON_UNJUDGED`` instead. The adaptive
-    escalation decision still reads the readout's confidence (the scheduler
-    then clears ``detail.escalation``'s judgement too); an adaptive readout
-    that stood is unjudged ``FAST_REASON_UNJUDGED`` as well, an escalated one
-    keeps the escalation model's reason. A label or hits readout's reason
-    names its labels' or counts' probabilities (``config.FAST_LABEL_REASON_UNJUDGED``
-    / ``FAST_HITS_REASON_UNJUDGED`` under ``score: false`` — no P(pass)), not a
-    judgement, so it is kept.
+    ``judged`` is whether the criterion's answer has a verdict
+    (``CriterionInput.has_verdict``): false only for a label choice / levels
+    without ``pass.labels``, whose readout reason names its labels'
+    probabilities alone (``config.FAST_LABEL_REASON_UNJUDGED`` — no P(pass)). It
+    is never the criterion's ``score``: a ``score: false`` criterion runs and
+    reports exactly as a ``score: true`` one (``score`` only leaves the
+    overall, ``analysis.weighting``).
 
     A hits or label ``opts["answer"]`` answers a count or a label: reasoned
     by its prompt and validator (call kind ``answer``), fast by
@@ -638,8 +625,8 @@ async def evaluate_with(
                     else None)
     typed = typed_answer is not None
     # The rating pass block every rating verdict is read under: the criterion's, else the
-    # default bands (also under score: false, the box gate's default).
-    rating_pass = units.rating_pass("llm", opts, judged)
+    # default bands (the box gate's default).
+    rating_pass = units.rating_pass("llm", opts)
     reference_detail: Optional[dict] = None
     # What the reported answer's call was: its model and what it was sent —
     # the criterion's own unless an adaptive readout escalated.
@@ -668,10 +655,6 @@ async def evaluate_with(
                 name, opts, spec, page_b64, text, document_kind=ctx.doc.kind,
                 text_truncated=truncated, rating_pass=rating_pass,
             )
-            if not judged:
-                # The band line IS the judgement `score: false` withholds (a
-                # label or hits reason names labels / counts, not a judgement: it stays).
-                answer["reason"] = FAST_REASON_UNJUDGED
         if reference is not None:
             reference_detail = reference.unapplied_detail()
     elif mode == "adaptive":
@@ -690,9 +673,6 @@ async def evaluate_with(
         detail_mode = result.mode
         if result.sent is not None:
             answered = result.sent
-        elif not judged and not typed:
-            # The readout stood: its band line is the withheld judgement.
-            answer["reason"] = FAST_REASON_UNJUDGED
         if reference is not None:
             reference_detail = reference.unapplied_detail()
     elif typed:
@@ -742,8 +722,7 @@ async def evaluate_with(
         verdict=answer["verdict"],
         confidence=headline,
         reason=answer["reason"],
-        # The model's headline number is its score; the scheduler clears
-        # `value` for a `score: false` criterion (result_specs.clear_judgement).
+        # The model's headline number is its score (null for a label without a verdict).
         detail=with_metric(
             {
                 # The rating's rubric and measured confidence, or a hits /
@@ -782,8 +761,8 @@ async def evaluate_with(
         return outcome
     if typed:
         # A label answer's gate is its FINAL answer — a yesno answered yes,
-        # judged or not, whatever `pass` says — never a score (a `pass:
-        # ["no"]` yesno scores 10 on a "no"); a count never locates (refused at submit).
+        # whatever `pass` says — never a score (a `pass: ["no"]` yesno scores
+        # 10 on a "no"); a count never locates (refused at submit).
         if not llm_answers.wants_boxes(answer_detail):
             logger.info(
                 "llm_eval: '%s' not located — answer %r (the loop runs on a label yesno "
@@ -880,9 +859,10 @@ def _text_sent(text: str, truncated: bool, spec: ModelSpec, layer: Any) -> dict:
 
 def _answer_validator(name: str, answer: dict, judged: bool):
     """The reasoned call's validator for a hits or label answer (``answer/<name>``,
-    ``escalate_answer/<name>``)."""
+    ``escalate_answer/<name>``); ``judged`` whether a label has a verdict (a hits count
+    always does)."""
     if llm_answers.is_hits(answer):
-        return hits_validator(name, answer, judged)
+        return hits_validator(name, answer)
     return label_validator(name, answer, judged)
 
 
@@ -890,7 +870,7 @@ def _stated(parsed: dict, answer: dict, judged: bool) -> tuple[dict, Any]:
     """A STATED hits or label answer's ``(detail.answer, unit)`` (a reasoned call, or an
     adaptive escalation)."""
     if llm_answers.is_hits(answer):
-        return (llm_answers.stated_hits_detail(parsed, answer, judged),
+        return (llm_answers.stated_hits_detail(parsed),
                 llm_answers.stated_hits_unit(parsed))
     return (llm_answers.stated_label_detail(parsed, answer, judged),
             llm_answers.stated_label_unit(parsed, answer, judged))
@@ -1004,7 +984,7 @@ async def _answer_readout(
         raise _no_fast_block(spec)
     if llm_answers.is_hits(answer):
         try:
-            scheme = llm_answers.hits_scheme(answer, opts["aggregate"], judged, spec.fast)
+            scheme = llm_answers.hits_scheme(answer, spec.fast)
         except llm_answers.HitsSchemeError as exc:
             why = exc.message(name, spec.id, llm_models.get_registry().prefill_ids())
             raise EvaluationError(READOUT_SCHEME_CHANGED.format(model=spec.id, why=why)
@@ -1015,7 +995,7 @@ async def _answer_readout(
             answer=answer, scheme=scheme,
         )
         readout = await llm_client.call_readout(prompt, label=f"fast/{name}", model=spec, hits=scheme)
-        rated = llm_answers.rate_hits(readout, scheme, answer, judged=judged,
+        rated = llm_answers.rate_hits(readout, scheme, answer,
                                       calibration=spec.fast.calibration_for("hits"))
         logger.info(
             "llm_eval: '%s' hits fast readout (%s) on %s → %s (%s, confidence %d, coverage %.3f, "
@@ -1047,8 +1027,8 @@ async def _answer_readout(
         rated = llm_answers.rate_label(
             readout, scheme, answer, judged=judged,
             calibration=spec.fast.calibration_for("label", llm_answers.kind_of(answer)))
-        # Its own line: the rating's prints a score with %d, which an unjudged
-        # label does not have.
+        # Its own line: the rating's prints a score with %d, which a label
+        # without a verdict does not have.
         logger.info(
             "llm_eval: '%s' label fast readout (%s) on %s → %r (%s, confidence %d, coverage %.3f)",
             name, scheme.kind, spec.id, rated["label"], rated["verdict"], rated["confidence"],
@@ -1209,16 +1189,13 @@ async def _adaptive(
     **When it escalates.** The readout raised ``ReadoutIncomplete`` (``why``
     its summary, "readout incomplete: …") or ``ReadoutCapped`` ("probability
     cap reached: …"), or its SIGNAL — the readout's headline confidence,
-    after the entry's ``fast.calibration.<answer type>`` when fitted,
-    computed even for a ``score: false`` criterion — is under the
-    THRESHOLD: ``options.escalate_below``, else the criterion's model's
-    ``fast.escalate_below.<answer type>[.<label kind>]`` (``why`` "confidence 62 < 80",
-    ``config.ESCALATION_WHY_CONFIDENCE``; for the rating without the number
-    under ``score: false``, whose judgement it is — a hits or label answer's
-    unjudged signal is its count's or label's probability, so the number stays). At or
+    after the entry's ``fast.calibration.<answer type>`` when fitted — is
+    under the THRESHOLD: ``options.escalate_below``, else the criterion's
+    model's ``fast.escalate_below.<answer type>[.<label kind>]`` (``why``
+    "confidence 62 < 80", ``config.ESCALATION_WHY_CONFIDENCE``). At or
     over the threshold the readout is the answer (``detail.mode``
     ``fast``). A hits or label answer reads :func:`_answer_readout` (its
-    signal: the verdict side's probability judged; unjudged, its count's or
+    signal: the verdict side's probability; a label without a verdict, its
     label's own).
 
     **The escalation** (:func:`_escalate`): ``build_llm_prompt`` reasoned —
@@ -1241,10 +1218,8 @@ async def _adaptive(
     with no text): a complete readout's answer stands (``escalated: false``,
     ``error`` the reason). Only when the readout was incomplete / capped AND
     the escalation failed does the unit error
-    (``config.ADAPTIVE_BOTH_FAILED``, naming both). Under ``score: false``
-    an unparseable answer (``llm.client.AnswerUnparsed``, whose message
-    quotes the answer's start — its verdict and confidence) is reported as
-    ``config.ESCALATION_UNPARSED_UNJUDGED`` instead; the log line keeps it.
+    (``config.ADAPTIVE_BOTH_FAILED``, naming both). The error is the call's
+    own message.
 
     Raises:
         EvaluationError: The model has no ``fast:`` block any more, a hits or
@@ -1304,11 +1279,7 @@ async def _adaptive(
         detail["why"] = refused.summary
         metric_why = "cap" if refused.reason == "cap" else "incomplete"
     else:
-        # A hits or label answer's unjudged signal is its count's or label's
-        # probability, not a judgement: the number is kept.
-        wording = (ESCALATION_WHY_CONFIDENCE if judged or typed
-                   else ESCALATION_WHY_CONFIDENCE_UNJUDGED)
-        detail["why"] = wording.format(signal=rated["signal"], threshold=threshold)
+        detail["why"] = ESCALATION_WHY_CONFIDENCE.format(signal=rated["signal"], threshold=threshold)
         metric_why = "confidence"
     try:
         escalated, sent = await _escalate(
@@ -1321,13 +1292,7 @@ async def _adaptive(
             "llm_eval: '%s' adaptive: the escalation to %s failed (%s): %s",
             name, escalation.id, detail["why"], exc,
         )
-        # An unparseable answer's message quotes the model's answer: under
-        # `score: false` that is a judgement the unit must not report.
-        error = (
-            ESCALATION_UNPARSED_UNJUDGED.format(model=escalation.id, attempts=MAX_LLM_RETRIES)
-            if not judged and isinstance(exc, llm_client.AnswerUnparsed)
-            else str(exc) or type(exc).__name__
-        )
+        error = str(exc) or type(exc).__name__
         if refused is not None:
             raise EvaluationError(ADAPTIVE_BOTH_FAILED.format(
                 readout=refused.summary, model=escalation.id, error=error,
@@ -1402,8 +1367,8 @@ async def _escalate(
     label ``escalate_answer/<name>`` (call kind ``escalate_answer`` — never
     measured, so ``llm.client`` neither asks for logprobs / samples nor looks
     for a ``score``), parsed by ``llm.validate.hits_validator`` /
-    ``label_validator`` (``judged`` the criterion's ``score``). A rating is
-    parsed under the criterion's ``rating_pass``.
+    ``label_validator`` (``judged`` whether a label has a verdict). A rating
+    is parsed under the criterion's ``rating_pass``.
 
     Raises:
         _EscalationFailed: The entry is unavailable now (its key unset since

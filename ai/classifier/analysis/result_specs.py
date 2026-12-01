@@ -29,9 +29,9 @@ without knowing which type ran:
     value    that number
 
 ``metric_from`` says where it lives: a detail key (``text``: ``count``,
-``detector``: ``best_score``), a ``cv`` measurement, or the ``llm`` score —
-which is why a ``score: false`` llm criterion has ``value: null``
-(``clear_judgement``).
+``detector``: ``best_score``), a ``cv`` measurement, or the ``llm`` score (a
+choice / levels without ``pass.labels`` has no score, so its ``value`` is
+null).
 
 **Aggregation** (``analysis.aggregate``) keeps the shape and adds one block,
 ``detail.aggregate`` (``AGGREGATE_BLOCK``), instead of replacing ``detail``:
@@ -48,9 +48,9 @@ type's ``unit``, the llm ``escalations`` tally and an llm hits / label
 ``answer``) is then rebuilt from all the counted members' values by its
 declared combiner — never one member's value — and is kept under ``mean``
 too. The combiner is handed a ``RebuildContext`` (the normalised rule, the
-level, the criterion's resolved options, whether it is judged, the level's
-result unit — ``units.combine``, its rule's formula — and its pass block, the
-member any / worst kept); every aggregate path passes one. A single member
+level, the criterion's resolved options, whether its answer has a verdict, the
+level's result unit — ``units.combine``, its rule's formula — and its pass
+block, the member any / worst kept); every aggregate path passes one. A single member
 passes through with no aggregate block. The block lists each counted
 member's ``value`` and its unit as handed up (``units.handed_up``: its
 ``detail.unit``, and a member that is itself a level its own members' units,
@@ -88,11 +88,12 @@ class RebuildContext:
     rule: str          # normalised: any | worst | mean | sum ("all" → "worst")
     level: str         # pages | documents
     options: dict      # the criterion's resolved options
-    judged: bool       # the criterion's `score`
-    # The level's result unit (units.combine — its rule's formula; None on the rating
-    # `score: false` path, whose units are withheld) and the criterion's pass block (None
-    # unjudged) — `detail.unit`'s combiner reports it, and an llm hits / label `answer` is
-    # rebuilt with it.
+    # Whether the criterion's answer has a verdict (CriterionInput.has_verdict — never its
+    # `score`): false only for a choice / levels without pass.labels.
+    judged: bool
+    # The level's result unit (units.combine — its rule's formula) and the criterion's pass
+    # block (None without a verdict) — `detail.unit`'s combiner reports it, and an llm hits /
+    # label `answer` is rebuilt with it.
     unit: Optional[Unit] = None
     pass_block: Optional[dict] = None
     # any / worst: the index (among the counted members) of the member the level kept.
@@ -181,7 +182,7 @@ class ResultSpec:
 # The four fields every type declares (ResultSpec refuses one without them).
 METRIC_FIELD = FieldSpec("Name of the headline number", "string", stable=True)
 VALUE_FIELD = FieldSpec(
-    "The headline number: under a scored `mean` of a rating, the mean of the members' values; "
+    "The headline number: under a `mean` of a rating, the mean of the members' values; "
     "under a hits `mean` / `sum`, the combined count; under any / worst / all, the chosen "
     "member's", "number"
 )
@@ -194,8 +195,7 @@ AGGREGATE_FIELD = FieldSpec(
 def combine_unit(values: list[Any], context: Optional[RebuildContext]) -> Optional[dict]:
     """``detail.unit`` of an aggregate — the ``rebuild`` of :data:`UNIT_FIELD`: the level's
     result unit (``context.unit``, its rule's formula) reported (``units.report_for``) — the
-    members' own units are the aggregate block's ``units`` — or null when it is None (a rating
-    under ``score: false``, whose members all carry ``"unit": null``).
+    members' own units are the aggregate block's ``units``.
 
     Raises:
         ValueError: No ``context`` — every aggregate path passes one.
@@ -204,7 +204,7 @@ def combine_unit(values: list[Any], context: Optional[RebuildContext]) -> Option
         raise ValueError("detail.unit is rebuilt from its level's context (the result unit)")
     if context.criterion_type is None:
         raise ValueError("detail.unit is reported with its criterion's type (RebuildContext.criterion_type)")
-    return units.report_for(context.unit, context.criterion_type, context.options, context.judged)
+    return units.report_for(context.unit, context.criterion_type, context.options)
 
 
 # `detail.unit` — declared once here (units.UNIT_DETAIL holds its keys per answer type; the
@@ -217,8 +217,8 @@ UNIT_FIELD = FieldSpec(
     "own distribution and P(each verdict) under the criterion's pass block. An aggregate level: "
     "its rule and that rule's result — a rating / hits point (a label level also the distribution "
     "and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in "
-    "`aggregate.units`. Null for a rating under `score: false` (the judgement is withheld).",
-    "object", nullable=True, rebuild=combine_unit, ref="unit_detail",
+    "`aggregate.units`. `score: false` changes none of it.",
+    "object", rebuild=combine_unit, ref="unit_detail",
 )
 
 # `detail.reference` — what the request's references did for one llm-answered
@@ -243,10 +243,10 @@ REFERENCE_DETAIL_KEYS: tuple[str, ...] = (
 AGGREGATE_BLOCK: dict[str, str] = {
     "rule": "any | worst | all | mean | sum — the rule that combined the members",
     "level": "pages (one document's items) | documents (the request's documents)",
-    "from": "the member whose detail this is: the chosen one (any / worst / all, under `score: "
-            "false` too), or the first under an unjudged mean of a rating or a label; null "
-            "under a scored mean of a rating or a label, an llm hits judged mean / sum, and a "
-            "text hits mean / sum",
+    "from": "the member whose detail this is: the chosen one (any / worst / all), or the first "
+            "under a mean of a label without a verdict (a choice / levels without pass.labels); "
+            "null under a mean of a rating or of a label with a verdict, an llm hits mean / sum, "
+            "and a text hits mean / sum",
     "values": "each member's value, by member label (`item n` / `document n`)",
     "units": "each counted member's unit, by member label, as it was handed up: its detail.unit "
              "unchanged and — a member that is itself a level (a document over its pages) — its own "
@@ -327,41 +327,6 @@ def with_metric(detail: dict, method: str, value: Any) -> dict:
         raise KeyError(f"no result spec registered for {method!r}")
     rest = {k: v for k, v in detail.items() if k not in ("metric", "value")}
     return {"metric": spec.metric, "value": value, **rest}
-
-
-def clear_judgement(detail: Any, method: Optional[str]) -> Any:
-    """For ``score: false``: drop ``value`` when the metric IS the judgement
-    (llm) — and the llm's measured ``confidence`` block with it (its stated
-    number, verdict probability and score distribution are the judgement
-    too), and, under ``options.mode: "adaptive"``, ``escalation.signal`` and
-    the readout's ``escalation.fast`` score / verdict / confidence (the
-    judgement that escalated; the rest of the block — whether, why, to which
-    model — stays).
-
-    An llm hits or label answer (``detail.answer``, a dict) reports its count
-    or label, not a judgement: its ``value`` is nulled as above,
-    ``escalation.fast``'s score / verdict too (already null), but
-    ``escalation.signal`` and ``escalation.fast.confidence`` / ``label`` /
-    ``count`` stay — unjudged they are the answer's probability — and
-    ``detail.answer`` is kept whole. ``detail.unit`` is not touched here
-    (``units.attach`` writes it after, null for a rating)."""
-    spec = spec_for(method)
-    if isinstance(detail, dict) and spec is not None and spec.metric_from == "score":
-        typed = isinstance(detail.get("answer"), dict)
-        cleared = {**detail, "value": None}
-        if "confidence" in cleared:
-            cleared["confidence"] = None
-        escalation = cleared.get("escalation")
-        if isinstance(escalation, dict):
-            escalation = {**escalation} if typed else {**escalation, "signal": None}
-            if isinstance(escalation.get("fast"), dict):
-                cleared_fast = {"score": None, "verdict": None}
-                if not typed:
-                    cleared_fast["confidence"] = None
-                escalation["fast"] = {**escalation["fast"], **cleared_fast}
-            cleared["escalation"] = escalation
-        return cleared
-    return detail
 
 
 def member_value(detail: Any) -> Any:

@@ -92,14 +92,16 @@ the shape checks the two ``answer`` field validators delegate to, the
 canonical form, ``GET /answer-types``. Null is the criterion type's default:
 llm ``rating``, text ``hits`` (``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``). An
 answer is JUDGED by its ``pass`` block (every key optional, its default when
-unset) or reported unjudged under ``score: false`` — never both
-(``api.schemas.CriterionInput``). An llm hits or label answer takes no rubric
-(``hint`` other than ``auto``), only a rating or a label yesno locates
-(``boxes``), and neither is guided by references. ``resolve(judged=)`` ALWAYS
-carries the canonical form (``llm.answers.resolve`` — every default filled in,
-labels cleaned, ``pass.labels`` in label order), last; it is part of a
-criterion's identity unless it equals the type's null resolution
-(``identity``).
+unset) — a rating, a hits count and a yesno always, a choice / levels only
+with ``pass.labels`` (without it the answer has no verdict:
+``units.has_verdict``). The criterion's ``score`` plays no part here: it only
+says whether the criterion counts toward the overall. An llm hits or label
+answer takes no rubric (``hint`` other than ``auto``), only a rating or a
+label yesno locates (``boxes``), and neither is guided by references.
+``resolve()`` ALWAYS carries the canonical form (``llm.answers.resolve`` —
+every default filled in, labels cleaned, ``pass.labels`` in label order),
+last; it is part of a criterion's identity unless it equals the type's null
+resolution (``identity``).
 
 ``reference`` (``ReferenceOptions``: ``criterion``, ``combine``, ``boxes``)
 says how the request's ``references`` — stored worked examples, see
@@ -135,8 +137,8 @@ answer, then documents into the request's. A string applies to both levels;
 Each answer type takes its own rules (``config.ANSWER_RULES``; another is
 ``config.AGGREGATE_RULE_REFUSED``, describing the type's accepted schema —
 ``_Options._rules_fit_the_type``). Omitted levels default from the criterion
-type and its answer type (and an llm rating's hint, a label's ``score``) —
-``default_aggregate`` below is the one table.
+type and its answer type (and an llm rating's hint, whether a label has a
+verdict) — ``default_aggregate`` below is the one table.
 
 Every model is ``extra="forbid"`` and ``strict=True``: an unknown key, a
 string where a number belongs, or a value past a server cap is a 400 at
@@ -263,7 +265,6 @@ from cv import get_detector
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
-from cv.quality import check_blur, check_exposure
 import units
 # A module, not names: `detector_client.is_configured()` reads DETECTOR_URL at
 # call time, which is what lets a test point it at a stub.
@@ -281,12 +282,6 @@ BoxMode = Literal["reasoned", "fast"]
 
 # Server caps a caller cannot exceed — NAME_MAX_CHARS is the config env knob
 # under its local name (api.schemas imports it here).
-
-# The two whole-page OpenCV measurements. They score a property of the page,
-# not a thing on it, so they emit no regions — which matters for
-# `score: false`, where a criterion with no possible geometry is refused.
-_WHOLE_PAGE_DETECTORS = (check_blur, check_exposure)
-
 
 AggregateRule = Literal["any", "worst", "all", "mean", "sum"]
 AGGREGATE_RULES: tuple[str, ...] = ("any", "worst", "all", "mean", "sum")
@@ -314,14 +309,14 @@ def default_aggregate(
 ) -> dict[str, str]:
     """The default rules per level (API.md § Aggregation), from the criterion type and its ANSWER type
     (``answer_type`` None = the criterion type's default,
-    ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``) — and an llm rating's hint, or a label's
-    judged-ness:
+    ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``) — and an llm rating's hint, or whether a label
+    has a verdict (``judged``: ``units.has_verdict``, never the criterion's ``score``):
 
         llm rating, hint presence; detector     pages any    documents all
         llm rating, hint quality / auto; cv     pages worst  documents worst
-        llm hits, judged or not           pages sum    documents sum
+        llm hits                                pages sum    documents sum
         llm label, judged                       pages worst  documents worst
-        llm label, score: false                 pages mean   documents mean
+        llm label choice / levels, no pass      pages mean   documents mean
         text hits (its default)                 pages sum    documents sum
         text rating                        pages any    documents any
 
@@ -691,7 +686,7 @@ class LLMOptions(_Options):
     @model_validator(mode="after")
     def _boxes_need_a_location(self) -> "LLMOptions":
         """Hint ``quality`` asks how good the page is, which has no location: the loop
-        could never run on it (``can_locate``, ``llm.boxes.wants_boxes``), so a loop sent
+        could never run on it (``llm.boxes.wants_boxes``), so a loop sent
         with it — true or a whole configuration — is refused, never silently skipped."""
         if self.boxes is not None and self.hint == "quality":
             raise ValueError(BOXES_NEED_LOCATABLE_HINT)
@@ -756,15 +751,15 @@ class LLMOptions(_Options):
             boxes = steps.resolve(fast=(self.boxes.mode or DEFAULT_BOX_MODE) == "fast")
         return {**self.reference.resolve(name), "boxes": boxes}
 
-    def resolve(self, name: str, *, judged: bool = True) -> dict[str, Any]:
-        """The options as they will run. ``judged`` is the criterion's
-        ``score`` (``CriterionInput.resolved_options`` passes it): the
-        answer's default ``pass`` (null under ``score: false``) and its default
-        aggregate depend on it. Every fill-in happens HERE, never in the model — a ``score:
-        false`` yesno with ``pass`` written in would fail its own
-        re-validation."""
+    def resolve(self, name: str) -> dict[str, Any]:
+        """The options as they will run. The answer's canonical form comes first: whether it
+        has a verdict (``units.has_verdict`` — a choice / levels without ``pass.labels`` has
+        none) picks a label's default aggregate. The criterion's ``score`` plays no part.
+        Every fill-in happens HERE, never in the model."""
+        answer = llm_answers.resolve(self.answer, criterion_type="llm")
         defaults = default_aggregate(
-            "llm", self.hint, answer_type=llm_answers.type_of(self.answer, "llm"), judged=judged,
+            "llm", self.hint, answer_type=answer["type"],
+            judged=units.has_verdict("llm", {"answer": answer}),
         )
         resolved = {
             "hint": self.hint,
@@ -787,7 +782,7 @@ class LLMOptions(_Options):
         # ALWAYS, last: the canonical form, every default filled in — the
         # bands that judged the criterion are part of what ran; a VALID input
         # (options_used is validated again by from_job's rebuild and by the round trip).
-        return {**resolved, "answer": llm_answers.resolve(self.answer, judged, criterion_type="llm")}
+        return {**resolved, "answer": answer}
 
     @classmethod
     def caps(cls) -> dict[str, Any]:
@@ -866,12 +861,10 @@ class TextOptions(_Options):
         """A rating's lines in order (``llm.answers.check_answer``)."""
         return llm_answers.check_answer(value, criterion_type="text")
 
-    def resolve(self, name: str, *, judged: bool = True) -> dict[str, Any]:
-        """The options as they will run; ``judged`` is the criterion's ``score`` (the
-        resolved answer's pass block and the default aggregate read it). ``answer`` is ALWAYS
-        there, last."""
-        defaults = default_aggregate("text", answer_type=llm_answers.type_of(self.answer, "text"),
-                                     judged=judged)
+    def resolve(self, name: str) -> dict[str, Any]:
+        """The options as they will run (a text answer — hits or rating — always has a
+        verdict). ``answer`` is ALWAYS there, last."""
+        defaults = default_aggregate("text", answer_type=llm_answers.type_of(self.answer, "text"))
         return {
             "pattern": self.pattern or name,
             "match": self.match,
@@ -880,7 +873,7 @@ class TextOptions(_Options):
             "ocr": self.ocr,
             "scope": self.scope,
             "aggregate": self.resolved_aggregate(defaults),
-            "answer": llm_answers.resolve(self.answer, judged, criterion_type="text"),
+            "answer": llm_answers.resolve(self.answer, criterion_type="text"),
         }
 
     @classmethod
@@ -983,9 +976,9 @@ _NOT_IDENTITY = frozenset({"model", "mode", "escalate_below"})
 def identity(resolved: dict[str, Any], type_: str) -> dict[str, Any]:
     """Resolved options with ``model``, ``mode`` and ``escalate_below``
     dropped — a criterion's IDENTITY — and ``answer`` too when it equals the
-    criterion type ``type_``'s null resolution (``llm.answers.resolve(None, …)``,
-    judged or not: the default bands = unset; a custom pass block is part of the
-    identity). ``type_`` is required: llm's and text's null answers differ.
+    criterion type ``type_``'s null resolution (``llm.answers.resolve(None, …)``:
+    the default bands = unset; a custom pass block is part of the identity).
+    ``type_`` is required: llm's and text's null answers differ.
 
     Which model answers a question, whether it reasons first or reads one
     token, and when an adaptive readout escalates, do not change the
@@ -1005,9 +998,8 @@ def identity(resolved: dict[str, Any], type_: str) -> dict[str, Any]:
     holding a criterion under one box mode does not answer it under the other —
     and ``reference`` (its ``boxes`` included) when it was sent."""
     out = {k: v for k, v in resolved.items() if k not in _NOT_IDENTITY}
-    if "answer" in out and type_ in ANSWER_TYPES_BY_CRITERION and out["answer"] in (
-            llm_answers.resolve(None, True, criterion_type=type_),
-            llm_answers.resolve(None, False, criterion_type=type_)):
+    if ("answer" in out and type_ in ANSWER_TYPES_BY_CRITERION
+            and out["answer"] == llm_answers.resolve(None, criterion_type=type_)):
         del out["answer"]
     return out
 
@@ -1089,8 +1081,7 @@ def reads_out(type_: str, resolved: dict[str, Any]) -> bool:
 def reports_answer(type_: str, resolved: dict[str, Any]) -> bool:
     """Whether a criterion's answer is reported as ``detail.answer`` — a model answered a hits
     count or a label (``llm.answers.reports_answer``, ``config.ANSWER_DETAIL_TYPES``) rather
-    than the 1-10 rating. Under ``score: false`` it still reports something (the count, the
-    label), so it needs no geometry."""
+    than the 1-10 rating."""
     return type_ in ANSWER_CRITERION_TYPES and llm_answers.reports_answer(type_, resolved.get("answer"))
 
 
@@ -1112,34 +1103,6 @@ OPTIONS_MODELS: dict[str, type[_Options]] = {
     "cv": CVOptions,
     "detector": DetectorOptions,
 }
-
-
-def can_locate(type_: str, name: str, resolved: dict[str, Any]) -> bool:
-    """Whether a criterion can produce ANY geometry, given its resolved options.
-
-    ``score: false`` means "locate without judging"; a criterion that cannot
-    locate anything would then do nothing at all, so it is refused at submit.
-
-      * llm       — only with ``boxes`` (true or an object) and a presence/auto
-                    hint (the loop never boxes a quality criterion: sharpness is
-                    not a place — and quality with boxes is refused anyway).
-      * text      — yes (OCR line polygons, or native-PDF rectangles).
-      * detector  — yes.
-      * cv        — a feature detector yes; the two whole-page measurements
-                    (sharpness, exposure) no; no OpenCV detector at all →
-                    whatever the fallback does (detector yes, llm no — the
-                    fallback runs with default llm options, boxes off).
-    """
-    if type_ == "llm":
-        return resolved.get("boxes") is not None and resolved.get("hint") in ("presence", "auto")
-    if type_ in ("text", "detector"):
-        return True
-    if type_ == "cv":
-        fn = get_detector(name)
-        if fn is not None:
-            return fn not in _WHOLE_PAGE_DETECTORS
-        return resolved.get("fallback") == "detector"
-    return False
 
 
 def _mode_block() -> dict[str, Any]:
@@ -1200,9 +1163,12 @@ def criterion_types() -> dict[str, Any]:
                    "model; may repeat in a request, unique within one reference",
             "type": "llm | text | cv | detector (default llm)",
             "weight": "number > 0 (default 1)",
-            "depends_on": "name of another scored criterion that must PASS first",
-            "score": "bool (default true); false = report without judging: locate (geometry) "
-                     "and/or a hits count or a label (options.answer)",
+            "depends_on": "name of another criterion that must PASS first — one with its own "
+                          "verdict (score: false is fine; a choice / levels without pass.labels "
+                          "has none)",
+            "score": "bool (default true); false = leave the criterion out of the overall "
+                     "weighted score and verdict — its own answer, score, verdict and unit are "
+                     "reported as with true",
         },
         # options.aggregate is on every type; this is what the rules mean and
         # what an omitted level resolves to. `defaults` in each type above is
@@ -1224,7 +1190,7 @@ def criterion_types() -> dict[str, Any]:
                 "llm (hint quality / auto)": default_aggregate("llm", "quality"),
                 "llm (hits)": default_aggregate("llm", answer_type="hits"),
                 "llm (label, judged)": default_aggregate("llm", answer_type="label", judged=True),
-                "llm (label, score: false)": default_aggregate(
+                "llm (label choice / levels, no pass.labels)": default_aggregate(
                     "llm", answer_type="label", judged=False),
                 "cv": default_aggregate("cv"),
                 "detector": default_aggregate("detector"),

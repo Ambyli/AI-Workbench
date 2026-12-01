@@ -670,7 +670,8 @@ def _record(rid: str, polarity: str) -> dict:
 
 def test_a_guided_locate_job_runs_the_guided_loop(client, model, refs, knobs, monkeypatch):
     """A ZT-526 locate job — `score: false`, presence, boxes — with a PASS and
-    a presence FAIL example: every step carries them, before the candidate."""
+    a presence FAIL example: every step carries them, before the candidate. `score: false`
+    only leaves the overall (ZT-603): the presence call's judgement is reported."""
     from llm import boxes as llm_boxes
     from references.model import composite_name
 
@@ -682,7 +683,8 @@ def test_a_guided_locate_job_runs_the_guided_loop(client, model, refs, knobs, mo
         "references": [refs["pass"], refs["fail"]],
     })
     entry = _entry(job)
-    assert entry["status"] == "ok" and entry["score"] is None
+    assert entry["status"] == "ok" and entry["scored"] is False
+    assert (entry["score"], entry["verdict"]) == (9, "PASS")
     loc = entry["localization"]
     assert loc["accepted_attempt"] == 1 and loc["calls"] == 3
 

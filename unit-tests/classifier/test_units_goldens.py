@@ -10,7 +10,7 @@ the result's ``assessment``, ``items`` and ``verdict`` as 41be786 produced them.
 **The projection** (:func:`project`, applied to BOTH sides, so it is idempotent) maps a 3b
 result back onto 41be786's shape: it drops ``detail.unit``, ``detail.aggregate.units`` and
 ``options_used.answer`` (a text criterion's resolved ``answer.pass.min`` becomes
-``options_used.min_count`` first; unjudged → 1); maps an llm ``options_used.boxes`` object
+``options_used.min_count`` first; none → 1); maps an llm ``options_used.boxes`` object
 (ZT-603 phase 4: the loop's resolved settings, null when off) back to 41be786's bool beside
 its top-level ``max_attempts`` / ``refine`` / ``verify_partial`` / ``verify_min_span``;
 renames the text record's ``pass_min`` back to ``min_count`` (null → 1); maps a label
@@ -28,6 +28,14 @@ mean — the golden's own ``detail.value``), and its overall scores recomputed f
 per-criterion scores with TODAY's weighting (``analysis.weighting.compute_weighted_score``:
 unrounded, band-normalised). Everything else — every score, verdict, confidence, reason and detail — is
 JSON-equal.
+
+**score: false only leaves the overall** (ZT-603; 41be786 withheld the judgement under it). A
+scenario whose request differs from another's ONLY by ``score: false`` expects THAT scenario's
+golden, with ``scored`` false and the overall recomputed (:data:`SCORE_FALSE_TWINS`: a yesno
+has its verdict either way; its own 41be786 golden, the withheld record, stays on disk unused);
+and a label without a verdict (a choice / levels without ``pass.labels``) reports its answer's
+confidence — the ``detail.answer.confidence`` 41be786 computed and withheld — on the entry and
+every ok item (:func:`_apply_verdictless_confidence`).
 
 Capture (41be786 only — the scratch script of the build): ``UNITS_GOLDENS_CAPTURE=1``.
 """
@@ -231,8 +239,10 @@ def _hits_min(n: int) -> dict:
 
 
 def _label_criteria(kind: str, scored: bool, mode) -> list[dict]:
-    """Every pages x documents pairing of the 41be786 rule matrix for one label kind (an
-    unjudged choice: mean only), one criterion each, named by its pairing."""
+    """Every pages x documents pairing of the 41be786 rule matrix for one label kind, one
+    criterion each, named by its pairing. ``scored`` false sends ``score: false`` and drops
+    ``pass`` (a choice / levels then has no verdict, and a choice takes mean only; a yesno keeps
+    its default pass labels)."""
     name, answer, extra = LABEL_KINDS[kind]
     if not scored:
         answer = {k: v for k, v in answer.items() if k != "pass"}
@@ -295,6 +305,11 @@ def _scenarios() -> dict:
 
 
 SCENARIOS = _scenarios()
+
+# scenario -> the scenario whose golden it expects: its request is that one's with `score: false`
+# (checked by test_a_score_false_twin_differs_only_by_score).
+SCORE_FALSE_TWINS = {f"labels_{mode}_yesno_unjudged": f"labels_{mode}_yesno_judged"
+                     for mode in ("reasoned", "fast")}
 
 
 def _criteria(raw: list[dict]) -> list[CriterionInput]:
@@ -492,6 +507,28 @@ def _apply_unrounded_means(result: dict) -> dict:
     return result
 
 
+def _apply_verdictless_confidence(result: dict, criteria: list[CriterionInput]) -> dict:
+    """A label without a verdict reports its answer's confidence on the entry and every ok item
+    (41be786 computed it — ``detail.answer.confidence`` — and withheld it under ``score: false``)."""
+    entries = result["assessment"]["per_criterion_scores"]
+    for c in criteria:
+        if c.has_verdict():
+            continue
+        entry = entries[c.name]
+        for e in [entry, *(entry.get("items") or [])]:
+            if e.get("status") == "ok":
+                e["confidence"] = e["detail"]["answer"]["confidence"]
+    return result
+
+
+def _apply_score_false(result: dict, criteria: list[CriterionInput]) -> dict:
+    """Each entry's ``scored`` is its criterion's ``score`` (a twin's golden was captured scored)."""
+    entries = result["assessment"]["per_criterion_scores"]
+    for c in criteria:
+        entries[c.name]["scored"] = c.score
+    return result
+
+
 def _outcome(entry: dict) -> Outcome:
     return Outcome(status=entry["status"], score=entry.get("score"), verdict=entry.get("verdict"),
                    complete=entry.get("complete", True))
@@ -520,9 +557,11 @@ def _recompute_overall(result: dict, criteria: list[CriterionInput]) -> dict:
 
 
 def expected_of(name: str, golden: dict) -> dict:
+    """``golden`` is the golden of ``SCORE_FALSE_TWINS.get(name, name)``."""
     _, raw = SCENARIOS[name]
     criteria = _criteria(raw)
     moved = _apply_unrounded_means(_apply_kept_movers(name, _apply_cv_movers(project(golden))))
+    moved = _apply_score_false(_apply_verdictless_confidence(moved, criteria), criteria)
     return _recompute_overall(moved, criteria)
 
 
@@ -539,10 +578,12 @@ def test_units_golden(scripted, name):
     got = run_scenario(name)
     path = _golden_path(name)
     if CAPTURE:
-        GOLDEN_DIR.mkdir(exist_ok=True)
-        path.write_bytes(_dump(got))
+        # A twin has no golden of its own: it expects its scored scenario's.
+        if name not in SCORE_FALSE_TWINS:
+            GOLDEN_DIR.mkdir(exist_ok=True)
+            path.write_bytes(_dump(got))
         return
-    golden = json.loads(path.read_text(encoding="utf-8"))
+    golden = json.loads(_golden_path(SCORE_FALSE_TWINS.get(name, name)).read_text(encoding="utf-8"))
     expected = expected_of(name, golden)
     actual = project(got)
     if actual != expected:
@@ -553,16 +594,30 @@ def test_units_golden(scripted, name):
     assert actual == expected
 
 
+@pytest.mark.parametrize("name", list(SCORE_FALSE_TWINS))
+def test_a_score_false_twin_differs_only_by_score(name):
+    """A twin's request is its golden scenario's with ``score: false`` — nothing else — so
+    today's result must be that golden's, the overall aside (score: false only leaves it)."""
+    pages, raw = SCENARIOS[name]
+    twin_pages, twin_raw = SCENARIOS[SCORE_FALSE_TWINS[name]]
+    assert pages == twin_pages
+    assert all(c["score"] is False for c in raw) and all(c["score"] is True for c in twin_raw)
+    as_scored = [_criteria([{**c, "score": True}])[0].model_dump() for c in raw]
+    assert as_scored == [c.model_dump() for c in _criteria(twin_raw)]
+
+
 def test_every_scenario_has_a_golden():
     if CAPTURE:
         pytest.skip("capturing")
     on_disk = {p.name for p in GOLDEN_DIR.glob("units_*.json")}
-    assert on_disk == {_golden_path(n).name for n in SCENARIOS}
+    assert on_disk == {_golden_path(n).name for n in SCENARIOS if n not in SCORE_FALSE_TWINS}
 
 
 def test_the_projection_is_idempotent():
     if CAPTURE:
         pytest.skip("capturing")
     for name in SCENARIOS:
+        if name in SCORE_FALSE_TWINS:
+            continue
         golden = json.loads(_golden_path(name).read_text(encoding="utf-8"))
         assert project(project(golden)) == project(golden)

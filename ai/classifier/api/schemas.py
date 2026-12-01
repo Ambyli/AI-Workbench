@@ -18,7 +18,9 @@ caller and a multipart caller can never be treated differently:
                 base64 DocumentInput and validates the SAME AssessRequest.
 
 A criterion's top level is only what every type shares — ``name``, ``type``,
-``weight``, ``depends_on``, ``score``; everything type-specific is in
+``weight``, ``depends_on``, ``score`` (whether it counts toward the overall
+weighted score and verdict — nothing else; ``analysis.weighting`` is its one
+reader); everything type-specific is in
 ``options``, validated per type by ``api.criterion_options`` — ``mode``
 included: a ``mode`` on the request or at a criterion's top level, and
 ``options.mode`` / ``options.escalate_below`` on a cv / text / detector
@@ -27,28 +29,30 @@ criterion, are each a named 400, and ``options.mode: "fast"`` /
 unavailable escalation model) is ``check_model_rules``'. So is
 ``options.answer`` on a cv / detector criterion (``config.ANSWER_FIXED_RATING``,
 their fixed rating). An answer's rules that need the criterion (an llm
-hits or label answer never guided, the labels maximum, ``pass`` never with
-``score: false``, ``up_to`` only with it, an unjudged choice by ``mean`` only,
-adaptive on a non-default rating pass block only with ``escalate_below``) are
-``CriterionInput``'s, a hits or label readout's scheme on the effective model
-``check_model_rules``'. ``options.reference.boxes`` on a cv criterion is a named
+hits or label answer never guided, the labels maximum, a choice / levels
+without ``pass.labels`` — no verdict — only with ``score: false``, an ``up_to``
+at or above ``pass.min`` and never with a ``mean`` level, a choice without a
+verdict by ``mean`` only, adaptive on a non-default rating pass block only with
+``escalate_below``) are ``CriterionInput``'s, a hits or label readout's scheme
+on the effective model ``check_model_rules``'. ``options.reference.boxes`` on a cv criterion is a named
 400 on its value (``config.BOX_OPTION_ON_CV``: its llm fallback never runs the box
 loop); any other key a criterion's options model does not have is pydantic's
-unknown-key 400. Six questions are kept apart:
+unknown-key 400. Seven questions are kept apart:
 ``answered_by_model()`` (the model rules apply), ``is_fast()`` /
 ``is_adaptive()`` (the one-token readout alone / with escalation;
 ``reads_out()`` either), ``reports_answer()`` (an llm hits or label answer —
-reported even under ``score: false``), ``guided_by_llm()`` (references CAN
-guide it — a fast or adaptive criterion, or a hits / label answer, cannot), and
-``uses_references()`` (they DO, in this request: it can be guided and has
-``options.reference`` — a criterion is guided only on request);
+``detail.answer``), ``has_verdict()`` (it has its OWN verdict — a property of
+its resolved answer, never of ``score``: a rating, a hits count and a yesno
+always, a choice / levels only with ``pass.labels``), ``guided_by_llm()``
+(references CAN guide it — a fast or adaptive criterion, or a hits / label
+answer, cannot), and ``uses_references()`` (they DO, in this request: it can be
+guided and has ``options.reference`` — a criterion is guided only on request);
 ``answer_type()`` is the unit it is judged in. The optional
 ``key`` is a caller's label used ONLY to match reference examples
 (``references.resolve``): never shown to the model, never a file name, and
 results, ``depends_on`` and prompts stay on ``name``. The
-cross-criterion rules (unique names, dependencies that exist and are scored,
-no cycles, ``score: false`` only where there is geometry or a hits / label
-answer to return) are
+cross-criterion rules (unique names, dependencies that exist and have a
+verdict, no cycles) are
 checked here, on the request, so every one of them is a 400 at submit. Keys
 may repeat on /assess; ``check_unique_keys`` is the reference-only rule.
 
@@ -84,7 +88,6 @@ from api.criterion_options import (
     OPTIONS_MODELS,
     TextOptions,
     answered_by_llm,
-    can_locate,
     check_model_id,
     guided_by_references,
     is_adaptive,
@@ -104,18 +107,18 @@ from config import (
     ANSWER_NOT_GUIDED,
     ANSWER_PASS_EMPTY,
     ANSWER_PASS_REQUIRED,
-    ANSWER_PASS_WITH_SCORE_FALSE,
     ANSWER_TOO_MANY_LABELS,
     ANSWER_UNJUDGED_CHOICE_MEAN_ONLY,
     BOX_MODE_NO_FAST_BLOCK,
     BOX_OPTION_ON_CV,
-    HITS_UP_TO_JUDGED,
     DEFAULT_CRITERIA,
     DEFAULT_RATING_PASS,
+    DEPENDS_ON_FIELD_DESCRIPTION,
+    DEPENDS_ON_NO_VERDICT,
     ESCALATE_BELOW_NOT_LLM,
     FAST_NOT_GUIDED,
-    LOCATE_HINT_CV,
-    LOCATE_HINT_LLM,
+    HITS_UP_TO_BELOW_PASS,
+    HITS_UP_TO_MEAN,
     MODE_IN_OPTIONS,
     MODE_NOT_REQUEST_LEVEL,
     MODE_REFUSED_BY_TYPE,
@@ -129,6 +132,7 @@ from config import (
     REFERENCE_TAG_MAX_CHARS,
     REFERENCES_FIELD_DESCRIPTION,
     REFERENCES_UNUSED,
+    SCORE_FIELD_DESCRIPTION,
 )
 from cv import get_detector
 import units
@@ -240,25 +244,8 @@ class CriterionInput(BaseModel):
         gt=0.0,
         description="Relative weight in the overall score. Default 1.",
     )
-    depends_on: Optional[str] = Field(
-        default=None,
-        description=(
-            "Name of another SCORED criterion that must PASS first. Until it "
-            "does, this criterion is not evaluated at all; if it does not, this "
-            "one is SKIPPED (no model call spent). Chains propagate."
-        ),
-    )
-    score: bool = Field(
-        default=True,
-        description=(
-            "false = report without judging: the criterion still produces "
-            "regions — and an llm hits or label options.answer still reports its "
-            "count or label (detail.answer), a text criterion its matches — but is "
-            "excluded from the weighted score and the verdict, and its score / "
-            "verdict / confidence are null. Refused for a criterion that can "
-            "produce neither geometry nor an answer to report."
-        ),
-    )
+    depends_on: Optional[str] = Field(default=None, description=DEPENDS_ON_FIELD_DESCRIPTION)
+    score: bool = Field(default=True, description=SCORE_FIELD_DESCRIPTION)
     options: Any = Field(
         default=None,
         description="Type-specific options; see GET /criterion-types.",
@@ -319,7 +306,7 @@ class CriterionInput(BaseModel):
         if self.type in ANSWER_CRITERION_TYPES:
             self._check_answer()
         if self.type == "text":
-            _check_pattern(self.name, self.options, self.score)
+            _check_pattern(self.name, self.options)
         if self.type == "cv" and not self.answered_by_model():
             answered = (
                 "an OpenCV detector" if get_detector(self.name) is not None
@@ -340,16 +327,19 @@ class CriterionInput(BaseModel):
         """An ``options.answer``'s rules that need the CRITERION — its name, ``score`` and the
         other options — on the VALUE (criteria are dumped and validated again). In
         order: a hits or label answer is never guided by references (a rating with a pass block
-        is); a label lists at most ``ANSWER_MAX_LABELS`` labels; ``pass`` (any type,
-        even ``{}``) with ``score: false`` is "drop pass"; a judged choice / levels needs
-        ``pass.labels`` (``pass`` missing, null or ``{}``), and an EMPTY ``pass.labels`` is
-        refused; ``up_to`` is for ``score: false`` (a judged hits answer's range is its
-        ``pass.min``); an unjudged choice aggregates by ``mean`` only (it has no best or worst
-        label); ``mode: "adaptive"`` on a rating whose resolved pass block is not the default
-        needs ``escalate_below`` (every fitted ``escalate_below.rating`` is fitted on the
-        default bands — here, not in ``LLMOptions``, because the wording names the criterion).
-        Every refusal ends with its type's accepted schema (``llm.answers.accepts``); the raise
-        site adds the location (pydantic does not prefix a ``CriterionInput``-level error)."""
+        is); a label lists at most ``ANSWER_MAX_LABELS`` labels; a choice / levels without
+        ``pass.labels`` (``pass`` missing, null or ``{}``) has no verdict, so it cannot count
+        toward the overall — only with ``score: false`` (``score`` is read here for that alone:
+        the overall's question); an EMPTY ``pass.labels`` is refused; an llm hits ``up_to``
+        (any hits answer — the count is always read in full, or up to it) under ``pass.min``
+        would straddle the pass line, and with a ``mean`` level a mean of bucketed counts cannot
+        be read against ``pass.min``; a choice without a verdict aggregates by ``mean`` only (it
+        has no best or worst label); ``mode: "adaptive"`` on a rating whose resolved pass block
+        is not the default needs ``escalate_below`` (every fitted ``escalate_below.rating`` is
+        fitted on the default bands — here, not in ``LLMOptions``, because the wording names
+        the criterion). Every refusal ends with its type's accepted schema
+        (``llm.answers.accepts``); the raise site adds the location (pydantic does not prefix a
+        ``CriterionInput``-level error)."""
         answer = getattr(self.options, "answer", None)
         if answer is None:
             return
@@ -360,50 +350,43 @@ class CriterionInput(BaseModel):
             raise ValueError("options.reference: " + ANSWER_NOT_GUIDED.format(
                 type=type_, name=self.name, accepts=accepted))
         if kind is not None:
-            n = len(llm_answers.labels_of(llm_answers.resolve(answer, self.score,
-                                                                criterion_type=self.type)))
+            n = len(llm_answers.labels_of(llm_answers.resolve(answer, criterion_type=self.type)))
             if n > ANSWER_MAX_LABELS:
                 raise ValueError("options.answer: " + ANSWER_TOO_MANY_LABELS.format(
                     name=self.name, n=n, max=ANSWER_MAX_LABELS))
         block = answer.pass_
-        if block is not None and not self.score:
-            raise ValueError("options.answer: " + ANSWER_PASS_WITH_SCORE_FALSE.format(
-                name=self.name, accepts=accepted))
-        if kind in ("choice", "levels") and self.score and (block is None or block.labels is None):
+        no_verdict = kind in ("choice", "levels") and (block is None or block.labels is None)
+        if no_verdict and self.score:
             raise ValueError("options.answer: " + ANSWER_PASS_REQUIRED.format(
                 name=self.name, kind=kind, accepts=accepted))
         if block is not None and kind is not None and block.labels is not None and not block.labels:
             raise ValueError("options.answer: " + ANSWER_PASS_EMPTY.format(
                 name=self.name, accepts=accepted))
-        if type_ == "hits" and self.score and answer.up_to is not None:
-            raise ValueError("options.answer: " + HITS_UP_TO_JUDGED.format(
-                name=self.name, accepts=accepted))
-        if not self.score and kind == "choice":
+        if type_ == "hits" and answer.up_to is not None:
+            line = units.pass_block(self.type, self.resolved_options())["min"]
+            if answer.up_to < line:
+                raise ValueError("options.answer: " + HITS_UP_TO_BELOW_PASS.format(
+                    name=self.name, up_to=answer.up_to, min=line, accepts=accepted))
+            if "mean" in self.aggregate_rules().values():
+                raise ValueError("options.aggregate: " + HITS_UP_TO_MEAN.format(
+                    name=self.name, accepts=accepted))
+        if no_verdict and kind == "choice":
             given = self.options._given_rules()
             if any(rule != "mean" for rule in given.values()):
                 raise ValueError("options.aggregate: " + ANSWER_UNJUDGED_CHOICE_MEAN_ONLY.format(
                     name=self.name, accepts=accepted))
-        if (type_ == "rating" and self.score and getattr(self.options, "mode", None) == "adaptive"
+        if (type_ == "rating" and getattr(self.options, "mode", None) == "adaptive"
                 and getattr(self.options, "escalate_below", None) is None):
-            block = units.rating_pass(self.type, self.resolved_options(), True)
+            block = units.rating_pass(self.type, self.resolved_options())
             if any(exact(block[k]) != exact(DEFAULT_RATING_PASS[k]) for k in DEFAULT_RATING_PASS):
                 raise ValueError("options.answer: " + ADAPTIVE_RATING_PASS_THRESHOLD.format(
                     name=self.name, block=json.dumps(block), accepts=accepted))
 
     # ── Resolved values ───────────────────────────────────────────────────
     def resolved_options(self) -> dict[str, Any]:
-        """Options after defaults and caps — echoed as ``options_used``. The
-        resolve of a type that takes ``options.answer``
-        (``config.ANSWER_CRITERION_TYPES``) is told whether it is judged (its
-        ``score``): the answer's default ``pass`` and aggregate depend on
-        it."""
-        if self.type in ANSWER_CRITERION_TYPES:
-            return self.options.resolve(self.name, judged=self.score)
+        """Options after defaults and caps — echoed as ``options_used``. Never reads
+        ``score``: a ``score: false`` criterion resolves exactly as a ``score: true`` one."""
         return self.options.resolve(self.name)
-
-    def can_locate(self) -> bool:
-        """Whether this criterion can produce any geometry at all."""
-        return can_locate(self.type, self.name, self.resolved_options())
 
     def answered_by_model(self) -> bool:
         """Whether a registry model answers it (``llm``, or a ``cv`` name
@@ -428,9 +411,17 @@ class CriterionInput(BaseModel):
 
     def reports_answer(self) -> bool:
         """Whether a model answers a hits count or a label (an llm ``options.answer`` hits /
-        label — ``detail.answer``), which it reports even under ``score: false``; never guided
-        by references."""
+        label — ``detail.answer``); never guided by references."""
         return reports_answer(self.type, self.resolved_options())
+
+    def has_verdict(self) -> bool:
+        """Whether it has its OWN verdict (``units.has_verdict`` on its resolved options) — a
+        property of its answer, never of ``score``: a rating (llm, text, cv, detector), a hits
+        count and a label yesno always; a label choice / levels only with ``pass.labels``.
+        Every "is it judged" site asks this (the evaluators' ``judged``, the aggregator's rule
+        and shape, ``depends_on``); ``score`` is read by the overall alone
+        (``analysis.weighting``)."""
+        return units.has_verdict(self.type, self.resolved_options())
 
     def answer_type(self) -> str:
         """The unit it is judged in — ``rating``, ``hits`` or ``label``: its resolved
@@ -681,9 +672,9 @@ class AssessRequest(BaseModel):
 def check_criteria_rules(criteria: list[CriterionInput]) -> None:
     """The cross-criterion rules, for any request that carries a criteria list.
 
-    Unique names, ``score: false`` only where there is something to report —
-    geometry, or a hits / label answer — dependencies that exist, are
-    scored and are acyclic. Raises
+    Unique names, dependencies that exist, have a verdict of their own
+    (:meth:`CriterionInput.has_verdict` — a ``score: false`` target is fine) and
+    are acyclic. Raises
     ``ValueError`` (a 400 through the request model that calls it) — shared
     by ``AssessRequest`` and POST /references' request model so the two can
     never accept different lists. Keys are not checked here: they may repeat
@@ -696,12 +687,6 @@ def check_criteria_rules(criteria: list[CriterionInput]) -> None:
         by_name[c.name] = c
 
     for c in criteria:
-        if not c.score and not (c.can_locate() or c.reports_answer()):
-            raise ValueError(
-                f"criterion {c.name!r} has score: false but cannot produce "
-                "any geometry, so it would return nothing — "
-                + _locate_hint(c)
-            )
         if c.depends_on is None:
             continue
         if c.depends_on == c.name:
@@ -712,12 +697,8 @@ def check_criteria_rules(criteria: list[CriterionInput]) -> None:
                 f"criterion {c.name!r} depends_on {c.depends_on!r}, which is not "
                 f"a criterion in this request (known: {sorted(by_name)})"
             )
-        if not dep.score:
-            raise ValueError(
-                f"criterion {c.name!r} depends_on {c.depends_on!r}, which has "
-                "score: false — it produces no verdict, so nothing could ever "
-                "satisfy the dependency"
-            )
+        if not dep.has_verdict():
+            raise ValueError(DEPENDS_ON_NO_VERDICT.format(name=c.name, target=c.depends_on))
 
     # Cycles: follow each chain; a revisit within one walk is a loop.
     for c in criteria:
@@ -859,7 +840,7 @@ def check_model_rules(
             # the same functions on the run-time registry.
             if llm_answers.is_hits(opts["answer"]):
                 try:
-                    llm_answers.hits_scheme(opts["answer"], opts["aggregate"], c.score, spec.fast)
+                    llm_answers.hits_scheme(opts["answer"], spec.fast)
                 except llm_answers.HitsSchemeError as exc:
                     raise ValueError(exc.message(c.name, spec.id, registry.prefill_ids())) from None
             else:
@@ -897,18 +878,18 @@ def check_model_rules(
             raise ValueError(REFERENCE_NEEDS_PAIR_MODEL.format(where=where, why=why))
 
 
-def _check_pattern(name: str, options: TextOptions, judged: bool) -> None:
+def _check_pattern(name: str, options: TextOptions) -> None:
     """Compile a text pattern through the matcher's own path, at submit.
 
     Run against an empty document, so the rules (length cap, regex syntax)
     can never drift from ``common.documents.match_text`` — a bad regular
     expression is a 400 on the POST, not a job that fails in a worker. The
-    matcher's ``min_count`` is the hits answer's ``pass.min`` (1 unjudged or
-    for a rating), as the evaluator passes it.
+    matcher's ``min_count`` is the hits answer's ``pass.min`` (1 for a
+    rating), as the evaluator passes it.
     """
-    resolved = options.resolve(name, judged=judged)
-    block = units.pass_block("text", resolved, judged)
-    need = int(block["min"]) if block is not None and "marginal_min" not in block else 1
+    resolved = options.resolve(name)
+    block = units.pass_block("text", resolved)
+    need = int(block["min"]) if "marginal_min" not in block else 1
     try:
         match_text(
             Document(kind="txt", pages=[]),
@@ -920,15 +901,6 @@ def _check_pattern(name: str, options: TextOptions, judged: bool) -> None:
         )
     except InvalidPatternError as exc:
         raise ValueError(f"options.pattern: {exc}") from None
-
-
-def _locate_hint(c: CriterionInput) -> str:
-    """What to change so a ``score: false`` criterion can locate something."""
-    if c.type == "llm":
-        return LOCATE_HINT_LLM
-    if c.type == "cv":
-        return LOCATE_HINT_CV
-    return "set score: true"
 
 
 def validation_message(exc: ValidationError) -> str:

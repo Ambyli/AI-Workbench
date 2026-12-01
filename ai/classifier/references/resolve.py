@@ -131,7 +131,7 @@ def _block_for(request: AssessRequest):
     def block_for(name: str, entry: dict[str, Any]) -> Optional[dict]:
         for c, by, value in targets:
             if _matches(by, value, name, entry):
-                return units.rating_pass(c.type, c.resolved_options(), c.score)
+                return units.rating_pass(c.type, c.resolved_options())
         return None
 
     return block_for

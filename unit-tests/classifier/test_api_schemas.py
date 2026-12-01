@@ -26,7 +26,7 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
       /cv-detectors, /document-kinds;
     * ``analysis.analyze_document`` with a job id (so the artifact
       directory is written, as every API job's is) and a scripted model,
-      against ``assess_result`` -- every type, scored / unscored, an
+      against ``assess_result`` -- every type, ``score`` true / false, an
       aggregate under every rule, ``mean`` across documents, document-scope
       text, dependencies, the box loop (one and several items, and an
       ``options.boxes.mode`` fast loop — plus a fast attempt carrying every
@@ -35,10 +35,12 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
       "fast"``, alone and under ``mean``), an adaptive one (stood, escalated,
       under ``mean``), a failed model, a cv criterion on a text document;
     * every aggregate rule pairing (pages x documents, and a document-scope
-      text criterion's documents rule), scored and ``score: false``, for
+      text criterion's documents rule), ``score`` true and false (a choice /
+      levels without ``pass.labels`` -- no verdict -- under false), for
       every type, over two documents of two pages each -- the detail shape
-      depends on both levels' rules and on ``score``, not on the top-level
-      rule alone -- and, per type, real details changed into a shape the
+      depends on both levels' rules and on whether the answer has a verdict
+      (never on ``score``), not on the top-level rule alone -- and, per
+      type, real details changed into a shape the
       producer never emits there (a key added or dropped, the wrong rule,
       the wrong entry), each of which must fail;
     * the four artifact routes (``api.artifacts.build_artifacts_router`` over
@@ -131,15 +133,16 @@ MEAN_AGGREGATE = {"llm": "llm_mean_detail_aggregate"}
 def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
     """``<type>_whole_detail`` (the full shape, or null) and ``<type>_detail``
     (the selector the criterion entry applies). The shape is told from the
-    detail's OWN keys, not from its rule -- an unjudged (``score: false``)
-    aggregate keeps a member's whole detail under every rule, ``mean``
-    included, and a documents-level any / worst / all keeps the chosen
-    document's answer whole, a pages-level ``mean`` in the stable-keys shape
-    (analysis.aggregate.aggregate_level). Each shape's ``aggregate`` block is
-    checked against the rules that can make it (the hand-written
-    ``whole_detail_aggregate`` / ``mean_detail_aggregate``); what needs the
-    entry's ``scored`` / ``aggregate_used`` is in ``criterion_entry``
-    (``whole_detail_entry``, ``scored_mean_entry``)."""
+    detail's OWN keys, not from its rule -- a label without a verdict (a
+    choice / levels without ``pass.labels``) keeps its first member's whole
+    detail under ``mean`` too, and a documents-level any / worst / all keeps
+    the chosen document's answer whole, a pages-level ``mean`` in the
+    stable-keys shape (analysis.aggregate.aggregate_level). Each shape's
+    ``aggregate`` block is checked against the rules that can make it (the
+    hand-written ``whole_detail_aggregate`` / ``mean_detail_aggregate``);
+    what needs the entry's ``options_used.answer`` / ``aggregate_used`` is in
+    ``criterion_entry`` (``whole_detail_entry``, ``judged_mean_entry``,
+    ``no_verdict_entry``) -- never its ``scored``."""
     whole_only = whole_only_keys(spec)
     assert whole_only, (f"{type_}: every required detail key is kept by `mean`, so its two "
                         "detail shapes cannot be told apart by their keys")
@@ -153,8 +156,8 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
         "$comment": generate.generated_comment(source),
         "description": (f"The `detail` of a criterion answered by `{type_}`, in the full shape "
                         f"(`detail_{type_}`) -- a unit's own, a member's kept whole by an aggregate "
-                        f"(any / worst / all; every rule under `score: false`){record} -- or null "
-                        "(skipped, errored)"),
+                        f"(any / worst / all; `mean` too for a label without a verdict){record} -- or "
+                        "null (skipped, errored)"),
         "anyOf": [
             {"type": "null"},
             {"$ref": f"#/$defs/detail_{type_}",
@@ -207,7 +210,7 @@ def generated_schemas() -> Dict[tuple, Any]:
         mean = generate.from_result_spec(types.SimpleNamespace(type=spec.type, fields=kept),
                                          source=f"{source}, the stable keys a `mean` keeps")
         rebuilt = ", the rebuilt keys (from every member)" if spec.rebuilt() else ""
-        mean["description"] = (f"`detail` of a `{type_}` criterion aggregated by a scored `mean` (and kept "
+        mean["description"] = (f"`detail` of a `{type_}` criterion aggregated by a judged `mean` (and kept "
                                "whole by a documents-level any / worst / all that chose a document whose "
                                f"pages it aggregated): only the stable keys{rebuilt}, `metric`, `value` "
                                "(the members' mean) and `aggregate`")
@@ -831,22 +834,22 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
 
 # -- (b) every aggregate rule at both levels -----------------------------------------------------
 #
-# A criterion entry's `detail` shape depends on BOTH levels' rules and on `score`, not on the
-# top-level rule alone: the documents level keeps its chosen member's detail whole under any /
-# worst / all -- a pages-level `mean` detail when the pages rule was `mean` -- and an unscored
-# (`score: false`) aggregate keeps its first member's whole detail under every rule, `mean`
-# included (analysis.aggregate.aggregate_level). So every pairing runs, scored and not, over
-# two documents of two pages each (both levels combine two members), through the real
-# producer, and each completed result is checked against the published schema.
+# A criterion entry's `detail` shape depends on BOTH levels' rules and on whether its answer has
+# a verdict -- never on `score` -- not on the top-level rule alone: the documents level keeps its
+# chosen member's detail whole under any / worst / all -- a pages-level `mean` detail when the
+# pages rule was `mean` -- and a label without a verdict (a choice / levels without
+# pass.labels) keeps its first member's whole detail under `mean` too
+# (analysis.aggregate.aggregate_level). So every pairing runs, `score` true and false, over two
+# documents of two pages each (both levels combine two members), through the real producer,
+# and each completed result is checked against the published schema.
 
 _RULES = ("any", "worst", "all", "mean")
-# key -> (criterion name, its options, the rules it takes). `score: false` needs geometry
-# (CriterionInput.can_locate): the llm loop's boxes, a cv feature detector -- so the scored
-# runs use the same criteria, and only `score` differs. An llm hits or label answer
-# (options.answer, `llm-<answer type or kind>`: its own aggregate branch,
-# analysis.aggregate._answer_level) reports its count / label under `score: false` (it needs no
-# geometry; the yesno locates where the answer is yes); unjudged it sends no `pass` (_options),
-# and an unjudged choice takes `mean` only. `text` is a hits record (its default answer, every
+# key -> (criterion name, its options, the rules it takes). `score: false` only leaves the
+# overall (ZT-603), so the score: false runs use the same criteria — except a choice / levels,
+# which run without `pass` there (`_NO_VERDICT`: no verdict, which needs score: false), a choice
+# then by `mean` only. An llm hits or label answer (options.answer, `llm-<answer type or kind>`:
+# its own aggregate branch, analysis.aggregate._answer_level) reports its count / label (the
+# yesno locates where the answer is yes). `text` is a hits record (its default answer, every
 # level a whole match record, `sum` its default), `text-rating` the closeness rating;
 # `llm-rating-pass` a rating under its own pass block; only hits add (`sum`).
 _AGGREGATE_TYPES = {
@@ -869,6 +872,8 @@ _AGGREGATE_TYPES = {
         _RULES),
 }
 _UNJUDGED_MEAN_ONLY = {"llm-choice"}       # config.ANSWER_UNJUDGED_CHOICE_MEAN_ONLY
+# The keys whose score: false runs send no `pass` — a choice / levels then has no verdict.
+_NO_VERDICT = {"llm-choice", "llm-levels"}
 
 
 def _ctype(key: str) -> str:
@@ -895,23 +900,28 @@ def _hits_record(key: str) -> bool:
     return _ctype(key) == "text" and _answer_type(key) == "hits"
 
 
-def _options(key: str, scored: bool) -> dict:
-    """The key's options, an answer's `pass` dropped when unjudged
-    (exactly one of `pass` and `score: false`, every answer type)."""
+def _verdict(key: str, scored: bool) -> bool:
+    """Whether the key's run under ``score`` has a verdict: always, but for a choice / levels
+    under ``score: false`` (`_NO_VERDICT`: sent without `pass`)."""
+    return scored or key not in _NO_VERDICT
+
+
+def _options(key: str, verdict: bool) -> dict:
+    """The key's options, a choice's / levels' `pass` dropped when it has no verdict."""
     options = _AGGREGATE_TYPES[key][1]
-    if not scored and "answer" in options:
+    if not verdict:
         options = {**options, "answer": {k: v for k, v in options["answer"].items() if k != "pass"}}
     return options
 
 
-def _rules(key: str, scored: bool) -> tuple:
-    return ("mean",) if not scored and key in _UNJUDGED_MEAN_ONLY else _AGGREGATE_TYPES[key][2]
+def _rules(key: str, verdict: bool) -> tuple:
+    return ("mean",) if not verdict and key in _UNJUDGED_MEAN_ONLY else _AGGREGATE_TYPES[key][2]
 
 
 def _rule_matrix():
     for type_ in _AGGREGATE_TYPES:
         for scored in (True, False):
-            rules = _rules(type_, scored)
+            rules = _rules(type_, _verdict(type_, scored))
             for pages in rules:
                 for documents in rules:
                     yield pytest.param(
@@ -926,13 +936,14 @@ def _rule_matrix():
                     id=f"{type_}_document_scope-documents_{documents}-{'scored' if scored else 'unscored'}")
 
 
-def _pairing(type_: str, pages, documents: str, scored: bool) -> dict:
+def _pairing(type_: str, pages, documents: str, scored: bool, verdict=None) -> dict:
     """The result of one pairing: the `type_` criterion of _AGGREGATE_TYPES
-    over two copies of a two-page invoice (`pages` None: document scope)."""
+    over two copies of a two-page invoice (`pages` None: document scope) — with a verdict
+    unless ``verdict`` says otherwise (default: ``_verdict``)."""
     from api.schemas import CriterionInput as C
 
     name = _AGGREGATE_TYPES[type_][0]
-    options = _options(type_, scored)
+    options = _options(type_, _verdict(type_, scored) if verdict is None else verdict)
     if pages is None:
         options = {**options, "scope": "document", "aggregate": {"documents": documents}}
     else:
@@ -992,8 +1003,10 @@ def test_every_aggregate_rule_pairing(schema_file, model, detector, type_, pages
     if entry["method"] == "llm" and answer_type in ("hits", "label"):
         # An llm hits / label answer kept its own shape: `answer`, rebuilt at both levels, no rating keys.
         assert "answer" in entry["detail"] and "confidence" not in entry["detail"], sorted(entry["detail"])
-        assert (entry["score"] in (1, 10)) if scored else entry["score"] is None
+        assert (entry["score"] in (1, 10)) if _verdict(type_, scored) else entry["score"] is None
         assert entry["verdict"] != "MARGINAL"
+    # score: false withholds nothing: a criterion with a verdict reports it, whatever `scored` says.
+    assert (entry["verdict"] is not None) is _verdict(type_, scored), (entry["verdict"], scored)
     _check_buckets(entry)
     assert entry["aggregate_used"]["pages"] == pages and entry["aggregate_used"]["documents"] == documents
     assert len(entry["items"]) == (2 if pages is None else 4)
@@ -1043,15 +1056,19 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
     ctype = _ctype(type_)
     answer_type = _answer_type(type_)
     whole_only = whole_only_keys(specs()[ctype])
-    # An unjudged choice takes `mean` only: its unscored run is mean / mean.
-    unscored_pages = _rules(type_, False)[0]
     adds = "sum" in _AGGREGATE_TYPES[type_][2]
+    no_verdict = type_ in _NO_VERDICT
     runs = {
-        "mean": _pairing(type_, "any", "mean", True),       # a scored mean: stable keys, `from` null
+        "mean": _pairing(type_, "any", "mean", True),       # a judged mean: stable keys, `from` null
         "kept": _pairing(type_, "mean", "any", True),       # a documents `any` of pages means: kept whole
         "whole": _pairing(type_, "any", "any", True),       # the full shape, `from` the chosen document
-        "unscored": _pairing(type_, unscored_pages, "mean", False),  # the full shape under `mean`, `from` set
+        # score: false with a verdict: the same shapes as score: true (the stable keys under mean).
+        "score_false_mean": _pairing(type_, "any", "mean", False, verdict=True),
     }
+    if no_verdict:
+        # A choice / levels without pass.labels: the full shape under `mean`, `from` set (a choice
+        # takes mean only).
+        runs["no_verdict"] = _pairing(type_, _rules(type_, False)[0], "mean", False, verdict=False)
     if adds:
         runs["sum"] = _pairing(type_, "sum", "sum", True)   # hits: one combined record / answer, `from` null
     for label, result in runs.items():
@@ -1062,16 +1079,22 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
             for entry in entries.values()} == {answer_type}
     hits_record = _hits_record(type_)
     if hits_record:
-        # A text hits record is whole at every level: mean / sum build one (`from` null, judged
-        # or not), any keeps a member's (`from` names it) -- text_unit_entry.
+        # A text hits record is whole at every level: mean / sum build one (`from` null, under
+        # score: false too), any keeps a member's (`from` names it) -- text_unit_entry.
         assert all(set(whole_only) <= set(d) for d in detail.values()), {k: sorted(d) for k, d in detail.items()}
-        assert all(detail[k]["aggregate"]["from"] is None for k in ("mean", "sum", "unscored"))
+        assert all(detail[k]["aggregate"]["from"] is None for k in ("mean", "sum", "score_false_mean"))
         assert detail["kept"]["aggregate"]["from"] and detail["whole"]["aggregate"]["from"]
     else:
         # The two shapes the old choice (by the top-level rule alone) refused.
         assert detail["kept"]["aggregate"]["rule"] == "any" and not set(whole_only) & set(detail["kept"])
-        assert detail["unscored"]["aggregate"]["rule"] == "mean" and set(whole_only) <= set(detail["unscored"])
-        assert detail["mean"]["aggregate"]["from"] is None and detail["unscored"]["aggregate"]["from"]
+        assert detail["mean"]["aggregate"]["from"] is None
+        # score: false changes no shape: its mean is the stable keys, `from` null.
+        assert detail["score_false_mean"]["aggregate"]["rule"] == "mean"
+        assert not set(whole_only) & set(detail["score_false_mean"])
+        assert detail["score_false_mean"]["aggregate"]["from"] is None
+        if no_verdict:
+            assert detail["no_verdict"]["aggregate"]["rule"] == "mean"
+            assert set(whole_only) <= set(detail["no_verdict"]) and detail["no_verdict"]["aggregate"]["from"]
     if adds and not hits_record:
         # An llm hits judged `sum`: the stable keys, `from` null (llm_mean_detail_aggregate).
         assert detail["sum"]["aggregate"]["rule"] == "sum" and detail["sum"]["aggregate"]["from"] is None
@@ -1272,18 +1295,23 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
         f"`{stray}` added to the stable-keys shape":
             changed("mean", detail={**detail["mean"], stray: {}}),
         # Its own aggregate block.
-        "a scored `mean` (`from` null) in the full shape":
+        "a judged `mean` (`from` null) in the full shape":
             changed("mean", detail={**detail["whole"], "aggregate": detail["mean"]["aggregate"]}),
         under_sum[0]: under_sum[1],
         "the stable-keys shape chosen by any at the pages level":
             changed("kept", detail={**detail["kept"], "aggregate": block("kept", level="pages")}),
         # The entry it is in.
-        "the stable-keys shape under `score: false`":
-            changed("unscored", detail=detail["mean"]),
+        **({"the stable-keys shape for a label without a verdict":
+                changed("no_verdict", detail=detail["mean"])} if no_verdict else {}),
         "a stable-keys document chosen when the pages rule was not `mean`":
             changed("whole", detail={**detail["kept"], "aggregate": detail["whole"]["aggregate"]}),
-        "a scored `mean` keeping one member's whole detail (`from` set)":
+        "a judged `mean` keeping one member's whole detail (`from` set)":
             changed("mean", detail={**detail["whole"], "aggregate": block("mean", **{"from": "document 0"})}),
+        "a score: false `mean` keeping one member's whole detail (`from` set)":
+            changed("score_false_mean", detail={**detail["whole"], "aggregate": block(
+                "score_false_mean", **{"from": "document 0"})}),
+        "a score: false entry with a verdict reporting none":
+            changed("score_false_mean", score=None, verdict=None),
         "the full shape chosen by any without naming the member (`from` null)":
             changed("whole", detail={**detail["whole"], "aggregate": block("whole", **{"from": None})}),
         "a stable-keys document chosen by any without naming it (`from` null)":
@@ -1305,7 +1333,7 @@ def test_a_detail_in_the_wrong_shape_still_fails(schema_file, model, detector, t
 
 
 def _mixed_pairing(type_: str, documents: str, first: str, second: str) -> dict:
-    """A scored pages `mean` under documents `documents` (any / worst /
+    """A judged pages `mean` under documents `documents` (any / worst /
     all) over two documents of different lengths, `first` then `second`."""
     from api.schemas import CriterionInput as C
 
@@ -1317,7 +1345,7 @@ def _mixed_pairing(type_: str, documents: str, first: str, second: str) -> dict:
 
 @pytest.mark.parametrize("type_", list(_AGGREGATE_TYPES))
 def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model, detector, type_):
-    """The one pairing where both shapes are real: under a scored pages
+    """The one pairing where both shapes are real: under a judged pages
     `mean`, a documents-level any / worst / all keeps the chosen document's
     answer whole -- a pages-level `mean` (stable keys) for a two-page
     document, but its page's own full detail for a one-page document, which

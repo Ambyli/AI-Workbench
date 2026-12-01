@@ -165,7 +165,8 @@ answer instead of the rating, ``score: true``, and runs three readouts — produ
 takes no rubric), and only criteria whose ``options.hint`` is in ``--hints`` (default
 ``presence``, F1) are kept. The truth is ``--labels``: PASS = yes, FAIL = no, MARGINAL
 left out (strict), ``yes`` / ``no`` as written. *choice*: every criterion must carry its
-own ``options.answer`` of kind choice (judged iff it sends ``pass.labels``); the truth is
+own ``options.answer`` of kind choice (judged iff it sends ``pass.labels`` — production's
+``CriterionInput.has_verdict``; one without them is sent with ``score: false``); the truth is
 the label's text in ``--labels`` (matched by ``llm.answers.label_key``; one that names no
 label is left out and counted).
 
@@ -625,7 +626,8 @@ def _human_label(labels: dict, file: str, criterion: str, item: int) -> Optional
 
 def _criterion_dict(c: dict) -> dict:
     """A ``{name, options}`` as the run sends it: an ``llm`` criterion, ``boxes`` off — and its
-    ``score`` when the pass set one (an unjudged choice, ``--answer choice``)."""
+    ``score`` when the pass set one (a choice without pass.labels, ``--answer choice``: it has
+    no verdict, so it must leave the overall)."""
     return {"name": c["name"], "type": "llm", "options": {**c["options"], "boxes": False},
             **({"score": c["score"]} if "score" in c else {})}
 
@@ -1695,7 +1697,9 @@ def _label_items(items: list[dict], kind: str, mode: Optional[str]) -> list[dict
     without ``model`` / ``mode`` / ``escalate_below`` (each pass sets them), ``hint`` (a label
     answer takes no rubric) and ``answer`` (replaced by ``_label_answer``); ``debias`` true on
     the fast pass (``mode`` set: both orders in one pass), never on the reasoned one. A choice
-    is judged iff its answer sends ``pass.labels`` (else ``score: false``)."""
+    is judged iff its answer sends ``pass.labels``; without them it has no verdict, so it is
+    sent with ``score: false`` (required: a verdict-less criterion cannot count toward the
+    overall)."""
     out = []
     for c in items:
         options = {k: v for k, v in c["options"].items()
@@ -1791,7 +1795,7 @@ async def _run_file_label(path: pathlib.Path, items: list[dict], kind: str, fast
         scheme = llm_answers.readout_scheme(resolved, fast.fast)
         truth, status = _truth_index(labels, path.name, name, item, kind, resolved)
         keys = [llm_answers.label_key(label["label"]) for label in llm_answers.labels_of(resolved)]
-        passing = llm_answers.pass_of(resolved) if criterion.score else None
+        passing = llm_answers.pass_of(resolved) if criterion.has_verdict() else None
         answer = reasoned_units.get((name, item))
         stated = ((answer or {}).get("detail") or {}).get("answer") if answer else None
         records.append({
@@ -1800,7 +1804,7 @@ async def _run_file_label(path: pathlib.Path, items: list[dict], kind: str, fast
             "page": unit.get("page"),
             "criterion": name,
             "answer": kind,
-            "judged": bool(criterion.score),
+            "judged": criterion.has_verdict(),
             # Indexes, never label text: the pass labels, the truth.
             "pass": None if passing is None else [keys.index(llm_answers.label_key(p)) for p in passing],
             "n_labels": len(keys),

@@ -789,25 +789,44 @@ def test_the_escalation_is_measured_per_its_confidence_method(use, monkeypatch):
     assert block["method"] == "logprobs" and block["note"]       # nothing came back to read
 
 
-def test_score_false_clears_the_escalations_judgement(registry, monkeypatch):
+def _same_but_scored(monkeypatch, make_send, score_false: dict, **override) -> tuple[dict, dict]:
+    """The entry of ``score_false`` (a ``score: false`` criterion) and of the same criterion with
+    ``score: true``, each run alone with a fresh ``make_send()``: score only leaves the overall
+    (ZT-603), so everything else an entry reports is the same."""
+    entries = []
+    for score in (False, True):
+        monkeypatch.setattr(llm_client, "_send", make_send())
+        c = CriterionInput.model_validate({**score_false, "score": score, **override})
+        entries.append(_entries(_analyze(_png(), "p.png", [c]))[c.name])
+    return entries[0], entries[1]
+
+
+def _without_scored(entry: dict) -> dict:
+    return {k: v for k, v in entry.items() if k != "scored"}
+
+
+def test_score_false_keeps_the_escalations_judgement(registry, monkeypatch):
     from llm import boxes as llm_boxes
 
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     model = Scripted(UNSURE, answer=(9, "PASS", 70, "the escalation saw it"))
     monkeypatch.setattr(llm_client, "_send", model)
-    c = CriterionInput.model_validate({"name": "has a house", "score": False, "options": {
-        "hint": "presence", "boxes": True, "model": "quick", "mode": "adaptive"}})
+    raw = {"name": "has a house", "score": False, "options": {
+        "hint": "presence", "boxes": True, "model": "quick", "mode": "adaptive"}}
+    c = CriterionInput.model_validate(raw)
     entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
-    assert entry["score"] is None and entry["verdict"] is None and entry["confidence"] is None
+    # Nothing is withheld: the escalation's score and verdict stand, with its confidence.
+    assert (entry["score"], entry["verdict"]) == (9, "PASS") and entry["confidence"] is not None
+    assert entry["scored"] is False
     detail = _detail(entry)
-    assert detail["value"] is None and detail["confidence"] is None
+    assert detail["value"] == 9 and detail["confidence"] is not None
     escalation = detail["escalation"]
-    assert escalation["escalated"] is True and escalation["signal"] is None
-    assert escalation["why"] == "confidence < 80"              # the number is the judgement
-    assert escalation["fast"] == {"model": "quick", "score": None, "verdict": None,
-                                  "confidence": None, "label": None, "count": None,
-                                  "coverage": 1.0}
+    assert escalation["escalated"] is True and escalation["signal"] is not None
+    assert escalation["why"] == config.ESCALATION_WHY_CONFIDENCE.format(signal=escalation["signal"],
+                                                                        threshold=80)
+    fast = escalation["fast"]
+    assert fast["model"] == "quick" and None not in (fast["score"], fast["verdict"], fast["confidence"])
     assert entry["reason"] == "the escalation saw it"           # a model-written reason stays
     # The box loop ran on the criterion's OWN model, reasoned, gated on the
     # escalated answer.
@@ -824,14 +843,16 @@ def test_score_false_on_a_readout_that_stood(registry, monkeypatch):
 
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    monkeypatch.setattr(llm_client, "_send", Scripted(CONFIDENT_9))
-    c = CriterionInput.model_validate({"name": "has a house", "score": False, "options": {
-        "hint": "presence", "boxes": True, "model": "quick", "mode": "adaptive"}})
-    entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
-    assert entry["reason"] == config.FAST_REASON_UNJUDGED
+    raw = {"name": "has a house", "options": {
+        "hint": "presence", "boxes": True, "model": "quick", "mode": "adaptive"}}
+    entry, scored = _same_but_scored(monkeypatch, lambda: Scripted(CONFIDENT_9), raw)
+    # The band line, the readout's judgement and its signal — as with score: true.
+    assert entry["reason"].startswith("Fast readout (no reasoning): PASS ")
+    assert entry["verdict"] == "PASS" and entry["score"] is not None
     escalation = _detail(entry)["escalation"]
-    assert escalation == {"escalated": False, "model": "reasoner", "threshold": 80,
-                          "signal": None, "why": None, "error": None, "fast": None}
+    assert escalation["escalated"] is False and escalation["signal"] == entry["confidence"]
+    assert _without_scored(entry) == _without_scored(scored)
+    assert (entry["scored"], scored["scored"]) == (False, True)
 
 
 def _unparseable(top):
@@ -846,28 +867,20 @@ def _unparseable(top):
     return send
 
 
-@pytest.mark.parametrize("judged", [True, False])
-def test_an_unparseable_escalation_is_not_quoted_under_score_false(registry, monkeypatch, judged):
-    """The parse failure's own message quotes the answer's start — its verdict
-    and confidence; a ``score: false`` unit reports the constant instead."""
+@pytest.mark.parametrize("score", [True, False])
+def test_an_unparseable_escalation_is_quoted_whatever_score_says(registry, monkeypatch, score):
+    """The parse failure's own message quotes the answer's start — its verdict and confidence —
+    under score: false too (nothing is withheld); the readout's answer stands."""
     monkeypatch.setattr(llm_client, "_send", _unparseable(UNSURE))
-    c = CriterionInput.model_validate({"name": "has a house", "score": judged, "options": {
+    c = CriterionInput.model_validate({"name": "has a house", "score": score, "options": {
         "hint": "presence", "model": "quick", "mode": "adaptive"}})
     entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
     assert entry["status"] == "ok"
     escalation = _detail(entry)["escalation"]
     assert escalation["escalated"] is False
-    if judged:
-        assert escalation["error"].startswith("model 'reasoner''s answer could not be parsed")
-        assert "'verdict': 'PASS'" in escalation["error"]
-        return
-    assert escalation["error"] == config.ESCALATION_UNPARSED_UNJUDGED.format(
-        model="reasoner", attempts=config.MAX_LLM_RETRIES)
-    assert entry["score"] is None and entry["verdict"] is None and entry["confidence"] is None
-    assert entry["reason"] == config.FAST_REASON_UNJUDGED
-    shown = json.dumps(_detail(entry))
-    for word in ("PASS", "FAIL", "MARGINAL", "95"):
-        assert word not in shown, word
+    assert escalation["error"].startswith("model 'reasoner''s answer could not be parsed")
+    assert "'verdict': 'PASS'" in escalation["error"]
+    assert entry["verdict"] is not None and entry["reason"].startswith("Fast readout (no reasoning): ")
 
 
 def test_an_unreadable_readout_with_an_unparseable_escalation_under_score_false(registry,
@@ -877,9 +890,9 @@ def test_an_unreadable_readout_with_an_unparseable_escalation_under_score_false(
         "hint": "presence", "model": "quick", "mode": "adaptive"}})
     entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
     assert entry["status"] == "error"
-    assert entry["error"].endswith(config.ESCALATION_UNPARSED_UNJUDGED.format(
-        model="reasoner", attempts=config.MAX_LLM_RETRIES))
-    assert "PASS" not in entry["error"] and "95" not in entry["error"]
+    # The call's own message, as under score: true.
+    assert "model 'reasoner''s answer could not be parsed" in entry["error"]
+    assert "'verdict': 'PASS'" in entry["error"]
 
 
 def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
@@ -1083,18 +1096,25 @@ def test_a_single_page_criterion_reads_the_same_key(registry, monkeypatch):
 
 
 def test_score_false_keeps_the_counts(registry, monkeypatch):
-    """Under ``score: false`` the judgement goes (value, each page's signal
-    and readout) and the counts stay — they are not a judgement."""
-    monkeypatch.setattr(llm_client, "_send", PerPage(FIVE_PAGES))
-    c = CriterionInput.model_validate({"name": "has a house", "score": False, "options": {
-        "hint": "presence", "model": "quick", "mode": "adaptive"}})
-    entry = _entries(_run(_marked_doc(0, 5), [c]))["has a house"]
-    assert entry["status"] == "ok" and entry["score"] is None
+    """Under ``score: false`` nothing goes (ZT-603): the judgement (value, each page's signal
+    and readout) and the counts all stay, as with ``score: true``."""
+    entries = {}
+    for score in (False, True):
+        monkeypatch.setattr(llm_client, "_send", PerPage(FIVE_PAGES))
+        c = CriterionInput.model_validate({"name": "has a house", "score": score, "options": {
+            "hint": "presence", "model": "quick", "mode": "adaptive"}})
+        entries[score] = _entries(_run(_marked_doc(0, 5), [c]))["has a house"]
+    entry = entries[False]
+    assert entry["status"] == "ok" and entry["score"] is not None and entry["scored"] is False
     detail = _detail(entry)
-    assert detail["value"] is None and detail["escalations"] == TWO_OF_FIVE
-    for unit in entry["items"]:
-        assert unit["detail"]["escalation"]["signal"] is None
-    assert entry["items"][1]["detail"]["escalation"]["why"] == "confidence < 80"
+    assert detail["value"] == entry["score"] and detail["escalations"] == TWO_OF_FIVE
+    # Each page's signal is reported (null only where the readout itself could not be read).
+    assert sum(unit["detail"]["escalation"]["signal"] is not None for unit in entry["items"]) >= 4
+    signal = entry["items"][1]["detail"]["escalation"]["signal"]
+    assert entry["items"][1]["detail"]["escalation"]["why"] == config.ESCALATION_WHY_CONFIDENCE.format(
+        signal=signal, threshold=80)
+    assert {k: v for k, v in entry.items() if k != "scored"} == {
+        k: v for k, v in entries[True].items() if k != "scored"}
 
 
 def test_a_failed_escalation_is_counted_and_an_errored_page_is_not(registry, monkeypatch):

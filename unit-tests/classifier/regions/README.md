@@ -14,7 +14,8 @@ uv run --package classifier python unit-tests/classifier/regions/make_fixtures.p
 its text layers (`text.p<n>.<key>.json`, one per item and setting), each item's base image and a manifest.
 The SVG / PNG / preview layers are rendered on **first fetch** and cached
 into the job directory. There is no `regions` request option; a criterion
-with `"score": false` is "locate without judging".
+with `"score": false` still locates and is judged, and only leaves the
+overall verdict.
 
 The Postman collection mirrors this folder: `ai/classifier/classifier.postman_collection.json`
 has a **Regions** subfolder with one ready-to-run request per fixture and an
@@ -224,9 +225,9 @@ depends on the model. What IS invariant, and worth asserting:
 | With no `attempt`, `?criterion=<slug>` renders the ACCEPTED box only | The filtered and combined views must agree |
 | A criterion the model scores < 7 produces **no** attempts at all | The presence gate |
 
-Add `"score": false` to either criterion to get the geometry with no
-judgement — the presence call still gates the loop, and its score, verdict
-and confidence come back `null`.
+Add `"score": false` to either criterion to leave it out of the overall
+verdict — nothing else changes: the presence call still gates the loop, and
+its score, verdict and confidence are reported as with `score: true`.
 
 For real numbers on your model, run the experiment rather than guessing:
 
@@ -289,7 +290,7 @@ curl -s -X DELETE http://localhost:8005/jobs/$job/artifacts -i | head -1   # 204
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8005/jobs/$job/artifacts  # 410
 ```
 
-### Locate without judging — `"score": false`
+### Left out of the overall — `"score": false`
 
 ```bash
 curl -s http://localhost:8005/assess \
@@ -299,13 +300,14 @@ curl -s http://localhost:8005/assess \
                  "options":{"match":"fuzzy","fuzzy_threshold":0.8,"ocr":"always"}}]'
 
 curl -s http://localhost:8005/jobs/$job | jq '.result.assessment | {overall_score, per: [.per_criterion_scores[] | {score, regions: (.regions | length)}]}'
-# → overall_score null; each criterion score null, regions present
+# → overall_score null (no criterion counts toward it); each criterion scored, regions present
 ```
 
-A `score: false` criterion that cannot produce geometry is refused at submit
-(an `llm` criterion without `options.boxes`, the whole-page `sharpness` /
-`exposure` measurements, a `cv` name that falls back to the llm), and so is
-any `score: false` criterion on a .txt / .docx.
+`score: false` only leaves a criterion out of the overall weighted score and
+verdict: it is judged and reported in full (score, verdict, confidence,
+regions), so a criterion that produces no geometry (an `llm` criterion
+without `options.boxes`, `sharpness` / `exposure`) or one on a .txt / .docx
+is accepted with it like any other.
 
 ---
 

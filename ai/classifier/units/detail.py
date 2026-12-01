@@ -46,8 +46,7 @@ _A_TEXT = "a text criterion's unit or level"
 _BUCKETS = ("the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else "
             "an interval holding the mass somewhere inside — the unit's own, every bucket kept")
 _BANDS = ("P(each verdict) under the criterion's pass block, read from the unit's own distribution; "
-          "'unsettled' is the mass of buckets that straddle a line, never guessed. Null when unjudged "
-          "(score: false).")
+          "'unsettled' is the mass of buckets that straddle a line, never guessed.")
 _RULE = ("The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, "
          "whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them.")
 _UNITS = ("This level's members' units, by member label, each as its level handed it up (nested the "
@@ -65,7 +64,7 @@ UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
         "distribution": UnitField("array", "P(score): " + _BUCKETS + "; one point when nothing was "
                                   "measured (a stated answer, a cv / detector score).", when=_A_UNIT),
         "bands": UnitField("object", _BANDS + " PASS, MARGINAL (absent when the block has no "
-                           "MARGINAL band), FAIL, unsettled.", nullable=True, when=_A_UNIT),
+                           "MARGINAL band), FAIL, unsettled.", when=_A_UNIT),
         "rule": UnitField("string", _RULE, when=_A_LEVEL),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
     },
@@ -84,22 +83,23 @@ UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
         "distribution": UnitField("array", "P(count): " + _BUCKETS + "; one point for a text search or "
                                   "a stated count.", when=_A_UNIT),
         "bands": UnitField("object", _BANDS + " llm: PASS, FAIL, unsettled — P(count >= pass.min); "
-                           "text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict.", nullable=True,
-                           when=_A_UNIT),
+                           "text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict.", when=_A_UNIT),
         "rule": UnitField("string", _RULE, when=_A_LEVEL),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
     },
     "label": {
         "type": UnitField("string", "label."),
         "kind": UnitField("string", "yesno, choice or levels."),
-        "point": UnitField("string", "The label the verdict was judged from (judged: the most "
-                           "probable label on the verdict's side; unjudged: the most probable)."),
+        "point": UnitField("string", "The label the verdict was judged from (the most probable label "
+                           "on the verdict's side; without a verdict — a choice / levels without "
+                           "pass.labels — the most probable)."),
         "distribution": UnitField("object", "P(label), {label: p} in label order: the unit's own (one-hot "
                                   "for a stated answer); at a level, what its rule read — the kept "
                                   "member's own (any / worst), the members' mixture (mean)."),
         "bands": UnitField("object", _BANDS + f" PASS, FAIL — P(pass), which PASSes over {LABEL_PASS_ABOVE} "
                            "(rounded first): a unit's own, the kept member's (any / worst), the "
-                           "mixture's (mean).", nullable=True),
+                           "mixture's (mean). Null for a choice / levels without pass.labels (no "
+                           "verdict).", nullable=True),
         "rule": UnitField("string", _RULE + " A label mean mixed the members' distributions.",
                           when=_A_LEVEL),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
@@ -161,13 +161,13 @@ def report(unit: Unit, block: Optional[Mapping[str, Any]], *, labels: Optional[S
     return out
 
 
-def report_for(unit: Optional[Unit], criterion_type: str, resolved_options: Optional[Mapping],
-               judged: bool) -> Optional[dict]:
+def report_for(unit: Optional[Unit], criterion_type: str,
+               resolved_options: Optional[Mapping]) -> Optional[dict]:
     """``detail.unit`` for a criterion's unit or level (:func:`report` with what
     :func:`reporting` reads off its resolved options), or None for no unit."""
     if unit is None:
         return None
-    how = reporting(criterion_type, resolved_options, judged)
+    how = reporting(criterion_type, resolved_options)
     return report(unit, how["block"], labels=how["labels"], options=how["options"])
 
 
@@ -175,8 +175,7 @@ def handed_up(detail: Any) -> Optional[dict]:
     """A member's unit as its level hands it up (an entry of ``detail.aggregate.units``): the
     member's ``detail.unit`` unchanged and — a member that is itself a level (a document
     aggregated over its pages) — its own members' units under ``units``, nested the same way,
-    so every unit of every level reaches the result. None for a member with no unit (a rating
-    under ``score: false``)."""
+    so every unit of every level reaches the result. None for a member with no unit."""
     if not isinstance(detail, Mapping) or detail.get("unit") is None:
         return None
     unit = dict(detail["unit"])
@@ -188,9 +187,9 @@ def handed_up(detail: Any) -> Optional[dict]:
 
 def attach(outcome: Any, block: Optional[Mapping[str, Any]], *, labels: Optional[Sequence[str]] = None,
            options: Optional[Mapping[str, Any]] = None) -> Any:
-    """The ONE writer of a unit's ``detail.unit`` (the scheduler, after ``_unjudged``):
-    ``report(outcome.unit, …)``, or null when the outcome has no unit (a rating under ``score:
-    false``). Returns the outcome with the key set (``dataclasses.replace``)."""
+    """The ONE writer of a unit's ``detail.unit`` (the scheduler, on every ``ok`` unit — which
+    always carries its unit, the scheduler's guard): ``report(outcome.unit, …)``, or null when
+    the outcome has no unit. Returns the outcome with the key set (``dataclasses.replace``)."""
     detail = dict(outcome.detail) if isinstance(outcome.detail, Mapping) else {}
     unit = getattr(outcome, "unit", None)
     detail["unit"] = None if unit is None else report(unit, block, labels=labels, options=options)

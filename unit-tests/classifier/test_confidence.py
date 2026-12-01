@@ -504,11 +504,19 @@ def test_calibrated_headline_without_its_signal_is_stated_with_a_note(registry, 
     assert "headline calibrated on 'verdict_probability'" in block["note"]
 
 
-def test_score_false_clears_the_confidence_block(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Script(lambda p, s: muse([("9", 1.0)])))
-    c = CriterionInput(name="has a meter", type="llm", score=False)
-    entry = _detail(_analyze("lp", [c]))
-    assert entry["confidence"] is None and entry["detail"]["confidence"] is None
+def test_score_false_keeps_the_confidence_block(registry, monkeypatch):
+    """score: false only leaves the overall (ZT-603): the measured block and the headline stay,
+    exactly as with score: true."""
+    entries = {}
+    for score in (False, True):
+        monkeypatch.setattr(llm_client, "_send", Script(lambda p, s: muse([("9", 1.0)])))
+        c = CriterionInput(name="has a meter", type="llm", score=score)
+        entries[score] = _detail(_analyze("lp", [c]))
+    entry = entries[False]
+    assert entry["confidence"] is not None and entry["detail"]["confidence"] is not None
+    assert entry["detail"]["confidence"] == entries[True]["detail"]["confidence"]
+    assert (entry["score"], entry["verdict"], entry["confidence"]) == (
+        entries[True]["score"], entries[True]["verdict"], entries[True]["confidence"])
 
 
 def test_combined_answer_mixes_member_distributions():

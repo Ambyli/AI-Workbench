@@ -171,8 +171,8 @@ ANSWER_LIST_MAX_CHARS: int = 12000
 # so llm/answers.py joins the two): the quotes a caller or a model writes
 # around a label.
 ANSWER_LABEL_QUOTE_CHARS: str = "\"'`"
-# The largest count a hits answer may name — answer.pass.min (text and llm) and answer.up_to (llm,
-# score: false); the readout's digit ceiling derives from it (HITS_READOUT_MAX_DIGITS).
+# The largest count a hits answer may name — answer.pass.min (text and llm) and answer.up_to
+# (llm); the readout's digit ceiling derives from it (HITS_READOUT_MAX_DIGITS).
 HITS_CAP_ENV: str = "CLASSIFIER_HITS_CAP"
 HITS_CAP: int = max(1, int(os.environ.get(HITS_CAP_ENV, "1000")))
 
@@ -986,7 +986,7 @@ PROMPT_STYLES: tuple[str, ...] = ("reasoned", "fast")
 ANSWER_TYPES: tuple[str, ...] = ("rating", "hits", "label")            # = llm.answers.AnswerType
 LABEL_KINDS: tuple[str, ...] = ("yesno", "choice", "levels")           # = llm.answers.LabelKind
 # yesno's two labels, in readout order (A = yes, B = no), and its pass.labels
-# when judged and none is sent.
+# when none is sent (a yesno always has a verdict).
 YESNO_LABELS: tuple[str, ...] = ("yes", "no")
 YESNO_DEFAULT_PASS: tuple[str, ...] = ("yes",)
 # options.answer.debias (ZT-603 phase 5, llm/answers.py, analysis/llm_eval.py): the label
@@ -998,8 +998,9 @@ DEBIAS_KINDS: tuple[str, ...] = ("yesno", "choice")
 DEBIAS_ORDERS: tuple[str, ...] = ("given", "reversed")
 # What a label answer's aggregate defaults to (api/criterion_options.py
 # default_aggregate and the AnswerSpecs GET /answer-types serves both read
-# this — llm/ never imports api/): judged = worst / worst (every page must
-# pass), unjudged (score: false) = mean / mean (the label mixture).
+# this — llm/ never imports api/): judged (the answer has a verdict — a yesno, or a choice /
+# levels with pass.labels) = worst / worst (every page must pass), unjudged (a choice / levels
+# without pass.labels, which has no verdict) = mean / mean (the label mixture).
 LABEL_AGGREGATE: dict[str, dict[str, str]] = {
     "judged": {"pages": "worst", "documents": "worst"},
     "unjudged": {"pages": "mean", "documents": "mean"},
@@ -1035,7 +1036,7 @@ ANSWER_RULES: dict[str, tuple[str, ...]] = {
     "label": ("any", "worst", "all", "mean"),
 }
 HITS_DEFAULT_PASS_MIN: int = 1
-HITS_AGGREGATE: dict[str, str] = {"pages": "sum", "documents": "sum"}  # text and llm, judged or not
+HITS_AGGREGATE: dict[str, str] = {"pages": "sum", "documents": "sum"}  # text and llm
 TEXT_RATING_AGGREGATE: dict[str, str] = {"pages": "any", "documents": "any"}   # text rating
 
 # ── A `fast:` block's defaults and bounds (llm/models.py FastConfig) ──────
@@ -1080,10 +1081,10 @@ ANSWER_SIGNAL_FLOORS: dict[str, str] = {
     "rating": "34 (three bands: the winning band holds at least a third); 50 with no MARGINAL band — a "
               "fitted escalate_below.rating holds for the default bands only, so a non-default pass block "
               "under adaptive sends its own options.escalate_below",
-    "hits": "judged: none — the verdict reads the likeliest count, so its side can hold under half; "
-            "score: false: 100 / the buckets read (the likeliest holds at least an even share)",
-    "label": "judged: 50 (two sides: the verdict's side holds at least half); score: false: 100 / the "
-             "number of labels (the top label holds at least an even share)",
+    "hits": "none — the verdict reads the likeliest count, so its side can hold under half",
+    "label": "judged: 50 (two sides: the verdict's side holds at least half); a choice / levels "
+             "without pass.labels (no verdict): 100 / the number of labels (the top label holds at "
+             "least an even share)",
 }
 # The load-time floor on fast.top_logprobs: every digit, plus one more token.
 FAST_MIN_TOP_LOGPROBS: int = len(FAST_DIGITS) + 1
@@ -1095,9 +1096,10 @@ FAST_DEFAULT_MIN_COVERAGE: float = 0.5
 FAST_DEFAULT_MAX_UNSEEN_MASS: float = 0.02
 # Merged into a fast body (greedy); copied per entry, never shared.
 FAST_DEFAULT_EXTRA_BODY: dict = {"temperature": 0}
-# A hits readout (llm/answers.hits_scheme, common.logprobs.codes): ONE digit when every count the
-# judgement needs is under it — HITS_DIGIT_TOP means "HITS_DIGIT_TOP or more" — else the number written
-# out, at most HITS_READOUT_MAX_DIGITS digits (one more digit reads as "10**max or more").
+# A hits readout (llm/answers.hits_scheme, common.logprobs.codes): ONE digit when the answer's up_to
+# is at most it (every count below up_to read exactly) — HITS_DIGIT_TOP means "HITS_DIGIT_TOP or
+# more" — else the number written out, at most HITS_READOUT_MAX_DIGITS digits (one more digit reads
+# as "10**max or more").
 HITS_DIGIT_TOP: int = int(FAST_DIGITS[-1])                             # 9
 HITS_READOUT_MAX_DIGITS: int = len(str(HITS_CAP))                      # 4 at the default cap
 # The number path's first readout: the digits, a lead token and the end (FAST_CODES_EXTRA_TOKENS each).
@@ -1253,39 +1255,28 @@ FROM_JOB_THEN_RESCORED: str = (
     "the creation job scores it reasoned; send breakdown[{name!r}] to set it yourself"
 )
 # A fast result's `reason` (llm/confidence.py rate_readout): a readout writes
-# none, so the service writes the band probabilities — and, for a `score:
-# false` criterion whose judgement they are, only FAST_REASON_UNJUDGED
-# (analysis/llm_eval.py). Never copied into a reference's caption.
+# none, so the service writes the band probabilities. Never copied into a
+# reference's caption.
 FAST_REASON: str = (
     "Fast readout (no reasoning): PASS {PASS:.2f}, MARGINAL {MARGINAL:.2f}, FAIL {FAIL:.2f}."
 )
-FAST_REASON_UNJUDGED: str = "Fast readout (no reasoning)."
 # A readout that failed its unit names the fix (analysis/llm_eval.py — an
 # incomplete / capped readout in mode 'fast', a model that lost its fast
 # block): appended after the message.
 FAST_UNIT_ERROR_FIX: str = " — use mode 'reasoned' for this criterion"
 # detail.escalation.why (analysis/llm_eval.py _adaptive) when the readout's
-# confidence was under the threshold; under `score: false` (whose judgement
-# the number is — detail.escalation.signal is null there) the line without
-# it. An incomplete / capped readout's why is the readout's own summary
-# ("readout incomplete: …" / "probability cap reached: …").
+# confidence was under the threshold. An incomplete / capped readout's why is
+# the readout's own summary ("readout incomplete: …" / "probability cap
+# reached: …").
 ESCALATION_WHY_CONFIDENCE: str = "confidence {signal} < {threshold}"
-ESCALATION_WHY_CONFIDENCE_UNJUDGED: str = "confidence < {threshold}"
 # detail.escalation.error when the escalation could not run at all
 # (analysis/llm_eval.py _escalate): the entry lost its key after submit, or a
 # text-only escalation model met a page with no text. A failed call's error
-# is the call's own message — except an unparseable answer under `score:
-# false`: that message quotes the start of the model's answer, which can
-# carry the verdict and confidence the criterion does not report, so the
-# unit says only this (the service log keeps the full message).
+# is the call's own message.
 ESCALATION_UNAVAILABLE_AT_RUN: str = "escalation model {model!r} is unavailable: {reason}"
 ESCALATION_NO_TEXT: str = (
     "escalation model {model!r} is text-only and this page has no text layer (source "
     "{source!r})"
-)
-ESCALATION_UNPARSED_UNJUDGED: str = (
-    "model {model!r}'s answer could not be parsed after {attempts} attempts (not quoted: a "
-    "`score: false` criterion reports no judgement)"
 )
 # The unit's error when the readout could not be read AND the escalation
 # failed — the only adaptive case with no answer (analysis/llm_eval.py).
@@ -1507,21 +1498,22 @@ ANSWER_TOO_MANY_LABELS: str = (
     "criterion {name!r} has {n} labels; this server allows at most {max} ("
     + ANSWER_MAX_LABELS_ENV + ") — merge rare labels into 'other' or raise it"
 )
+# A choice / levels without pass.labels has no verdict of its own, so it cannot count toward the
+# overall verdict: only with score: false (which leaves the criterion out of the overall).
 ANSWER_PASS_REQUIRED: str = (
-    "criterion {name!r}: a label {kind} needs pass.labels (the labels that PASS), or set score: "
-    "false to classify without judging; {accepts}"
-)
-ANSWER_PASS_WITH_SCORE_FALSE: str = (
-    "criterion {name!r}: score: false reports without judging; drop pass; {accepts}"
+    "criterion {name!r}: a label {kind} without pass.labels has no verdict, so it cannot count "
+    "toward the overall verdict; name the labels that PASS, or set score: false to report the "
+    "label without a verdict, left out of the overall; {accepts}"
 )
 ANSWER_PASS_EMPTY: str = (
     "criterion {name!r}: pass.labels is empty, so nothing could PASS; name the labels that PASS, "
-    "or set score: false to report without judging; {accepts}"
+    "or drop pass (a choice / levels then has no verdict and needs score: false); {accepts}"
 )
 # "options.aggregate: …"
 ANSWER_UNJUDGED_CHOICE_MEAN_ONLY: str = (
-    "criterion {name!r}: an unjudged choice (score: false) has no best or worst label to "
-    "pick; aggregate it by mean (the default) — levels and yesno can take any / worst; {accepts}"
+    "criterion {name!r}: a choice without pass.labels has no verdict, so no best or worst label "
+    "to pick; aggregate it by mean (the default), or name the labels that PASS — levels can take "
+    "any / worst on their order; {accepts}"
 )
 # 400s from api/schemas.py check_model_rules (whole): the fast readout's
 # scheme on the criterion's model (llm/answers.readout_scheme raises
@@ -1611,7 +1603,8 @@ CODES_CAP_KNOBS: str = (
 )
 # A label readout's `reason` (llm/answers.rate_label): the top labels by
 # probability (FAST_LABEL_REASON_TOP_N, ties in list order) and, judged,
-# P(pass). Every number is printed with {decimals} places — the raise site
+# P(pass) — FAST_LABEL_REASON_UNJUDGED for a choice / levels without
+# pass.labels (no verdict). Every number is printed with {decimals} places — the raise site
 # passes DETAIL_FLOAT_DECIMALS — so the P(pass) shown is the stored, rounded
 # one the verdict was read from (two PASS / FAIL sides never print alike).
 FAST_LABEL_REASON: str = "Fast readout (no reasoning): {top}; P(pass) {p:.{decimals}f}."
@@ -1646,6 +1639,44 @@ ANSWER_IDENTITY_NOTE: str = (
     "trimmed with inner spaces collapsed, a string label = {label, means: null}, pass.labels in "
     "label order); equal to the criterion type's null resolution = unset"
 )
+# A criterion's top-level `score` and `depends_on` (api/schemas.py CriterionInput's field
+# descriptions — the generated POST /assess request schema). `score` means ONE thing: whether the
+# criterion counts toward the overall weighted score and verdict (analysis/weighting.py, its one
+# reader). Whether a criterion has its OWN verdict is its answer's (units.has_verdict).
+SCORE_FIELD_DESCRIPTION: str = (
+    "Whether the criterion counts toward the overall weighted score and verdict (default true). "
+    "false leaves it out of the overall and changes nothing else: it is evaluated, judged and "
+    "reported exactly as with true — its score, verdict, confidence, detail.unit, any "
+    "detail.answer and regions. Required (false) by a label choice / levels without pass.labels, "
+    "which has no verdict to count."
+)
+DEPENDS_ON_FIELD_DESCRIPTION: str = (
+    "Name of another criterion that must PASS first — one with its own verdict (score: false is "
+    "fine; a choice / levels without pass.labels has none). Until it does, this criterion is not "
+    "evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains "
+    "propagate."
+)
+# 400 (api/schemas.py check_criteria_rules): a depends_on target with no verdict of its own.
+DEPENDS_ON_NO_VERDICT: str = (
+    "criterion {name!r} depends_on {target!r}, which has no verdict (a choice / levels without "
+    "pass.labels), so nothing could satisfy the dependency; give {target!r} pass.labels, or drop "
+    "depends_on"
+)
+# What `score: false` does, on every answer type (GET /answer-types `allows.score_false` — each
+# AnswerSpec's and each label KindSpec's — and `judging.score_false`): it ONLY leaves the overall
+# weighted score and verdict (analysis/weighting.py); nothing of the criterion's own is withheld.
+# A choice / levels has a verdict only with pass.labels (_LIST adds that).
+ANSWER_ALLOWS_SCORE_FALSE: str = (
+    "yes — leaves the overall verdict; its own answer, verdict and unit are reported"
+)
+ANSWER_ALLOWS_SCORE_FALSE_LIST: str = (
+    ANSWER_ALLOWS_SCORE_FALSE + " (its verdict needs pass.labels; without them it has none and "
+    "needs score: false)"
+)
+ANSWER_SCORE_FALSE_JUDGING: str = (
+    "score: false only leaves the criterion out of the overall weighted score and verdict; its "
+    "score, verdict, confidence, detail.unit and answer are reported as with score: true"
+)
 # GET /answer-types `judging` and `readout`, by answer type (llm/answers.py
 # answer_types_payload; each AnswerSpec serves its own).
 ANSWER_JUDGING: dict[str, dict[str, str]] = {
@@ -1658,8 +1689,7 @@ ANSWER_JUDGING: dict[str, dict[str, str]] = {
         "score": f"the {SCORE_LO}-{SCORE_HI} score, unrounded (a mean's is a decimal)",
         "confidence": "the stated or calibrated number (reasoned), or 100 × the verdict's band's "
                       "probability (a readout)",
-        "score_false": "score: false withholds the judgement — score, verdict, confidence and "
-                       "detail.unit null; geometry only (needs boxes on llm)",
+        "score_false": ANSWER_SCORE_FALSE_JUDGING,
     },
     "hits": {
         "pass": "answer.pass {min} — PASS at min or more (1 when unset)",
@@ -1669,21 +1699,21 @@ ANSWER_JUDGING: dict[str, dict[str, str]] = {
         "score": f"{SCORE_HI} / {SCORE_LO} (llm), the rubric's score (text)",
         "confidence": "llm: 100 × the probability on the verdict's side (a readout; may be under 50) "
                       "or the stated number; text: how far its text layer is trusted",
-        "score_false": "score: false reports the count without judging: no pass, score / verdict "
-                       "null, detail.unit kept (llm: up_to sets the range a readout resolves)",
+        "score_false": ANSWER_SCORE_FALSE_JUDGING,
     },
     "label": {
         "pass": "answer.pass {labels} — the labels that PASS (yesno: [\"yes\"] when unset; a "
-                "judged choice / levels needs it); P(pass) = the probability on them — a readout's, "
-                "or 1 / 0 for a stated answer",
+                "choice / levels has a verdict only with it); P(pass) = the probability on them — a "
+                "readout's, or 1 / 0 for a stated answer",
         "verdict": "PASS iff P(pass) > " + str(LABEL_PASS_ABOVE) + ", else FAIL — never MARGINAL "
                    "(P(pass) is rounded first, and the rounded number decides)",
         "score": str(SCORE_HI) + " / " + str(SCORE_LO) + " (PASS / FAIL), so weighting, "
                  "depends_on and any / worst work unchanged",
-        "confidence": "a readout: 100 × the probability on the verdict's side (judged) or on "
-                      "the label (score: false); reasoned: the stated number",
-        "score_false": "score: false reports the label without judging: no pass (a 400 with "
-                       "one), score / verdict / confidence null, detail.answer kept",
+        "confidence": "a readout: 100 × the probability on the verdict's side, or — a choice / "
+                      "levels without pass.labels, which has no verdict — on the label; reasoned: "
+                      "the stated number",
+        "score_false": ANSWER_SCORE_FALSE_JUDGING + "; a choice / levels without pass.labels has "
+                       "no verdict (score and verdict null) and is accepted only with score: false",
     },
 }
 ANSWER_READOUT_SUMMARY: dict[str, dict[str, str]] = {
@@ -1692,9 +1722,9 @@ ANSWER_READOUT_SUMMARY: dict[str, dict[str, str]] = {
                   + str(FAST_SCORE_OFFSET) + "), read from one token's probabilities",
     },
     "hits": {
-        "digit": "the model has no fast.prefill and the judgement needs only counts under a line "
-                 "of " + str(HITS_DIGIT_TOP) + " or less (a judged pass.min with no mean level, or an "
-                 "unjudged up_to): one digit 0-" + str(HITS_DIGIT_TOP) + " (\""
+        "digit": "the model has no fast.prefill and the answer's up_to is " + str(HITS_DIGIT_TOP)
+                 + " or less (every count below it read exactly): one digit 0-" + str(HITS_DIGIT_TOP)
+                 + " (\""
                  + str(HITS_DIGIT_TOP) + "\" means " + str(HITS_DIGIT_TOP) + " or more), "
                  "exact under its instruction; the mass of a model that runs past the digit is "
                  "outside coverage (fast.min_coverage) and counts toward the probability cap",
@@ -1736,8 +1766,8 @@ LABEL_AGGREGATE_NOTE: str = (
     "the members' answer probabilities (a stated answer votes one-hot), its verdict is "
     "P(pass) > " + str(LABEL_PASS_ABOVE) + " — never MARGINAL — and its label and confidence "
     "are the mixture's; "
-    "unjudged levels any / worst take the highest / lowest level, unjudged yesno any / "
-    "worst take yes / no, and an unjudged choice takes mean only — GET /answer-types"
+    "without a verdict (a choice / levels without pass.labels) levels any / worst take the "
+    "highest / lowest level, and a choice takes mean only — GET /answer-types"
 )
 # The rating AnswerSpec's `aggregate` (GET /answer-types): by its hint.
 RATING_AGGREGATE_POINTER: str = "by options.hint, as today — GET /criterion-types aggregate.defaults"
@@ -1760,15 +1790,15 @@ ANSWER_ACCEPTS: dict[str, str] = {
         f'a rating answer is {{"type": "rating", "pass": {{"min": {SCORE_LO}-{SCORE_HI}, '
         f'"marginal_min": {SCORE_LO}-{SCORE_HI}}}}} — pass optional (min {SCORE_PASS_MIN}, '
         f"marginal_min {SCORE_MARGINAL_MIN} when unset; marginal_min <= min, equal = no MARGINAL "
-        f"band; decimals allowed), none under score: false; it aggregates by "
+        f"band; decimals allowed); it aggregates by "
         f"{_rules_phrase(ANSWER_RULES['rating'])}"
     ),
     "hits": (
-        f'a hits answer is {{"type": "hits", "pass": {{"min": 1-{HITS_CAP}}}}} (min '
-        f'{HITS_DEFAULT_PASS_MIN} when unset), or under score: false {{"type": "hits", "up_to": '
-        f"1-{HITS_CAP}}} (llm only: counts below up_to are resolved exactly and up_to or more is one "
-        f'bucket — "{HITS_DIGIT_TOP}+" at up_to {HITS_DIGIT_TOP}); it aggregates by '
-        f"{_rules_phrase(ANSWER_RULES['hits'])}"
+        f'a hits answer is {{"type": "hits", "pass": {{"min": 1-{HITS_CAP}}}, "up_to": '
+        f"1-{HITS_CAP}}} — pass optional (min {HITS_DEFAULT_PASS_MIN} when unset); up_to optional, "
+        f"llm only (counts below up_to are resolved exactly and up_to or more is one bucket — "
+        f'"{HITS_DIGIT_TOP}+" at up_to {HITS_DIGIT_TOP}; at least pass.min, and never with a mean '
+        f"level); it aggregates by {_rules_phrase(ANSWER_RULES['hits'])}"
     ),
     "label.yesno": (
         f'yesno: yes_means?, no_means?, pass labels ["{YESNO_DEFAULT_PASS[0]}"] (the default) or '
@@ -1780,8 +1810,8 @@ ANSWER_ACCEPTS: dict[str, str] = {
 ANSWER_ACCEPTS["label"] = (
     'a label answer is {"type": "label", "kind": "yesno" | "choice" | "levels", …, "pass": '
     '{"labels": [...]}} — ' + "; ".join(ANSWER_ACCEPTS[f"label.{k}"] for k in LABEL_KINDS)
-    + "; choice / levels need pass unless score: false; it aggregates by "
-    + _rules_phrase(ANSWER_RULES["label"]) + " (an unjudged choice by mean only)"
+    + "; choice / levels have a verdict only with pass (without it: score: false); it aggregates "
+    "by " + _rules_phrase(ANSWER_RULES["label"]) + " (a choice without pass by mean only)"
 )
 # A label kind's own accepted schema (a refusal that knows the kind ends with it; GET /answer-types
 # types.label.kinds.<kind>.accepts): the label sentence narrowed to the kind's line.
@@ -1789,9 +1819,9 @@ ANSWER_ACCEPTS_KIND: dict[str, str] = {
     k: (
         'a label ' + k + ' answer is {"type": "label", "kind": "' + k + '", …, "pass": {"labels": [...]}} — '
         + ANSWER_ACCEPTS[f"label.{k}"]
-        + ("" if k == "yesno" else "; pass needed unless score: false")
+        + ("" if k == "yesno" else "; a verdict only with pass (without it: score: false)")
         + "; it aggregates by " + _rules_phrase(ANSWER_RULES["label"])
-        + (" (an unjudged choice by mean only)" if k == "choice" else "")
+        + (" (without pass by mean only)" if k == "choice" else "")
     )
     for k in LABEL_KINDS
 }
@@ -1849,22 +1879,30 @@ HITS_UP_TO_TEXT: str = (
     "answer.up_to is the range a model's count must resolve; a text search counts "
     "every match exactly — drop it; {accepts}"
 )
-HITS_UP_TO_JUDGED: str = (
-    "criterion {name!r}: a judged hits answer's range is its pass.min (every count under a mean); "
-    "up_to is for score: false — drop it; {accepts}"
+# An llm hits answer's up_to (api/schemas.py CriterionInput._check_answer): its "up_to or more"
+# bucket is read as at or above pass.min (the verdict), so it may not sit under pass.min, and a
+# mean of bucketed counts cannot be read against pass.min (any / worst / all / sum stay decidable:
+# a bucketed member is at or above up_to, so at or above pass.min).
+HITS_UP_TO_BELOW_PASS: str = (
+    "criterion {name!r}: up_to {up_to} is under pass.min {min}, so its 'up_to or more' bucket would "
+    "straddle the pass line; raise up_to to pass.min or more, or drop it; {accepts}"
+)
+HITS_UP_TO_MEAN: str = (
+    "criterion {name!r}: up_to reads every count at up_to or more as one bucket, and a mean of "
+    "bucketed counts cannot be read against pass.min; drop up_to, or aggregate by any, worst / all "
+    "or sum; {accepts}"
 )
 HITS_NEEDS_PREFILL: str = (
     "criterion {name!r}: its fast readout needs {need}, more than one digit, so the model writes the "
     "number and the readout resolves the digits it did not write, which needs a model with "
-    "fast.prefill (GET /models: {ids}); model {model!r} has none — use a judged pass.min of "
-    f"{HITS_DIGIT_TOP} or less with no mean level, an unjudged up_to of {HITS_DIGIT_TOP} or less, mode "
+    "fast.prefill (GET /models: {ids}); model {model!r} has none — send an up_to of "
+    f"{HITS_DIGIT_TOP} or less (counts below it exact, {HITS_DIGIT_TOP} or more one bucket), mode "
     "'reasoned', or one of those models; {accepts}"
 )
+# What a fast count needs read exactly (llm/answers.hits_scheme → HitsSchemeError.reason).
 HITS_NEED_WORDING: dict[str, str] = {
-    "judged": "every count under pass.min {n}",
-    "mean": "every count exactly (a mean level)",
     "up_to": "every count under up_to {n}",
-    "unjudged": "the count exactly (score: false, no up_to)",
+    "every": "every count exactly (no up_to)",
 }
 ADAPTIVE_RATING_PASS_THRESHOLD: str = (
     "criterion {name!r}: mode 'adaptive' escalates when the readout's confidence is under a "
@@ -1889,7 +1927,8 @@ TEXT_REASON_NEAR_MISS: str = "Best fuzzy match scored {best:.2f}, below the {thr
 TEXT_REASON_ABSENT: str = (
     "'{pattern}' not found in {searched} characters of document text ({match} match, min {min})."
 )
-TEXT_REASON_ABSENT_UNJUDGED: str = (
+# A text RATING answer's sentence when nothing matched (no hits line to name).
+TEXT_REASON_ABSENT_NO_MIN: str = (
     "'{pattern}' not found in {searched} characters of document text ({match} match)."
 )
 TEXT_RATING_REASON: str = (
@@ -1898,7 +1937,6 @@ TEXT_RATING_REASON: str = (
 HITS_COMBINED_REASON: str = "{rule} over {n} {noun}(s){tail}: {reason}"
 AGGREGATE_PICK_REASON: str = "{rule} of {n} {noun}(s) → {label}{tail}: {reason}"
 AGGREGATE_NONE_REASON: str = "No {noun} could be evaluated; {label}: {reason}"
-AGGREGATE_LOCATED_REASON: str = "Located on {located} of {n} {noun}(s){tail}. {label}: {reason}"
 AGGREGATE_MEAN_REASON: str = "mean of {n} {noun} score(s) = {mean}{tail}."
 # A level's {tail} when some members errored (they are excluded from its rule).
 AGGREGATE_ERRORED_TAIL: str = " ({n} {noun}(s) errored and are excluded)"
@@ -1911,11 +1949,9 @@ TEXT_REASON_NO_TEXT: str = (
 # criterion's score normalised onto the default bands, weighted — the same numbers as
 # sum(score * weight) at every default block.
 WEIGHTED_SCORE_FORMULA: str = "sum(normalised * weight) / total_weight"
-HITS_AGGREGATE_REASON: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark}."
-HITS_AGGREGATE_REASON_JUDGED: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark} — PASS at {min} or more."
+HITS_AGGREGATE_REASON: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark} — PASS at {min} or more."
 HITS_CENSORED_MARK: str = "+"
 FAST_HITS_REASON: str = "Fast readout (no reasoning): {top}; P(count >= {min}) {p:.{decimals}f}."
-FAST_HITS_REASON_UNJUDGED: str = "Fast readout (no reasoning): {top}."
 FAST_HITS_REASON_ITEM: str = "{count}{mark} {p:.{decimals}f}"
 # A hits readout's probability cap (llm/client.py call_hits_readout): the unseen_bound at or over
 # fast.max_unseen_mass, told part by part — each part with mass, named with what moves it
@@ -1967,8 +2003,9 @@ UNIT_NOTE: str = (
     "member, mean averages the members' points, sum adds them, a label mean mixes the members' "
     "distributions — judges the result once, and reports the rule and its result (a label level "
     "also the distribution and P(pass) its rule read). aggregate.units hands every member's unit "
-    "up unchanged, nested level by level, so a result keeps every unit. Null for a rating under "
-    "score: false (the judgement is withheld)."
+    "up unchanged, nested level by level, so a result keeps every unit. score: false changes none "
+    "of it (it only leaves the overall verdict); a choice / levels without pass.labels has no "
+    "verdict, so its bands are null."
 )
 # The unit guard (analysis/scheduler.py, on the evaluator's own return): an `ok` outcome without
 # its unit fails that unit alone ("Evaluation failed: …"), never reaches a level.
@@ -2007,13 +2044,13 @@ AGGREGATE_FIELD_DESCRIPTION: str = (
 AGGREGATE_RULE_ANY: str = (
     "the highest member, kept whole — PASS if any member passes. rating: the max score; hits: the "
     "max count (a lower bound such as 9+ over an exact 9; text: then the higher best ratio); label, "
-    "judged: the first member that passes; label, unjudged: the highest level, yes over no"
+    "with a verdict: the first member that passes; levels without pass.labels: the highest level"
 )
 AGGREGATE_RULE_WORST: str = (
     "the lowest member, kept whole — every member must pass ('all' is its alias). rating: the min "
     "score; hits: the min count (an exact count under a lower bound; text: then the lower best "
-    "ratio); label, judged: the first member that fails; label, unjudged: the lowest level, no "
-    "under yes"
+    "ratio); label with a verdict: the first member that fails; levels without pass.labels: the "
+    "lowest level"
 )
 AGGREGATE_RULE_SUM: str = (
     "hits only (text and llm): the members' counts added, judged against answer.pass.min — a 400 "
@@ -2668,7 +2705,7 @@ LLM_BBOX_GRID: float = 1000.0
 #    api/schemas.py, analysis/llm_eval.py, llm/boxes.py) ─────────────────────
 # The request fields' descriptions (served in GET /criterion-types
 # options_schema), the GET /criterion-types `box_loop` strings, the
-# `score: false` locate hint, the box loop's 400s and its reference note, and
+# box loop's 400s and its reference note, and
 # the fast marks answer's fallback sentences.
 #
 # The fields' descriptions: LLMOptions.boxes, BoxOptions.max_attempts /
@@ -2774,20 +2811,6 @@ BOX_LOOP_PRECEDENCE: str = (
     "(the env var); options_used shows the value that ran"
 )
 BOX_LOOP_SCORE: str = "never changes a score or a verdict — the loop runs after scoring"
-# The 400 for a `score: false` criterion that can locate nothing
-# (api/schemas.py check_criteria_rules → _locate_hint): what to change, by
-# criterion type (text: "set score: true", inline).
-LOCATE_HINT_LLM: str = (
-    'set options.boxes (true, or an object of loop settings) with options.hint "presence" '
-    'or "auto" (a quality criterion has no location), or give it a hits or label '
-    "options.answer, which reports an answer"
-)
-LOCATE_HINT_CV: str = (
-    "this cv name is a whole-page measurement or falls back to the llm "
-    "without boxes; use a feature detector name, options.fallback "
-    '"detector", or an llm criterion with options.boxes (true, or an object of loop '
-    "settings)"
-)
 # ReferenceOptions' docstring paragraph about `boxes` (part of its JSON
 # schema's description, GET /criterion-types reference.options_schema).
 REFERENCE_OPTIONS_DOC: str = (

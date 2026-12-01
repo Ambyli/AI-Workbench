@@ -312,7 +312,8 @@ def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
     assert reg.get("thresholded").fast.escalate_below_for("rating") == 95
     assert reg.get("thresholded").fast.escalate_below_for("label", "yesno") == default
     assert reg.get("thresholded").fast.escalate_below_for("hits") == default
-    assert load_registry().get("qwen3.8-solo").fast.escalate_below.model_dump() == _thresholds(rating=50)
+    assert load_registry().get("qwen3.8-solo").fast.escalate_below.model_dump() == _thresholds(
+        rating=50, choice=75)
     # A label kind (and hits) loads with its own threshold.
     typed = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={
         **QUICK_FAST, "escalate_below": {"hits": 65, "label": {"yesno": 60, "levels": 70}}})), env={})

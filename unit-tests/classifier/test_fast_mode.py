@@ -332,8 +332,8 @@ def test_the_checked_in_fast_blocks(checked_in):
     assert (yesno.temperature, yesno.bias, yesno.n, yesno.fitted_on, yesno.ground_truth) == (
         1.2798, 1.1695, 271, "2026-11-30", "mixed")
     choice = solo.fast.calibration_for("label", "choice")
-    assert (choice.temperature, choice.bias, choice.n, choice.fitted_on, choice.ground_truth) == (
-        1.3543, 0.0, 205, "2026-12-01", "slot_review")
+    assert (choice.temperature, choice.n, choice.fitted_on, choice.ground_truth) == (
+        1.3543, 205, "2026-12-01", "slot_review")
     assert solo.fast.calibration_for("label", "levels") is None
     assert solo.fast.calibration_for("hits") is None
     # escalate_below.label.yesno 80 is set explicitly (= the default) and .choice 75 (the user's
@@ -1344,10 +1344,11 @@ def test_get_models_reports_fast(checked_in):
         "top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
         "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52,
         # verify and label.yesno fitted 2026-11-30 (ZT-603 phase 5): the box loop's fast verify
-        # readout, and a yes / no label answer's readout (Platt).
-        "calibrated": {"rating": True, "hits": False, "label": {"yesno": True, "choice": False, "levels": False},
+        # readout, and a yes / no label answer's readout (Platt); label.choice 2026-12-01 (a
+        # temperature, escalate_below 75).
+        "calibrated": {"rating": True, "hits": False, "label": {"yesno": True, "choice": True, "levels": False},
                        "verify": True},
-        "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
+        "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}},
         # Its box probe passed (2026-11-17): fast.prefill {} — the defaults.
         "prefill": {"min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS,
                     "max_calls": config.FAST_DEFAULT_RESOLVE_MAX_CALLS,

@@ -1212,7 +1212,9 @@ except:
   *Debias*); `fast.calibration.verify` makes a fast box loop accept by the
   calibrated verify (`verify_readout.calibrated`) — its holdout accepts /
   rejects were unchanged, so the box-mode gate's fast arms were not re-run
-  (the user's call).
+  (the user's call). Then (2026-12-01) `fast.calibration.label.choice` (a
+  temperature) with `escalate_below.label.choice` 75 do the same for its
+  choice fast answers.
 
 ---
 
@@ -3133,8 +3135,8 @@ and a reasoned hits or label call (kind `answer`) is never measured — its
 confidence is the stated number. An entry's `fast.calibration.hits` (the
 one-digit path only) / `.label.yesno` / `.label.choice` / `.label.levels` is
 applied to its readouts when set (`qwen3.8-solo` has `.label.yesno`, Platt,
-fitted 2026-11-30; never to a debiased answer, the mean of its two raw
-readouts); `--mode fast` below fits and checks the
+fitted 2026-11-30, and `.label.choice`, a temperature, fitted 2026-12-01;
+never to a debiased answer, the mean of its two raw readouts); `--mode fast` below fits and checks the
 `rating` answer type, and with `--answer yesno` / `choice` the label kind's
 (*Fitting a label readout* below); hits and levels are not fitted yet. A rating's
 measured bands, and a fast rating's verdict, are read under the criterion's
@@ -3855,7 +3857,12 @@ unit's `detail.escalation`.
 **Tuning `escalate_below`.** The default 80 is a guess until it is measured
 (`hits` and the label kinds — `yesno`, `choice`, `levels` — are 80 on both
 fast entries until fitted; the tool below measures `rating`, and with
-`--answer yesno` / `choice` that label kind's).
+`--answer yesno` / `choice` that label kind's). `qwen3.8-solo`'s
+`label.yesno` is measured and kept at 80, its `label.choice` measured at 75
+(2026-12-01: tune's suggestion, 50, missed the holdout check by 2.5 points;
+75 is the lowest line within one point of the reasoned answer on both splits
+— holdout 87.1% against 87.9%, escalating 15–23% of pages; `models.yaml`
+has the numbers).
 `qwen3.8-solo`'s is measured (2026-11-16, the ZT-603 evaluation set, escalating
 to `muse-glimmer`): 50, with the readout temperature 1.834. On the 140-pair
 holdout adaptive answered 88.6% right against the reasoned 89.3% (the floor
@@ -4162,8 +4169,11 @@ mass). An entry's fitted `fast.calibration.label.<kind>` is applied first —
 ([§ Confidence](#confidence--measured-then-calibrated)). `qwen3.8-solo` has
 `label.yesno` (Platt, temperature 1.2798, bias 1.1695, fitted 2026-11-30 on
 the evaluation set's presence pairs — holdout accuracy 83.0% → 86.8%, Brier
-0.130 → 0.099; `models.yaml` has the rest); every other entry's and kind's
-label readout is raw. A debiased answer (below) is never calibrated: it is
+0.130 → 0.099; `models.yaml` has the rest) and `label.choice` (temperature
+1.3543, fitted 2026-12-01 on the evaluation set's doc-type and install-photo
+pages, every page a model disagreed on reviewed by hand — holdout ECE 0.070 →
+0.052, Brier 0.094 → 0.087); every other entry's and kind's label readout is
+raw. A debiased answer (below) is never calibrated: it is
 the mean of its two raw readouts. Then:
 
 * **judged**: P(pass) = the sum of `p` over the `pass` labels, **rounded to 4
@@ -6496,9 +6506,9 @@ curl http://localhost:4001/v1/classifier/models -H "Authorization: Bearer sk-123
      "fast": {"top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
               "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "label_cap": 52,
               "calibrated": {"rating": true, "hits": false,
-                             "label": {"yesno": true, "choice": false, "levels": false},
+                             "label": {"yesno": true, "choice": true, "levels": false},
                              "verify": true},
-              "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
+              "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}},
               "prefill": {"min_mass": 0.005, "max_calls": 8, "end_tokens": ["<|im_end|>", "<|endoftext|>"]}}}
   ]
 }

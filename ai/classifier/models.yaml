@@ -578,12 +578,26 @@ models:
       # escalate_below 80: tune's suggestion (50) missed the holdout check by 5
       # points (muse 93.0% there); at 80 adaptive reached 90.8% on tune (muse
       # 88.6%) and 91.5% on holdout, escalating 17-19% (the user's call).
+      # label.choice: a choice label answer's readout, temperature-fitted
+      # 2026-12-01 by bin/confidence_calibration.py --mode fast --answer choice
+      # on the evaluation set's pages (a doc-type question of 8 labels and an
+      # install-photo question of 9; truth = the upload slot, every page where a
+      # readout or muse disagreed reviewed by hand — slot_review). Tune 205:
+      # ECE 0.077 -> 0.029, Brier 0.076 -> 0.069; holdout 116: ECE 0.070 ->
+      # 0.052, Brier 0.094 -> 0.087, accuracy 84.5% (muse 87.9%). The raw
+      # readout is mildly overconfident and favours the FIRST-listed label
+      # (lean 0.19; the answer flips on 8% of pages when the labels are reversed).
+      # escalate_below 75: tune's suggestion (50) missed the holdout check by 2.5
+      # points; 75 is the lowest line within 1 point of muse on both splits
+      # (tune 90.7% vs muse 90.2%, holdout 87.1% vs 87.9%), escalating 15-23%
+      # (the user's call).
       calibration:
         rating: {temperature: 1.834, n: 287, fitted_on: "2026-11-16", ground_truth: mixed}
         verify: {temperature: 3.3636, n: 563, fitted_on: "2026-11-30", ground_truth: zt527}
         label:
           yesno: {temperature: 1.2798, bias: 1.1695, n: 271, fitted_on: "2026-11-30", ground_truth: mixed}
-      escalate_below: {rating: 50, label: {yesno: 80}}
+          choice: {temperature: 1.3543, n: 205, fitted_on: "2026-12-01", ground_truth: slot_review}
+      escalate_below: {rating: 50, label: {yesno: 80, choice: 75}}
       # The number path (a fast hits count written out, every digit branch the
       # model did not write resolved by a prefilled continuation readout).
       # Probed on the box 2026-11-17 (zt603_3b_probe.sh, synthetic dot pages):

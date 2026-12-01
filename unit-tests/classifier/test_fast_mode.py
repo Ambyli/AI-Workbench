@@ -326,16 +326,20 @@ def test_the_checked_in_fast_blocks(checked_in):
     # The box loop's fast verify, fitted 2026-11-30 on the ZT-527 first set (phase 5).
     assert solo.fast.calibration_for("verify").temperature == 3.3636
     # A yes / no label readout: Platt, fitted 2026-11-30 on the evaluation set's presence pairs
-    # (phase 5); no other label kind and no hits leaf.
+    # (phase 5); a choice readout: a temperature, fitted 2026-12-01 on its doc-type and
+    # install-photo pages (phase 5 step 5d); no levels leaf and no hits leaf.
     yesno = solo.fast.calibration_for("label", "yesno")
     assert (yesno.temperature, yesno.bias, yesno.n, yesno.fitted_on, yesno.ground_truth) == (
         1.2798, 1.1695, 271, "2026-11-30", "mixed")
-    assert solo.fast.calibration_for("label", "choice") is None
+    choice = solo.fast.calibration_for("label", "choice")
+    assert (choice.temperature, choice.bias, choice.n, choice.fitted_on, choice.ground_truth) == (
+        1.3543, 0.0, 205, "2026-12-01", "slot_review")
     assert solo.fast.calibration_for("label", "levels") is None
     assert solo.fast.calibration_for("hits") is None
-    # escalate_below.label.yesno 80 is set explicitly (= the default; the user's call, phase 5).
+    # escalate_below.label.yesno 80 is set explicitly (= the default) and .choice 75 (the user's
+    # calls, phase 5).
     assert solo.fast.escalate_below.model_dump() == {
-        "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}}
+        "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}}
     # The readout alphabet (the default, 52 letters) and the one-token label cap.
     assert solo.fast.alphabet == config.FAST_DEFAULT_ALPHABET and solo.fast.label_cap == 52
     # Every marker the shared template turns thinking back ON for.

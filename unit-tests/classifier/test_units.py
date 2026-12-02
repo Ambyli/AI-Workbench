@@ -33,8 +33,12 @@ def test_the_type_tables_agree():
     assert config.DEFAULT_ANSWER_TYPE_BY_CRITERION["cv"] == config.FIXED_ANSWER_TYPE
     assert config.DEFAULT_ANSWER_TYPE_BY_CRITERION["detector"] == config.FIXED_ANSWER_TYPE
     assert not set(config.LABEL_KINDS) & set(config.ANSWER_RULES)
-    assert set(units.UNIT_DETAIL) == set(config.ANSWER_RULES) == {"rating", "hits", "label"}
-    assert config.ANSWER_DETAIL_TYPES == {"llm": ("hits", "label")}
+    assert set(units.UNIT_DETAIL) == set(config.ANSWER_RULES) == {"rating", "hits", "label", "value"}
+    assert config.ANSWER_DETAIL_TYPES == {"llm": ("hits", "label", "value")}
+    # A value is llm only, and adds no other rule than a pick (no mean, no sum).
+    assert "value" in config.ANSWER_TYPES_BY_CRITERION["llm"]
+    assert "value" not in config.ANSWER_TYPES_BY_CRITERION["text"]
+    assert config.ANSWER_RULES["value"] == ("any", "worst", "all")
 
 
 @pytest.mark.parametrize("criterion_type, answer, want", [
@@ -462,7 +466,8 @@ def test_label_report():
         "bands": None, "rule": "mean"}
 
 
-_JSON_KINDS = {"string": str, "number": (int, float), "boolean": bool, "array": list, "object": dict}
+_JSON_KINDS = {"string": str, "number": (int, float), "boolean": bool, "array": list, "object": dict,
+               "string_or_number": (str, int, float)}
 
 
 def _check_declared(rep: dict) -> None:
@@ -476,7 +481,7 @@ def _check_declared(rep: dict) -> None:
             assert field.nullable, key
         else:
             assert isinstance(value, _JSON_KINDS[field.kind]) and not (
-                field.kind == "number" and isinstance(value, bool)), (key, value)
+                field.kind in ("number", "string_or_number") and isinstance(value, bool)), (key, value)
 
 
 def test_every_report_matches_its_declaration():
@@ -498,6 +503,12 @@ def test_every_report_matches_its_declaration():
         units.report(units.combine(two, "any", judged=True), yes, labels=["yes", "no"]),
         units.report(units.combine(two, "mean", judged=True, pass_indexes=[0]), yes, labels=["yes", "no"]),
         units.report(units.label_unit(1, [0.2, 0.5, 0.3], kind="levels"), None, labels=["a", "b", "c"]),
+        # A value: its format, the value (a string, a JSON number, a date; null when not found).
+        units.report(units.value_unit("12345678", found=True, format="text"), {}),
+        units.report(units.value_unit(7.6, found=True, format="number"), {}),
+        units.report(units.value_unit(None, found=False, format="date"), {}),
+        units.report(units.combine([units.value_unit(None, found=False, format="text"),
+                                    units.value_unit("A", found=True, format="text")], "any", judged=True), {}),
     ]
     for rep in reps:
         _check_declared(rep)

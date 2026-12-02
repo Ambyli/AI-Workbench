@@ -104,6 +104,22 @@ UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
                           when=_A_LEVEL),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
     },
+    # A value's unit is its own answer, nothing measured: no distribution and no bands (found is
+    # the verdict); a level keeps a member whole (any / worst / all — no mean, no sum).
+    "value": {
+        "type": UnitField("string", "value."),
+        "format": UnitField("string", "text, number or date (options.answer.format)."),
+        "value": UnitField("string_or_number", "The value read, as detail.answer.value stores it "
+                           "(text: a string; number: a JSON number in plain notation; date: "
+                           "YYYY-MM-DD); null when it is not on the page: a unit's own, or the kept "
+                           "member's.", nullable=True),
+        "found": UnitField("boolean", "Whether the value was on the page — the verdict (PASS when "
+                           "found, FAIL when not): a unit's own, or the kept member's (any: the "
+                           "first member that found it; worst / all: the first that did not)."),
+        "rule": UnitField("string", "The level's rule (any, worst — all is its alias): it kept a "
+                          "member, whose unit is in detail.aggregate.units.", when=_A_LEVEL),
+        "units": UnitField("object", _UNITS, when=_HANDED_UP),
+    },
 }
 
 
@@ -133,10 +149,15 @@ def report(unit: Unit, block: Optional[Mapping[str, Any]], *, labels: Optional[S
     numbers rounded on their verdict's side of each line) and :func:`bands`; a level: its rule's
     point and the rule (a label level also the distribution and P(pass) its rule read — the kept
     member's own, or the mixture's). A text hits unit or level also its ``best_ratio``, the
-    rubric's second input, so its verdict can be read again from the report alone."""
+    rubric's second input, so its verdict can be read again from the report alone. A value unit
+    or level: its format, the value and whether it was found (its verdict's one input)."""
     lines = _lines(unit.type, block)
     out: dict[str, Any] = {"type": unit.type}
-    if unit.type == "label":
+    if unit.type == "value":
+        out["format"] = unit.format
+        out["value"] = unit.point
+        out["found"] = bool(unit.found)
+    elif unit.type == "label":
         out["kind"] = unit.kind
         out["point"] = labels[unit.point] if labels is not None else unit.point
         probs = _index_probs(unit.dist)

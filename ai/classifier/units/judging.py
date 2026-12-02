@@ -4,7 +4,8 @@ Per answer type: :func:`judge_rating` (a score under the criterion's rating pass
 ``utils.verdict_from_score``), :func:`judge_hits_llm` (an llm count against ``pass.min``),
 :func:`judge_hits_text` (the text rubric, its 4-6 near miss MARGINAL) and :func:`rate_closeness`
 (a text rating), :func:`judge_label` (PASS iff the ROUNDED P(pass) is over
-``config.LABEL_PASS_ABOVE``, never MARGINAL); per unit: :func:`verdict_of` (its point's verdict),
+``config.LABEL_PASS_ABOVE``, never MARGINAL), :func:`judge_value` (PASS iff the value was found,
+never MARGINAL); per unit: :func:`verdict_of` (its point's verdict),
 :func:`bands` / :func:`rating_bands` (P(each verdict), read from the unit's own distribution),
 :func:`label_confidence`; and :func:`normalised_score` (a rating mapped onto the default bands).
 
@@ -105,6 +106,12 @@ def judge_label(p_pass: float) -> tuple[int, str]:
     return (SCORE_HI, "PASS") if round(float(p_pass), DETAIL_FLOAT_DECIMALS) > LABEL_PASS_ABOVE else (SCORE_LO, "FAIL")
 
 
+def judge_value(found: bool) -> tuple[int, str]:
+    """A value answer's ``(score, verdict)``: PASS (``SCORE_HI``) iff the value was found on the
+    page, else FAIL (``SCORE_LO``) — never MARGINAL. The ONE place a value's verdict is read."""
+    return (SCORE_HI, "PASS") if found else (SCORE_LO, "FAIL")
+
+
 def normalised_score(score: Any, rating_pass_block: Mapping[str, Any]) -> Fraction:
     """A rating mapped piecewise-linearly from its own bands onto the default ones:
     PASS ``[min, 10] → [7, 10]``, MARGINAL ``[marginal_min, min) → [4, 7)`` (skipped when the
@@ -158,8 +165,9 @@ def bands(unit: Optional[Unit], block: Optional[Mapping[str, Any]], *,
     FAIL / unsettled — P(count >= pass.min); text hits (``options`` — the resolved text options)
     PASS / MARGINAL / FAIL one-hot on the rubric verdict; label PASS / FAIL — its P(pass) (a
     label level's: the picked member's own, or the mixture's). None when unjudged (no block), no
-    unit, or a rating / hits LEVEL (a pick, a mean or a sum carries no distribution of its own)."""
-    if unit is None or block is None:
+    unit, a rating / hits LEVEL (a pick, a mean or a sum carries no distribution of its own), or
+    a value (found or not: it has no distribution)."""
+    if unit is None or block is None or unit.type == "value":
         return None
     if unit.type == "label":
         if unit.p_pass is None:
@@ -183,12 +191,14 @@ def verdict_of(unit: Unit, block: Optional[Mapping[str, Any]], *,
                options: Optional[Mapping[str, Any]] = None) -> Optional[str]:
     """The verdict a unit's POINT reads under the criterion's pass block (the per-type
     rule): rating :func:`judge_rating`; llm hits :func:`judge_hits_llm`; text hits (a unit
-    carrying ``best_ratio``) :func:`judge_hits_text`; label the point rule's ``passed``. None
-    when unjudged (no block)."""
+    carrying ``best_ratio``) :func:`judge_hits_text`; label the point rule's ``passed``; value
+    :func:`judge_value` on its ``found``. None when unjudged (no block)."""
     if block is None:
         return None
     if unit.type == "rating":
         return judge_rating(unit.point, block)
+    if unit.type == "value":
+        return judge_value(bool(unit.found))[1]
     if unit.type == "hits":
         if unit.best_ratio is not None:
             if options is None:

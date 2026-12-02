@@ -496,6 +496,13 @@ def test_text_takes_hits_and_rating_and_refuses_a_label():
     assert rating.resolved_options()["answer"] == {"type": "rating", "pass": {"min": 8, "marginal_min": 4}}
     message = _error({"name": "x", "type": "text", "options": {"answer": {"type": "label", "kind": "yesno"}}})
     assert config.TEXT_ANSWER_TYPE_REFUSED.format(
+        type="label", why=config.TEXT_ANSWER_TYPE_WHY["label"],
+        criterion_accepts=config.CRITERION_ACCEPTS["text"], accepts_hits=ANSWER_ACCEPTS["hits"],
+        accepts_rating=ANSWER_ACCEPTS["rating"]) in message
+    # A value is llm only: a text search reads no value off the page.
+    message = _error({"name": "x", "type": "text", "options": {"answer": {"type": "value"}}})
+    assert config.TEXT_ANSWER_TYPE_REFUSED.format(
+        type="value", why=config.TEXT_ANSWER_TYPE_WHY["value"],
         criterion_accepts=config.CRITERION_ACCEPTS["text"], accepts_hits=ANSWER_ACCEPTS["hits"],
         accepts_rating=ANSWER_ACCEPTS["rating"]) in message
     message = _error({"name": "x", "type": "text", "options": {"answer": {"type": "hits", "up_to": 5}}})

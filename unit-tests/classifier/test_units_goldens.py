@@ -410,6 +410,14 @@ _LOOP_DEFAULTS = {"max_attempts": config.LLM_BBOX_MAX_ATTEMPTS, "refine": "grid"
                   "verify_partial": False, "verify_min_span": 0.0}
 
 
+def _project_hint(options: dict) -> None:
+    """ZT-603 (the value answer's change): ``options.hint`` belongs to the rating alone, so a
+    hits / label answer's ``options_used`` carries no ``hint``; 41be786 echoed the stored default
+    ``"auto"`` on every llm criterion (``ocr`` without a text ``pattern``). Idempotent."""
+    if "ocr" in options and "pattern" not in options and "hint" not in options:
+        options["hint"] = "auto"
+
+
 def _project_boxes(options: dict) -> None:
     """ZT-603 phase 4: an llm ``options_used.boxes`` is the loop's resolved object (null =
     off); 41be786 echoed ``boxes`` as a bool beside the loop's top-level settings (their
@@ -427,6 +435,7 @@ def _project_entry(entry: dict) -> None:
     entry["reason"] = _project_reason(entry.get("reason"), entry.get("detail"))
     options = entry.get("options_used")
     if isinstance(options, dict):
+        _project_hint(options)
         _project_boxes(options)
         answer = options.pop("answer", None)
         if "pattern" in options and isinstance(answer, dict) and answer.get("type") == "hits":

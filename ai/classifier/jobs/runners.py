@@ -297,7 +297,8 @@ def _criteria_to_run(
         if has_answer and has_regions:
             continue
         copy = c.model_copy(update={"depends_on": None})
-        if c.type == "llm" and not has_regions and c.options.hint in ("presence", "auto"):
+        # A rating's RESOLVED hint (unset is auto; a typed answer has none — refused here anyway).
+        if c.type == "llm" and not has_regions and c.resolved_options().get("hint") in ("presence", "auto"):
             boxes = c.options.boxes or BoxOptions()
             copy = copy.model_copy(
                 update={"options": c.options.model_copy(update={"boxes": boxes})}

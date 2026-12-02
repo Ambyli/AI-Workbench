@@ -296,11 +296,13 @@ def test_adaptive_is_a_400_while_the_escalation_model_is_unavailable(use):
 # ---------------------------------------------------------------------------
 
 
-def _thresholds(rating=None, hits=None, **label):
-    """A fast.escalate_below as GET /models serves it: every leaf, the default where unset."""
+def _thresholds(rating=None, hits=None, value=None, **label):
+    """A fast.escalate_below as GET /models serves it: every leaf, the default where unset
+    (a value answer's leaf too, last)."""
     d = config.FAST_DEFAULT_ESCALATE_BELOW
     return {"rating": d if rating is None else rating, "hits": d if hits is None else hits,
-            "label": {k: label.get(k, d) for k in config.LABEL_KINDS}}
+            "label": {k: label.get(k, d) for k in config.LABEL_KINDS},
+            "value": d if value is None else value}
 
 
 def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
@@ -319,6 +321,16 @@ def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
         **QUICK_FAST, "escalate_below": {"hits": 65, "label": {"yesno": 60, "levels": 70}}})), env={})
     assert typed.default.fast.escalate_below.model_dump() == _thresholds(hits=65, yesno=60, levels=70)
     assert typed.default.fast.escalate_below_for("label", "levels") == 70
+    # A value answer has its own leaf (no calibration leaf: calibration_for("value") is None).
+    assert typed.default.fast.escalate_below_for("value") == default
+    valued = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={
+        **QUICK_FAST, "escalate_below": {"value": 55}})), env={})
+    assert valued.default.fast.escalate_below.model_dump() == _thresholds(value=55)
+    assert valued.default.fast.escalate_below_for("value") == 55
+    assert valued.default.fast.calibration_for("value") is None
+    assert valued.default.fast.calibrated()["value"] is False
+    with pytest.raises(ValueError):
+        typed.default.fast.escalate_below_for("value", "text")
     with pytest.raises(ValueError):
         typed.default.fast.escalate_below_for("label")
     with pytest.raises(ValueError):
@@ -333,6 +345,8 @@ def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
     ({"yesno": 50}, "escalate_below"),                      # phase 3's flat key: a label kind nests
     ({"label": {"maybe": 50}}, "escalate_below"),
     ({"label": {"yesno": 101}}, "less than or equal to 100"),
+    ({"value": 101}, "less than or equal to 100"),
+    ({"value": {"text": 50}}, "escalate_below"),            # a value's leaf is one threshold
 ])
 def test_invalid_escalate_below_refuses_to_load(value, needle):
     with pytest.raises(RegistryError) as info:

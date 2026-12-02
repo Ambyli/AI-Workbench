@@ -70,7 +70,8 @@ def test_the_leaf_loads_and_is_read_by_calibration_for():
     assert config.FAST_VERIFY_CALIBRATION == "verify"
     assert (leaf.temperature, leaf.n, leaf.ground_truth) == (1.7, 1800, "zt527")
     assert block.calibrated() == {"rating": False, "hits": False,
-                                  "label": {"yesno": False, "choice": False, "levels": False}, "verify": True}
+                                  "label": {"yesno": False, "choice": False, "levels": False}, "value": False,
+                                  "verify": True}
     # Not an answer type: no escalate_below, and no kind.
     with pytest.raises(ValueError):
         block.escalate_below_for("verify")

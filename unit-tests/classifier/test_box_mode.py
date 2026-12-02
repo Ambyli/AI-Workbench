@@ -1636,7 +1636,10 @@ def test_the_fast_block_400_comes_before_the_text_only_one(no_fast_vision):
     ({"mode": "fast", "refine": "grid"}, {}, {}),
     ({"mode": "fast", "refine": "marks", "verify_partial": True, "verify_min_span": 0.1,
       "max_attempts": 1}, {}, {}),
-    ({"mode": "fast"}, {"hint": "auto", "answer": {"type": "label", "kind": "yesno"}}, {}),
+    # hint null (unset): a typed answer takes none.
+    ({"mode": "fast"}, {"hint": None, "answer": {"type": "label", "kind": "yesno"}}, {}),
+    ({"mode": "fast"}, {"hint": None, "answer": {"type": "value"}}, {}),
+    ({"mode": "fast"}, {"hint": None, "mode": "fast", "answer": {"type": "value", "format": "number"}}, {}),
     ({"mode": "fast"}, {}, {"score": False}),
     ({"mode": "fast"}, {"hint": "auto"}, {}),
 ])

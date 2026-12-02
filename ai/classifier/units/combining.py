@@ -31,7 +31,9 @@ def pick(units: Sequence[Unit], rule: str, *, judged: bool) -> int:
     answer has a verdict — ``units.has_verdict``, never the criterion's ``score``), the
     first member that passes (any) / fails (worst), else the first — by the members' VERDICTS,
     never a stored probability; label, unjudged (a levels without ``pass.labels``), the first
-    highest / lowest level (yesno: yes over no).
+    highest / lowest level (yesno: yes over no); value (always judged), the same verdict convention —
+    the first member that found it (any) / that did not (worst), else the first, in member
+    (page, then document) order.
 
     Raises:
         ValueError: No members, a rule other than any / worst / all, an unjudged choice.
@@ -47,6 +49,9 @@ def pick(units: Sequence[Unit], rule: str, *, judged: bool) -> int:
         return _pick(units, rule)
     if type_ == "hits":
         return pick_hits(units, rule)
+    if type_ == "value":
+        found = [bool(u.found) for u in units]
+        return next((i for i, ok in enumerate(found) if ok == (rule == "any")), 0)
     if judged:
         passed = [bool(u.passed) for u in units]
         return next((i for i, ok in enumerate(passed) if ok == (rule == "any")), 0)
@@ -93,7 +98,8 @@ def combine(units: Sequence[Unit], rule: str, *, judged: bool,
             pass_indexes: Optional[Sequence[int]] = None) -> Unit:
     """A level's result (API.md § Aggregation — each type's pre-3b formula, nothing
     new): any / worst / all keep the :func:`pick`\\ ed member's unit WHOLE (its point, its own
-    distribution, a label's P(pass)), tagged with the rule; mean averages the points (exact,
+    distribution, a label's P(pass), a value's value and ``found``), tagged with the rule (a value
+    takes no other rule); mean averages the points (exact,
     unrounded; hits may be fractional), sum adds them (hits) — a hits mean / sum is
     censored when any member is, its best ratio the members' highest (the text match record's
     rule); a label mean MIXES the members' distributions (phase 3: a stated member votes

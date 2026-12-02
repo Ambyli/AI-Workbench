@@ -339,7 +339,7 @@ def test_the_checked_in_fast_blocks(checked_in):
     # escalate_below.label.yesno 80 is set explicitly (= the default) and .choice 75 (the user's
     # calls, phase 5).
     assert solo.fast.escalate_below.model_dump() == {
-        "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}}
+        "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}, "value": 80}
     # The readout alphabet (the default, 52 letters) and the one-token label cap.
     assert solo.fast.alphabet == config.FAST_DEFAULT_ALPHABET and solo.fast.label_cap == 52
     # Every marker the shared template turns thinking back ON for.
@@ -409,7 +409,8 @@ def test_nested_calibrations_and_thresholds_load():
             "calibration": {"hits": {"temperature": 1.1},
                             "label": {"yesno": {"temperature": 1.2, "bias": -0.3},
                                       "choice": {"temperature": 0.9}}},
-            "escalate_below": {"rating": 70, "hits": 65, "label": {"yesno": 60, "choice": 50, "levels": 40}}}
+            "escalate_below": {"rating": 70, "hits": 65, "label": {"yesno": 60, "choice": 50, "levels": 40},
+                               "value": 55}}
     block = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={}).default.fast
     assert block.calibration_for("label", "yesno").bias == -0.3
     assert block.calibration_for("label", "choice").temperature == 0.9
@@ -419,11 +420,14 @@ def test_nested_calibrations_and_thresholds_load():
     assert block.label_cap == 26                         # min(26 letters, 30 - 1)
     public = block.public()
     assert public["alphabet"] == "ABCDEFGHIJKLMNOPQRSTUVWXYZ" and public["label_cap"] == 26
+    # A value answer: its own threshold, and no calibration leaf yet (always false, shown like
+    # the other unfitted leaves).
+    assert block.escalate_below_for("value") == 55 and block.calibration_for("value") is None
     assert public["calibrated"] == {"rating": False, "hits": True,
                                     "label": {"yesno": True, "choice": True, "levels": False},
-                                    "verify": False}
+                                    "value": False, "verify": False}
     assert public["escalate_below"] == {"rating": 70, "hits": 65,
-                                        "label": {"yesno": 60, "choice": 50, "levels": 40}}
+                                        "label": {"yesno": 60, "choice": 50, "levels": 40}, "value": 55}
     assert list(public) == ["top_logprobs", "min_coverage", "max_unseen_mass", "alphabet",
                             "label_cap", "calibrated", "escalate_below", "prefill"]
     assert public["prefill"] is None
@@ -434,6 +438,8 @@ def test_nested_calibrations_and_thresholds_load():
     {"rating": {"temperature": 1.2, "bias": 0.1}},            # a bias is yesno's alone (Platt)
     {"label": {"choice": {"temperature": 1.2, "bias": 0.1}}},
     {"label": {"maybe": {"temperature": 1.2}}},
+    # A value's fast confidence is uncalibrated: the leaf's form is left to its fitting step.
+    {"value": {"temperature": 1.2}},
 ])
 def test_a_misplaced_calibration_refuses_to_load(calibration):
     with pytest.raises(RegistryError) as info:
@@ -1353,9 +1359,11 @@ def test_get_models_reports_fast(checked_in):
         # verify and label.yesno fitted 2026-11-30 (ZT-603 phase 5): the box loop's fast verify
         # readout, and a yes / no label answer's readout (Platt); label.choice 2026-12-01 (a
         # temperature, escalate_below 75).
+        # A value answer: no calibration leaf yet (false), its threshold the default (80).
         "calibrated": {"rating": True, "hits": False, "label": {"yesno": True, "choice": True, "levels": False},
-                       "verify": True},
-        "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}},
+                       "value": False, "verify": True},
+        "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80},
+                           "value": 80},
         # Its box probe passed (2026-11-17): fast.prefill {} — the defaults.
         "prefill": {"min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS,
                     "max_calls": config.FAST_DEFAULT_RESOLVE_MAX_CALLS,
@@ -1378,9 +1386,9 @@ def test_get_models_reports_a_fitted_calibration(registry):
     by_id = {m["id"]: m for m in payload["models"]}
     none = {"yesno": False, "choice": False, "levels": False}
     assert by_id["calibrated"]["fast"]["calibrated"] == {"rating": True, "hits": False, "label": none,
-                                                         "verify": False}
+                                                         "value": False, "verify": False}
     assert by_id["quick"]["fast"]["calibrated"] == {"rating": False, "hits": False, "label": none,
-                                                    "verify": False}
+                                                    "value": False, "verify": False}
 
 
 def test_get_criterion_types_has_the_mode_block(checked_in):

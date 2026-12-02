@@ -29,7 +29,7 @@ criterion, are each a named 400, and ``options.mode: "fast"`` /
 unavailable escalation model) is ``check_model_rules``'. So is
 ``options.answer`` on a cv / detector criterion (``config.ANSWER_FIXED_RATING``,
 their fixed rating). An answer's rules that need the criterion (an llm
-hits or label answer never guided, the labels maximum, a choice / levels
+hits, label or value answer never guided, the labels maximum, a choice / levels
 without ``pass.labels`` — no verdict — only with ``score: false``, an ``up_to``
 at or above ``pass.min`` and never with a ``mean`` level, a choice without a
 verdict by ``mean`` only, adaptive on a non-default rating pass block only with
@@ -40,12 +40,12 @@ loop); any other key a criterion's options model does not have is pydantic's
 unknown-key 400. Seven questions are kept apart:
 ``answered_by_model()`` (the model rules apply), ``is_fast()`` /
 ``is_adaptive()`` (the one-token readout alone / with escalation;
-``reads_out()`` either), ``reports_answer()`` (an llm hits or label answer —
+``reads_out()`` either), ``reports_answer()`` (an llm hits, label or value answer —
 ``detail.answer``), ``has_verdict()`` (it has its OWN verdict — a property of
-its resolved answer, never of ``score``: a rating, a hits count and a yesno
-always, a choice / levels only with ``pass.labels``), ``guided_by_llm()``
-(references CAN guide it — a fast or adaptive criterion, or a hits / label
-answer, cannot), and ``uses_references()`` (they DO, in this request: it can be
+its resolved answer, never of ``score``: a rating, a hits count, a yesno and a
+value always, a choice / levels only with ``pass.labels``), ``guided_by_llm()``
+(references CAN guide it — a fast or adaptive criterion, or a hits / label /
+value answer, cannot), and ``uses_references()`` (they DO, in this request: it can be
 guided and has ``options.reference`` — a criterion is guided only on request);
 ``answer_type()`` is the unit it is judged in. The optional
 ``key`` is a caller's label used ONLY to match reference examples
@@ -354,7 +354,7 @@ class CriterionInput(BaseModel):
             if n > ANSWER_MAX_LABELS:
                 raise ValueError("options.answer: " + ANSWER_TOO_MANY_LABELS.format(
                     name=self.name, n=n, max=ANSWER_MAX_LABELS))
-        block = answer.pass_
+        block = getattr(answer, "pass_", None)          # a value takes no pass block
         no_verdict = kind in ("choice", "levels") and (block is None or block.labels is None)
         if no_verdict and self.score:
             raise ValueError("options.answer: " + ANSWER_PASS_REQUIRED.format(
@@ -410,8 +410,8 @@ class CriterionInput(BaseModel):
         return reads_out(self.type, self.resolved_options())
 
     def reports_answer(self) -> bool:
-        """Whether a model answers a hits count or a label (an llm ``options.answer`` hits /
-        label — ``detail.answer``); never guided by references."""
+        """Whether a model answers a hits count, a label or a value (an llm ``options.answer``
+        hits / label / value — ``detail.answer``); never guided by references."""
         return reports_answer(self.type, self.resolved_options())
 
     def has_verdict(self) -> bool:
@@ -424,7 +424,7 @@ class CriterionInput(BaseModel):
         return units.has_verdict(self.type, self.resolved_options())
 
     def answer_type(self) -> str:
-        """The unit it is judged in — ``rating``, ``hits`` or ``label``: its resolved
+        """The unit it is judged in — ``rating``, ``hits``, ``label`` or ``value``: its resolved
         ``options.answer``'s type, else the criterion type's default
         (``units.answer_type_of``)."""
         return units.answer_type_of(self.type, self.resolved_options().get("answer"))
@@ -833,11 +833,13 @@ def check_model_rules(
                 name=c.name, model=spec.id, source=source,
                 capable=registry.box_fast_ids() or READOUT_NONE_CAPABLE,
             ))
-        if c.reads_out() and c.reports_answer() and spec.fast is not None:
+        if (c.reads_out() and c.reports_answer() and spec.fast is not None
+                and not llm_answers.is_value(opts["answer"])):
             # How the readout names the labels on THIS model — letters,
             # digits or number codes — or reads a hits count (one digit, or
             # the number written out, which needs fast.prefill); the run calls
-            # the same functions on the run-time registry.
+            # the same functions on the run-time registry. A value's fast
+            # answer is written out (no scheme): any fast-capable model reads it.
             if llm_answers.is_hits(opts["answer"]):
                 try:
                     llm_answers.hits_scheme(opts["answer"], spec.fast)

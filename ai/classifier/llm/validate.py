@@ -29,6 +29,11 @@ answer is checked here, so every consumer of an ``llm`` result can assume a
                      .HITS_SCAFFOLD``); a count that is not a whole number
                      (negative, fractional, a bool, null, a list, words) is a
                      ``ValueError`` — a retry; a count is never made up.
+    value_validator() — a value answer's reasoned answer: ``{"value": <string,
+                     or null when it is not on the page>, "confidence",
+                     "reason"}`` (``llm.prompts.VALUE_SCAFFOLD``); a value that
+                     does not parse as its format (``llm.answers.parse_value``)
+                     is a ``ValueError`` — a retry, never stored as text.
     description_validator() — a reference description call's answer: one
                      non-empty ``description`` string, whitespace collapsed,
                      cut to the length cap.
@@ -283,6 +288,46 @@ def hits_validator(name: str, answer: Mapping[str, Any]):
             "reason": str(reason) if reason is not None else "",
             "stated_defaulted": stated_defaulted,
             "count": count,
+        }
+
+    return _validate
+
+
+def value_validator(name: str, answer: Mapping[str, Any]):
+    """A ``call_model`` validator for a value answer's reasoned call (label ``answer/<name>`` or
+    ``escalate_answer/<name>``): ``answer`` is the RESOLVED ``options.answer`` (its ``format``).
+
+    The model's ``value`` is read by ``llm.answers.read_stated_value`` — null (or a blank string)
+    is not found; a string, or a JSON number, is parsed as the format (``parse_value``: the text
+    trimmed and kept as written; a number's JSON value in plain notation; a full ISO date).
+    Anything else is a retry (``call_model``, then ``AnswerUnparsed``) — never stored as text.
+    The confidence is :func:`clamp_confidence`'s; the verdict ``units.judge_value`` (PASS when
+    found, ``SCORE_HI``; else FAIL, ``SCORE_LO``). ``reason`` is the model's evidence, never the
+    value's carrier.
+
+    Returns ``{score, verdict, confidence, reason, stated_defaulted, value, found, written}``.
+
+    Raises:
+        ValueError: Not an object with a ``value``, or one that does not parse (a retry).
+    """
+    fmt = answer["format"]
+
+    def _validate(raw: Any) -> dict:
+        if not isinstance(raw, dict) or "value" not in raw:
+            raise ValueError(f"no 'value' for {name!r} in the answer: {str(raw)[:200]}")
+        written, value, found = llm_answers.read_stated_value(raw["value"], fmt)
+        confidence, stated_defaulted = clamp_confidence(raw)
+        reason = raw.get("reason")
+        score, verdict = units.judge_value(found)
+        return {
+            "score": score,
+            "verdict": verdict,
+            "confidence": confidence,
+            "reason": str(reason) if reason is not None else "",
+            "stated_defaulted": stated_defaulted,
+            "value": value,
+            "found": found,
+            "written": written,
         }
 
     return _validate

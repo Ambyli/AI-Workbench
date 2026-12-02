@@ -3783,12 +3783,13 @@
             },
             "calibrated": {
               "type": "object",
-              "description": "Which fast.calibration leaves are fitted, keyed by answer type, then a label's kind (fast.calibration's own nesting), plus `verify` (the box loop's fast verify)",
+              "description": "Which fast.calibration leaves are fitted, keyed by answer type, then a label's kind (fast.calibration's own nesting), plus `value` (always false: no leaf yet) and `verify` (the box loop's fast verify)",
               "additionalProperties": false,
               "required": [
                 "rating",
                 "hits",
                 "label",
+                "value",
                 "verify"
               ],
               "properties": {
@@ -3819,6 +3820,11 @@
                     }
                   }
                 },
+                "value": {
+                  "type": "boolean",
+                  "const": false,
+                  "description": "always false: a value answer's fast confidence (the probability of the whole written answer) is uncalibrated — fast.calibration has no value leaf yet (its form is left to its fitting step); shown like the other unfitted leaves"
+                },
                 "verify": {
                   "type": "boolean",
                   "description": "the box loop's fast verify readout's temperature (options.boxes.mode fast; not an answer type, so no escalate_below)"
@@ -3827,12 +3833,13 @@
             },
             "escalate_below": {
               "type": "object",
-              "description": "The 0-100 readout confidence under which an options.mode \"adaptive\" criterion on this entry escalates (its options.escalate_below wins), keyed by answer type, then a label's kind; every leaf is filled in at load (one the entry leaves out is the service default, 80). A fitted rating threshold holds for the default bands only.",
+              "description": "The 0-100 readout confidence under which an options.mode \"adaptive\" criterion on this entry escalates (its options.escalate_below wins), keyed by answer type, then a label's kind (a value answer's leaf beside them); every leaf is filled in at load (one the entry leaves out is the service default, 80). A fitted rating threshold holds for the default bands only.",
               "additionalProperties": false,
               "required": [
                 "rating",
                 "hits",
-                "label"
+                "label",
+                "value"
               ],
               "properties": {
                 "rating": {
@@ -3870,6 +3877,12 @@
                       "maximum": 100
                     }
                   }
+                },
+                "value": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "a value answer's written readout (the probability of the whole written answer)"
                 }
               }
             },
@@ -3950,7 +3963,8 @@
                   "string",
                   "boolean",
                   "array",
-                  "object"
+                  "object",
+                  "string_or_number"
                 ]
               },
               "description": {
@@ -5512,7 +5526,7 @@
             "number",
             "null"
           ],
-          "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
+          "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits, label or value answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
         },
         "hint": {
           "type": "string",
@@ -5538,7 +5552,7 @@
         },
         "answer": {
           "$ref": "#/$defs/answer_detail",
-          "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits or label)"
+          "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits, label or value)"
         },
         "mode": {
           "type": "string",
@@ -5546,7 +5560,7 @@
         },
         "escalation": {
           "type": "object",
-          "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's confidence (null when the readout was incomplete / capped; a label without a verdict — a choice / levels without pass.labels — its label's own probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, count, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict for a label without a verdict; `label` a label answer's label, `count` a hits answer's count, null otherwise) (present only when options.mode was 'adaptive')",
+          "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's confidence (null when the readout was incomplete / capped; a label without a verdict — a choice / levels without pass.labels — its label's own probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, count, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict for a label without a verdict; `label` a label answer's label, `count` a hits answer's count, null otherwise; a value answer's adds `value`, the value it read — null when not found or unreadable) (present only when options.mode was 'adaptive')",
           "additionalProperties": true
         },
         "escalations": {
@@ -5593,7 +5607,7 @@
             "number",
             "null"
           ],
-          "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
+          "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits, label or value answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
         },
         "hint": {
           "type": "string",
@@ -5609,7 +5623,7 @@
         },
         "answer": {
           "$ref": "#/$defs/answer_detail",
-          "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits or label)"
+          "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits, label or value)"
         },
         "mode": {
           "type": "string",
@@ -6110,7 +6124,7 @@
     },
     "answer_field": {
       "type": "object",
-      "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL`)",
+      "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL` / `VALUE_DETAIL`); kind string_or_number: a string or a number (a value answer's value, by its format)",
       "additionalProperties": false,
       "required": [
         "kind",
@@ -6124,7 +6138,8 @@
             "string",
             "boolean",
             "array",
-            "object"
+            "object",
+            "string_or_number"
           ]
         },
         "description": {
@@ -6176,7 +6191,7 @@
         "defaults": {
           "type": "object",
           "additionalProperties": true,
-          "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+          "description": "What resolve() fills in when unset (rating pass {min, marginal_min}, hits pass {min}, value {format}; a label's are its kinds')"
         },
         "rules": {
           "type": "array",
@@ -6195,7 +6210,7 @@
         "aggregate": {
           "type": "object",
           "additionalProperties": true,
-          "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
+          "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a value's {llm: any / any}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
         },
         "judging": {
           "type": "object",
@@ -6316,7 +6331,7 @@
       }
     },
     "llm_answer_entry": {
-      "description": "Holds for an llm criterion entry: its `options_used.answer` decides which keys its detail and every unit's carry — a hits or label answer's (`answer_llm_detail_keys`) or the rating's (`rating_llm_detail_keys`); and `detail.answer.type` (the criterion's and every unit's) is `options_used.answer.type`, a label's `detail.answer.kind` its `options_used.answer.kind`; only a hits answer sums (`no_sum_entry` otherwise)",
+      "description": "Holds for an llm criterion entry: its `options_used.answer` decides which keys its detail and every unit's carry — a hits, label or value answer's (`answer_llm_detail_keys`) or the rating's (`rating_llm_detail_keys`); and `detail.answer.type` (the criterion's and every unit's) is `options_used.answer.type`, a label's `detail.answer.kind` its `options_used.answer.kind`, a value's `detail.answer.format` its `options_used.answer.format`; only a hits answer sums (`no_sum_entry` otherwise), and a value never takes a mean",
       "if": {
         "required": [
           "options_used"
@@ -6335,7 +6350,8 @@
                   "type": {
                     "enum": [
                       "hits",
-                      "label"
+                      "label",
+                      "value"
                     ]
                   }
                 }
@@ -6684,6 +6700,312 @@
                     ],
                     "properties": {
                       "type": {
+                        "const": "value"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "detail": {
+                "properties": {
+                  "answer": {
+                    "properties": {
+                      "type": {
+                        "const": "value"
+                      }
+                    }
+                  }
+                }
+              },
+              "items": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "answer": {
+                          "properties": {
+                            "type": {
+                              "const": "value"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "options_used"
+            ],
+            "properties": {
+              "options_used": {
+                "required": [
+                  "answer"
+                ],
+                "properties": {
+                  "answer": {
+                    "required": [
+                      "format"
+                    ],
+                    "properties": {
+                      "format": {
+                        "const": "text"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "detail": {
+                "properties": {
+                  "answer": {
+                    "properties": {
+                      "format": {
+                        "const": "text"
+                      }
+                    }
+                  }
+                }
+              },
+              "items": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "answer": {
+                          "properties": {
+                            "format": {
+                              "const": "text"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "options_used"
+            ],
+            "properties": {
+              "options_used": {
+                "required": [
+                  "answer"
+                ],
+                "properties": {
+                  "answer": {
+                    "required": [
+                      "format"
+                    ],
+                    "properties": {
+                      "format": {
+                        "const": "number"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "detail": {
+                "properties": {
+                  "answer": {
+                    "properties": {
+                      "format": {
+                        "const": "number"
+                      }
+                    }
+                  }
+                }
+              },
+              "items": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "answer": {
+                          "properties": {
+                            "format": {
+                              "const": "number"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "options_used"
+            ],
+            "properties": {
+              "options_used": {
+                "required": [
+                  "answer"
+                ],
+                "properties": {
+                  "answer": {
+                    "required": [
+                      "format"
+                    ],
+                    "properties": {
+                      "format": {
+                        "const": "date"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "detail": {
+                "properties": {
+                  "answer": {
+                    "properties": {
+                      "format": {
+                        "const": "date"
+                      }
+                    }
+                  }
+                }
+              },
+              "items": {
+                "items": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "answer": {
+                          "properties": {
+                            "format": {
+                              "const": "date"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "a value takes any / worst / all only: never mean, never sum",
+          "if": {
+            "required": [
+              "options_used"
+            ],
+            "properties": {
+              "options_used": {
+                "required": [
+                  "answer"
+                ],
+                "properties": {
+                  "answer": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
+                        "const": "value"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "aggregate_used": {
+                "properties": {
+                  "pages": {
+                    "not": {
+                      "enum": [
+                        "mean",
+                        "sum"
+                      ]
+                    }
+                  },
+                  "documents": {
+                    "not": {
+                      "enum": [
+                        "mean",
+                        "sum"
+                      ]
+                    }
+                  }
+                }
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "properties": {
+                      "aggregate": {
+                        "properties": {
+                          "rule": {
+                            "not": {
+                              "enum": [
+                                "mean",
+                                "sum"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "options_used"
+            ],
+            "properties": {
+              "options_used": {
+                "required": [
+                  "answer"
+                ],
+                "properties": {
+                  "answer": {
+                    "required": [
+                      "type"
+                    ],
+                    "properties": {
+                      "type": {
                         "const": "hits"
                       }
                     }
@@ -6699,12 +7021,13 @@
       ]
     },
     "answer_detail_values": {
-      "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL): `type` hits | label, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed) with `calibrated` false; a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer)",
+      "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL / VALUE_DETAIL): `type` hits | label | value, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed) with `calibrated` false; a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer); a value's `format` text | number | date, `source` readout | stated, `value` null iff not `found` (a number a JSON number, a text a string, a date YYYY-MM-DD), a readout's `written_tokens` [{token, p}] (null for a stated answer)",
       "properties": {
         "type": {
           "enum": [
             "hits",
-            "label"
+            "label",
+            "value"
           ]
         },
         "confidence": {
@@ -6912,12 +7235,218 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "value"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "kind"
+                  ]
+                },
+                {
+                  "required": [
+                    "count"
+                  ]
+                },
+                {
+                  "required": [
+                    "label"
+                  ]
+                }
+              ]
+            },
+            "properties": {
+              "format": {
+                "enum": [
+                  "text",
+                  "number",
+                  "date"
+                ]
+              },
+              "source": {
+                "enum": [
+                  "readout",
+                  "stated"
+                ]
+              },
+              "written_tokens": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "token",
+                        "p"
+                      ],
+                      "properties": {
+                        "token": {
+                          "type": "string"
+                        },
+                        "p": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      }
+                    },
+                    "description": "a readout's written tokens, in order"
+                  }
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "description": "found ⇔ a value: null when it is not on the page",
+                "if": {
+                  "properties": {
+                    "found": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "found"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "value": {
+                      "type": "null"
+                    }
+                  }
+                }
+              },
+              {
+                "description": "a number is a JSON number; a text or a date a string",
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "number"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "description": "a date is ISO YYYY-MM-DD",
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "date"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "description": "a readout keeps its written tokens and states no default; a stated answer the reverse",
+                "if": {
+                  "properties": {
+                    "source": {
+                      "const": "readout"
+                    }
+                  },
+                  "required": [
+                    "source"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "written_tokens": {
+                      "type": "array"
+                    },
+                    "stated_defaulted": {
+                      "type": "null"
+                    },
+                    "written": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "written_tokens": {
+                      "type": "null"
+                    },
+                    "stated_defaulted": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            ]
+          }
         }
       ]
     },
     "answer_detail": {
-      "$comment": "generated from analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS — do not edit",
-      "description": "`detail.answer` — an llm hits or label answer, its shape picked by its `type`",
+      "$comment": "generated from analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS / VALUE_DETAIL_FIELDS — do not edit",
+      "description": "`detail.answer` — an llm hits, label or value answer, its shape picked by its `type`",
       "type": "object",
       "additionalProperties": true,
       "required": [
@@ -6927,7 +7456,8 @@
         "type": {
           "enum": [
             "hits",
-            "label"
+            "label",
+            "value"
           ]
         }
       },
@@ -6961,6 +7491,21 @@
           "then": {
             "$ref": "#/$defs/label_answer_detail"
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "value"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/value_answer_detail"
+          }
         }
       ]
     },
@@ -6980,7 +7525,8 @@
             "string",
             "boolean",
             "array",
-            "object"
+            "object",
+            "string_or_number"
           ]
         },
         "description": {
@@ -7057,7 +7603,7 @@
       }
     },
     "answer_llm_detail_keys": {
-      "description": "An llm detail (or null) of a hits or label answer (options.answer): `answer` in place of the rating's `hint` and `confidence` — in both shapes (`answer` is rebuilt, so a `mean` keeps it), its values within `answer_detail_values` (analysis.llm_eval.evaluate_with)",
+      "description": "An llm detail (or null) of a hits, label or value answer (options.answer): `answer` in place of the rating's `hint` and `confidence` — in both shapes (`answer` is rebuilt, so a `mean` keeps it), its values within `answer_detail_values` (analysis.llm_eval.evaluate_with)",
       "if": {
         "type": "null"
       },
@@ -7087,7 +7633,7 @@
       }
     },
     "unit_detail_values": {
-      "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up)",
+      "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up). A value unit or level (no distribution, no bands, no point): its `format` text | number | date, its `value` (null iff not `found`; a number a JSON number, a date YYYY-MM-DD) and `found`; a level's `rule` any | worst, its members' units of the same type and format",
       "allOf": [
         {
           "if": {
@@ -7499,11 +8045,264 @@
         },
         {
           "if": {
+            "properties": {
+              "type": {
+                "const": "value"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
             "not": {
-              "required": [
-                "rule"
+              "anyOf": [
+                {
+                  "required": [
+                    "distribution"
+                  ]
+                },
+                {
+                  "required": [
+                    "bands"
+                  ]
+                },
+                {
+                  "required": [
+                    "point"
+                  ]
+                }
               ]
-            }
+            },
+            "properties": {
+              "format": {
+                "enum": [
+                  "text",
+                  "number",
+                  "date"
+                ]
+              },
+              "rule": {
+                "enum": [
+                  "any",
+                  "worst"
+                ]
+              },
+              "units": {
+                "type": "object",
+                "additionalProperties": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/unit_detail"
+                    },
+                    {
+                      "$ref": "#/$defs/unit_detail_values"
+                    },
+                    {
+                      "properties": {
+                        "type": {
+                          "const": "value"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "allOf": [
+              {
+                "description": "found ⇔ a value: null when it is not on the page",
+                "if": {
+                  "properties": {
+                    "found": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "found"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "value": {
+                      "type": "null"
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "number"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "value": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "date"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+                        }
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "text"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "units": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "properties": {
+                          "format": {
+                            "const": "text"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "number"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "units": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "properties": {
+                          "format": {
+                            "const": "number"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "format": {
+                      "const": "date"
+                    }
+                  },
+                  "required": [
+                    "format"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "units": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "properties": {
+                          "format": {
+                            "const": "date"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "rule"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "properties": {
+                    "type": {
+                      "const": "value"
+                    }
+                  },
+                  "required": [
+                    "type"
+                  ]
+                }
+              }
+            ]
           },
           "then": {
             "required": [
@@ -7765,7 +8564,7 @@
       }
     },
     "unit_type_entry": {
-      "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) and a label's `kind` the option's kind; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `rule`, no `units`) — units.report / units.handed_up",
+      "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) a label's `kind` the option's kind and a value's `format` the option's format; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `rule`, no `units`) — units.report / units.handed_up",
       "allOf": [
         {
           "properties": {
@@ -8418,6 +9217,374 @@
                     }
                   }
                 }
+              },
+              {
+                "if": {
+                  "required": [
+                    "options_used"
+                  ],
+                  "properties": {
+                    "options_used": {
+                      "required": [
+                        "answer"
+                      ],
+                      "properties": {
+                        "answer": {
+                          "required": [
+                            "type"
+                          ],
+                          "properties": {
+                            "type": {
+                              "const": "value"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "unit": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "properties": {
+                                "type": {
+                                  "const": "value"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "aggregate": {
+                          "properties": {
+                            "units": {
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "type": {
+                                        "const": "value"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "detail": {
+                            "properties": {
+                              "unit": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "type": {
+                                        "const": "value"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "options_used"
+                  ],
+                  "properties": {
+                    "options_used": {
+                      "required": [
+                        "answer"
+                      ],
+                      "properties": {
+                        "answer": {
+                          "required": [
+                            "format"
+                          ],
+                          "properties": {
+                            "format": {
+                              "const": "text"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "unit": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "properties": {
+                                "format": {
+                                  "const": "text"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "aggregate": {
+                          "properties": {
+                            "units": {
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "format": {
+                                        "const": "text"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "detail": {
+                            "properties": {
+                              "unit": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "format": {
+                                        "const": "text"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "options_used"
+                  ],
+                  "properties": {
+                    "options_used": {
+                      "required": [
+                        "answer"
+                      ],
+                      "properties": {
+                        "answer": {
+                          "required": [
+                            "format"
+                          ],
+                          "properties": {
+                            "format": {
+                              "const": "number"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "unit": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "properties": {
+                                "format": {
+                                  "const": "number"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "aggregate": {
+                          "properties": {
+                            "units": {
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "format": {
+                                        "const": "number"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "detail": {
+                            "properties": {
+                              "unit": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "format": {
+                                        "const": "number"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "required": [
+                    "options_used"
+                  ],
+                  "properties": {
+                    "options_used": {
+                      "required": [
+                        "answer"
+                      ],
+                      "properties": {
+                        "answer": {
+                          "required": [
+                            "format"
+                          ],
+                          "properties": {
+                            "format": {
+                              "const": "date"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "then": {
+                  "properties": {
+                    "detail": {
+                      "properties": {
+                        "unit": {
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "properties": {
+                                "format": {
+                                  "const": "date"
+                                }
+                              }
+                            }
+                          ]
+                        },
+                        "aggregate": {
+                          "properties": {
+                            "units": {
+                              "additionalProperties": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "format": {
+                                        "const": "date"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "detail": {
+                            "properties": {
+                              "unit": {
+                                "anyOf": [
+                                  {
+                                    "type": "null"
+                                  },
+                                  {
+                                    "properties": {
+                                      "format": {
+                                        "const": "date"
+                                      }
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
               }
             ]
           },
@@ -8811,7 +9978,7 @@
     },
     "unit_detail": {
       "$comment": "generated from units.UNIT_DETAIL — do not edit",
-      "description": "`detail.unit` — the unit the verdict was judged from: a unit's point, its own distribution and bands; an aggregate level's rule and its result (handed up, its members' units under `units`) — its shape picked by its `type` (rating / hits / label)",
+      "description": "`detail.unit` — the unit the verdict was judged from: a unit's point, its own distribution and bands; an aggregate level's rule and its result (handed up, its members' units under `units`) — its shape picked by its `type` (rating / hits / label / value)",
       "type": "object",
       "additionalProperties": true,
       "required": [
@@ -8822,7 +9989,8 @@
           "enum": [
             "rating",
             "hits",
-            "label"
+            "label",
+            "value"
           ]
         }
       },
@@ -8871,8 +10039,134 @@
           "then": {
             "$ref": "#/$defs/label_unit_detail"
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "value"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "$ref": "#/$defs/value_unit_detail"
+          }
         }
       ]
+    },
+    "value_answer_detail": {
+      "$comment": "generated from analysis.llm_eval.VALUE_DETAIL_FIELDS — do not edit",
+      "type": "object",
+      "description": "`detail.answer` of an llm value answer (options.answer {type: value, format}): the value read off the page — text, a JSON number or an ISO date, null when not found — what the model wrote and how (a written readout's tokens, or stated); an aggregate's is the kept member's (any / worst / all)",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "format",
+        "value",
+        "written",
+        "found",
+        "confidence",
+        "source",
+        "written_tokens",
+        "stated_defaulted"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "value."
+        },
+        "format": {
+          "type": "string",
+          "description": "text | number | date — options.answer.format as resolved."
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ],
+          "description": "The value read: text — the string exactly as the model wrote it, only trimmed at both ends (symbols, composition and line breaks kept); number — a JSON number in plain notation, never an exponent (an int when whole, else a decimal equal to what was written); date — YYYY-MM-DD. Null when it is not on the page. At an aggregate level, the kept member's."
+        },
+        "written": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The answer exactly as the model wrote it, untrimmed: a readout's whole written text ('' for the empty answer that is not found), a stated answer's `value` (a JSON number as its plain decimal text). For a number it keeps what the JSON number cannot ('7.60'). Null when a stated answer wrote null."
+        },
+        "found": {
+          "type": "boolean",
+          "description": "The value is on the page — the verdict: PASS (score 10) when found, FAIL (score 1) when not."
+        },
+        "confidence": {
+          "type": "integer",
+          "description": "0-100. A readout: 100 × the probability of the whole written answer — the product of its written tokens' probabilities (`written_tokens`; the empty answer's too: its end token's), uncalibrated (no fast.calibration.value leaf yet); a stated answer: the stated number. At an aggregate level, the kept member's own."
+        },
+        "source": {
+          "type": "string",
+          "description": "readout | stated."
+        },
+        "written_tokens": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "A readout's written tokens in order — [{token, p}], each token's text and probability (rounded), the end token included where the server lists it (common.logprobs.written_tokens): the data `confidence` is the product of. Null for a stated answer."
+        },
+        "stated_defaulted": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "A stated answer's confidence was missing and made up (50); null for a readout."
+        }
+      }
+    },
+    "value_unit_detail": {
+      "$comment": "generated from units.UNIT_DETAIL['value'] — do not edit",
+      "type": "object",
+      "description": "`detail.unit` of a value unit or level",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "format",
+        "value",
+        "found"
+      ],
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "value."
+        },
+        "format": {
+          "type": "string",
+          "description": "text, number or date (options.answer.format)."
+        },
+        "value": {
+          "type": [
+            "string",
+            "number",
+            "null"
+          ],
+          "description": "The value read, as detail.answer.value stores it (text: a string; number: a JSON number in plain notation; date: YYYY-MM-DD); null when it is not on the page: a unit's own, or the kept member's."
+        },
+        "found": {
+          "type": "boolean",
+          "description": "Whether the value was on the page — the verdict (PASS when found, FAIL when not): a unit's own, or the kept member's (any: the first member that found it; worst / all: the first that did not)."
+        },
+        "rule": {
+          "type": "string",
+          "description": "The level's rule (any, worst — all is its alias): it kept a member, whose unit is in detail.aggregate.units. (present only when an aggregate level)"
+        },
+        "units": {
+          "type": "object",
+          "description": "This level's members' units, by member label, each as its level handed it up (nested the same way) — every member's own data, for a formula to be computed again. (present only when a level handed up to the next one (an entry of detail.aggregate.units))",
+          "additionalProperties": true
+        }
+      }
     }
   },
   "endpoints": {
@@ -9492,28 +10786,32 @@
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ]
                       },
                       "text": {
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ]
                       },
                       "cv": {
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ]
                       },
                       "detector": {
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ]
                       }
                     }
@@ -9526,7 +10824,8 @@
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ]
                       }
                     },
@@ -9549,7 +10848,8 @@
                     "required": [
                       "rating",
                       "hits",
-                      "label"
+                      "label",
+                      "value"
                     ],
                     "properties": {
                       "rating": {
@@ -9577,6 +10877,18 @@
                         }
                       },
                       "label": {
+                        "type": "array",
+                        "items": {
+                          "enum": [
+                            "any",
+                            "worst",
+                            "all",
+                            "mean",
+                            "sum"
+                          ]
+                        }
+                      },
+                      "value": {
                         "type": "array",
                         "items": {
                           "enum": [
@@ -9712,7 +11024,8 @@
                           "enum": [
                             "rating",
                             "hits",
-                            "label"
+                            "label",
+                            "value"
                           ]
                         },
                         "minItems": 1
@@ -9721,7 +11034,8 @@
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ],
                         "description": "What options.answer null means on it"
                       },
@@ -9746,7 +11060,8 @@
                           "enum": [
                             "rating",
                             "hits",
-                            "label"
+                            "label",
+                            "value"
                           ]
                         },
                         "minItems": 1
@@ -9755,7 +11070,8 @@
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ],
                         "description": "What options.answer null means on it"
                       },
@@ -9780,7 +11096,8 @@
                           "enum": [
                             "rating",
                             "hits",
-                            "label"
+                            "label",
+                            "value"
                           ]
                         },
                         "minItems": 1
@@ -9789,7 +11106,8 @@
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ],
                         "description": "What options.answer null means on it"
                       },
@@ -9814,7 +11132,8 @@
                           "enum": [
                             "rating",
                             "hits",
-                            "label"
+                            "label",
+                            "value"
                           ]
                         },
                         "minItems": 1
@@ -9823,7 +11142,8 @@
                         "enum": [
                           "rating",
                           "hits",
-                          "label"
+                          "label",
+                          "value"
                         ],
                         "description": "What options.answer null means on it"
                       },
@@ -9903,7 +11223,8 @@
                     "required": [
                       "rating",
                       "hits",
-                      "label"
+                      "label",
+                      "value"
                     ],
                     "properties": {
                       "rating": {
@@ -9923,16 +11244,23 @@
                         "additionalProperties": {
                           "$ref": "#/$defs/unit_field"
                         }
+                      },
+                      "value": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/unit_field"
+                        }
                       }
                     }
                   },
                   "answer": {
                     "type": "object",
-                    "description": "detail.answer's keys per answer type (an llm hits or label answer)",
+                    "description": "detail.answer's keys per answer type (an llm hits, label or value answer)",
                     "additionalProperties": false,
                     "required": [
                       "hits",
-                      "label"
+                      "label",
+                      "value"
                     ],
                     "properties": {
                       "hits": {
@@ -9942,6 +11270,12 @@
                         }
                       },
                       "label": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "$ref": "#/$defs/answer_field"
+                        }
+                      },
+                      "value": {
                         "type": "object",
                         "additionalProperties": {
                           "$ref": "#/$defs/answer_field"
@@ -9957,7 +11291,8 @@
                 "required": [
                   "rating",
                   "hits",
-                  "label"
+                  "label",
+                  "value"
                 ],
                 "properties": {
                   "rating": {
@@ -9967,6 +11302,9 @@
                     "$ref": "#/$defs/answer_type_entry"
                   },
                   "label": {
+                    "$ref": "#/$defs/answer_type_entry"
+                  },
+                  "value": {
                     "$ref": "#/$defs/answer_type_entry"
                   }
                 }

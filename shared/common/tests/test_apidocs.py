@@ -757,6 +757,23 @@ def test_from_output_spec():
         generate.field_schema(_Field("x", "list"))
 
 
+def test_a_string_or_number_kind_is_either_type():
+    """A value read as a string or as a number (the classifier's ``detail.answer.value``): the two
+    JSON types, plus null when nullable — never a nested list."""
+    plain = generate.field_schema(_Field("The value", "string_or_number"))
+    assert plain == {"type": ["string", "number"], "description": "The value"}
+    nullable = generate.field_schema(_Field("The value", "string_or_number", nullable=True))
+    assert nullable == {"type": ["string", "number", "null"], "description": "The value"}
+    out = generate.fields_object({"value": _Field("The value", "string_or_number", nullable=True)})
+    assert schemas.check_schema(out) == []
+    for ok in ("12 Main St", 7.6, 1200, None):
+        assert schemas.validate(out, {"value": ok}) == [], ok
+    assert schemas.validate(out, {"value": True}) != [] and schemas.validate(out, {"value": []}) != []
+    # The table is not shared state: a caller changing one schema's list never changes another's.
+    plain["type"].append("boolean")
+    assert generate.field_schema(_Field("x", "string_or_number"))["type"] == ["string", "number"]
+
+
 def test_from_result_and_detector_specs():
     result = SimpleNamespace(type="text", fields={"metric": _Field("Name", "string"), "value": _Field("N", "number")})
     out = generate.from_result_spec(result, source="analysis.text_eval")

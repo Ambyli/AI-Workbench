@@ -236,8 +236,8 @@ neither yet: the raw readout, escalating under 80):
 | `max_unseen_mass` | `0.02` (above 0, at most 1) | The **probability cap**. A token missing from the returned list is at most as probable as the smallest one listed, so what the missing labels hold is estimated as `unseen_bound = min(1 − coverage, (labels missing) × (smallest listed probability))`; at or above this value the readout is **capped**: the unit errors in mode `fast`, and mode `adaptive` escalates. A confident answer whose other labels simply fell off the list has a tiny estimate (about 6e-5 on a 19-way choice probed on the box) and stays far below it. It is a heuristic, not a guarantee: it counts one spelling per missing label, while the match accepts several (`3`, ` 3`, `[3`, `3.` …), each of which could sit just under the smallest listed probability; only `1 − coverage` is a hard ceiling. `0` is refused at load (every readout, even one listing all ten digits, would be capped) |
 | `strip_markers` | `[]` | Strings removed from the criterion name, the text layer and a label answer's labels and meanings ([§ Answers](#answers--optionsanswer)) — in a fast prompt only: chat-template markers that would turn thinking back on whatever `enable_thinking` says (`ai/jinja/qwen_fixed_chat_template.jinja` reads `<\|think_on\|>`, `<\|think_low\|>`, … in any user or system text; `<\|think_off\|>` only turns it off, so it is not listed). Removed repeatedly, so a marker split around another cannot reassemble |
 | `alphabet` | `A`-`Z` then `a`-`z` (52) | The readout letters a label answer's labels are listed with, in order ([§ Answers](#answers--optionsanswer)). Each must be ONE token on the model in the readout context, with little probability on its other-case twin (the readout matches in exact case) — both checked-in entries pass with the default (probed 2026-11-13). The entry's **`label_cap`** = min(its length, `top_logprobs` − 1): the most labels a label answer reads with one letter each (52 on `qwen3.8-solo`, 19 on `qwen3.5-4b`); above it the readout writes number codes. At least 2 characters, each once, no digit (digits are the fallback and the codes), whitespace or `[ ] ( ) . :` — an invalid one stops the container. Set it only for a model that splits a letter or leaks onto twins (e.g. the 26 capitals: `label_cap` 26) |
-| `calibration` | `{}` | Per answer type, then label kind — `{rating, hits, label: {yesno, choice, levels}}` — plus `verify`, each `{temperature, n, fitted_on, ground_truth}` (`label.yesno` also `bias`). For `rating` the digits' raw log-probabilities are scaled `p ∝ exp(logprob / temperature)` before the band is chosen, and the result's headline says `calibrated`; for `hits` a temperature over the ten digits of the one-digit path (never the number path); for `label.yesno` Platt scaling, `sigmoid(logit(p_yes) / temperature + bias)`; for `label.choice` / `.levels` a temperature over the listed letters; never on a number-code readout, nor on a debiased label answer (the mean of its two raw readouts — [§ Answers](#answers--optionsanswer), *Debias*); `verify` — the box loop's fast verify readout, no answer type and so no `escalate_below` — a temperature over its ten digits before the band rule reads P(score ≥ `CLASSIFIER_LLM_BBOX_VERIFY_PASS`) ([§ The LLM enforcement loop](#the-llm-enforcement-loop)). `{}` reports the raw readout. `bin/confidence_calibration.py --mode fast` fits and prints the `rating` one, and with `--answer yesno` / `choice` the `label.yesno` Platt / `label.choice` temperature ([§ Confidence](#confidence--measured-then-calibrated)); `bin/grounding_experiment.py --fit-verify` fits `verify` from the box-mode gate's records; `hits` and `label.levels` are not fitted yet. Re-fit after a model, prompt or template change |
-| `escalate_below` | `{}` (every leaf filled in at load with **80**) | The same nesting, `{rating, hits, label: {yesno, choice, levels}}`, each a 0-100 readout confidence under which an `options.mode: "adaptive"` criterion of that answer type (and label kind) on this entry escalates to the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)); the confidence is the readout's headline, after `calibration` (a debiased label answer: its raw mean, read against the same `label.<kind>` threshold). A criterion's `options.escalate_below` wins. A fitted `rating` threshold holds for the DEFAULT bands only: a rating criterion with its own pass block must send `options.escalate_below` under adaptive (a 400 otherwise). `GET /models` shows the values in force (`fast.escalate_below`). `0` escalates only an unreadable readout; `100` escalates every readout short of 100. Set it from the escalation curve `bin/confidence_calibration.py --mode fast` prints (it prints this beside the calibration — re-fit both together; `rating`, and with `--answer yesno` / `choice` that label kind's); a value outside 0-100 or a key other than those stops the container |
+| `calibration` | `{}` | Per answer type, then label kind — `{rating, hits, label: {yesno, choice, levels}}` — plus `verify`, each `{temperature, n, fitted_on, ground_truth}` (`label.yesno` also `bias`). For `rating` the digits' raw log-probabilities are scaled `p ∝ exp(logprob / temperature)` before the band is chosen, and the result's headline says `calibrated`; for `hits` a temperature over the ten digits of the one-digit path (never the number path); for `label.yesno` Platt scaling, `sigmoid(logit(p_yes) / temperature + bias)`; for `label.choice` / `.levels` a temperature over the listed letters; never on a number-code readout, nor on a debiased label answer (the mean of its two raw readouts — [§ Answers](#answers--optionsanswer), *Debias*); `verify` — the box loop's fast verify readout, no answer type and so no `escalate_below` — a temperature over its ten digits before the band rule reads P(score ≥ `CLASSIFIER_LLM_BBOX_VERIFY_PASS`) ([§ The LLM enforcement loop](#the-llm-enforcement-loop)). `{}` reports the raw readout. `bin/confidence_calibration.py --mode fast` fits and prints the `rating` one, and with `--answer yesno` / `choice` the `label.yesno` Platt / `label.choice` temperature ([§ Confidence](#confidence--measured-then-calibrated)); `bin/grounding_experiment.py --fit-verify` fits `verify` from the box-mode gate's records; `hits` and `label.levels` are not fitted yet; a value answer has no leaf at all yet (`calibration.value` is refused — its fast confidence is the raw probability of the whole written answer, and the form a fitted leaf takes is left to its fitting step). Re-fit after a model, prompt or template change |
+| `escalate_below` | `{}` (every leaf filled in at load with **80**) | The same nesting plus `value` (a value answer's written readout), `{rating, hits, label: {yesno, choice, levels}, value}`, each a 0-100 readout confidence under which an `options.mode: "adaptive"` criterion of that answer type (and label kind) on this entry escalates to the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)); the confidence is the readout's headline, after `calibration` (a debiased label answer: its raw mean, read against the same `label.<kind>` threshold). A criterion's `options.escalate_below` wins. A fitted `rating` threshold holds for the DEFAULT bands only: a rating criterion with its own pass block must send `options.escalate_below` under adaptive (a 400 otherwise). `GET /models` shows the values in force (`fast.escalate_below`). `0` escalates only an unreadable readout; `100` escalates every readout short of 100. Set it from the escalation curve `bin/confidence_calibration.py --mode fast` prints (it prints this beside the calibration — re-fit both together; `rating`, and with `--answer yesno` / `choice` that label kind's); a value outside 0-100 or a key other than those stops the container |
 | `prefill` | absent (`null` — no number path) | Present only on an entry whose server continues a prefilled assistant message, set ONLY after the box probe passed for that entry (ZT-603 phase 3b): a fast hits count on it ALWAYS writes the number out, and each digit branch the model did not write is resolved by a short **continuation readout** — the same prompt plus `{"role": "assistant", "content": <the branch's exact text>}` ([§ Answers](#answers--optionsanswer), *Hits*). `{extra_body, min_mass, max_calls, end_tokens}`: `extra_body` the body keys that make the server continue the message (default `{continue_final_message: true, add_generation_prompt: false}` — vLLM and llama.cpp both take them; reserved, so neither `fast.extra_body` nor the entry's `extra_body` may set them), `min_mass` (`0.005`, above 0 and under `max_unseen_mass`) the branch probability under which a branch is not followed, `max_calls` (`8`, at least 1) the continuations per unit, `end_tokens` (`<\|im_end\|>`, `<\|endoftext\|>`) the token texts that end a written number besides an empty or whitespace-only token. `prefill: {}` takes the defaults. Without it a hits count reads ONE digit (0-9, "9 or more"), and a count that needs more is a 400 at submit (`GET /models` → `fast.prefill`) |
 
 The readout is read where the entry's `confidence.logprobs.entries_path` /
@@ -1282,6 +1282,72 @@ naming a `score: false` criterion, `score: false` on a criterion with no
 geometry or on text-only documents) is a 400 again there, and a queued job
 carrying one fails when it runs — roll back with the queue empty or near it.
 
+**The `value` answer type, and `hint` belongs to the rating alone** (ZT-603,
+before phase 7 — [§ Values](#values--read-off-the-page)). Code only: no env
+var, no `models.yaml` value to set (only its header comment changed; every entry's `fast.escalate_below.value` is
+filled at load with the default, 80), no vLLM change, no payload-schema bump
+(`schema: 6`) and no result `schema_version` bump (it stays **3**: a new
+answer type is additive). `make build classifier && make up classifier` (a
+recreate). New: `options.answer: {"type": "value", "format": "text" | "number"
+| "date"}` on an llm criterion — the value the criterion names, read off the
+page, reported as `detail.answer.value` (PASS when found, FAIL when not). Fast,
+it is a written answer, and not found is an EMPTY one — the model ends its
+answer at once (the end token alone, its probability listed): `value` `null`,
+`written` `""`, FAIL; there is no sentinel word, so a model that writes "not
+found" anyway has written text (found, as text). An empty answer with no listed
+token probability is never read (a unit error in fast, an escalation in
+adaptive). Changes:
+
+* **New (additive)**: the `value` answer type — its `detail.answer` /
+  `detail.unit` shapes (`$defs.value_answer_detail`, `value_unit_detail`);
+  `GET /answer-types` → `types.value`, `result.unit.value`,
+  `result.answer.value` and `criterion_types.llm.types` + `value`; `GET
+  /criterion-types` → `answer.types.llm`, `answer.rules.value`,
+  `aggregate.defaults["llm (value)"]`; `GET /models` → every fast entry's
+  `fast.escalate_below.value` (80 unless set) and `fast.calibrated.value`
+  (always `false`: no calibration leaf yet). A schema consumer with a CLOSED
+  enum of answer types (`hits`, `label`, …), unit types or calibrated /
+  escalate_below keys sees a new member.
+* **Breaking — `hint` is the rating's alone.** `options.hint` now defaults to
+  unset (`null`) and `resolve()` fills `auto` for a rating only. ANY `hint` —
+  `auto` included — on a hits, label or value answer is a 400 (`options: hint
+  'auto' picks a rating's 1-10 rubric, and a label yesno answer
+  (options.answer) has none; drop hint`; was: `auto` accepted and ignored).
+  A typed answer's `options_used` carries no `hint` (was `"hint": "auto"`),
+  and every request echo (`result.request.criteria[].options.hint`) shows
+  `null` where none was sent (was `"auto"`). A rating's `options_used.hint` is
+  unchanged (`auto` when unset). `GET /answer-types` →
+  `types.{hits,label,value}.allows.hint` (and each label kind's) read *no —
+  hint picks a rating's 1-10 rubric, which this answer has none of; any hint
+  (auto included) is a 400*. route-policy sends `hint: presence` on ratings
+  only — unaffected.
+* **Drain hits / label jobs first.** A hits or label criterion queued by the
+  previous container was dumped with `hint: "auto"`, which this version
+  refuses when the worker re-validates it — such a job fails at run. Deploy
+  with the queue empty of typed-answer jobs (route-policy's are ratings).
+  `from_job` on an OLD job with hits / label criteria answers 409 (*… do not
+  validate on this container …*) where it answered the 400
+  `FROM_JOB_ANSWER` — either way not copyable.
+* **Reworded** (wording only): `TEXT_ANSWER_TYPE_REFUSED` (now names the type
+  and why — label: *a deterministic search has no label distribution*, value:
+  *… reads no value off the page*), `ANSWER_HINT_REFUSED`,
+  `ANSWER_BOXES_REFUSED` (a value locates where it was found),
+  `REFERENCE_REFUSES_ANSWER` / `FROM_JOB_ANSWER` (*hits / label / value*),
+  `ANSWER_TYPE_UNKNOWN`'s list (*rating, hits, label or value*),
+  `CRITERION_ACCEPTS["llm"]`, the `options.answer` and `options.hint` field
+  descriptions, `MODE_FAST_SUMMARY` and the `options.mode` description.
+* Every request that sends no `value` and no `hint` on a typed answer is
+  answered as before — prompts, bodies and results (every hash pin passes
+  unchanged) — but for the typed answers' `options_used` / echo `hint` above.
+* **The Operations Assistant** (ZT-526) should move its value-reading
+  criteria to `value` ([§ Values → Moving the Operations Assistant
+  over](#moving-the-operations-assistant-over)); its rating criteria are
+  unaffected, and it must stop sending `hint` beside any typed answer.
+
+**Rolling BACK** needs only a rebuild; a queued `value` job fails at run
+there (an unknown answer type), and a hits / label criterion sent without
+`hint` echoes `"auto"` again.
+
 ---
 
 ## Documents
@@ -1699,12 +1765,15 @@ other units:
 {"type": "label", "kind": "levels", "point": "readable",
  "distribution": {"unreadable": 0.02, "partly readable": 0.1, "readable": 0.6, "crisp": 0.28},
  "bands": {"PASS": 0.88, "FAIL": 0.12}}
+{"type": "value", "format": "number", "value": 1200, "found": true}
+{"type": "value", "format": "date", "value": null, "found": false}
 ```
 
 | Key | Meaning |
 |---|---|
-| `type` | The answer type: `rating` (llm, text rating, cv, detector), `hits` or `label` — always `options_used.answer.type` (cv / detector: `rating`) |
+| `type` | The answer type: `rating` (llm, text rating, cv, detector), `hits`, `label` or `value` — always `options_used.answer.type` (cv / detector: `rating`) |
 | `kind` | A label's kind (`yesno` \| `choice` \| `levels`) |
+| `format` / `value` / `found` | A value's whole unit — its format, the value read (as `detail.answer.value` stores it; `null` when not found) and whether it was found (the verdict's one input). A value has no `point`, `distribution` or `bands`: nothing about it is measured beyond its answer (`detail.answer` keeps how it was read) |
 | `point` | What the verdict was judged from: a rating's score (unrounded), a hits count, a label's text (with a verdict: the most probable label on the verdict's side; without: the most probable) |
 | `censored` | Hits: the point is a lower bound — a readout's "C or more" bucket ("9 or more") |
 | `best_ratio` | Text hits: the best match's similarity ratio (0-1; a literal or regex match 1 or 0) — the rubric's second input beside the count, so a text hits verdict is read again from the unit alone; stored to 4 decimals on its side of `fuzzy_threshold` and of the near-miss floor |
@@ -1719,7 +1788,9 @@ or a sum's; a mean / sum is censored when any member is; text adds
 `best_ratio`, the kept member's or the members' highest), and for a label
 `{type, kind, point, distribution, bands, rule}` — the distribution and
 P(pass) its rule read: the kept member's own under `any` / `worst`, the
-members' mixture under `mean`. No level combines distributions or
+members' mixture under `mean`; a value `{type, format, value, found, rule}`
+— the kept member's (`any`: the first that found it, `worst` / `all`: the
+first that did not). No level combines distributions or
 probabilities beyond that: a rating or hits level carries no distribution
 and no `bands` of its own.
 
@@ -1825,7 +1896,7 @@ come from the **aggregated** criterion results (`analysis/weighting.py`):
   default bands** — the piecewise-linear map of its own pass block's bands
   onto PASS 7-10, MARGINAL 4-7 and FAIL 1-4 — times its weight. At the
   default block (every cv and detector criterion, and every rating without a
-  pass block) that is the score itself, and so it is for a hits or label
+  pass block) that is the score itself, and so it is for a hits, label or value
   score (10 / 1) and a text rubric's 1-6. A criterion with `pass.min` 9 that
   scored 8 is MARGINAL, and contributes 6.4 — inside the default MARGINAL
   band, never a PASS-band 8.
@@ -1938,7 +2009,7 @@ in `options`:
 
 | `type` | `options`, with defaults |
 |---|---|
-| `llm` | `hint` (`quality` \| `presence` \| `auto`, default `auto`), `boxes` (default off — the [bounding-box loop](#the-llm-enforcement-loop): `true` ≡ `{}`, every default, or an object of the loop's own settings — `mode` (`reasoned` \| `fast`, unset = `reasoned`), `max_attempts` (default and cap `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`; may be lowered, never raised), `refine` (`grid` \| `marks`), `verify_partial` (bool), `verify_min_span` (0–1), each unset = the service default (off); `false` / absent = no loop; refused with hint `quality` — see [§ The box loop's options](#the-box-loops-options--per-criterion)), `ocr` (`auto` \| `always` \| `never`, default `auto` — the text layer sent with the prompt), `reference` (the criterion is guided by the request's references only with it: `true` ≡ `{}` the defaults, or `{criterion, combine, boxes}` — its `boxes` the loop's reference settings — [§ References](#references); only with `references`), `model` (a registry id from `GET /models`; default: the request's `model`, else the registry default — [§ Models](#models)), `mode` (`reasoned` \| `fast` \| `adaptive`; default `null` = `reasoned` — `fast` is a one-token readout on a model with a `fast` block, [§ Fast mode](#fast-mode--a-one-token-readout); `adaptive` is that readout, escalated to the escalation model's reasoned call when unsure, [§ Adaptive mode](#adaptive-mode--escalate-when-unsure)), `escalate_below` (0–100, `adaptive` only; default `null` = the model's `fast.escalate_below.<answer type>[.<label kind>]`), `answer` (default `null` = the 1-10 rating at the default bands; or `{"type": "rating", "pass": {"min", "marginal_min"}}` — its own PASS / MARGINAL lines; `{"type": "hits", …}` — a count; `{"type": "label", "kind": "yesno" \| "choice" \| "levels", …}` — one label; judged by its pass block (a choice / levels without one has no verdict), in any mode — [§ Answers](#answers--optionsanswer)), `aggregate` |
+| `llm` | `hint` (`quality` \| `presence` \| `auto` — a rating's rubric; default `null`, which a rating resolves to `auto`; any hint on a hits, label or value answer is a 400), `boxes` (default off — the [bounding-box loop](#the-llm-enforcement-loop): `true` ≡ `{}`, every default, or an object of the loop's own settings — `mode` (`reasoned` \| `fast`, unset = `reasoned`), `max_attempts` (default and cap `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`; may be lowered, never raised), `refine` (`grid` \| `marks`), `verify_partial` (bool), `verify_min_span` (0–1), each unset = the service default (off); `false` / absent = no loop; refused with hint `quality` — see [§ The box loop's options](#the-box-loops-options--per-criterion)), `ocr` (`auto` \| `always` \| `never`, default `auto` — the text layer sent with the prompt), `reference` (the criterion is guided by the request's references only with it: `true` ≡ `{}` the defaults, or `{criterion, combine, boxes}` — its `boxes` the loop's reference settings — [§ References](#references); only with `references`), `model` (a registry id from `GET /models`; default: the request's `model`, else the registry default — [§ Models](#models)), `mode` (`reasoned` \| `fast` \| `adaptive`; default `null` = `reasoned` — `fast` is a one-token readout on a model with a `fast` block, [§ Fast mode](#fast-mode--a-one-token-readout); `adaptive` is that readout, escalated to the escalation model's reasoned call when unsure, [§ Adaptive mode](#adaptive-mode--escalate-when-unsure)), `escalate_below` (0–100, `adaptive` only; default `null` = the model's `fast.escalate_below.<answer type>[.<label kind>]`), `answer` (default `null` = the 1-10 rating at the default bands; or `{"type": "rating", "pass": {"min", "marginal_min"}}` — its own PASS / MARGINAL lines; `{"type": "hits", …}` — a count; `{"type": "label", "kind": "yesno" \| "choice" \| "levels", …}` — one label; `{"type": "value", "format": "text" \| "number" \| "date"}` — the value read off the page (PASS when found); judged by its pass block (a choice / levels without one has no verdict), in any mode — [§ Answers](#answers--optionsanswer)), `aggregate` |
 | `text` | `pattern` (default: the name; max 500 characters), `match` (`contains` default \| `exact` \| `regex` \| `fuzzy`), `case_sensitive` (`false`), `fuzzy_threshold` (`0.85`, 0–1), `ocr` (`auto`), `scope` (`page` default \| `document` — [text across pages](#text-across-pages--scope-document)), `aggregate`, `answer` (default `null` = hits, `pass.min` 1; or `{"type": "hits", "pass": {"min": N}}` — N 1 to `CLASSIFIER_HITS_CAP` (1000), the matches it needs to PASS; or `{"type": "rating"}` — how close its best match comes, 1-10 — [§ `text` criteria](#text-criteria)) |
 | `cv` | `fallback` (`detector` \| `llm`) — what answers when no OpenCV detector matches the name. Default: `detector` when `DETECTOR_URL` is configured on this container, `llm` otherwise. `reference` and `model` (only when the llm fallback is what answers — `model` picks the fallback's registry model). `aggregate` |
 | `detector` | `threshold` (0–1, default `DETECTOR_MIN_SCORE`), `aggregate` |
@@ -2036,11 +2107,12 @@ nothing is queued:
   12 000 characters together, a repeated label), a `pass.labels` that names
   an unknown label, one twice, every label or none; a `choice` / `levels`
   without `pass.labels` under `score: true` (no verdict to count), `up_to`
-  under `pass.min` or with a `mean` level; `hint` `quality` / `presence` with
-  a hits or label answer,
-  or `boxes` on hits or a `choice` / `levels`; `label` or `up_to` on a
-  `text` criterion, `options.answer` on a `detector` / `cv` one; a rule its
-  answer type does not take (`sum` on a rating or a label; a `choice`
+  under `pass.min` or with a `mean` level; any `hint` (`auto` included) with
+  a hits, label or value answer,
+  or `boxes` on hits or a `choice` / `levels`; `label`, `value` or `up_to` on a
+  `text` criterion, `options.answer` on a `detector` / `cv` one; a value's
+  `pass`, an unknown `format` or `debias`; a rule its
+  answer type does not take (`sum` on a rating, a label or a value, `mean` on a value; a `choice`
   without `pass.labels` with `any` / `worst` / `all`); `options.reference` on a hits or
   label answer; `mode: "adaptive"` on a rating with its own pass block and
   no `options.escalate_below`; and, in fast / adaptive, a label the readout
@@ -2079,7 +2151,7 @@ part of the identity in that form; the criterion type's null resolution
 
 | `type` | Answered by | Cost |
 |---|---|---|
-| `llm` | One vision-model call per item — that page's image + its text layer, the rubric for its `hint`. With `options.boxes` the enforcement loop runs after, on that page. Guided by [references](#references), one call per example group instead. With `options.mode: "fast"`, one one-token readout per item instead ([§ Fast mode](#fast-mode--a-one-token-readout)); with `"adaptive"`, that readout and — only when it is unsure — one reasoned call on the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)). With a hits or label `options.answer`, a count or one label instead of a 1-10 score ([§ Answers](#answers--optionsanswer)) | 1 call per item (adaptive: 1, or 2 when it escalates; a fast hits count on a model with `fast.prefill`: + up to `fast.prefill.max_calls` short continuations; + up to 4 per loop attempt (5 with `boxes.mode` fast and `verify_partial`); guided: `max(#PASS-side, #FAIL)` examples) |
+| `llm` | One vision-model call per item — that page's image + its text layer, the rubric for its `hint`. With `options.boxes` the enforcement loop runs after, on that page. Guided by [references](#references), one call per example group instead. With `options.mode: "fast"`, one one-token readout per item instead ([§ Fast mode](#fast-mode--a-one-token-readout)); with `"adaptive"`, that readout and — only when it is unsure — one reasoned call on the escalation model ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)). With a hits, label or value `options.answer`, a count or one label instead of a 1-10 score ([§ Answers](#answers--optionsanswer)) | 1 call per item (adaptive: 1, or 2 when it escalates; a fast hits count on a model with `fast.prefill`: + up to `fast.prefill.max_calls` short continuations; + up to 4 per loop attempt (5 with `boxes.mode` fast and `verify_partial`); guided: `max(#PASS-side, #FAIL)` examples) |
 | `text` | `common.documents.match_text` over its text layer (native or OCR'd) — its hits, or how close its best match comes ([§ `text` criteria](#text-criteria)) | none |
 | `cv` | A registered OpenCV detector on the working image (in a worker thread). With no match, its `fallback`: the detector (scored from boxes) or the llm (default llm options: hint `auto`, no boxes, ocr `auto`). `method` says which answered, and `reason` says a fallback was used | none, or the fallback's |
 | `detector` | The open-vocabulary detector service, one call per item with the name as the label, scored from the boxes | one detector call per item |
@@ -2184,8 +2256,9 @@ presence 9 / 4 / 0), so its score and verdict use these same thresholds —
 A rating with its own pass block (`options.answer.pass`) is asked the same
 rubric — the prompts do not move — and judged by its own lines. A hits or
 label answer has no rubric: a count is asked as a count, a label by its list
-and meanings; `hint` `quality` / `presence` is a 400 on it (`auto`, the
-default, is ignored), and it is judged PASS / FAIL by its pass block
+and meanings, a value by its format; ANY `hint` is a 400 on it (`auto`
+included — unset, `options_used` carries no `hint`; on a rating, unset is
+`auto`), and it is judged PASS / FAIL by its pass block (a value: found)
 ([§ Answers](#answers--optionsanswer)).
 
 ### Built-in `cv` detector names
@@ -2257,7 +2330,7 @@ every type, so the headline number reads the same whatever ran:
 
 | Type | `metric` | `value` is | Other `detail` keys |
 |---|---|---|---|
-| `llm` | `score` | the model's score (a hits or label answer's is 10 / 1; **null** for a label choice / levels without `pass.labels`, which has no verdict) | `hint`, `model`, `image_sent`, `text_sent`, `confidence` (below) — under `adaptive`, of the call that answered; a hits or label `options.answer` has `answer` ([§ Answers](#answers--optionsanswer)) in place of `hint` and `confidence`, which are the 1-10 rating's; `mode` (`reasoned` \| `fast` — under `adaptive`, `fast` when the readout stood, `reasoned` when it escalated) only when `options.mode` was sent; `escalation` (the page's) and `escalations` (the tally over every page the result covers — "escalated on 2 of 5 pages") only under `options.mode: "adaptive"` ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)); `reference` when the request listed references (below) |
+| `llm` | `score` | the model's score (a hits, label or value answer's is 10 / 1; **null** for a label choice / levels without `pass.labels`, which has no verdict) | `hint`, `model`, `image_sent`, `text_sent`, `confidence` (below) — under `adaptive`, of the call that answered; a hits, label or value `options.answer` has `answer` ([§ Answers](#answers--optionsanswer)) in place of `hint` and `confidence`, which are the 1-10 rating's; `mode` (`reasoned` \| `fast` — under `adaptive`, `fast` when the readout stood, `reasoned` when it escalated) only when `options.mode` was sent; `escalation` (the page's) and `escalations` (the tally over every page the result covers — "escalated on 2 of 5 pages") only under `options.mode: "adaptive"` ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)); `reference` when the request listed references (below) |
 | `text` | `count` | `detail.count`, the hits | the match record above; `scope`, `separator`, `items_with_hits` with `scope: "document"` |
 | `detector` | `best_score` | `detail.best_score` | `detector_matches`, `min_score` |
 | `cv` | per detector | `detail.measurements[metric]` | `detector`, `measurements`, `thresholds`, `parameters`, `state`, `image` — keys per detector in `GET /cv-detectors` |
@@ -2271,7 +2344,7 @@ A `cv` criterion answered by its `fallback` has the `llm` or `detector`
 shape; `method` says which. An errored or skipped criterion has `detail: null`.
 
 **`detail.reference`** — on every llm-answered unit with `options.reference`
-in a request that listed `references` (and on a fast, adaptive, hits or label
+in a request that listed `references` (and on a fast, adaptive, hits, label or value
 one, which references never guide: `applied: false` with a note; a criterion
 without `options.reference` has none), declared once as `REFERENCE_FIELD` on
 the llm type's spec
@@ -2295,7 +2368,7 @@ has it too, through the llm shape:
 
 `applied: false` (empty `examples` / `calls`, a `note` saying why — no matching
 reference, an empty `auto` pool, a failed selection, or a fast, adaptive,
-hits or label criterion, which references never guide) when the criterion
+hits, label or value criterion, which references never guide) when the criterion
 scored without an example. `examples[].call` is the call it was
 shown in (`null` past the call cap); `calls[].images` counts the candidate.
 `detail.reference` is **not** a stable key: under `mean` it is only in
@@ -2304,7 +2377,7 @@ shown in (`null` past the call cap); `calls[].images` counts the candidate.
 verdict (`null` when its model measures nothing — see `detail.confidence`).
 
 **`detail.confidence`** — on every llm-answered unit that answers the 1-10
-rating (a hits or label answer's measurement is its `detail.answer` and
+rating (a hits, label or value answer's measurement is its `detail.answer` and
 `detail.unit` — [§ Answers](#answers--optionsanswer)): how sure the model was,
 MEASURED the way its `models.yaml` entry's `confidence.method` says
 (`llm/confidence.py`; [§ Confidence](#confidence--measured-then-calibrated)):
@@ -2382,7 +2455,7 @@ where the aggregator emits it ([`API_SCHEMAS.md`](API_SCHEMAS.md)).
 
 A **rebuilt** key (`rebuilt: true` in [`GET /criterion-types`](#get-criterion-types);
 today every type's `unit`, an adaptive `llm` criterion's `escalations` and
-a hits or label answer's `answer`) is rebuilt from EVERY
+a hits, label or value answer's `answer`) is rebuilt from EVERY
 counted member at every level, under every rule — never copied from the
 chosen or the first member — so a criterion over five pages reads
 "escalated on 2 of 5 pages" whichever page `any` / `worst` picked
@@ -2416,8 +2489,8 @@ produces it, and register it under the key its consumers look it up by.
   also listed once in `result_specs._DECLARING_MODULES`.
 - `detail.reference` is ONE shared declaration, `REFERENCE_FIELD` in
   `analysis/result_specs.py`, listed on `LLM_RESULT` only.
-- A hits or label answer's `detail.answer` is declared once per type,
-  `HITS_DETAIL` / `LABEL_DETAIL` in `llm/answers.py` beside the code that
+- A hits, label or value answer's `detail.answer` is declared once per type,
+  `HITS_DETAIL` / `LABEL_DETAIL` / `VALUE_DETAIL` in `llm/answers.py` beside the code that
   produces it (the readout, the stated answer, the aggregate's); `LLM_RESULT`'s
   `answer` field references it (`FieldSpec.ref`, the generated
   `$defs.answer_detail` — a union on `type`), and each answer type is
@@ -2527,14 +2600,14 @@ and adaptive criteria, and `from_job` (below) drops `options.mode` /
 `options.escalate_below` and re-scores such a criterion reasoned — unless
 the job's adaptive unit escalated, whose answer is a reasoned one.
 
-**References never guide a hits or label answer** (`options.answer` hits /
-label, [§ Answers](#answers--optionsanswer)), in any mode: a reference
+**References never guide a hits, label or value answer** (`options.answer` hits /
+label / value, [§ Answers](#answers--optionsanswer)), in any mode: a reference
 records reasoned 1-10 answers, and its expected answer becomes a caption in
 later prompts. Explicit and `auto` references skip such a criterion
 (`detail.reference.applied: false`, note *a label answer (options.answer) is
 not guided by references: a reference records reasoned 1-10 answers*),
 `options.reference` on one is a 400, `POST /references` refuses explicit
-hits / label criteria, and `from_job` without `criteria` on a job with such
+hits / label / value criteria, and `from_job` without `criteria` on a job with such
 criteria is a 400 (below). Hits and label answers in references are a later
 phase. **A rating with its own pass block is guided**: every stored verdict
 the model or the loop sees — an example's caption, its PASS / FAIL side
@@ -2570,7 +2643,7 @@ JSON, or multipart parsed into the same model (`api.reference_schemas.ReferenceR
 |---|---|
 | `document` + `page` | The example page: base64, URL (SSRF-checked, fetched at submit) or — refused — inline text. A JPEG/PNG/HEIC/HEIF/AVIF photo or an SVG (page `0`), or page `page` (0-based, default 0) of a PDF. `.txt` / `.docx` are a 400: a reference is shown to the model as an image |
 | `from_job` + `from_job_item` | **Instead of a document**: save item `from_job_item` (default 0) of a completed `/assess` job — see below |
-| `criteria` | The same `CriterionInput` list as `/assess` (the same cross-criterion rules). Required with `document`; with `from_job`, omitted means the job's own. `options.reference` is refused here — a reference's own criteria are never guided — and so is `options.mode: "fast"` or `"adaptive"`, and a hits or label `options.answer`: a reference records reasoned 1-10 answers (its expected answer becomes a caption in later prompts) — a rating with its own pass block is accepted. A criterion's `key` is stored with it and is how keyed `/assess` criteria find it ([§ matching order](#how-a-criterion-finds-its-examples--the-matching-order)); keys are **unique within a reference** (case-insensitive — a 400 naming both criteria), though they may repeat on `/assess` |
+| `criteria` | The same `CriterionInput` list as `/assess` (the same cross-criterion rules). Required with `document`; with `from_job`, omitted means the job's own. `options.reference` is refused here — a reference's own criteria are never guided — and so is `options.mode: "fast"` or `"adaptive"`, and a hits, label or value `options.answer`: a reference records reasoned 1-10 answers (its expected answer becomes a caption in later prompts) — a rating with its own pass block is accepted. A criterion's `key` is stored with it and is how keyed `/assess` criteria find it ([§ matching order](#how-a-criterion-finds-its-examples--the-matching-order)); keys are **unique within a reference** (case-insensitive — a 400 naming both criteria), though they may repeat on `/assess` |
 | `breakdown` | `{name: {score, verdict?, reason?}}` — the answer key. `verdict` is optional and must be the score's (`score 3` with `verdict PASS` is a 400). A `score: false` criterion takes one like any other. A name left out is classified by the creation job |
 | `regions` | `{name: [{"box": [x1, y1, x2, y2]} \| {"polygon": [[x, y], …]}]}` — where. A name left out is **located** by the creation job; `[]` means **the whole page** is the example |
 | `region_units` | `px` (default — ORIGINAL page pixels, after EXIF rotation; one pixel of overshoot is tolerated and clamped) \| `grid` (0–1000 on both axes; recommended for a PDF page, whose pixel size depends on `CLASSIFIER_PDF_RENDER_DPI`) |
@@ -2619,9 +2692,9 @@ are still copied — and so are a `boxes.mode: "fast"` loop's, exactly as a
 reasoned loop's: a fast box is a location like any other (it then guides
 later REASONED loops — a fast loop is never shown examples). An adaptive unit that escalated (and is `ok`) answered by
 the escalation model's reasoned call, and is copied like any reasoned answer.
-**A job with hits or label criteria** (`options.answer` hits / label) cannot
+**A job with hits, label or value criteria** (`options.answer` hits / label / value) cannot
 hand its criteria down: `from_job` without `criteria` is a 400 (*job 'j' has
-hits / label criteria ['X'] (options.answer), and a reference records
+hits / label / value criteria ['X'] (options.answer), and a reference records
 reasoned 1-10 answers; send criteria explicitly, without them*). With
 explicit `criteria` the job's hits and label answers are never copied — such
 a criterion and a rating one with the same name are different questions, as
@@ -2641,7 +2714,7 @@ box modes conflict when inherited together.
 
 | Status | When |
 |---|---|
-| 400 | Any malformed input — both or neither of `document` / `from_job`; `page` with `from_job` or `from_job_item` with `document`; `criteria` missing with `document`; a criterion rule; a top-level `mode` (JSON or a multipart field — as on `/assess`); an explicit criterion with `options.mode: "fast"` or `"adaptive"` (*options.mode 'fast' on ['X']: a reference records reasoned 1-10 answers …*) or with a hits or label `options.answer` (*options.answer hits / label on ['X']: a reference records reasoned 1-10 answers …*); `from_job` without `criteria` on a job with hits or label criteria; two criteria with the same `key` (case-insensitive — a `from_job`'s inherited criteria too); a verdict that disagrees with its score; a `breakdown` / `regions` key naming no criterion; a malformed box (`x1 < x2`, `y1 < y2`) or polygon (≥ 3 vertices); negative coordinates; grid coordinates past 1000; a pixel region outside the page; a `.txt` / `.docx`; a page the PDF does not have; a page image under the 32 × 32 floor; an item of `from_job` that does not exist or has no page image |
+| 400 | Any malformed input — both or neither of `document` / `from_job`; `page` with `from_job` or `from_job_item` with `document`; `criteria` missing with `document`; a criterion rule; a top-level `mode` (JSON or a multipart field — as on `/assess`); an explicit criterion with `options.mode: "fast"` or `"adaptive"` (*options.mode 'fast' on ['X']: a reference records reasoned 1-10 answers …*) or with a hits, label or value `options.answer` (*options.answer hits / label / value on ['X']: a reference records reasoned 1-10 answers …*); `from_job` without `criteria` on a job with hits, label or value criteria; two criteria with the same `key` (case-insensitive — a `from_job`'s inherited criteria too); a verdict that disagrees with its score; a `breakdown` / `regions` key naming no criterion; a malformed box (`x1 < x2`, `y1 < y2`) or polygon (≥ 3 vertices); negative coordinates; grid coordinates past 1000; a pixel region outside the page; a `.txt` / `.docx`; a page the PDF does not have; a page image under the 32 × 32 floor; an item of `from_job` that does not exist or has no page image |
 | 404 | `from_job`: no such job |
 | 409 | `from_job`: the job is not a completed `/assess` job (still running, failed, or a reference job); its result records no `request`; its criteria do not validate on this container. **And** `CLASSIFIER_REFERENCE_MAX_COUNT` (500) references already exist |
 | 410 | `from_job`: the job's artifacts are gone — the TTL sweeper or a `DELETE` took the directory, or the byte cap dropped `p{item}.base.jpg` |
@@ -2800,7 +2873,7 @@ references is a 400 naming both; the merged list goes back through every
 request rule. A stored reference criterion never holds `options.reference`
 (its own criteria are never guided), so each inherited criterion references
 can guide gets `options.reference: {}` — the inherited request is guided with
-the defaults; the others (hits / label answers) stay unguided, and if none can
+the defaults; the others (hits / label / value answers) stay unguided, and if none can
 be guided the rebuilt request is refused (references with no guided
 criterion), inside the "the criteria inherited from the references are not a
 valid request" 400.
@@ -2999,7 +3072,7 @@ the first attempt saves the retries (the hard amount-due pages fell from
 
 | Status | Rule |
 |---|---|
-| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits or label answer (`options.answer` — a reference records reasoned 1-10 answers); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
+| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits, label or value answer (`options.answer` — a reference records reasoned 1-10 answers); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
 | 409 | A listed reference is not `ready` (`pending` or `failed`) |
 
 ### Retention
@@ -3049,7 +3122,7 @@ model's time goes across the process; these rows say what **one job** cost.
 | `job_id` / `job_type` | The job that made the call (`assess` \| `reference`); `null` for a call made outside a job (none today) |
 | `request_id` | The correlation id of the HTTP request that queued the job (`X-Request-ID`) |
 | `started_at` | When the request went out (`TIMESTAMPTZ`; the API returns it as a UTC ISO string) (after its model's `max_concurrent` slot was granted) |
-| `label` / `kind` | The call site's label (`fast/<name>`, `fast_reversed/<name>`, `resolve/<name>#1`, `escalate/<name>`, `escalate_answer/<name>`, `score/<name>`, `answer/<name>`, `bbox/<name>#2`, `bbox_fast/<name>#1`, `refine_marks_fast/<name>#1`, `verify_partial_fast/<name>#1`, `reference/select#3`, …) and its kind — the same `fast` / `resolve` / `escalate` / `escalate_answer` / `score` / `answer` / `ask` / `refine` / `verify` / `fast_ask` / `fast_refine` / `fast_verify` / `select` / `describe` / `other` the metrics use. The box loop under `options.boxes.mode: "fast"` writes `bbox_fast/` (kind `fast_ask`), `refine_fast/` and `refine_marks_fast/` (kind `fast_refine`), `verify_fast/` and `verify_partial_fast/` (kind `fast_verify`): a `fast_ask` or grid `refine_fast` row is the reasoned loop's JSON call with reasoning off (parse retries kept); a `refine_marks_fast` row is the marks number(s), greedy, posted once, `max_tokens` the `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS` ceiling, `finish_reason` `stop`, or `length` when it hit the ceiling (never read); a `fast_verify` row is a readout, `max_tokens` 1, never retried. A `fast` row is one readout: `max_tokens` 1 (a label answer's number code: its digits + 1; a hits readout: 3 on the one-digit path, the digits + 2 on the number path), `attempt` 1 (never retried), `finish_reason` usually `length` (the budget is the one token); a debiased label answer writes two, `fast/<name>` and `fast_reversed/<name>` (its labels listed in reverse). A `resolve` row (`resolve/<name>#<k>`) is one continuation readout of a fast hits count on the number path — the readout's prompt plus the prefilled branch — never retried, never measured. An `escalate` row is an adaptive criterion's reasoned scoring call on the escalation model (`model_id` is that model's), retried on a parse failure like any scoring call. An `answer` row is a hits or label answer's reasoned call ([§ Answers](#answers--optionsanswer)) and an `escalate_answer` row its adaptive escalation: the scoring call's budget, retried on a parse failure, never measured (no logprobs / samples) |
+| `label` / `kind` | The call site's label (`fast/<name>`, `fast_reversed/<name>`, `resolve/<name>#1`, `escalate/<name>`, `escalate_answer/<name>`, `score/<name>`, `answer/<name>`, `bbox/<name>#2`, `bbox_fast/<name>#1`, `refine_marks_fast/<name>#1`, `verify_partial_fast/<name>#1`, `reference/select#3`, …) and its kind — the same `fast` / `resolve` / `escalate` / `escalate_answer` / `score` / `answer` / `ask` / `refine` / `verify` / `fast_ask` / `fast_refine` / `fast_verify` / `select` / `describe` / `other` the metrics use. The box loop under `options.boxes.mode: "fast"` writes `bbox_fast/` (kind `fast_ask`), `refine_fast/` and `refine_marks_fast/` (kind `fast_refine`), `verify_fast/` and `verify_partial_fast/` (kind `fast_verify`): a `fast_ask` or grid `refine_fast` row is the reasoned loop's JSON call with reasoning off (parse retries kept); a `refine_marks_fast` row is the marks number(s), greedy, posted once, `max_tokens` the `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS` ceiling, `finish_reason` `stop`, or `length` when it hit the ceiling (never read); a `fast_verify` row is a readout, `max_tokens` 1, never retried. A `fast` row is one readout: `max_tokens` 1 (a label answer's number code: its digits + 1; a hits readout: 3 on the one-digit path, the digits + 2 on the number path), `attempt` 1 (never retried), `finish_reason` usually `length` (the budget is the one token); a debiased label answer writes two, `fast/<name>` and `fast_reversed/<name>` (its labels listed in reverse). A `resolve` row (`resolve/<name>#<k>`) is one continuation readout of a fast hits count on the number path — the readout's prompt plus the prefilled branch — never retried, never measured. An `escalate` row is an adaptive criterion's reasoned scoring call on the escalation model (`model_id` is that model's), retried on a parse failure like any scoring call. An `answer` row is a hits, label or value answer's reasoned call ([§ Answers](#answers--optionsanswer)) and an `escalate_answer` row its adaptive escalation: the scoring call's budget, retried on a parse failure, never measured (no logprobs / samples) |
 | `criterion` / `item` / `document` | The unit it was for. A selection call has its `item` and `document` but **no** `criterion` — it is made once per item on behalf of every criterion there; a `scope: "document"` unit has `item` `null`; a reference's describe call has none of them |
 | `attempt` | 1-based parse-retry number (`MAX_LLM_RETRIES`) |
 | `model_id` | The registry id (`models.yaml`) the request was addressed to; `null` on rows written before the registry |
@@ -3196,10 +3269,10 @@ the raw readout). An adaptive criterion reports the
 readout's block when the readout stood, and the escalation model's own
 measurement (as above, by ITS `confidence` block) when it escalated.
 
-**A hits or label answer** ([§ Answers](#answers--optionsanswer)) has no
+**A hits, label or value answer** ([§ Answers](#answers--optionsanswer)) has no
 `detail.confidence`: a readout's probabilities are its unit's own
 distribution (`detail.unit`) and its confidence `detail.answer.confidence`,
-and a reasoned hits or label call (kind `answer`) is never measured — its
+and a reasoned hits, label or value call (kind `answer`) is never measured — its
 confidence is the stated number. An entry's `fast.calibration.hits` (the
 one-digit path only) / `.label.yesno` / `.label.choice` / `.label.levels` is
 applied to its readouts when set (`qwen3.8-solo` has `.label.yesno`, Platt,
@@ -3472,7 +3545,10 @@ one letter per label — or a digit, or above the model's `label_cap` a 2-3
 digit number code — and a hits answer from its count's digits: one digit 0-9
 ("9 or more"), or, on a model with `fast.prefill`, the number written out
 with its unwritten digit branches resolved by short continuation readouts —
-[§ Answers](#answers--optionsanswer).
+[§ Answers](#answers--optionsanswer). A value answer is the one fast answer
+that is WRITTEN, not read from one position: the value written out greedily
+(at most 64 tokens, posted once), its confidence the probability of the whole
+written answer — [§ Values](#values--read-off-the-page).
 
 **Where it runs.** Only on a model whose `models.yaml` entry has a `fast`
 block ([§ Models](#models) — every field, and how to adjust it):
@@ -3698,8 +3774,8 @@ on the criterion's model and keeps it when it is sure. When it is not — its
 confidence is under a threshold, or it could not be read — today's
 **reasoned** scoring call on the **escalation model** answers instead. Most
 pages then cost a readout, and only the unsure ones a reasoned call. It
-answers the 1-10 rating, a count or a label, like fast — a hits or label
-answer escalates to its own reasoned call
+answers the 1-10 rating, a count, a label or a value, like fast — a hits,
+label or value answer escalates to its own reasoned call
 ([§ Answers](#answers--optionsanswer)).
 
 **Where it runs.** The criterion's effective model needs a `fast` block (the
@@ -3723,7 +3799,9 @@ on the box. route-policy never sends adaptive criteria.
   any other mode, and on `text` / `detector` / `cv`) is the threshold. Unset,
   it is the criterion's model's `fast.escalate_below.<answer type>` in
   `models.yaml` — `.rating` for the 1-10 rating, `.hits` for a count,
-  `.label.yesno` / `.label.choice` / `.label.levels` for a label (`GET
+  `.label.yesno` / `.label.choice` / `.label.levels` for a label, `.value`
+  for a value (its written answer's probability; an unreadable written answer
+  escalates whatever the threshold) (`GET
   /models` → `fast.escalate_below`; 80 where the entry sets none —
   [§ Models](#models)). `0` escalates only a readout that could not be read;
   `100` escalates every readout short of 100. A fitted
@@ -3761,10 +3839,11 @@ on the box. route-policy never sends adaptive criteria.
    `vision`, and its `confidence` request and headline. It is never guided by
    references. Label `escalate/<name>`, call kind `escalate` — one
    `llm_calls` row per request, retried on a parse failure like any scoring
-   call, holding a slot of the escalation model's `max_concurrent`. A hits or
-   label answer escalates to its own reasoned call instead (the count's or
-   the label list's answer-first scaffold): label `escalate_answer/<name>`,
-   call kind `escalate_answer`, never measured.
+   call, holding a slot of the escalation model's `max_concurrent`. A hits,
+   label or value answer escalates to its own reasoned call instead (the
+   count's, the label list's or the value's answer-first scaffold): label
+   `escalate_answer/<name>`, call kind `escalate_answer`, never measured
+   (`detail.escalation.fast` adds a value readout's `value`).
 4. **The answer** is the escalation's when it escalated (`detail.mode:
    "reasoned"`, `detail.model` the escalation model's id, its own
    `detail.confidence`, `image_sent` / `text_sent` and model-written
@@ -3948,15 +4027,17 @@ and `docker restart classifier`; a caller with its own trade-off sends
 
 ## Answers — `options.answer`
 
-Every criterion answers in one of three **answer types** — its unit — and
-`options.answer` names it (ZT-603 phases 3 and 3b; code `llm/answers.py`, the
-judging and each level's rule in `units/judging.py` and `units/combining.py`):
+Every criterion answers in one of four **answer types** — its unit — and
+`options.answer` names it (ZT-603 phases 3 and 3b, and the value type; code
+`llm/answers.py`, the judging and each level's rule in `units/judging.py` and
+`units/combining.py`):
 
 | `type` | What is answered | Pass block (`pass`) | Verdicts | Criterion types |
 |---|---|---|---|---|
 | `rating` | a 1-10 score | `{"min": 7, "marginal_min": 4}` — the defaults; decimals allowed | PASS at `min` or more, MARGINAL at `marginal_min` or more, else FAIL (`min` = `marginal_min`: no MARGINAL band) | `llm` (the default), `text`, `cv` and `detector` (fixed, default bands) |
 | `hits` | a count (0, 1, 2, …) | `{"min": 1}` — the default | `llm`: PASS (10) iff the count reaches `min`, else FAIL (1); `text`: its rubric ([§ `text` criteria](#text-criteria)) | `text` (the default), `llm` |
 | `label` | one label of a list — `kind` `yesno`, `choice` or `levels` | `{"labels": [...]}` — yesno `["yes"]` by default; a choice / levels has a verdict only with it | PASS (10) iff the probability on the `pass` labels is over 0.5, else FAIL (1) — never MARGINAL | `llm` |
+| `value` | the value the criterion names, read off the page — `format` `text`, `number` or `date` | none (a 400): its verdict is whether it was found | PASS (10) when found, FAIL (1) when not — never MARGINAL | `llm` |
 
 ```json
 {"type": "rating"}
@@ -3969,6 +4050,9 @@ judging and each level's rule in `units/judging.py` and `units/combining.py`):
 {"type": "label", "kind": "choice", "labels": ["PG&E", {"label": "SCE", "means": "Southern California Edison"}, "other"],
  "pass": {"labels": ["PG&E"]}}
 {"type": "label", "kind": "levels", "levels": ["poor", "ok", "good"], "pass": {"labels": ["ok", "good"]}}
+{"type": "value"}
+{"type": "value", "format": "number"}
+{"type": "value", "format": "date"}
 ```
 
 **Per criterion type** (`config.ANSWER_TYPES_BY_CRITERION`, the one table —
@@ -3976,14 +4060,19 @@ judging and each level's rule in `units/judging.py` and `units/combining.py`):
 
 | Criterion type | `options.answer.type` takes | `null` means |
 |---|---|---|
-| `llm` | `rating`, `hits`, `label` | `{"type": "rating"}`, the default bands — the 1-10 rating every llm criterion always answered |
+| `llm` | `rating`, `hits`, `label`, `value` | `{"type": "rating"}`, the default bands — the 1-10 rating every llm criterion always answered |
 | `text` | `hits`, `rating` | `{"type": "hits"}`, `pass.min` 1 — its matches, as always |
 | `cv` | — `options.answer` is a 400 that describes its fixed rating | the rating, default bands |
 | `detector` | — the same | the rating, default bands |
 
-`label` on a `text` criterion is a 400 (a deterministic search has no label
-distribution). It works in every mode — `reasoned`, `fast`, `adaptive` — on
-`llm`, and on `text` (which has no mode). [`GET /answer-types`](#get-answer-types)
+`label` or `value` on a `text` criterion is a 400 (a deterministic search
+has no label distribution, and reads no value off the page). Every type
+works in every mode — `reasoned`, `fast`, `adaptive` — on `llm`, and on
+`text` (which has no mode). **`options.hint` belongs to the rating alone**: it
+picks the rating's 1-10 rubric and nothing else reads it — unset is `null`
+(`auto` on a rating, filled by `resolve()`), and ANY `hint`, `auto` included,
+on a hits, label or value answer is a 400; their `options_used` carries no
+`hint`. [`GET /answer-types`](#get-answer-types)
 serves every type's schema, defaults, rules and readouts for this container.
 
 ### The verdict — `pass` (and what `score: false` leaves alone)
@@ -4020,10 +4109,12 @@ label `choice` / `levels` without `pass.labels`, which has no verdict:
   counts cannot be read against `pass.min`) — each a 400.
 * **label** — `pass.labels` names the labels that PASS: never one twice and
   never all of them (nothing could FAIL); an empty list is a 400.
+* **value** — no `pass` (a 400): PASS when the value was found, FAIL when it
+  is not on the page ([§ Values](#values--read-off-the-page)).
 * A label without a verdict is left out of the weighting (it is `score:
   false`), and no criterion may `depends_on` it
   ([§ Left out of the overall](#left-out-of-the-overall--score-false)); a
-  hits or label answer needs no geometry, so it is accepted without
+  hits, label or value answer needs no geometry, so it is accepted without
   `options.boxes` and on a request with no page image.
 
 **`options_used.answer`** is ALWAYS the resolved answer, on every `llm` and
@@ -4036,6 +4127,7 @@ detector carry none):
 | nothing on `text`, or `{"type": "hits"}` | `{"type": "hits", "pass": {"min": 1}, "up_to": null}` |
 | `{"type": "hits", "up_to": 9}` (`llm`) | `{"type": "hits", "pass": {"min": 1}, "up_to": 9}` |
 | a label | `{"type": "label", "kind": …, the labels as `{"label", "means"}` (`means` `null` when not given), "pass": {"labels": [...]}}` — `pass.labels` in label order, yesno's default filled in (`null` for a choice / levels sent without one); a yesno or choice adds `"debias"` (`false` when unset — part of the identity: a debiased answer is another measurement) |
+| `{"type": "value"}` | `{"type": "value", "format": "text"}` — `format` filled in (part of the identity: a number is another question than a text) |
 
 A resolved rating line stays as sent (an int stays an int, a decimal a
 float). It is part of the criterion's **identity** (`identity()`) in that
@@ -4059,6 +4151,7 @@ cv / detector: `ANSWER_FIXED_RATING`):
 | `rating` | `a rating answer is {"type": "rating", "pass": {"min": 1-10, "marginal_min": 1-10}} — pass optional (min 7, marginal_min 4 when unset; marginal_min <= min, equal = no MARGINAL band; decimals allowed); it aggregates by any, worst / all or mean` |
 | `hits` | `a hits answer is {"type": "hits", "pass": {"min": 1-1000}, "up_to": 1-1000} — pass optional (min 1 when unset); up_to optional, llm only (counts below up_to are resolved exactly and up_to or more is one bucket — "9+" at up_to 9; at least pass.min, and never with a mean level); it aggregates by any, worst / all, mean or sum` |
 | `label` | `a label answer is {"type": "label", "kind": "yesno" \| "choice" \| "levels", …, "pass": {"labels": [...]}} — yesno: yes_means?, no_means?, pass labels ["yes"] (the default) or ["no"], debias? (true: mode fast / adaptive only); choice: labels (2+), debias? (true: mode fast / adaptive only); levels: levels (2+, lowest first); choice / levels have a verdict only with pass (without it: score: false); it aggregates by any, worst / all or mean (a choice without pass by mean only)` |
+| `value` | `a value answer is {"type": "value", "format": "text" \| "number" \| "date"} — format optional (text when unset); no pass (its verdict is whether it was found: PASS 10, else FAIL 1); llm only; it aggregates by any or worst / all` |
 | `cv` / `detector` | `options.answer: a cv criterion is judged in a fixed rating — the 1-10 score its OpenCV detector's curve (or its fallback) gives, PASS 7 and up, MARGINAL 4 to under 7, FAIL under 4 — and takes no options.answer; aggregate it by any, worst / all or mean; use an llm criterion for hits or a label` (detector: "the 1-10 score its best box earns") |
 
 ### Labels, and the caps
@@ -4516,14 +4609,257 @@ capped — the reasoned hits call on the escalation model (label
 `escalate_answer/<name>`, kind `escalate_answer`). `detail.escalation.fast`
 then carries the readout's `count` ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)).
 
+### Values — read off the page
+
+An **`llm`** criterion answers with **the value it names**, read off the page,
+with `{"type": "value", "format": "text" | "number" | "date"}` (`format` is
+`text` when unset) — the Operations Assistant's meter numbers, statement dates,
+module watts. The criterion's `name` IS the question, its instructions
+included; the value is reported as `detail.answer.value`, a field — never
+inside `reason`:
+
+```json
+{"name": "the electric meter's number as printed (the electric meter at the service address)",
+ "type": "llm", "options": {"answer": {"type": "value"}, "boxes": true}}
+{"name": "the PV module's rated power in watts, from the system summary sheet",
+ "type": "llm", "options": {"answer": {"type": "value", "format": "number"}}}
+{"name": "the date this bill was issued (not the due date or a read date)",
+ "type": "llm", "options": {"answer": {"type": "value", "format": "date"}}}
+```
+
+| `format` | `detail.answer.value` | Parses | Does not parse (use `text`) |
+|---|---|---|---|
+| `text` (the default) | the string EXACTLY as the model wrote it, only trimmed at both ends — symbols, composition and line breaks kept; the service never rewrites it | anything non-blank | — |
+| `number` | a JSON number in plain notation, **never an exponent**: an int when whole (`1200`), else a decimal equal to what was written (`7.6` for `7.60` — `written` keeps `"7.60"`) | digits, an optional sign, well-formed thousands separators (`1,200`, `12,345,678`) and a decimal point (`config.VALUE_NUMBER_PATTERN`) | a unit suffix (`400W`), a currency sign (`$45.20`), a credit marker (`12.30 CR`), a range (`100-200`), an exponent; a decimal under 0.0001 or with more digits than a double keeps (no exact plain JSON form) |
+| `date` | ISO `YYYY-MM-DD` | a full, valid calendar date written `YYYY-MM-DD` (the prompt asks for it: the model reads the page and writes ISO — the service never guesses MM/DD vs DD/MM) | a month and year alone (`2024-02`), another order (`02/29/2024`), an invalid date (`2023-02-29`) |
+
+**The verdict.** PASS (score 10) when the value was found, FAIL (score 1) when
+it is not on the page — never MARGINAL; there is **no `pass` block** (a 400).
+Every value has its own verdict (`units.judge_value`, the one place it is
+read), so it counts toward the overall unless `score: false`, and it is a
+valid [`depends_on`](#dependencies) gate. The top-level `confidence` is
+`detail.answer.confidence`; the top-level `reason` is the model's evidence
+(reasoned) or the service's line (fast) — never the value's carrier.
+
+**Reasoned** is one call, the label / hits prompts' prefix (system prompt,
+page image, context line, DOCUMENT TEXT — byte for byte, so the page's
+criteria share the cached prefix), then the value's ask and an answer-first
+scaffold (`VALUE_GOLDEN` pins it; label `answer/<name>`, call kind `answer`,
+never measured):
+
+```
+CRITERION: the date this bill was issued (not the due date)
+
+Answer with the value the criterion names, read off the page.
+Write the date as YYYY-MM-DD.
+
+Answer this one criterion. Return ONLY this JSON object, filled in — 'value' is the value as a string, or null when it is not on the page, 'confidence' is 0-100, and 'reason' is one or two sentences of evidence:
+
+{
+  "value": "...",
+  "confidence": 0,
+  "reason": "..."
+}
+```
+
+The format line is `Write it exactly as printed.` (text), `Write the number
+only, digits and a decimal point.` (number) or `Write the date as
+YYYY-MM-DD.` (date). `null` (or a blank string) is not found; a string — or a
+JSON number, read as its plain decimal text — is parsed as the format; one that
+does not parse (`"12.30 CR"` as a number, `"Feb 29, 2024"` as a date), a bool,
+a list or an object is a parse failure, retried up to 3 times, then the unit's
+error (`model 'X''s answer could not be parsed after 3 attempts …`) — never
+stored as text.
+
+**Fast** (reasoning off; a model with a `fast` block — any, a value needs no
+readout scheme) is ONE **written** answer, greedy, posted once and never
+retried (`llm.client.call_written`, label `fast/<name>`, call kind `fast`,
+`max_tokens` `VALUE_FAST_MAX_TOKENS` = 64; `FAST_VALUE_GOLDEN` pins it): the
+same prefix, the format line, then *Write only the value. When it is not on
+the page, write nothing: end your answer at once.*, its system prompt ending
+*Answer with the value only, nothing else.* **Not found is an empty answer**:
+the model ends its answer at once, generating only the end token — there is no
+sentinel word. It is read by `llm.answers.read_written_value` — the first rule
+that applies wins:
+
+| The written answer | Read as |
+|---|---|
+| reached the 64-token ceiling (`finish_reason` `length`) | never read — `readout incomplete: the written value reached its 64-token ceiling (VALUE_FAST_MAX_TOKENS) and is never read` |
+| empty (no characters, or whitespace only, before the end token), its token probabilities listed (the end token's, and any whitespace's) | **not found**: FAIL (score 1), `value` `null`, `written` `""` (the empty answer as written; a server's `null` content reads as `""`), `confidence` 100 × the listed tokens' product — the end token's probability |
+| empty, no token probability listed (not even the end token's) | never read — `readout incomplete: the response carried no token probabilities, so the written value's probability cannot be read` |
+| empty content, but a listed token before the end token writes text (the answer was filed outside the content, as reasoning) | never read — `readout incomplete: the written value was empty, but its listed tokens wrote text (an answer filed outside the content)` |
+| carries no token probabilities | `readout incomplete: the response carried no token probabilities, …` |
+| anything else | the trimmed text parsed as the format — whatever it says (`NOT FOUND` written out anyway is text: found, for format text); one that does not parse is `readout incomplete: the written value (11 characters) is not a number value — a number is digits …` (its shape — never its text) |
+
+An unreadable answer is the unit's error in `fast` (*… — use mode 'reasoned'
+for this criterion*) and an escalation in `adaptive`. Its **confidence** is
+100 × the probability of the whole written answer — the product of its
+written tokens' probabilities, the end token included where the server lists
+it (`common.logprobs.written_tokens`), the empty answer's too (its end
+token's) — **raw**:
+`fast.calibration` has no `value` leaf yet (`GET /models` →
+`fast.calibrated.value` is always `false`), so it is uncalibrated. The tokens
+are kept in `detail.answer.written_tokens` (data, not a new metric). Its reason
+is the service's: `Fast readout (no reasoning): "1,200" 0.9124.` — or, not
+found, `Fast readout (no reasoning): not on the page (an empty answer, 0.9700).`
+
+**Adaptive** is that written answer and — when its confidence is under
+`options.escalate_below`, else the model's **`fast.escalate_below.value`** (80
+where the entry sets none; `GET /models` shows it), or the answer could not be
+read — the reasoned value call on the escalation model (label
+`escalate_answer/<name>`, kind `escalate_answer`), whose answer is the unit's.
+`detail.escalation.fast` then carries the readout's `value` (null when it was
+not found or could not be read) beside its score / verdict / confidence
+(`label`, `count` and `coverage` null).
+
+**Aggregation** takes `any`, `worst` / `all` only (a value has no mean and no
+sum — each a 400); the default is `any` / `any` (`config.VALUE_AGGREGATE`). The
+classifier's verdict convention (`units.pick`), at the pages level and then the
+documents level:
+
+* `any` — PASS when any member found it; the level's answer is the **FIRST
+  member that found it**, in page (then document) order, kept whole — "the plan
+  set sheet that gives it answers"; none found → FAIL, the first member's;
+* `worst` / `all` — FAIL when any member did not find it: the FIRST such
+  member, kept whole; all found → the first member's.
+
+So the criterion's own entry — `per_criterion_scores[<name>]` — carries ONE
+page's answer as `detail.answer`, beside that page's `reason`, `score`,
+`verdict` and `confidence` (`detail.aggregate.from` names the kept member at
+each level); **every page's own answer is in `items[].detail.answer`**, and
+every member's unit is handed up in `detail.aggregate.units`
+(`{type: value, format, value, found}`, nested) — the level is recomputable
+from them alone. A single-page document has no aggregate block: its entry is
+its page.
+
+**What else it takes.** `boxes` — yes: the loop runs where the FINAL answer
+was found (`found` true — under adaptive the escalation's when it escalated),
+never on a not-found page. `score: false` — leaves the overall only.
+`hint` — a 400 (it picks a rating's 1-10 rubric). `debias` — a 400 (no list
+to reverse). References — refused until phase 7, exactly as hits / labels:
+`options.reference` is a 400, `POST /references` refuses an explicit value
+criterion, `from_job` refuses a job with one, and in a request with references
+it is answered unguided (`detail.reference.applied: false`).
+
+**`detail.answer`** of a value — reasoned, each format:
+
+```json
+{"type": "value", "format": "text", "value": "12345678", "written": " 12345678 ", "found": true,
+ "confidence": 82, "source": "stated", "written_tokens": null, "stated_defaulted": false}
+{"type": "value", "format": "number", "value": 7.6, "written": "7.60", "found": true,
+ "confidence": 90, "source": "stated", "written_tokens": null, "stated_defaulted": false}
+{"type": "value", "format": "date", "value": "2024-02-29", "written": "2024-02-29", "found": true,
+ "confidence": 88, "source": "stated", "written_tokens": null, "stated_defaulted": false}
+```
+
+fast, each format (`confidence` = 100 × the product of the tokens' `p`):
+
+```json
+{"type": "value", "format": "text", "value": "12345678", "written": "12345678", "found": true,
+ "confidence": 92, "source": "readout",
+ "written_tokens": [{"token": "123", "p": 0.97}, {"token": "456", "p": 0.98}, {"token": "78", "p": 0.97},
+                    {"token": "<|im_end|>", "p": 1.0}], "stated_defaulted": null}
+{"type": "value", "format": "number", "value": 1200, "written": "1,200", "found": true,
+ "confidence": 91, "source": "readout",
+ "written_tokens": [{"token": "1", "p": 0.97}, {"token": ",", "p": 0.95}, {"token": "200", "p": 0.99},
+                    {"token": "<|im_end|>", "p": 1.0}], "stated_defaulted": null}
+{"type": "value", "format": "date", "value": "2024-02-29", "written": "2024-02-29", "found": true,
+ "confidence": 84, "source": "readout",
+ "written_tokens": [{"token": "2024", "p": 0.95}, {"token": "-", "p": 0.99}, {"token": "02", "p": 0.92},
+                    {"token": "-", "p": 0.99}, {"token": "29", "p": 0.98}, {"token": "<|im_end|>", "p": 1.0}],
+ "stated_defaulted": null}
+```
+
+not found (reasoned `null`; fast an empty answer — the end token alone):
+
+```json
+{"type": "value", "format": "number", "value": null, "written": null, "found": false,
+ "confidence": 90, "source": "stated", "written_tokens": null, "stated_defaulted": false}
+{"type": "value", "format": "date", "value": null, "written": "", "found": false,
+ "confidence": 97, "source": "readout",
+ "written_tokens": [{"token": "<|im_end|>", "p": 0.97}], "stated_defaulted": null}
+```
+
+and the criterion's entry over one two-page document where only the SECOND
+page found it (`any`, the default — the second page's answer, reason, score,
+verdict and confidence):
+
+```json
+"the electric meter's number as printed": {
+  "status": "ok", "method": "llm", "scored": true, "score": 10, "verdict": "PASS", "confidence": 82,
+  "reason": "any of 2 item(s) → item 1: The meter box on page 2 reads 12345678.",
+  "detail": {"metric": "score", "value": 10, "model": "muse-glimmer", "image_sent": true, "text_sent": {"…": "…"},
+             "answer": {"type": "value", "format": "text", "value": "12345678", "written": "12345678",
+                        "found": true, "confidence": 82, "source": "stated", "written_tokens": null,
+                        "stated_defaulted": false},
+             "unit": {"type": "value", "format": "text", "value": "12345678", "found": true, "rule": "any"},
+             "aggregate": {"rule": "any", "level": "pages", "from": "item 1",
+                           "values": {"item 0": 1, "item 1": 10},
+                           "units": {"item 0": {"type": "value", "format": "text", "value": null, "found": false},
+                                     "item 1": {"type": "value", "format": "text", "value": "12345678", "found": true}}}},
+  "options_used": {"boxes": null, "ocr": "auto", "aggregate": {"pages": "any", "documents": "any"},
+                   "answer": {"type": "value", "format": "text"}},
+  "items": [{"item": 0, "status": "ok", "score": 1, "verdict": "FAIL", "confidence": 90,
+             "reason": "No meter number is printed on page 1.",
+             "detail": {"…": "…", "answer": {"type": "value", "format": "text", "value": null, "written": null,
+                                             "found": false, "confidence": 90, "…": "…"}}},
+            {"item": 1, "status": "ok", "score": 10, "verdict": "PASS", "confidence": 82,
+             "reason": "The meter box on page 2 reads 12345678.",
+             "detail": {"…": "…", "answer": {"type": "value", "format": "text", "value": "12345678", "…": "…"}}}],
+  "…": "…"
+}
+```
+
+**Refusals** (each a 400 ending with the value's accepted schema): `pass`
+(*answer.pass is not a value field: a value's verdict is whether it was found
+…*); an unknown `format` (*answer.format must be one of text, number or date,
+or null; got 'csv'*); `debias`; `aggregate` `mean` / `sum` (*aggregate 'mean' is
+not a value rule (values do not average or add)*); any `hint`; `boxes` is
+accepted; `options.reference`; a value on a `text` criterion (*answer.type
+'value' is not a text answer (a deterministic search counts a pattern's
+matches; it reads no value off the page)*), a `cv` or `detector` one (their
+fixed rating); `fast` / `adaptive` on a model without a `fast` block.
+
+#### Moving the Operations Assistant over
+
+The Operations Assistant reads values today through llm **presence ratings**
+with `score: false` and `boxes: true` whose NAMES carry the instructions —
+*Fail when no meter number is printed. State the meter number exactly in the
+reason, in double quotes*, `STATEMENT_DATE: "MM/DD/YYYY"`, `MODULE_WATTS:
+<number>` — and parses the value back out of `reason`. Each becomes a value
+criterion:
+
+| Today | With `value` |
+|---|---|
+| `{"name": "…meter number… State the meter number exactly in the reason, in double quotes", "score": false, "options": {"hint": "presence", "boxes": true}}` | `{"name": "the electric meter's number as printed (the electric meter at the service address)", "options": {"answer": {"type": "value"}, "boxes": true}}` |
+| `STATEMENT_DATE: "MM/DD/YYYY"` in the name, parsed from `reason` | `{"answer": {"type": "value", "format": "date"}}` — `value` is ISO `YYYY-MM-DD` (re-format it for display) |
+| `MODULE_WATTS: <number>` | `{"answer": {"type": "value", "format": "number"}}` — `value` a JSON number, `written` its text |
+| "Fail when absent" | nothing to say: not found is FAIL, `found` false, `value` null |
+
+* **Read** `per_criterion_scores[<name>].detail.answer` — `value`, `found`,
+  `confidence`, `written` — beside the entry's `reason` / `score` / `verdict`
+  / `confidence`, which are the same page's (`detail.aggregate.from`); each
+  page's own answer is `items[].detail.answer`. Stop parsing `reason`: it is
+  evidence (reasoned) or the service's line (fast). A fast answer that is
+  not on the page is an EMPTY written answer (`written` `""`), never a
+  sentinel word.
+* **Drop `hint`** from these criteria (and from every hits / label criterion):
+  any hint on a typed answer is now a 400.
+* `score: false` is optional now: a value has its own verdict either way
+  (found); keep it to leave the criterion out of the overall.
+* `boxes: true` works as before — the loop locates where the value was found.
+* A value that is not a clean number or a full date (a credit marker, a
+  range, a unit, a month and year) uses `text` — the service never guesses.
+* The result's `schema_version` stays **3**.
+
 ### `detail.answer`
 
-An `llm` hits or label unit's `detail` carries **`answer`** in place of
+An `llm` hits, label or value unit's `detail` carries **`answer`** in place of
 `hint` and `confidence` (which stay the rating's): `metric`, `value`,
 `model`, `image_sent`, `text_sent`, `answer`, `unit`, then `mode` /
 `escalation` / `escalations` / `reference` as for any llm criterion.
 `value` is the score (10 / 1; `null` for a label without a verdict), and
-the top-level `confidence` is `detail.answer.confidence`. A unit's
+the top-level `confidence` is `detail.answer.confidence`. A hits or label unit's
 distribution and P(pass) are its `detail.unit`'s
 ([§ Units and distributions](#units-and-distributions--detailunit)) — one
 home. Declared once beside the producers — `llm.answers.HITS_DETAIL` /
@@ -4561,6 +4897,17 @@ into `classifier.schemas.json` as `$defs.answer_detail` (a union on `type`):
 | `stated_defaulted` | A stated answer's confidence was missing and made up (50); `null` for a readout |
 | `orders` | Only on a debiased readout (`options.answer.debias`): its two readouts in call order, `[{order: given \| reversed, distribution: {label: p}, coverage, unseen_bound}]` — each one's own data: its RAW distribution in label order (the answer is the mean of the two, never calibrated, so recomputable from them alone); kept by any / worst, not by a `mean` level ([§ Debias](#debias--both-orders-optionsanswerdebias)) |
 
+| `value` key | Meaning |
+|---|---|
+| `type` / `format` | `value`; `text` \| `number` \| `date` (as resolved) |
+| `value` | The value read — text the string as written, trimmed; number a JSON number in plain notation (never an exponent); date `YYYY-MM-DD`; `null` when not found; at an aggregate level the kept member's |
+| `written` | The answer exactly as the model wrote it, untrimmed — a readout's whole text (`""` for the empty answer that is not found), a stated answer's `value` (a JSON number as its plain decimal text); `null` when a stated answer wrote `null` |
+| `found` | The value is on the page — the verdict (PASS when found) |
+| `confidence` | 0-100 — a readout: 100 × the probability of the whole written answer (its tokens' product; uncalibrated); stated: the stated number; under `any` / `worst` the kept member's |
+| `source` | `readout` \| `stated` |
+| `written_tokens` | A readout's written tokens in order, `[{token, p}]` (the end token included where listed); `null` stated |
+| `stated_defaulted` | A stated answer's confidence was missing and made up (50); `null` for a readout |
+
 ### How each type aggregates
 
 The rules, the defaults and what each level reports are in
@@ -4572,8 +4919,9 @@ The rules, the defaults and what each level reports are in
 | `rating` | `any`, `worst` / `all`, `mean` (unrounded) — `sum` is a 400 (scores do not add) | `llm`: by `hint` (presence `any` / `all`; quality / auto `worst` / `worst`); `text` rating `any` / `any`; `cv` `worst` / `worst`; `detector` `any` / `all` |
 | `hits` | `any`, `worst` / `all`, `mean`, `sum` (`mean` never beside an `up_to`) | `sum` / `sum` (`text` and `llm`) |
 | `label` | `any`, `worst` / `all`, `mean` — `sum` is a 400 (labels do not add); a `choice` without `pass.labels` takes `mean` only | with a verdict `worst` / `worst`; a choice / levels without `pass.labels` `mean` / `mean` |
+| `value` | `any`, `worst` / `all` — `mean` and `sum` are 400s (values do not average or add); `any` keeps the first member that found it, `worst` the first that did not | `any` / `any` |
 
-An `llm` hits or label answer aggregates its **answers** — `detail.answer`
+An `llm` hits, label or value answer aggregates its **answers** — `detail.answer`
 is rebuilt at every level by the level's rule (`aggregate._answer_level`,
 `llm.answers.combine`), with the formulas phase 3 and text hits had: a
 label's `any` / `worst` (with a verdict) keep the first member that passes / fails (by the
@@ -4594,15 +4942,17 @@ without one keeps its first member's whole detail).
 ### Boxes, hints and references
 
 * **`boxes: true`** takes a `rating` (the loop locates when the score
-  reaches the criterion's `pass.min` — [§ The LLM enforcement loop](#the-llm-enforcement-loop))
-  or a `label` `yesno`: the loop runs where the FINAL answer is **yes** —
+  reaches the criterion's `pass.min` — [§ The LLM enforcement loop](#the-llm-enforcement-loop)),
+  a `value` (where the FINAL answer was found) or a `label` `yesno`: the loop runs where the FINAL answer is **yes** —
   whatever `pass` says (a `pass: {"labels": ["no"]}`
   scores 10 on a no and is not located), and under adaptive the
   escalation's answer when it escalated. On `hits` and on a `choice` /
   `levels` it is a 400 (none names a single feature).
-* **`hint`** is the rating's rubric: `quality` / `presence` with a hits or
-  label answer is a 400; `auto` (the default) is accepted and ignored.
-* **References never guide a hits or label answer** — a reference records
+* **`hint`** is the rating's rubric and nothing else reads it: unset is
+  `null` (`auto` on a rating, filled by `resolve()`); ANY `hint` — `auto`
+  included — with a hits, label or value answer is a 400, and their
+  `options_used` carries none.
+* **References never guide a hits, label or value answer** — a reference records
   reasoned 1-10 answers. `options.reference` on one is a 400; with
   `references` on the request it is answered unguided
   (`detail.reference.applied: false`, note *a label answer (options.answer)
@@ -4622,13 +4972,14 @@ the type's accepted schema — nothing queued:
 
 | What | Reads as |
 |---|---|
-| The shape | `answer must be null (the 1-10 rating, default bands) or an object; …; got …`; `answer.type must be one of rating, hits or label: an llm criterion answers in rating (the default), hits or label (GET /answer-types); got 'yesno'`; `a label answer names its kind: answer.kind must be yesno, choice or levels; got …`; a key the type or kind does not take (`answer.labels is not a label yesno field: yesno's labels are fixed (yes, no) — describe them with yes_means / no_means`, `pass_` included — the key is `pass`); `answer.pass must be an object or null; got a list of 1` (phase 3's list); `answer.pass.labels is not a rating pass key`; a value of the wrong JSON type |
+| The shape | `answer must be null (the 1-10 rating, default bands) or an object; …; got …`; `answer.type must be one of rating, hits, label or value: an llm criterion answers in rating (the default), hits, label or value (GET /answer-types); got 'yesno'`; `a label answer names its kind: answer.kind must be yesno, choice or levels; got …`; a key the type or kind does not take (`answer.labels is not a label yesno field: yesno's labels are fixed (yes, no) — describe them with yes_means / no_means`, `pass_` included — the key is `pass`); `answer.pass must be an object or null; got a list of 1` (phase 3's list); `answer.pass.labels is not a rating pass key`; a value of the wrong JSON type |
 | Numbers | `answer.pass.min 11 is out of range: a rating line is a number 1-10`; `answer.pass.marginal_min 8 is above min 7 (the default): MARGINAL starts at marginal_min and PASS at min, so marginal_min <= min (equal = no MARGINAL band); send both`; `answer.pass.min 0 is out of range: a hits count is a whole number 1-1000 (CLASSIFIER_HITS_CAP)` (and `up_to`); a bool or a float where a count goes |
-| Per criterion type | `answer.type 'label' is not a text answer (a deterministic search has no label distribution): …` (text); `answer.up_to is the range a model's count must resolve; a text search counts every match exactly — drop it` (text); `options.answer` on `cv` / `detector` (`ANSWER_FIXED_RATING`, above) |
+| Per criterion type | `answer.type 'label' is not a text answer (a deterministic search has no label distribution): …` (text; a `value`: *… counts a pattern's matches; it reads no value off the page*); `answer.up_to is the range a model's count must resolve; a text search counts every match exactly — drop it` (text); `options.answer` on `cv` / `detector` (`ANSWER_FIXED_RATING`, above) |
 | `pass`, `score` and `up_to` | `criterion 'X': a label choice without pass.labels has no verdict, so it cannot count toward the overall verdict; name the labels that PASS, or set score: false to report the label without a verdict, left out of the overall` (missing, `null` or `{}`, under `score: true`); `… pass.labels is empty, so nothing could PASS …`; `criterion 'X': up_to 2 is under pass.min 3, so its 'up_to or more' bucket would straddle the pass line; raise up_to to pass.min or more, or drop it`; `criterion 'X': up_to reads every count at up_to or more as one bucket, and a mean of bucketed counts cannot be read against pass.min; drop up_to, or aggregate by any, worst / all or sum` |
 | A label | not a string or `{"label", "means"}`; blank; over 100 characters; a control or invisible format character; a meaning over 500 characters; fewer than 2 labels; over 12 000 characters together; a repeated label (by its key); `pass.labels` naming an unknown label, one twice, or every label; more than `CLASSIFIER_ANSWER_MAX_LABELS` |
 | Rules | `options: aggregate 'sum' is not a rating rule (scores do not add): a rating answer is …` (and label: *labels do not add*); on cv / detector with their fixed-rating sentence; `options.aggregate: criterion 'X': a choice without pass.labels has no verdict, so no best or worst label to pick; aggregate it by mean (the default), or name the labels that PASS — levels can take any / worst on their order` |
-| Combinations | `hint` `quality` / `presence` on hits or label; `boxes` on hits, choice or levels; `options.reference` on hits or label; `criterion 'X': mode 'adaptive' escalates when the readout's confidence is under a threshold, and every fitted escalate_below.rating (GET /models) is fitted on the default bands (PASS 7, MARGINAL 4); this criterion's pass block is {"min": 9, "marginal_min": 4} — send options.escalate_below (0-100) for it` (an adaptive rating with a non-default block) |
+| A value | `answer.pass is not a value field: a value's verdict is whether it was found (PASS, score 10) or not (FAIL, score 1), so it takes no pass block`; `answer.format must be one of text, number or date, or null; got 'csv'`; `answer.debias is not a value field: … (a value read off the page has no list to reverse)`; `options: aggregate 'mean' is not a value rule (values do not average or add): …` (and `sum`) |
+| Combinations | any `hint` (`auto` included: `options: hint 'auto' picks a rating's 1-10 rubric, and a hits answer (options.answer) has none; drop hint`) on hits, label or value; `boxes` on hits, choice or levels; `options.reference` on hits, label or value; `criterion 'X': mode 'adaptive' escalates when the readout's confidence is under a threshold, and every fitted escalate_below.rating (GET /models) is fitted on the default bands (PASS 7, MARGINAL 4); this criterion's pass block is {"min": 9, "marginal_min": 4} — send options.escalate_below (0-100) for it` (an adaptive rating with a non-default block) |
 | The readout (fast / adaptive) | A label the readout could misread (a readout letter beside 11 or more labels, a digit label under digits, a number the codes could take, blank or alike without the model's `fast.strip_markers`), more than 900 labels; a hits count with no `up_to` (or one over 9) on a model without `fast.prefill`: `criterion 'X': its fast readout needs every count exactly (no up_to), more than one digit, so the model writes the number and the readout resolves the digits it did not write, which needs a model with fast.prefill (GET /models: [...]); model 'qwen3.5-4b' has none — send an up_to of 9 or less (counts below it exact, 9 or more one bucket), mode 'reasoned', or one of those models` |
 
 At run time, on that unit alone (`status: "error"`; in adaptive the
@@ -4641,7 +4992,8 @@ readout's own failures escalate instead):
 | `readout incomplete: coverage 0.6 < 0.7 (models.yaml fast.min_coverage; the model wrote '1' — a one-digit answer that runs past its digit is outside coverage) — use mode 'reasoned' for this criterion` | A one-digit hits readout that ran past its digit |
 | `model 'X' can no longer read this criterion's answer in one readout (… the submit check's wording …; the registry changed after this job was submitted) — use mode 'reasoned' for this criterion` | `models.yaml` changed between submit and run (`top_logprobs`, `alphabet`, `prefill`) and the readout scheme no longer fits |
 | `readout incomplete: …` / `probability cap reached: …` (the letters' wording) | As for the rating ([§ Fast-mode errors](#fast-mode-errors-and-troubleshooting)) |
-| `model 'X''s answer could not be parsed after 3 attempts …` | A reasoned answer that named no label, or wrote no whole-number count, three times |
+| `model 'X''s answer could not be parsed after 3 attempts …` | A reasoned answer that named no label, wrote no whole-number count, or wrote no value of its format, three times |
+| `readout incomplete: the written value reached its 64-token ceiling …` / `… carried no token probabilities …` (an empty answer with no listed end token included) / `… was empty, but its listed tokens wrote text …` / `… is not a number value — …` (`— use mode 'reasoned' for this criterion`) | A fast value's written answer that could not be read ([§ Values](#values--read-off-the-page)) |
 
 ### A request and its result
 
@@ -6549,8 +6901,9 @@ curl http://localhost:4001/v1/classifier/models -H "Authorization: Bearer sk-123
               "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "label_cap": 19,
               "calibrated": {"rating": false, "hits": false,
                              "label": {"yesno": false, "choice": false, "levels": false},
-                             "verify": false},
-              "escalate_below": {"rating": 80, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80}},
+                             "value": false, "verify": false},
+              "escalate_below": {"rating": 80, "hits": 80, "label": {"yesno": 80, "choice": 80, "levels": 80},
+                                 "value": 80},
               "prefill": null}},
     {"id": "qwen3.8-solo",
      "description": "Qwen3.8-27B (AWQ INT4) on vLLM, one GPU (…) — a vision document model AND a chat model: …",
@@ -6563,8 +6916,9 @@ curl http://localhost:4001/v1/classifier/models -H "Authorization: Bearer sk-123
               "alphabet": "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", "label_cap": 52,
               "calibrated": {"rating": true, "hits": false,
                              "label": {"yesno": true, "choice": true, "levels": false},
-                             "verify": true},
-              "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}},
+                             "value": false, "verify": true},
+              "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80},
+                                 "value": 80},
               "prefill": {"min_mass": 0.005, "max_calls": 8, "end_tokens": ["<|im_end|>", "<|endoftext|>"]}}}
   ]
 }
@@ -6585,10 +6939,11 @@ calibrated, escalate_below, prefill}`: `alphabet` the letters a label
 answer's labels are read with, `label_cap` = min(its length, `top_logprobs`
 − 1) — the most labels a label answer reads with one letter each, above
 which its readout writes number codes ([§ Answers](#answers--optionsanswer))
-— `calibrated` `{rating, hits, label: {yesno, choice, levels}, verify}`, true where a
-`fast.calibration` is fitted (`rating`, `label.yesno` and `verify` on
-`qwen3.8-solo` today; `verify` the box loop's fast verify),
-`escalate_below` the same nesting, the threshold in force for each (`80`
+— `calibrated` `{rating, hits, label: {yesno, choice, levels}, value, verify}`, true where a
+`fast.calibration` is fitted (`rating`, `label.yesno`, `label.choice` and `verify` on
+`qwen3.8-solo` today; `verify` the box loop's fast verify; `value` always
+`false` — a value answer's fast confidence is uncalibrated, no leaf yet),
+`escalate_below` `{rating, hits, label: {…}, value}`, the threshold in force for each (`80`
 unless the entry sets one; a fitted `rating` one holds for the default bands
 only), and `prefill` `null` (a fast hits count reads one digit) or
 `{min_mass, max_calls, end_tokens}` (it writes the number out and resolves
@@ -6663,6 +7018,7 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
                  "llm (hits)": {"pages": "sum", "documents": "sum"},
                  "llm (label, judged)": {"pages": "worst", "documents": "worst"},
                  "llm (label choice / levels, no pass.labels)": {"pages": "mean", "documents": "mean"},
+                 "llm (value)": {"pages": "any", "documents": "any"},
                  "cv": {"…": "…"}, "detector": {"…": "…"}, "text": {"pages": "sum", "documents": "sum"},
                  "text (rating)": {"pages": "any", "documents": "any"}},
     "excluded": "…", "text_scope_document": "…",
@@ -6759,7 +7115,7 @@ in `GET /cv-detectors`) or `score` (the `llm` score). A field without `when`
 is always present; `stable` marks what survives a `mean` aggregate (the first
 member's value); `rebuilt` marks a key every aggregate rebuilds from all its
 members, under every rule, and keeps under `mean` (every type's `unit`, the
-llm `escalations` and a hits or label `answer`);
+llm `escalations` and a hits, label or value `answer`);
 `nullable` marks a value that may be `null` (the llm `value` of a label
 without a verdict, the text `fuzzy_threshold` outside `fuzzy` mode). The
 llm `hint` and `confidence` carry `when` "the answer is the 1-10 rating
@@ -6893,7 +7249,7 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
 
 ```json
 {
-  "criterion_types": {"llm": {"types": ["rating", "hits", "label"], "default": "rating", "settable": true},
+  "criterion_types": {"llm": {"types": ["rating", "hits", "label", "value"], "default": "rating", "settable": true},
                       "text": {"types": ["hits", "rating"], "default": "hits", "settable": true},
                       "cv": {"types": ["rating"], "default": "rating", "settable": false},
                       "detector": {"types": ["rating"], "default": "rating", "settable": false}},
@@ -6906,9 +7262,14 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
                                  "bands": {"…": "…", "nullable": true, "when": "…"},
                                  "rule": {"…": "…", "when": "an aggregate level"},
                                  "units": {"…": "…", "when": "a level handed up to the next one (an entry of detail.aggregate.units)"}},
-                      "hits": {"…": "…"}, "label": {"…": "…"}},
+                      "hits": {"…": "…"}, "label": {"…": "…"},
+                      "value": {"type": {"…": "…"}, "format": {"…": "…"},
+                                "value": {"kind": "string_or_number", "…": "…", "nullable": true},
+                                "found": {"…": "…"}, "…": "…"}},
              "answer": {"hits": {"type": {"…": "…"}, "count": {"…": "…"}, "censored": {"…": "…"}, "…": "…"},
-                        "label": {"type": {"…": "…"}, "kind": {"…": "…"}, "label": {"…": "…"}, "…": "…"}}},
+                        "label": {"type": {"…": "…"}, "kind": {"…": "…"}, "label": {"…": "…"}, "…": "…"},
+                        "value": {"type": {"…": "…"}, "format": {"…": "…"}, "value": {"…": "…"},
+                                  "written": {"…": "…"}, "found": {"…": "…"}, "…": "…"}}},
   "types": {
     "rating": {"description": "A 1-10 score: an llm criterion's default (options.hint picks the rubric), a text criterion's closeness …",
                "answer_schema": {"title": "RatingAnswer", "…": "…"},
@@ -6922,7 +7283,7 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
                            "score": "…", "confidence": "…", "score_false": "…"},
                "readout": {"fast": "a digit 0-9 (score = digit + 1); its band probabilities under the criterion's pass block",
                            "reasoned": "…", "paths": {"digits": "…"}},
-               "allows": {"hint": "quality | presence | auto (llm)",
+               "allows": {"hint": "quality | presence | auto (llm; unset = auto) — the one answer that takes one",
                           "boxes": "yes (llm) — the loop runs when the score reaches the criterion's pass.min",
                           "references": "yes (reasoned llm)", "score_false": "yes — leaves the overall verdict; its own answer, verdict and unit are reported"},
                "signal_floor": "34 (three bands: the winning band holds at least a third); 50 with no MARGINAL band — …",
@@ -6932,7 +7293,8 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
              "aggregate": {"llm": {"pages": "sum", "documents": "sum"}, "text": {"pages": "sum", "documents": "sum"}},
              "readout": {"fast": "…", "reasoned": "the scaffold {\"count\": <whole number>, \"confidence\": 0-100, \"reason\"} …",
                          "paths": {"digit": "…", "number": "…"}},
-             "allows": {"hint": "auto only (accepted and ignored)", "boxes": "no — a count names no single feature", "…": "…"},
+             "allows": {"hint": "no — hint picks a rating's 1-10 rubric, which this answer has none of; any hint (auto included) is a 400",
+                        "boxes": "no — a count names no single feature", "…": "…"},
              "…": "…"},
     "label": {"description": "One label of a list, by kind: yesno, choice or levels (an llm criterion)",
               "defaults": {}, "rules": ["any", "worst", "all", "mean"],
@@ -6943,7 +7305,20 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
               "kinds": {"yesno": {"description": "yes or no; yes_means / no_means …", "answer_schema": {"…": "…"},
                                   "accepts": "a label yesno answer is …", "pass_rule": "…",
                                   "defaults": {"pass": {"labels": ["yes"]}}, "readout": {"…": "…"}, "allows": {"…": "…"}},
-                        "choice": {"…": "…"}, "levels": {"…": "…"}}}
+                        "choice": {"…": "…"}, "levels": {"…": "…"}}},
+    "value": {"description": "The value the criterion names, read off the page (an llm criterion; …) — PASS when found",
+              "answer_schema": {"title": "ValueAnswer", "…": "…"},
+              "accepts": "a value answer is {\"type\": \"value\", \"format\": \"text\" | \"number\" | \"date\"} — …",
+              "pass_rule": "no pass block: PASS (score 10) when the value was found, FAIL (score 1) when it is not on the page; never MARGINAL",
+              "defaults": {"format": "text"}, "rules": ["any", "worst", "all"],
+              "aggregate": {"llm": {"pages": "any", "documents": "any"}},
+              "readout": {"fast": "the value written out, greedy, posted once (at most 64 tokens), or an empty answer (the end token alone) when it is not on the page …",
+                          "reasoned": "…", "paths": {"written": "…"}},
+              "allows": {"hint": "no — hint picks a rating's 1-10 rubric, …", "boxes": "yes — the loop runs where the value was found …",
+                         "references": "no — a reference records reasoned 1-10 answers", "score_false": "…",
+                         "debias": "no — a value has no list to reverse (a 400)"},
+              "signal_floor": "none — the signal is the probability of the whole written answer, …",
+              "result": "detail.answer and detail.unit"}
   }
 }
 ```
@@ -6954,7 +7329,7 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
 | `applies_to` | Which criteria take `options.answer` |
 | `caps` | THIS container's limits: `hits_max` (`CLASSIFIER_HITS_CAP` — a hits `pass.min` / `up_to`), `min_labels`, `max_labels` (`CLASSIFIER_ANSWER_MAX_LABELS`), `fast_max_labels` (the most labels a fast / adaptive readout can number), `label_chars`, `means_chars`, `list_chars` |
 | `unit` | What `detail.unit` / `aggregate.units` report (`config.UNIT_NOTE`; `GET /criterion-types` → `answer.unit` serves it too) |
-| `result` | `unit` — `detail.unit`'s keys per answer type (`units.UNIT_DETAIL`); `answer` — `detail.answer`'s keys for `hits` and `label` (`llm.answers.HITS_DETAIL` / `LABEL_DETAIL`), each key with its `kind`, `description`, `nullable` and `when` |
+| `result` | `unit` — `detail.unit`'s keys per answer type (`units.UNIT_DETAIL`); `answer` — `detail.answer`'s keys for `hits`, `label` and `value` (`llm.answers.HITS_DETAIL` / `LABEL_DETAIL` / `VALUE_DETAIL`), each key with its `kind` (`string_or_number` for a value's `value`: a string or a number by its format), `description`, `nullable` and `when` |
 | `types.<type>` | One declaration each: `description`, `answer_schema` (its request model's JSON schema), `accepts` (the sentence every refusal of the type ends with — the same text), `pass_rule`, `defaults` (the resolved pass block when unset), `rules` (the aggregate rules it takes), `aggregate` (its default rules per criterion type — the same constants `GET /criterion-types` `aggregate.defaults` reads; rating on llm: `by_hint`), `judging` (`pass`, `verdict`, `score`, `confidence`, `score_false`), `readout` (`fast`, `reasoned`, and `paths`: rating `digits`; hits `digit` / `number`; label `letters` / `digits` / `codes` / `label_cap`), `allows` (`hint`, `boxes`, `references`, `score_false`, `debias` — yesno and choice in mode fast / adaptive only, two readouts), `signal_floor` (the lowest readout confidence the adaptive signal can be) and `result` (where the answer is in a unit's `detail`); `label` adds `kinds` — `yesno`, `choice`, `levels`, each with its own `description`, `answer_schema`, `accepts`, `pass_rule`, `defaults`, `readout` and `allows` |
 
 ---

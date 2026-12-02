@@ -192,7 +192,8 @@ def _distribution(unit, answer: dict) -> dict:
 
 
 def test_the_answer_types_spell_out_config():
-    assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES == ("rating", "hits", "label")
+    assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES == ("rating", "hits", "label", "value")
+    assert typing.get_args(llm_answers.ValueFormat) == config.VALUE_FORMATS == ("text", "number", "date")
     assert typing.get_args(llm_answers.LabelKind) == config.LABEL_KINDS == ("yesno", "choice", "levels")
     assert tuple(llm_answers.answer_specs()) == config.ANSWER_TYPES
     assert tuple(k.kind for k in llm_answers.answer_specs()["label"].kinds) == config.LABEL_KINDS
@@ -249,11 +250,11 @@ _LLM = config.CRITERION_ACCEPTS["llm"]
     # The shape, the type, the kind, the keys: each refusal ends with the accepted schema.
     ("yesno", f"answer must be null (the 1-10 rating, default bands) or an object; {_LLM}; got 'yesno'"),
     (["yesno"], f"answer must be null (the 1-10 rating, default bands) or an object; {_LLM}; got a list of 1"),
-    ({"labels": ["a", "b"]}, f"answer.type must be one of rating, hits or label: {_LLM} (GET /answer-types); "
-                             "got an object with no type"),
-    ({"type": "maybe"}, f"answer.type must be one of rating, hits or label: {_LLM} (GET /answer-types); "
+    ({"labels": ["a", "b"]}, f"answer.type must be one of rating, hits, label or value: {_LLM} (GET "
+                             "/answer-types); got an object with no type"),
+    ({"type": "maybe"}, f"answer.type must be one of rating, hits, label or value: {_LLM} (GET /answer-types); "
                         "got 'maybe'"),
-    ({"type": "yesno"}, "answer.type must be one of rating, hits or label"),        # phase 3's spelling
+    ({"type": "yesno"}, "answer.type must be one of rating, hits, label or value"),        # phase 3's spelling
     ({"type": "label"}, f"a label answer names its kind: answer.kind must be yesno, choice or levels; got no "
                         f"kind; {_LABEL}"),
     ({"type": "label", "kind": "maybe"}, "answer.kind must be yesno, choice or levels; got 'maybe'"),
@@ -755,7 +756,7 @@ def test_the_answer_types_payload():
     payload = llm_answers.answer_types_payload()
     assert list(payload) == ["criterion_types", "applies_to", "caps", "unit", "result", "types"]
     assert payload["criterion_types"] == {
-        "llm": {"types": ["rating", "hits", "label"], "default": "rating", "settable": True},
+        "llm": {"types": ["rating", "hits", "label", "value"], "default": "rating", "settable": True},
         "text": {"types": ["hits", "rating"], "default": "hits", "settable": True},
         "cv": {"types": ["rating"], "default": "rating", "settable": False},
         "detector": {"types": ["rating"], "default": "rating", "settable": False},
@@ -763,12 +764,16 @@ def test_the_answer_types_payload():
     assert payload["applies_to"] == config.ANSWER_APPLIES_TO and payload["unit"] == config.UNIT_NOTE
     assert payload["caps"] == {"hits_max": config.HITS_CAP, "min_labels": 2, "max_labels": config.ANSWER_MAX_LABELS,
                                "fast_max_labels": 900, "label_chars": 100, "means_chars": 500, "list_chars": 12000}
-    assert list(payload["result"]["unit"]) == ["rating", "hits", "label"]
+    assert list(payload["result"]["unit"]) == ["rating", "hits", "label", "value"]
     assert list(payload["result"]["unit"]["label"]) == list(units.UNIT_DETAIL["label"])
     assert payload["result"]["unit"]["label"]["rule"]["when"] == "an aggregate level"
     assert not any("passing" in fields for fields in payload["result"]["unit"].values())
     assert list(payload["result"]["answer"]["label"]) == list(llm_answers.LABEL_DETAIL)
     assert list(payload["result"]["answer"]["hits"]) == list(llm_answers.HITS_DETAIL)
+    assert list(payload["result"]["answer"]["value"]) == list(llm_answers.VALUE_DETAIL)
+    assert payload["result"]["answer"]["value"]["value"] == {
+        "kind": "string_or_number", "description": llm_answers.VALUE_DETAIL["value"].description,
+        "nullable": True}
     fields = payload["result"]["answer"]["label"]
     # The distribution and P(pass) are detail.unit's.
     assert "pass_probability" not in fields and "probabilities" not in fields
@@ -785,6 +790,8 @@ def test_the_answer_types_payload():
                                                        "text": config.TEXT_RATING_AGGREGATE}
     assert payload["types"]["hits"]["aggregate"] == {"llm": config.HITS_AGGREGATE, "text": config.HITS_AGGREGATE}
     assert payload["types"]["label"]["aggregate"] == {"llm": config.LABEL_AGGREGATE}
+    assert payload["types"]["value"]["aggregate"] == {"llm": config.VALUE_AGGREGATE}
+    assert payload["types"]["value"]["defaults"] == {"format": config.VALUE_DEFAULT_FORMAT}
     assert payload["types"]["rating"]["defaults"] == {"pass": {"min": 7, "marginal_min": 4}}
     assert payload["types"]["hits"]["defaults"] == {"pass": {"min": 1}}
     kinds = payload["types"]["label"]["kinds"]
@@ -1224,7 +1231,7 @@ REQUEST_400 = [
     (_c(answer="yes"), A + config.ANSWER_SHAPE.format(null_means=config.ANSWER_NULL_MEANS["llm"],
                                                       accepts=config.CRITERION_ACCEPTS["llm"], got="'yes'")),
     (_c(answer={"type": "maybe"}), A + config.ANSWER_TYPE_UNKNOWN.format(
-        types="rating, hits or label", criterion_accepts=config.CRITERION_ACCEPTS["llm"], got="'maybe'")),
+        types="rating, hits, label or value", criterion_accepts=config.CRITERION_ACCEPTS["llm"], got="'maybe'")),
     (_c(answer={"type": "label", "kind": "yesno", "labels": ["a", "b"]}),
      A + config.ANSWER_LIST_KEY.format(key="labels", what="label yesno", hint=config.ANSWER_LIST_KEY_HINTS["yesno"],
                                        accepts=_ACC_KIND["yesno"])),
@@ -1289,6 +1296,11 @@ REQUEST_400 = [
      "options: " + config.ANSWER_HINT_REFUSED.format(hint="presence", type="label choice")),
     (_c(hint="quality", answer={"type": "hits"}),
      "options: " + config.ANSWER_HINT_REFUSED.format(hint="quality", type="hits")),
+    # hint belongs to the rating alone: auto too is refused on a typed answer (ZT-603).
+    (_c(hint="auto", answer=_YESNO),
+     "options: " + config.ANSWER_HINT_REFUSED.format(hint="auto", type="label yesno")),
+    (_c(hint="auto", answer={"type": "hits"}),
+     "options: " + config.ANSWER_HINT_REFUSED.format(hint="auto", type="hits")),
     (_c(boxes=True, answer=_choice_answer(_LABELS, ["permit"])),
      "options: " + config.ANSWER_BOXES_REFUSED.format(type="label choice")),
     (_c(boxes=True, answer={**_LEVELS_LH, "pass": {"labels": ["high"]}}),
@@ -1297,6 +1309,7 @@ REQUEST_400 = [
     # A label on text: the text field validator, text's accepted types.
     ({"name": "q", "type": "text", "options": {"answer": _YESNO}},
      A + config.TEXT_ANSWER_TYPE_REFUSED.format(
+         type="label", why=config.TEXT_ANSWER_TYPE_WHY["label"],
          criterion_accepts=config.CRITERION_ACCEPTS["text"], accepts_hits=_ACC["hits"],
          accepts_rating=_ACC["rating"])),
     # CriterionInput (the raise site adds the location): cv / detector state their fixed rating.
@@ -1364,7 +1377,7 @@ def test_too_many_labels_reads_the_patched_cap_at_call_time(checked_in, monkeypa
 
 def test_what_the_request_accepts(checked_in):
     ok = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
-        _c("hint auto", hint="auto", answer={"type": "label", "kind": "yesno"}),
+        _c("no hint", answer={"type": "label", "kind": "yesno"}),
         _c("yesno boxes", boxes=True, answer={"type": "label", "kind": "yesno", "pass": {"labels": ["no"]}}),
         _c("unjudged yesno boxes", score=False, boxes=True, aggregate="any", answer={"type": "label", "kind": "yesno"}),
         _c("unjudged levels", score=False, aggregate={"pages": "any", "documents": "worst"},
@@ -1372,7 +1385,7 @@ def test_what_the_request_accepts(checked_in):
         # score: false with no geometry: a typed answer reports its label.
         _c("unjudged choice", score=False, answer=_choice_answer(_LABELS)),
         _c("unjudged mean", score=False, aggregate="mean", answer=_choice_answer(_LABELS)),
-        {"name": "depends", "depends_on": "hint auto", "options": {"answer": _choice_answer(_LABELS, ["permit"])}},
+        {"name": "depends", "depends_on": "no hint", "options": {"answer": _choice_answer(_LABELS, ["permit"])}},
         _c("label item", answer=_choice_answer([{"label": "x"}, {"label": "y", "means": None}], ["x"])),
         _c("null fields", answer={"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": None}),
         # score: false only leaves the overall: a pass block is accepted under it, on every type.
@@ -1385,6 +1398,10 @@ def test_what_the_request_accepts(checked_in):
     ]})
     assert [c.reports_answer() for c in ok.criteria] == [True] * 14
     assert not any(c.guided_by_llm() for c in ok.criteria)
+    # hint belongs to the rating alone: a typed answer's echo shows it null (unset) and its
+    # options_used carries none.
+    for c in ok.criteria:
+        assert c.model_dump()["options"]["hint"] is None and "hint" not in c.resolved_options()
     by_name = {c.name: c for c in ok.criteria}
     # Whether a criterion has its own verdict is its answer's, never its score.
     assert by_name["unjudged yesno boxes"].has_verdict() and by_name["unjudged levels"].has_verdict() is False

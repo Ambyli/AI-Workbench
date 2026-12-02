@@ -20,12 +20,14 @@
     validate.py  believing the answer only so far: find the criterion's answer,
                  clamp it, recompute the verdict from the clamped score (a
                  label answer: match its label, ``label_validator``; a hits
-                 answer: a whole-number count, ``hits_validator``).
-    answers.py   answers (``options.answer`` rating / hits / label + kind):
+                 answer: a whole-number count, ``hits_validator``; a value
+                 answer: its format's value, ``value_validator``).
+    answers.py   answers (``options.answer`` rating / hits / label + kind / value):
                  the request models and their checks, the canonical
                  resolved form, the readout schemes (a label's letters /
                  digits / number codes; a hits count's one digit or number
-                 with prefilled continuations), the readouts' rating,
+                 with prefilled continuations), the readouts' rating (a value's
+                 written answer read and rated),
                  aggregation and the ``@answer_spec`` declarations
                  ``GET /answer-types`` serves — pure, imported by
                  ``prompts``, ``validate``, ``api`` and ``analysis``.

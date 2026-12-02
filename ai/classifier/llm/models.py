@@ -65,7 +65,8 @@ server's ``--max-logprobs``), ``min_coverage`` / ``max_unseen_mass`` (when a
 readout is believed — ``llm.client.call_readout``), ``strip_markers`` (caller
 text that would turn thinking back on), a ``calibration`` and an
 ``escalate_below`` keyed by answer type, then a label's kind — ``{rating,
-hits, label: {yesno, choice, levels}}`` (ZT-603 phase 3b; 0-100: an
+hits, label: {yesno, choice, levels}}``, ``escalate_below`` also ``value`` (a value
+answer's written readout has no calibration leaf yet) (ZT-603 phase 3b; 0-100: an
 ``options.mode: "adaptive"`` criterion escalates when its readout's
 confidence is under it; every leaf left out is filled with the default at
 load) — and ``prefill`` (null = none): whether a hits readout may write the
@@ -477,7 +478,8 @@ class LabelThresholds(_Strict):
 
 
 class FastThresholds(_Strict):
-    """``fast.escalate_below`` — the same keys as ``fast.calibration``; every leaf left out is
+    """``fast.escalate_below`` — the same keys as ``fast.calibration``, plus ``value`` (a value
+    answer's written readout, which has no calibration leaf yet); every leaf left out is
     ``config.FAST_DEFAULT_ESCALATE_BELOW`` (filled in at load). A fitted ``rating`` threshold
     holds for the default bands only (a non-default rating pass block sends its own
     ``options.escalate_below``)."""
@@ -485,6 +487,7 @@ class FastThresholds(_Strict):
     rating: Optional[EscalateBelow] = None
     hits: Optional[EscalateBelow] = None
     label: Optional[LabelThresholds] = None
+    value: Optional[EscalateBelow] = None
 
 
 class PrefillConfig(_Strict):
@@ -592,8 +595,8 @@ class FastConfig(_Strict):
     )
     escalate_below: FastThresholds = Field(
         default_factory=FastThresholds,
-        description="The same keys, 0-100: an options.mode 'adaptive' criterion on this entry "
-                    "escalates to the escalation model's reasoned call when the readout's "
+        description="The same keys plus value, 0-100: an options.mode 'adaptive' criterion on this "
+                    "entry escalates to the escalation model's reasoned call when the readout's "
                     "confidence (the headline, after calibration) is under it, unless the "
                     "criterion sends options.escalate_below. A leaf left out is "
                     "config.FAST_DEFAULT_ESCALATE_BELOW (filled in at load).",
@@ -674,6 +677,7 @@ class FastConfig(_Strict):
                 k: FAST_DEFAULT_ESCALATE_BELOW if getattr(label, k) is None else getattr(label, k)
                 for k in LABEL_KINDS
             }),
+            value=FAST_DEFAULT_ESCALATE_BELOW if given.value is None else given.value,
         )
         return self
 
@@ -687,13 +691,16 @@ class FastConfig(_Strict):
 
     @staticmethod
     def _leaf(block: Any, answer_type: str, kind: Optional[str]) -> Any:
+        """``block``'s leaf for ``answer_type`` (a label's by ``kind``) — None for a leaf the
+        block has no field for (``fast.calibration`` has no ``value`` leaf yet: a value's fast
+        confidence is uncalibrated)."""
         if answer_type == "label":
             if kind not in LABEL_KINDS:
                 raise ValueError(f"a label answer's kind is one of {LABEL_KINDS}, not {kind!r}")
             return None if block.label is None else getattr(block.label, kind)
-        if answer_type not in ("rating", "hits") or kind is not None:
+        if answer_type not in ("rating", "hits", "value") or kind is not None:
             raise ValueError(f"no fast key for answer type {answer_type!r} (kind {kind!r})")
-        return getattr(block, answer_type)
+        return getattr(block, answer_type, None)
 
     def calibration_for(self, answer_type: str, kind: Optional[str] = None) -> Optional[FastCalibration]:
         """The fitted calibration of ``answer_type`` (a label's by its ``kind``) — or, for
@@ -716,11 +723,15 @@ class FastConfig(_Strict):
         return int(self._leaf(self.escalate_below, answer_type, kind))
 
     def calibrated(self) -> dict[str, Any]:
-        """Which calibrations are fitted, in ``fast.calibration``'s nesting (GET /models)."""
+        """Which calibrations are fitted, in ``fast.calibration``'s nesting (GET /models) — every
+        answer type's, ``value`` included: always false (it has no leaf yet; its fast confidence
+        is the raw probability of the whole written answer), shown like the other unfitted
+        leaves so a caller reads every type's answer in one place."""
         return {
             "rating": self.calibration.rating is not None,
             "hits": self.calibration.hits is not None,
             "label": {k: self.calibration_for("label", k) is not None for k in LABEL_KINDS},
+            "value": self.calibration_for("value") is not None,
             FAST_VERIFY_CALIBRATION: self.calibration_for(FAST_VERIFY_CALIBRATION) is not None,
         }
 
@@ -1070,7 +1081,8 @@ class ModelSpec:
 
         ``fast`` is null without a ``fast:`` block, else ``{top_logprobs,
         min_coverage, max_unseen_mass, alphabet, label_cap, calibrated: {rating, hits,
-        label: {yesno, choice, levels}} (booleans), escalate_below: the same keys (0-100),
+        label: {yesno, choice, levels}, value, verify} (booleans; value always false),
+        escalate_below: {rating, hits, label: {…}, value} (0-100),
         prefill: null | {min_mass, max_calls, end_tokens}}`` — never the body extras."""
         parts = urlsplit(self.url)
         return {

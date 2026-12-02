@@ -27,7 +27,7 @@ answer type (``config.ANSWER_RULES``; another is refused at submit):
                  the max count (a "9 or more" over an exact 9; text: then the
                  higher best ratio); label, judged: the first member that
                  PASSES, unjudged (a levels without ``pass.labels``): the
-                 highest level
+                 highest level; value: the first member that found it
     worst / all  the lowest member, the same way — every member must pass
                  (``all`` is an alias of ``worst``)
     mean         rating: the mean score, unrounded and judged against the
@@ -50,8 +50,10 @@ The branch is by answer type (``CriterionInput.answer_type``):
                     judged by the text rubric (``units.judge_hits_text`` — a
                     near miss of 4-6 is MARGINAL), its confidence the members'
                     lowest, worded by ``text_eval.hits_reason``
-    _answer_level   an llm hits or label answer (``detail.answer``) — any /
-                    worst keep the chosen member whole, its own confidence;
+    _answer_level   an llm hits, label or value answer (``detail.answer``) — any /
+                    worst keep the chosen member whole, its own confidence (a
+                    value: the first member that found it / that did not — its
+                    only rules);
                     mean / sum (mean for a label) are judged from the level's
                     point, the stable keys with ``value`` the score (a label
                     without a verdict: the first member's whole detail, score
@@ -66,7 +68,7 @@ a ``score: true`` one (``score`` only leaves the overall, ``analysis.weighting``
 
 Defaults (``api.criterion_options.default_aggregate``): llm presence and
 detector ``any`` / ``all``; llm quality / auto and cv ``worst`` / ``worst``;
-text hits and llm hits ``sum`` / ``sum``; text rating ``any`` / ``any``; a
+text hits and llm hits ``sum`` / ``sum``; text rating and llm value ``any`` / ``any``; a
 judged label ``worst`` / ``worst``, a choice / levels without ``pass.labels``
 ``mean`` / ``mean``.
 
@@ -401,10 +403,11 @@ def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcom
 
 
 def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
-    """An llm hits or label answer (``detail.answer``) — its own branch. any / worst: the
+    """An llm hits, label or value answer (``detail.answer``) — its own branch. any / worst: the
     member the rule keeps (``units.pick``: a hits count's max / min; a judged label's first
     passing / failing member — by the members' VERDICTS; a levels without a verdict, its
-    highest / lowest level), whole — its own confidence too. mean / sum (mean for a label):
+    highest / lowest level; a value's first member that found it / that did not), whole — its
+    own confidence too (a value takes no other rule). mean / sum (mean for a label):
     judged once from the level's point — ``score`` 10 / 1, the stable keys with ``value`` that
     score; a label without a verdict (a choice / levels without ``pass.labels``), the FIRST
     member's whole detail (``from`` names it), score and verdict null. ``detail.answer`` is

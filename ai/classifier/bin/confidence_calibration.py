@@ -2338,12 +2338,15 @@ def _print_label_summary(summary: dict) -> None:
 
 
 def _hint_names() -> tuple[str, ...]:
-    """The hints an llm criterion takes (``LLMOptions.hint``'s Literal)."""
+    """The hints an llm rating takes (``LLMOptions.hint``'s Literal, inside its Optional —
+    unset is null, ``config.DEFAULT_HINT`` on a rating)."""
     import typing
 
     from api.criterion_options import LLMOptions
 
-    return typing.get_args(LLMOptions.model_fields["hint"].annotation)
+    annotation = LLMOptions.model_fields["hint"].annotation
+    literal = next(a for a in typing.get_args(annotation) if a is not type(None))
+    return typing.get_args(literal)
 
 
 async def run_fast_label(args) -> dict:

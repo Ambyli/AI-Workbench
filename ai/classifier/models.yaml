@@ -288,10 +288,13 @@
 #                          bin/grounding_experiment.py --fit-verify
 #                          fits it from the box-mode gate's fast-side files,
 #                          and the gate's fast arms are re-run before it
-#                          stays. Re-fit after a model, prompt or template
-#                          change
-#     escalate_below       the same nesting ({rating, hits, label: {yesno,
-#                          choice, levels}}), each 0-100: an options.mode
+#                          stays. A value answer has no leaf yet (its fast
+#                          confidence is the raw probability of the whole
+#                          written answer; `value` here is refused). Re-fit
+#                          after a model, prompt or template change
+#     escalate_below       the same nesting plus `value` ({rating, hits,
+#                          label: {yesno, choice, levels}, value} — a value
+#                          answer's written readout), each 0-100: an options.mode
 #                          "adaptive" criterion on this entry escalates to
 #                          the escalation model (above) when the readout's
 #                          confidence — after `calibration`, for its own

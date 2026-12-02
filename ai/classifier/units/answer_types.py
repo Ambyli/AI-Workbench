@@ -1,7 +1,7 @@
 """Answer types and pass blocks: what a criterion is judged on, read off its RESOLVED options
 (ZT-603 phase 3b).
 
-:func:`answer_type_of` (rating / hits / label, against ``config.ANSWER_TYPES_BY_CRITERION`` and
+:func:`answer_type_of` (rating / hits / label / value, against ``config.ANSWER_TYPES_BY_CRITERION`` and
 ``DEFAULT_ANSWER_TYPE_BY_CRITERION``), :func:`kind_of`, :func:`pass_block` (the resolved pass
 block, every key filled in — None when the answer has no verdict), :func:`has_verdict` (THE test
 for "does this criterion have its own verdict": a property of its resolved answer, never of its
@@ -69,11 +69,14 @@ def kind_of(answer: Any) -> Optional[str]:
 def pass_block(criterion_type: str, resolved_options: Optional[Mapping]) -> Optional[dict]:
     """The criterion's resolved pass block for its answer type, every key filled in — rating
     ``{"min", "marginal_min"}``, hits ``{"min"}``, label ``{"labels"}`` (yesno ``["yes"]``
-    unless sent) — or None when the answer has NO verdict: a choice / levels without
-    ``pass.labels`` (the one answer without one). cv / detector: ``DEFAULT_RATING_PASS``.
-    ``score`` plays no part (it only says whether the criterion counts toward the overall)."""
+    unless sent), value ``{}`` (it takes no pass keys: its verdict is whether it was found) —
+    or None when the answer has NO verdict: a choice / levels without ``pass.labels`` (the one
+    answer without one). cv / detector: ``DEFAULT_RATING_PASS``. ``score`` plays no part (it
+    only says whether the criterion counts toward the overall)."""
     answer = (resolved_options or {}).get("answer") if criterion_type in ANSWER_TYPES_BY_CRITERION else None
     type_ = answer_type_of(criterion_type, answer)
+    if type_ == "value":
+        return {}
     sent = _field(answer, "pass") or {}
     if type_ == "rating":
         return {"min": sent.get("min") if sent.get("min") is not None else DEFAULT_RATING_PASS["min"],
@@ -90,16 +93,16 @@ def pass_block(criterion_type: str, resolved_options: Optional[Mapping]) -> Opti
 def has_verdict(criterion_type: str, resolved_options: Optional[Mapping]) -> bool:
     """Whether a criterion has its OWN verdict — THE predicate (``CriterionInput.has_verdict``
     asks it): a property of its resolved answer, never of ``score``. A rating (llm, text, cv,
-    detector), a hits count and a label yesno always have one; a label choice / levels only with
-    ``pass.labels``. Without one the criterion reports its answer with score and verdict null,
+    detector), a hits count, a label yesno and a value (found: PASS) always have one; a label
+    choice / levels only with ``pass.labels``. Without one the criterion reports its answer with score and verdict null,
     so it can neither count toward the overall nor be a ``depends_on`` target."""
     return pass_block(criterion_type, resolved_options) is not None
 
 
 def rating_pass(criterion_type: str, resolved_options: Optional[Mapping]) -> dict:
     """The rating pass block a rating verdict is computed under: the criterion's when it is a
-    rating, else ``DEFAULT_RATING_PASS`` (a hits or label answer has no rating block — the box
-    gate's default)."""
+    rating, else ``DEFAULT_RATING_PASS`` (a hits, label or value answer has no rating block — the
+    box gate's default)."""
     block = pass_block(criterion_type, resolved_options)
     if block is None or "marginal_min" not in block:
         return dict(DEFAULT_RATING_PASS)

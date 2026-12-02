@@ -165,7 +165,8 @@ still works.
 ``SCORING_SCAFFOLD`` stays here: it is the answer contract ``llm.validate``
 parses, not wording — as do ``ANSWER_SCAFFOLD`` (a label answer's, which
 ``llm.validate.label_validator`` parses), ``HITS_SCAFFOLD`` (a hits answer's,
-``llm.validate.hits_validator``) and ``MARKS_SCAFFOLD``, the one
+``llm.validate.hits_validator``), ``VALUE_SCAFFOLD`` (a value answer's,
+``llm.validate.value_validator``) and ``MARKS_SCAFFOLD``, the one
 ``llm.boxes`` parses. So does the wording built around per-call values: the scoring
 call's user turn (its context line, the truncation note, the "Score this
 one criterion…" instruction) and the small calls' own sentences.
@@ -204,6 +205,8 @@ from config import (
     FAST_LABEL_MEANS_LINE,
     FAST_ANSWER_TEXT_ONLY_SENTENCE,
     FAST_HITS_INSTRUCTION,
+    FAST_VALUE_INSTRUCTION,
+    FAST_VALUE_SYSTEM_LINE,
     HITS_HEADING,
     HITS_INSTRUCTION,
     HINT_RUBRICS,
@@ -231,6 +234,10 @@ from config import (
     LABEL_INSTRUCTION,
     LABEL_LINE,
     LABEL_MEANS_LINE,
+    VALUE_FAST_MAX_TOKENS,
+    VALUE_FORMAT_LINES,
+    VALUE_HEADING,
+    VALUE_INSTRUCTION,
     VERIFY_CANDIDATE_HEADING,
     VERIFY_CROP_NOTE,
     VERIFY_PARTIAL_QUESTION,
@@ -272,6 +279,12 @@ ANSWER_SCAFFOLD: dict = {"answer": "...", "confidence": 0, "reason": "..."}
 # key is `count`, the TYPE is hits). A change is a code change on both sides
 # and changes the HITS_GOLDEN hashes.
 HITS_SCAFFOLD: dict = {"count": 0, "confidence": 0, "reason": "..."}
+
+# A value answer's (options.answer {type: value}) reasoned answer, verbatim in the prompt — the
+# contract llm.validate.value_validator reads ("value": the value as a string, or null when it is
+# not on the page; confidence / reason as above). The value comes FIRST, as a label's answer
+# does. A change is a code change on both sides and changes the VALUE_GOLDEN hashes.
+VALUE_SCAFFOLD: dict = {"value": "...", "confidence": 0, "reason": "..."}
 
 # The marks ask's answer, verbatim in the prompt — the contract
 # llm.boxes.parse_marks reads ("marks": the chosen numbers, null or [] for
@@ -418,7 +431,7 @@ def _example_parts(references: list[BoxExample]) -> list[dict]:
 def build_llm_prompt(
     image_b64: str | None,
     name: str,
-    hint: str = "auto",
+    hint: Optional[str] = "auto",
     document_text: str = "",
     *,
     document_kind: str = "image",
@@ -470,7 +483,13 @@ def build_llm_prompt(
     (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` on a text-only page,
     ``FAST_CODES_SYSTEM_LINE`` for number codes); ``fast.strip_markers``
     removed from every label and meaning too; ``fast_body(max_tokens=
-    scheme.max_tokens)``. A hits or label answer is never reference-guided,
+    scheme.max_tokens)``. A VALUE answer keeps the
+    prefix and replaces what follows with ``CRITERION:``, ``VALUE_HEADING`` and the format's
+    line (``VALUE_FORMAT_LINES``), then — reasoned — ``VALUE_INSTRUCTION`` + ``VALUE_SCAFFOLD``
+    (the label prompts' system prompt, body kind ``answer``) or — fast — a WRITTEN answer:
+    ``FAST_VALUE_INSTRUCTION``, the fast system prompt ending in ``FAST_VALUE_SYSTEM_LINE``,
+    ``fast_body(max_tokens=VALUE_FAST_MAX_TOKENS)`` (``llm.client.call_written``; no scheme).
+    A hits, label or value answer is never reference-guided,
     and the hint's rubric is not used. ``reverse`` (a fast label answer only —
     ``options.answer.debias``'s second readout) lists the labels LAST FIRST with the
     same symbols by position (``A`` names the last label): the same builder, the list
@@ -503,7 +522,9 @@ def build_llm_prompt(
         image_b64:      Base64-encoded JPEG of the (resized) page image, or
                         None when the document has none.
         name:           The criterion.
-        hint:           "quality" | "presence" | "auto" — selects the rubric.
+        hint:           "quality" | "presence" | "auto" — selects the rating's rubric;
+                        None for a hits / label / value answer (no rubric; options.hint
+                        belongs to the rating alone).
         document_text:  The text layer for this criterion ("" if none).
         document_kind:  "image" | "pdf" | "svg" | "txt" | "docx", for context.
         text_truncated: True when document_text was cut at the char budget.
@@ -529,10 +550,11 @@ def build_llm_prompt(
     fast = style == "fast"
     label = llm_answers.is_label(answer)
     hits = llm_answers.is_hits(answer)
+    value = llm_answers.is_value(answer)
     if reverse and not (fast and label):
         raise ValueError("only a fast label answer's list is read reversed (debias)")
-    if (label or hits) and references:
-        raise ValueError("a hits or label answer is never reference-guided")
+    if (label or hits or value) and references:
+        raise ValueError("a hits, label or value answer is never reference-guided")
     if label and fast and not isinstance(scheme, llm_answers.ReadoutScheme):
         raise ValueError("a fast label answer needs its readout scheme (llm.answers.readout_scheme)")
     if hits and fast and not isinstance(scheme, llm_answers.HitsScheme):
@@ -599,6 +621,12 @@ def build_llm_prompt(
             "---\n"
         )
 
+    if value:
+        build = _fast_value_prompt if fast else _value_prompt
+        return build(
+            spec, image_b64, name, document_text, answer, scheme,
+            context_line=context_line, text_block=text_block, text_only_page=text_only_page,
+        )
     if label or hits:
         if hits:
             build = _fast_hits_prompt if fast else _hits_prompt
@@ -970,6 +998,94 @@ def _fast_hits_prompt(
             {"role": "user", "content": _image_and_text(image_b64, user_text)},
         ],
         max_tokens=scheme.max_tokens,
+    )
+
+
+def _value_lines(answer: dict) -> str:
+    """A value prompt's ask after ``CRITERION:``: ``VALUE_HEADING`` and the format's line."""
+    return f"{VALUE_HEADING}\n{VALUE_FORMAT_LINES[answer['format']]}"
+
+
+def _value_prompt(
+    spec: ModelSpec,
+    image_b64: str | None,
+    name: str,
+    document_text: str,
+    answer: dict,
+    scheme: object,
+    *,
+    context_line: str,
+    text_block: str,
+    text_only_page: bool,
+) -> dict:
+    """``build_llm_prompt(answer=<value>)``'s reasoned request: the scoring prompt's prefix, then
+    ``CRITERION:``, ``VALUE_HEADING`` and the format's line, ``VALUE_INSTRUCTION`` and
+    ``VALUE_SCAFFOLD``; the label prompts' system prompt (``SCORING_ANSWER_TEXT_ONLY_SENTENCE``
+    as the text-only source) plus a ``system_line`` model's reasoning line; body kind
+    ``answer``."""
+    user_text = (
+        f"{context_line}"
+        f"{text_block}\n\n"
+        f"CRITERION: {name}\n\n"
+        f"{_value_lines(answer)}\n\n"
+        f"{VALUE_INSTRUCTION}\n\n"
+        + json.dumps(VALUE_SCAFFOLD, indent=2)
+    )
+    source_sentence = (
+        SCORING_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
+        else _source_sentence(image_b64, document_text, text_only_page)
+    )
+    system_prompt = _system_prompt(
+        f"{SCORING_ROLE_SENTENCE}{source_sentence}{SCORING_CONFIDENCE_SENTENCE}{JSON_ONLY_SENTENCE}",
+        spec,
+    )
+    return spec.body(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": _image_and_text(image_b64, user_text)},
+        ],
+        "answer",
+    )
+
+
+def _fast_value_prompt(
+    spec: ModelSpec,
+    image_b64: str | None,
+    name: str,
+    document_text: str,
+    answer: dict,
+    scheme: object,
+    *,
+    context_line: str,
+    text_block: str,
+    text_only_page: bool,
+) -> dict:
+    """``build_llm_prompt(style="fast", answer=<value>)``'s WRITTEN answer (``llm.client
+    .call_written``): the prefix, ``CRITERION:``, ``VALUE_HEADING`` and the format's line,
+    ``FAST_VALUE_INSTRUCTION`` (the value alone, or nothing — an empty answer — when it is not
+    on the page); the fast system prompt (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only
+    source) ending in
+    ``FAST_VALUE_SYSTEM_LINE``, no reasoning line; ``fast_body(max_tokens=
+    VALUE_FAST_MAX_TOKENS)`` — greedy, posted once. The name and the text arrive with
+    ``fast.strip_markers`` already removed."""
+    user_text = (
+        f"{context_line}"
+        f"{text_block}\n\n"
+        f"CRITERION: {name}\n\n"
+        f"{_value_lines(answer)}\n\n"
+        f"{FAST_VALUE_INSTRUCTION}"
+    )
+    source_sentence = (
+        FAST_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
+        else _source_sentence(image_b64, document_text, text_only_page)
+    )
+    system_prompt = f"{SCORING_ROLE_SENTENCE}{source_sentence}{FAST_VALUE_SYSTEM_LINE}"
+    return spec.fast_body(
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": _image_and_text(image_b64, user_text)},
+        ],
+        max_tokens=VALUE_FAST_MAX_TOKENS,
     )
 
 

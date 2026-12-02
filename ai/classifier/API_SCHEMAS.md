@@ -199,9 +199,9 @@ Response `200` (`application/json`):
               },
               "calibrated": {
                 "type": "object",
-                "description": "Which fast.calibration leaves are fitted, keyed by answer type, then a label's kind (fast.calibration's own nesting), plus `verify` (the box loop's fast verify)",
+                "description": "Which fast.calibration leaves are fitted, keyed by answer type, then a label's kind (fast.calibration's own nesting), plus `value` (always false: no leaf yet) and `verify` (the box loop's fast verify)",
                 "additionalProperties": false,
-                "required": ["rating", "hits", "label", "verify"],
+                "required": ["rating", "hits", "label", "value", "verify"],
                 "properties": {
                   "rating": {"type": "boolean"},
                   "hits": {
@@ -218,6 +218,11 @@ Response `200` (`application/json`):
                       "levels": {"type": "boolean"}
                     }
                   },
+                  "value": {
+                    "type": "boolean",
+                    "const": false,
+                    "description": "always false: a value answer's fast confidence (the probability of the whole written answer) is uncalibrated — fast.calibration has no value leaf yet (its form is left to its fitting step); shown like the other unfitted leaves"
+                  },
                   "verify": {
                     "type": "boolean",
                     "description": "the box loop's fast verify readout's temperature (options.boxes.mode fast; not an answer type, so no escalate_below)"
@@ -226,9 +231,9 @@ Response `200` (`application/json`):
               },
               "escalate_below": {
                 "type": "object",
-                "description": "The 0-100 readout confidence under which an options.mode \"adaptive\" criterion on this entry escalates (its options.escalate_below wins), keyed by answer type, then a label's kind; every leaf is filled in at load (one the entry leaves out is the service default, 80). A fitted rating threshold holds for the default bands only.",
+                "description": "The 0-100 readout confidence under which an options.mode \"adaptive\" criterion on this entry escalates (its options.escalate_below wins), keyed by answer type, then a label's kind (a value answer's leaf beside them); every leaf is filled in at load (one the entry leaves out is the service default, 80). A fitted rating threshold holds for the default bands only.",
                 "additionalProperties": false,
-                "required": ["rating", "hits", "label"],
+                "required": ["rating", "hits", "label", "value"],
                 "properties": {
                   "rating": {"type": "integer", "minimum": 0, "maximum": 100},
                   "hits": {"type": "integer", "minimum": 0, "maximum": 100},
@@ -241,6 +246,12 @@ Response `200` (`application/json`):
                       "choice": {"type": "integer", "minimum": 0, "maximum": 100},
                       "levels": {"type": "integer", "minimum": 0, "maximum": 100}
                     }
+                  },
+                  "value": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "description": "a value answer's written readout (the probability of the whole written answer)"
                   }
                 }
               },
@@ -386,7 +397,15 @@ Response `200` (`application/json`):
                     "required": ["kind", "description"],
                     "properties": {
                       "kind": {
-                        "enum": ["number", "integer", "string", "boolean", "array", "object"]
+                        "enum": [
+                          "number",
+                          "integer",
+                          "string",
+                          "boolean",
+                          "array",
+                          "object",
+                          "string_or_number"
+                        ]
                       },
                       "description": {"type": "string"},
                       "when": {"type": "string", "description": "Present only in this case"},
@@ -443,7 +462,15 @@ Response `200` (`application/json`):
                     "required": ["kind", "description"],
                     "properties": {
                       "kind": {
-                        "enum": ["number", "integer", "string", "boolean", "array", "object"]
+                        "enum": [
+                          "number",
+                          "integer",
+                          "string",
+                          "boolean",
+                          "array",
+                          "object",
+                          "string_or_number"
+                        ]
                       },
                       "description": {"type": "string"},
                       "when": {"type": "string", "description": "Present only in this case"},
@@ -500,7 +527,15 @@ Response `200` (`application/json`):
                     "required": ["kind", "description"],
                     "properties": {
                       "kind": {
-                        "enum": ["number", "integer", "string", "boolean", "array", "object"]
+                        "enum": [
+                          "number",
+                          "integer",
+                          "string",
+                          "boolean",
+                          "array",
+                          "object",
+                          "string_or_number"
+                        ]
                       },
                       "description": {"type": "string"},
                       "when": {"type": "string", "description": "Present only in this case"},
@@ -557,7 +592,15 @@ Response `200` (`application/json`):
                     "required": ["kind", "description"],
                     "properties": {
                       "kind": {
-                        "enum": ["number", "integer", "string", "boolean", "array", "object"]
+                        "enum": [
+                          "number",
+                          "integer",
+                          "string",
+                          "boolean",
+                          "array",
+                          "object",
+                          "string_or_number"
+                        ]
                       },
                       "description": {"type": "string"},
                       "when": {"type": "string", "description": "Present only in this case"},
@@ -833,17 +876,17 @@ Response `200` (`application/json`):
           "additionalProperties": false,
           "required": ["llm", "text", "cv", "detector"],
           "properties": {
-            "llm": {"enum": ["rating", "hits", "label"]},
-            "text": {"enum": ["rating", "hits", "label"]},
-            "cv": {"enum": ["rating", "hits", "label"]},
-            "detector": {"enum": ["rating", "hits", "label"]}
+            "llm": {"enum": ["rating", "hits", "label", "value"]},
+            "text": {"enum": ["rating", "hits", "label", "value"]},
+            "cv": {"enum": ["rating", "hits", "label", "value"]},
+            "detector": {"enum": ["rating", "hits", "label", "value"]}
           }
         },
         "types": {
           "type": "object",
           "additionalProperties": {
             "type": "array",
-            "items": {"enum": ["rating", "hits", "label"]}
+            "items": {"enum": ["rating", "hits", "label", "value"]}
           },
           "description": "The answer types each criterion type that takes options.answer takes, its default first (cv / detector: none — a fixed rating)"
         },
@@ -855,7 +898,7 @@ Response `200` (`application/json`):
           "type": "object",
           "description": "The aggregate rules each answer type combines with",
           "additionalProperties": false,
-          "required": ["rating", "hits", "label"],
+          "required": ["rating", "hits", "label", "value"],
           "properties": {
             "rating": {
               "type": "array",
@@ -866,6 +909,10 @@ Response `200` (`application/json`):
               "items": {"enum": ["any", "worst", "all", "mean", "sum"]}
             },
             "label": {
+              "type": "array",
+              "items": {"enum": ["any", "worst", "all", "mean", "sum"]}
+            },
+            "value": {
               "type": "array",
               "items": {"enum": ["any", "worst", "all", "mean", "sum"]}
             }
@@ -956,11 +1003,11 @@ Response `200` (`application/json`):
           "properties": {
             "types": {
               "type": "array",
-              "items": {"enum": ["rating", "hits", "label"]},
+              "items": {"enum": ["rating", "hits", "label", "value"]},
               "minItems": 1
             },
             "default": {
-              "enum": ["rating", "hits", "label"],
+              "enum": ["rating", "hits", "label", "value"],
               "description": "What options.answer null means on it"
             },
             "settable": {
@@ -976,11 +1023,11 @@ Response `200` (`application/json`):
           "properties": {
             "types": {
               "type": "array",
-              "items": {"enum": ["rating", "hits", "label"]},
+              "items": {"enum": ["rating", "hits", "label", "value"]},
               "minItems": 1
             },
             "default": {
-              "enum": ["rating", "hits", "label"],
+              "enum": ["rating", "hits", "label", "value"],
               "description": "What options.answer null means on it"
             },
             "settable": {
@@ -996,11 +1043,11 @@ Response `200` (`application/json`):
           "properties": {
             "types": {
               "type": "array",
-              "items": {"enum": ["rating", "hits", "label"]},
+              "items": {"enum": ["rating", "hits", "label", "value"]},
               "minItems": 1
             },
             "default": {
-              "enum": ["rating", "hits", "label"],
+              "enum": ["rating", "hits", "label", "value"],
               "description": "What options.answer null means on it"
             },
             "settable": {
@@ -1016,11 +1063,11 @@ Response `200` (`application/json`):
           "properties": {
             "types": {
               "type": "array",
-              "items": {"enum": ["rating", "hits", "label"]},
+              "items": {"enum": ["rating", "hits", "label", "value"]},
               "minItems": 1
             },
             "default": {
-              "enum": ["rating", "hits", "label"],
+              "enum": ["rating", "hits", "label", "value"],
               "description": "What options.answer null means on it"
             },
             "settable": {
@@ -1079,7 +1126,7 @@ Response `200` (`application/json`):
           "type": "object",
           "description": "detail.unit's keys per answer type (units.UNIT_DETAIL)",
           "additionalProperties": false,
-          "required": ["rating", "hits", "label"],
+          "required": ["rating", "hits", "label", "value"],
           "properties": {
             "rating": {
               "type": "object",
@@ -1089,7 +1136,17 @@ Response `200` (`application/json`):
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
-                  "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
                   "description": {"type": "string"},
                   "nullable": {"const": true},
                   "when": {
@@ -1107,7 +1164,17 @@ Response `200` (`application/json`):
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
-                  "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
                   "description": {"type": "string"},
                   "nullable": {"const": true},
                   "when": {
@@ -1125,7 +1192,45 @@ Response `200` (`application/json`):
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
-                  "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
+                  "description": {"type": "string"},
+                  "nullable": {"const": true},
+                  "when": {
+                    "type": "string",
+                    "description": "When the key is present (absent: always)"
+                  }
+                }
+              }
+            },
+            "value": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "description": "One `detail.unit` key as GET /answer-types serves it (`units.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
+                "additionalProperties": false,
+                "required": ["kind", "description"],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
                   "description": {"type": "string"},
                   "nullable": {"const": true},
                   "when": {
@@ -1139,19 +1244,29 @@ Response `200` (`application/json`):
         },
         "answer": {
           "type": "object",
-          "description": "detail.answer's keys per answer type (an llm hits or label answer)",
+          "description": "detail.answer's keys per answer type (an llm hits, label or value answer)",
           "additionalProperties": false,
-          "required": ["hits", "label"],
+          "required": ["hits", "label", "value"],
           "properties": {
             "hits": {
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL`)",
+                "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL` / `VALUE_DETAIL`); kind string_or_number: a string or a number (a value answer's value, by its format)",
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
-                  "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
                   "description": {"type": "string"},
                   "nullable": {"const": true},
                   "when": {
@@ -1165,11 +1280,49 @@ Response `200` (`application/json`):
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL`)",
+                "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL` / `VALUE_DETAIL`); kind string_or_number: a string or a number (a value answer's value, by its format)",
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
-                  "kind": {"enum": ["number", "integer", "string", "boolean", "array", "object"]},
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
+                  "description": {"type": "string"},
+                  "nullable": {"const": true},
+                  "when": {
+                    "type": "string",
+                    "description": "When the key is present (absent: always)"
+                  }
+                }
+              }
+            },
+            "value": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "description": "One `detail.answer` key as GET /answer-types serves it (`llm.answers.LABEL_DETAIL` / `HITS_DETAIL` / `VALUE_DETAIL`); kind string_or_number: a string or a number (a value answer's value, by its format)",
+                "additionalProperties": false,
+                "required": ["kind", "description"],
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "number",
+                      "integer",
+                      "string",
+                      "boolean",
+                      "array",
+                      "object",
+                      "string_or_number"
+                    ]
+                  },
                   "description": {"type": "string"},
                   "nullable": {"const": true},
                   "when": {
@@ -1186,7 +1339,7 @@ Response `200` (`application/json`):
     "types": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["rating", "hits", "label"],
+      "required": ["rating", "hits", "label", "value"],
       "properties": {
         "rating": {
           "type": "object",
@@ -1221,7 +1374,7 @@ Response `200` (`application/json`):
             "defaults": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+              "description": "What resolve() fills in when unset (rating pass {min, marginal_min}, hits pass {min}, value {format}; a label's are its kinds')"
             },
             "rules": {
               "type": "array",
@@ -1232,7 +1385,7 @@ Response `200` (`application/json`):
             "aggregate": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a value's {llm: any / any}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
             },
             "judging": {
               "type": "object",
@@ -1475,7 +1628,7 @@ Response `200` (`application/json`):
             "defaults": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+              "description": "What resolve() fills in when unset (rating pass {min, marginal_min}, hits pass {min}, value {format}; a label's are its kinds')"
             },
             "rules": {
               "type": "array",
@@ -1486,7 +1639,7 @@ Response `200` (`application/json`):
             "aggregate": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a value's {llm: any / any}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
             },
             "judging": {
               "type": "object",
@@ -1729,7 +1882,7 @@ Response `200` (`application/json`):
             "defaults": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The resolved pass block when unset (rating {min, marginal_min}, hits {min}; a label's are its kinds')"
+              "description": "What resolve() fills in when unset (rating pass {min, marginal_min}, hits pass {min}, value {format}; a label's are its kinds')"
             },
             "rules": {
               "type": "array",
@@ -1740,7 +1893,261 @@ Response `200` (`application/json`):
             "aggregate": {
               "type": "object",
               "additionalProperties": true,
-              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a value's {llm: any / any}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
+            },
+            "judging": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["pass", "verdict", "score", "confidence", "score_false"],
+              "properties": {
+                "pass": {"type": "string"},
+                "verdict": {"type": "string"},
+                "score": {"type": "string"},
+                "confidence": {"type": "string"},
+                "score_false": {"type": "string"}
+              }
+            },
+            "readout": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["fast", "reasoned", "paths"],
+              "properties": {
+                "fast": {
+                  "type": "string",
+                  "description": "How a fast / adaptive readout reads the answer"
+                },
+                "reasoned": {
+                  "type": "string",
+                  "description": "How a reasoned call writes the answer"
+                },
+                "paths": {
+                  "type": "object",
+                  "additionalProperties": {"type": "string"},
+                  "description": "The fast paths' rules (config.ANSWER_READOUT_SUMMARY[type])"
+                }
+              }
+            },
+            "allows": {
+              "type": "object",
+              "additionalProperties": {"type": "string"},
+              "description": "hint, boxes, references, score_false, debias — what the type takes"
+            },
+            "signal_floor": {
+              "type": "string",
+              "description": "The lowest adaptive signal the answer can have"
+            },
+            "result": {"type": "string", "description": "Where the answer is in a unit's detail"},
+            "kinds": {
+              "type": "object",
+              "description": "label only: each kind's declaration",
+              "additionalProperties": false,
+              "required": ["yesno", "choice", "levels"],
+              "properties": {
+                "yesno": {
+                  "type": "object",
+                  "description": "One label kind's declaration (`llm.answers.KindSpec.as_dict`)",
+                  "additionalProperties": false,
+                  "required": [
+                    "description",
+                    "answer_schema",
+                    "accepts",
+                    "pass_rule",
+                    "defaults",
+                    "readout",
+                    "allows"
+                  ],
+                  "properties": {
+                    "description": {"type": "string"},
+                    "answer_schema": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "A JSON Schema: the kind's options.answer model (pydantic)"
+                    },
+                    "accepts": {
+                      "type": "string",
+                      "description": "The accepted-schema sentence a refusal of this kind ends with (config.ANSWER_ACCEPTS_KIND)"
+                    },
+                    "pass_rule": {"type": "string"},
+                    "defaults": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
+                    },
+                    "readout": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["fast", "reasoned"],
+                      "properties": {
+                        "fast": {
+                          "type": "string",
+                          "description": "How a fast / adaptive readout reads the answer"
+                        },
+                        "reasoned": {
+                          "type": "string",
+                          "description": "How a reasoned call writes the answer"
+                        }
+                      }
+                    },
+                    "allows": {
+                      "type": "object",
+                      "additionalProperties": {"type": "string"},
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
+                    }
+                  }
+                },
+                "choice": {
+                  "type": "object",
+                  "description": "One label kind's declaration (`llm.answers.KindSpec.as_dict`)",
+                  "additionalProperties": false,
+                  "required": [
+                    "description",
+                    "answer_schema",
+                    "accepts",
+                    "pass_rule",
+                    "defaults",
+                    "readout",
+                    "allows"
+                  ],
+                  "properties": {
+                    "description": {"type": "string"},
+                    "answer_schema": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "A JSON Schema: the kind's options.answer model (pydantic)"
+                    },
+                    "accepts": {
+                      "type": "string",
+                      "description": "The accepted-schema sentence a refusal of this kind ends with (config.ANSWER_ACCEPTS_KIND)"
+                    },
+                    "pass_rule": {"type": "string"},
+                    "defaults": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
+                    },
+                    "readout": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["fast", "reasoned"],
+                      "properties": {
+                        "fast": {
+                          "type": "string",
+                          "description": "How a fast / adaptive readout reads the answer"
+                        },
+                        "reasoned": {
+                          "type": "string",
+                          "description": "How a reasoned call writes the answer"
+                        }
+                      }
+                    },
+                    "allows": {
+                      "type": "object",
+                      "additionalProperties": {"type": "string"},
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
+                    }
+                  }
+                },
+                "levels": {
+                  "type": "object",
+                  "description": "One label kind's declaration (`llm.answers.KindSpec.as_dict`)",
+                  "additionalProperties": false,
+                  "required": [
+                    "description",
+                    "answer_schema",
+                    "accepts",
+                    "pass_rule",
+                    "defaults",
+                    "readout",
+                    "allows"
+                  ],
+                  "properties": {
+                    "description": {"type": "string"},
+                    "answer_schema": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "A JSON Schema: the kind's options.answer model (pydantic)"
+                    },
+                    "accepts": {
+                      "type": "string",
+                      "description": "The accepted-schema sentence a refusal of this kind ends with (config.ANSWER_ACCEPTS_KIND)"
+                    },
+                    "pass_rule": {"type": "string"},
+                    "defaults": {
+                      "type": "object",
+                      "additionalProperties": true,
+                      "description": "What resolve() fills in when unset (yesno: pass {labels: [\"yes\"]}; choice / levels: nothing — without pass.labels they have no verdict)"
+                    },
+                    "readout": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["fast", "reasoned"],
+                      "properties": {
+                        "fast": {
+                          "type": "string",
+                          "description": "How a fast / adaptive readout reads the answer"
+                        },
+                        "reasoned": {
+                          "type": "string",
+                          "description": "How a reasoned call writes the answer"
+                        }
+                      }
+                    },
+                    "allows": {
+                      "type": "object",
+                      "additionalProperties": {"type": "string"},
+                      "description": "hint, boxes, references, score_false, debias — what the kind takes"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "value": {
+          "type": "object",
+          "description": "One answer type's declaration (`llm.answers.AnswerSpec.as_dict`)",
+          "additionalProperties": false,
+          "required": [
+            "description",
+            "answer_schema",
+            "accepts",
+            "pass_rule",
+            "defaults",
+            "rules",
+            "aggregate",
+            "judging",
+            "readout",
+            "allows",
+            "signal_floor",
+            "result"
+          ],
+          "properties": {
+            "description": {"type": "string"},
+            "answer_schema": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "A JSON Schema: the type's options.answer model (pydantic; a label's, the union on kind)"
+            },
+            "accepts": {
+              "type": "string",
+              "description": "The accepted-schema sentence every refusal of the type ends with (config.ANSWER_ACCEPTS)"
+            },
+            "pass_rule": {"type": "string"},
+            "defaults": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "What resolve() fills in when unset (rating pass {min, marginal_min}, hits pass {min}, value {format}; a label's are its kinds')"
+            },
+            "rules": {
+              "type": "array",
+              "items": {"enum": ["any", "worst", "all", "mean", "sum"]},
+              "minItems": 1,
+              "description": "The aggregate rules the type combines with (config.ANSWER_RULES)"
+            },
+            "aggregate": {
+              "type": "object",
+              "additionalProperties": true,
+              "description": "The default aggregate rules, keyed by the criterion types that take the type (an llm rating's {by_hint}; a value's {llm: any / any}; a label's {judged, unjudged} — unjudged: a choice / levels without pass.labels)"
             },
             "judging": {
               "type": "object",
@@ -2559,7 +2966,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_jobs"}
 ```
 
-Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId`
 
@@ -2571,7 +2978,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_job"}
 ```
 
-Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId/progress`
 
@@ -4163,13 +4570,13 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS — do not edit",
-  "description": "`detail.answer` — an llm hits or label answer, its shape picked by its `type`",
+  "$comment": "generated from analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS / VALUE_DETAIL_FIELDS — do not edit",
+  "description": "`detail.answer` — an llm hits, label or value answer, its shape picked by its `type`",
   "type": "object",
   "additionalProperties": true,
   "required": ["type"],
   "properties": {
-    "type": {"enum": ["hits", "label"]}
+    "type": {"enum": ["hits", "label", "value"]}
   },
   "allOf": [
     {
@@ -4189,6 +4596,15 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         "required": ["type"]
       },
       "then": {"$ref": "#/$defs/label_answer_detail"}
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {"const": "value"}
+        },
+        "required": ["type"]
+      },
+      "then": {"$ref": "#/$defs/value_answer_detail"}
     }
   ]
 }
@@ -4198,9 +4614,9 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL): `type` hits | label, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed) with `calibrated` false; a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer)",
+  "description": "The values `detail.answer` (`answer_detail`, generated) may take beyond their JSON types — the enumerations and bounds a FieldSpec kind cannot carry (llm/answers.py HITS_DETAIL / LABEL_DETAIL / VALUE_DETAIL): `type` hits | label | value, `confidence` 0-100, `source` readout | stated | mixed; a label's `kind` yesno | choice | levels, `readout` letters | digits | codes and, debiased, `orders` (given then reversed, each closed) with `calibrated` false; a hits answer's `count` >= 0, `readout` digit | number, `calls` >= 1 (null for a stated answer); a value's `format` text | number | date, `source` readout | stated, `value` null iff not `found` (a number a JSON number, a text a string, a date YYYY-MM-DD), a readout's `written_tokens` [{token, p}] (null for a stated answer)",
   "properties": {
-    "type": {"enum": ["hits", "label"]},
+    "type": {"enum": ["hits", "label", "value"]},
     "confidence": {"minimum": 0, "maximum": 100},
     "source": {"enum": ["readout", "stated", "mixed"]}
   },
@@ -4307,6 +4723,126 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           }
         }
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {"const": "value"}
+        },
+        "required": ["type"]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {"required": ["kind"]},
+            {"required": ["count"]},
+            {"required": ["label"]}
+          ]
+        },
+        "properties": {
+          "format": {"enum": ["text", "number", "date"]},
+          "source": {"enum": ["readout", "stated"]},
+          "written_tokens": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["token", "p"],
+                  "properties": {
+                    "token": {"type": "string"},
+                    "p": {"type": "number", "minimum": 0, "maximum": 1}
+                  }
+                },
+                "description": "a readout's written tokens, in order"
+              }
+            ]
+          }
+        },
+        "allOf": [
+          {
+            "description": "found ⇔ a value: null when it is not on the page",
+            "if": {
+              "properties": {
+                "found": {"const": true}
+              },
+              "required": ["found"]
+            },
+            "then": {
+              "properties": {
+                "value": {"type": ["string", "number"]}
+              }
+            },
+            "else": {
+              "properties": {
+                "value": {"type": "null"}
+              }
+            }
+          },
+          {
+            "description": "a number is a JSON number; a text or a date a string",
+            "if": {
+              "properties": {
+                "format": {"const": "number"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "value": {"type": ["number", "null"]}
+              }
+            },
+            "else": {
+              "properties": {
+                "value": {"type": ["string", "null"]}
+              }
+            }
+          },
+          {
+            "description": "a date is ISO YYYY-MM-DD",
+            "if": {
+              "properties": {
+                "format": {"const": "date"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {"type": "null"},
+                    {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "description": "a readout keeps its written tokens and states no default; a stated answer the reverse",
+            "if": {
+              "properties": {
+                "source": {"const": "readout"}
+              },
+              "required": ["source"]
+            },
+            "then": {
+              "properties": {
+                "written_tokens": {"type": "array"},
+                "stated_defaulted": {"type": "null"},
+                "written": {"type": "string"}
+              }
+            },
+            "else": {
+              "properties": {
+                "written_tokens": {"type": "null"},
+                "stated_defaulted": {"type": "boolean"}
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }
@@ -4316,7 +4852,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "An llm detail (or null) of a hits or label answer (options.answer): `answer` in place of the rating's `hint` and `confidence` — in both shapes (`answer` is rebuilt, so a `mean` keeps it), its values within `answer_detail_values` (analysis.llm_eval.evaluate_with)",
+  "description": "An llm detail (or null) of a hits, label or value answer (options.answer): `answer` in place of the rating's `hint` and `confidence` — in both shapes (`answer` is rebuilt, so a `mean` keeps it), its values within `answer_detail_values` (analysis.llm_eval.evaluate_with)",
   "if": {"type": "null"},
   "else": {
     "required": ["answer"],
@@ -5538,7 +6074,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": ["number", "null"],
-      "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
+      "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits, label or value answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
     },
     "hint": {
       "type": "string",
@@ -5564,7 +6100,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits or label)"
+      "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits, label or value)"
     },
     "mode": {
       "type": "string",
@@ -5572,7 +6108,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "escalation": {
       "type": "object",
-      "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's confidence (null when the readout was incomplete / capped; a label without a verdict — a choice / levels without pass.labels — its label's own probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, count, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict for a label without a verdict; `label` a label answer's label, `count` a hits answer's count, null otherwise) (present only when options.mode was 'adaptive')",
+      "description": "What the adaptive mode did: `{escalated, model, threshold, signal, why, error, fast}` — `model` the escalation model's id (CLASSIFIER_ESCALATION_MODEL), `threshold` the 0-100 confidence it escalates under (options.escalate_below, else the model's fast.escalate_below.<answer type>[.<label kind>]), `signal` the readout's confidence (null when the readout was incomplete / capped; a label without a verdict — a choice / levels without pass.labels — its label's own probability), `why` null | 'confidence 62 < 80' | the readout's 'readout incomplete: …' / 'probability cap reached: …', `error` null or why the escalation failed (the readout's answer then stands, escalated false), `fast` null or — only when it escalated — the readout it replaced: `{model, score, verdict, confidence, label, count, coverage}` (score / verdict / confidence null when the readout was incomplete, and score / verdict for a label without a verdict; `label` a label answer's label, `count` a hits answer's count, null otherwise; a value answer's adds `value`, the value it read — null when not found or unreadable) (present only when options.mode was 'adaptive')",
       "additionalProperties": true
     },
     "escalations": {
@@ -5611,7 +6147,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "metric": {"type": "string", "description": "Name of the headline number"},
     "value": {
       "type": ["number", "null"],
-      "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits or label answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
+      "description": "The model's score, 1-10; under a rating `mean` the members' mean, unrounded; a hits, label or value answer (options.answer): 10 PASS / 1 FAIL — under a `mean` / `sum` aggregate too, where it is the aggregate's score (never a mean of the members' 10s and 1s); null for a label choice / levels without pass.labels, which has no verdict"
     },
     "hint": {
       "type": "string",
@@ -5627,7 +6163,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / choice / levels}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits or label)"
+      "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits, label or value)"
     },
     "mode": {
       "type": "string",
@@ -6517,7 +7053,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "Holds for an llm criterion entry: its `options_used.answer` decides which keys its detail and every unit's carry — a hits or label answer's (`answer_llm_detail_keys`) or the rating's (`rating_llm_detail_keys`); and `detail.answer.type` (the criterion's and every unit's) is `options_used.answer.type`, a label's `detail.answer.kind` its `options_used.answer.kind`; only a hits answer sums (`no_sum_entry` otherwise)",
+  "description": "Holds for an llm criterion entry: its `options_used.answer` decides which keys its detail and every unit's carry — a hits, label or value answer's (`answer_llm_detail_keys`) or the rating's (`rating_llm_detail_keys`); and `detail.answer.type` (the criterion's and every unit's) is `options_used.answer.type`, a label's `detail.answer.kind` its `options_used.answer.kind`, a value's `detail.answer.format` its `options_used.answer.format`; only a hits answer sums (`no_sum_entry` otherwise), and a value never takes a mean",
   "if": {
     "required": ["options_used"],
     "properties": {
@@ -6527,7 +7063,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "answer": {
             "required": ["type"],
             "properties": {
-              "type": {"enum": ["hits", "label"]}
+              "type": {"enum": ["hits", "label", "value"]}
             }
           }
         }
@@ -6785,6 +7321,239 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 }
               }
             }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["type"],
+                "properties": {
+                  "type": {"const": "value"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "type": {"const": "value"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "type": {"const": "value"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["format"],
+                "properties": {
+                  "format": {"const": "text"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "format": {"const": "text"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "format": {"const": "text"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["format"],
+                "properties": {
+                  "format": {"const": "number"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "format": {"const": "number"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "format": {"const": "number"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["format"],
+                "properties": {
+                  "format": {"const": "date"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "properties": {
+              "answer": {
+                "properties": {
+                  "format": {"const": "date"}
+                }
+              }
+            }
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "answer": {
+                      "properties": {
+                        "format": {"const": "date"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "description": "a value takes any / worst / all only: never mean, never sum",
+      "if": {
+        "required": ["options_used"],
+        "properties": {
+          "options_used": {
+            "required": ["answer"],
+            "properties": {
+              "answer": {
+                "required": ["type"],
+                "properties": {
+                  "type": {"const": "value"}
+                }
+              }
+            }
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "aggregate_used": {
+            "properties": {
+              "pages": {
+                "not": {"enum": ["mean", "sum"]}
+              },
+              "documents": {
+                "not": {"enum": ["mean", "sum"]}
+              }
+            }
+          },
+          "detail": {
+            "anyOf": [
+              {"type": "null"},
+              {
+                "properties": {
+                  "aggregate": {
+                    "properties": {
+                      "rule": {
+                        "not": {"enum": ["mean", "sum"]}
+                      }
+                    }
+                  }
+                }
+              }
+            ]
           }
         }
       }
@@ -7720,12 +8489,12 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "$comment": "generated from units.UNIT_DETAIL — do not edit",
-  "description": "`detail.unit` — the unit the verdict was judged from: a unit's point, its own distribution and bands; an aggregate level's rule and its result (handed up, its members' units under `units`) — its shape picked by its `type` (rating / hits / label)",
+  "description": "`detail.unit` — the unit the verdict was judged from: a unit's point, its own distribution and bands; an aggregate level's rule and its result (handed up, its members' units under `units`) — its shape picked by its `type` (rating / hits / label / value)",
   "type": "object",
   "additionalProperties": true,
   "required": ["type"],
   "properties": {
-    "type": {"enum": ["rating", "hits", "label"]}
+    "type": {"enum": ["rating", "hits", "label", "value"]}
   },
   "allOf": [
     {
@@ -7754,6 +8523,15 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         "required": ["type"]
       },
       "then": {"$ref": "#/$defs/label_unit_detail"}
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {"const": "value"}
+        },
+        "required": ["type"]
+      },
+      "then": {"$ref": "#/$defs/value_unit_detail"}
     }
   ]
 }
@@ -7763,7 +8541,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up)",
+  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up). A value unit or level (no distribution, no bands, no point): its `format` text | number | date, its `value` (null iff not `found`; a number a JSON number, a date YYYY-MM-DD) and `found`; a level's `rule` any | worst, its members' units of the same type and format",
   "allOf": [
     {
       "if": {
@@ -7989,7 +8767,171 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     {
       "if": {
-        "not": {"required": ["rule"]}
+        "properties": {
+          "type": {"const": "value"}
+        },
+        "required": ["type"]
+      },
+      "then": {
+        "not": {
+          "anyOf": [
+            {"required": ["distribution"]},
+            {"required": ["bands"]},
+            {"required": ["point"]}
+          ]
+        },
+        "properties": {
+          "format": {"enum": ["text", "number", "date"]},
+          "rule": {"enum": ["any", "worst"]},
+          "units": {
+            "type": "object",
+            "additionalProperties": {
+              "allOf": [
+                {"$ref": "#/$defs/unit_detail"},
+                {"$ref": "#/$defs/unit_detail_values"},
+                {
+                  "properties": {
+                    "type": {"const": "value"}
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "allOf": [
+          {
+            "description": "found ⇔ a value: null when it is not on the page",
+            "if": {
+              "properties": {
+                "found": {"const": true}
+              },
+              "required": ["found"]
+            },
+            "then": {
+              "properties": {
+                "value": {"type": ["string", "number"]}
+              }
+            },
+            "else": {
+              "properties": {
+                "value": {"type": "null"}
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {"const": "number"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "value": {"type": ["number", "null"]}
+              }
+            },
+            "else": {
+              "properties": {
+                "value": {"type": ["string", "null"]}
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {"const": "date"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "value": {
+                  "anyOf": [
+                    {"type": "null"},
+                    {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {"const": "text"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "units": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "properties": {
+                      "format": {"const": "text"}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {"const": "number"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "units": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "properties": {
+                      "format": {"const": "number"}
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "format": {"const": "date"}
+              },
+              "required": ["format"]
+            },
+            "then": {
+              "properties": {
+                "units": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "properties": {
+                      "format": {"const": "date"}
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "allOf": [
+          {
+            "not": {"required": ["rule"]}
+          },
+          {
+            "not": {
+              "properties": {
+                "type": {"const": "value"}
+              },
+              "required": ["type"]
+            }
+          }
+        ]
       },
       "then": {
         "required": ["distribution", "bands"],
@@ -8089,7 +9031,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) and a label's `kind` the option's kind; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `rule`, no `units`) — units.report / units.handed_up",
+  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) a label's `kind` the option's kind and a value's `format` the option's format; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `rule`, no `units`) — units.report / units.handed_up",
   "allOf": [
     {
       "properties": {
@@ -8592,6 +9534,294 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 }
               }
             }
+          },
+          {
+            "if": {
+              "required": ["options_used"],
+              "properties": {
+                "options_used": {
+                  "required": ["answer"],
+                  "properties": {
+                    "answer": {
+                      "required": ["type"],
+                      "properties": {
+                        "type": {"const": "value"}
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "unit": {
+                      "anyOf": [
+                        {"type": "null"},
+                        {
+                          "properties": {
+                            "type": {"const": "value"}
+                          }
+                        }
+                      ]
+                    },
+                    "aggregate": {
+                      "properties": {
+                        "units": {
+                          "additionalProperties": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "type": {"const": "value"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "items": {
+                  "items": {
+                    "properties": {
+                      "detail": {
+                        "properties": {
+                          "unit": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "type": {"const": "value"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["options_used"],
+              "properties": {
+                "options_used": {
+                  "required": ["answer"],
+                  "properties": {
+                    "answer": {
+                      "required": ["format"],
+                      "properties": {
+                        "format": {"const": "text"}
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "unit": {
+                      "anyOf": [
+                        {"type": "null"},
+                        {
+                          "properties": {
+                            "format": {"const": "text"}
+                          }
+                        }
+                      ]
+                    },
+                    "aggregate": {
+                      "properties": {
+                        "units": {
+                          "additionalProperties": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "format": {"const": "text"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "items": {
+                  "items": {
+                    "properties": {
+                      "detail": {
+                        "properties": {
+                          "unit": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "format": {"const": "text"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["options_used"],
+              "properties": {
+                "options_used": {
+                  "required": ["answer"],
+                  "properties": {
+                    "answer": {
+                      "required": ["format"],
+                      "properties": {
+                        "format": {"const": "number"}
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "unit": {
+                      "anyOf": [
+                        {"type": "null"},
+                        {
+                          "properties": {
+                            "format": {"const": "number"}
+                          }
+                        }
+                      ]
+                    },
+                    "aggregate": {
+                      "properties": {
+                        "units": {
+                          "additionalProperties": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "format": {"const": "number"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "items": {
+                  "items": {
+                    "properties": {
+                      "detail": {
+                        "properties": {
+                          "unit": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "format": {"const": "number"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": ["options_used"],
+              "properties": {
+                "options_used": {
+                  "required": ["answer"],
+                  "properties": {
+                    "answer": {
+                      "required": ["format"],
+                      "properties": {
+                        "format": {"const": "date"}
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "detail": {
+                  "properties": {
+                    "unit": {
+                      "anyOf": [
+                        {"type": "null"},
+                        {
+                          "properties": {
+                            "format": {"const": "date"}
+                          }
+                        }
+                      ]
+                    },
+                    "aggregate": {
+                      "properties": {
+                        "units": {
+                          "additionalProperties": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "format": {"const": "date"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "items": {
+                  "items": {
+                    "properties": {
+                      "detail": {
+                        "properties": {
+                          "unit": {
+                            "anyOf": [
+                              {"type": "null"},
+                              {
+                                "properties": {
+                                  "format": {"const": "date"}
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         ]
       },
@@ -8667,6 +9897,93 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "completion_tokens": {"type": ["integer", "null"]},
     "reasoning_tokens": {"type": ["integer", "null"]},
     "total_tokens": {"type": ["integer", "null"]}
+  }
+}
+```
+
+### <a id="def-value_answer_detail"></a>`value_answer_detail`
+
+```json
+{
+  "$comment": "generated from analysis.llm_eval.VALUE_DETAIL_FIELDS — do not edit",
+  "type": "object",
+  "description": "`detail.answer` of an llm value answer (options.answer {type: value, format}): the value read off the page — text, a JSON number or an ISO date, null when not found — what the model wrote and how (a written readout's tokens, or stated); an aggregate's is the kept member's (any / worst / all)",
+  "additionalProperties": false,
+  "required": [
+    "type",
+    "format",
+    "value",
+    "written",
+    "found",
+    "confidence",
+    "source",
+    "written_tokens",
+    "stated_defaulted"
+  ],
+  "properties": {
+    "type": {"type": "string", "description": "value."},
+    "format": {
+      "type": "string",
+      "description": "text | number | date — options.answer.format as resolved."
+    },
+    "value": {
+      "type": ["string", "number", "null"],
+      "description": "The value read: text — the string exactly as the model wrote it, only trimmed at both ends (symbols, composition and line breaks kept); number — a JSON number in plain notation, never an exponent (an int when whole, else a decimal equal to what was written); date — YYYY-MM-DD. Null when it is not on the page. At an aggregate level, the kept member's."
+    },
+    "written": {
+      "type": ["string", "null"],
+      "description": "The answer exactly as the model wrote it, untrimmed: a readout's whole written text ('' for the empty answer that is not found), a stated answer's `value` (a JSON number as its plain decimal text). For a number it keeps what the JSON number cannot ('7.60'). Null when a stated answer wrote null."
+    },
+    "found": {
+      "type": "boolean",
+      "description": "The value is on the page — the verdict: PASS (score 10) when found, FAIL (score 1) when not."
+    },
+    "confidence": {
+      "type": "integer",
+      "description": "0-100. A readout: 100 × the probability of the whole written answer — the product of its written tokens' probabilities (`written_tokens`; the empty answer's too: its end token's), uncalibrated (no fast.calibration.value leaf yet); a stated answer: the stated number. At an aggregate level, the kept member's own."
+    },
+    "source": {"type": "string", "description": "readout | stated."},
+    "written_tokens": {
+      "type": ["array", "null"],
+      "description": "A readout's written tokens in order — [{token, p}], each token's text and probability (rounded), the end token included where the server lists it (common.logprobs.written_tokens): the data `confidence` is the product of. Null for a stated answer."
+    },
+    "stated_defaulted": {
+      "type": ["boolean", "null"],
+      "description": "A stated answer's confidence was missing and made up (50); null for a readout."
+    }
+  }
+}
+```
+
+### <a id="def-value_unit_detail"></a>`value_unit_detail`
+
+```json
+{
+  "$comment": "generated from units.UNIT_DETAIL['value'] — do not edit",
+  "type": "object",
+  "description": "`detail.unit` of a value unit or level",
+  "additionalProperties": false,
+  "required": ["type", "format", "value", "found"],
+  "properties": {
+    "type": {"type": "string", "description": "value."},
+    "format": {"type": "string", "description": "text, number or date (options.answer.format)."},
+    "value": {
+      "type": ["string", "number", "null"],
+      "description": "The value read, as detail.answer.value stores it (text: a string; number: a JSON number in plain notation; date: YYYY-MM-DD); null when it is not on the page: a unit's own, or the kept member's."
+    },
+    "found": {
+      "type": "boolean",
+      "description": "Whether the value was on the page — the verdict (PASS when found, FAIL when not): a unit's own, or the kept member's (any: the first member that found it; worst / all: the first that did not)."
+    },
+    "rule": {
+      "type": "string",
+      "description": "The level's rule (any, worst — all is its alias): it kept a member, whose unit is in detail.aggregate.units. (present only when an aggregate level)"
+    },
+    "units": {
+      "type": "object",
+      "description": "This level's members' units, by member label, each as its level handed it up (nested the same way) — every member's own data, for a formula to be computed again. (present only when a level handed up to the next one (an entry of detail.aggregate.units))",
+      "additionalProperties": true
+    }
   }
 }
 ```

@@ -305,15 +305,16 @@ readout_incomplete = Counter(
 
 # label prefix -> call kind. The callers' labels are "score/<name>",
 # "score/<name>/ref<k>", "fast/<name>" (a readout, call_readout — a hits or
-# label answer's first readout included), "fast_reversed/<name>" (a debiased
+# label answer's first readout included — and a value answer's written answer,
+# call_written), "fast_reversed/<name>" (a debiased
 # label answer's second readout, its labels listed in reverse — kind fast like
 # the first; its own first segment, so a criterion NAMED "reversed/x", whose
 # readout is "fast/reversed/x", never reads as one), "resolve/<name>#<k>" (a hits
 # readout's prefilled continuation, call_hits_readout — never measured, not a
 # scoring kind), "escalate/<name>" (an adaptive criterion's
-# reasoned scoring call on the escalation model), "answer/<name>" (a hits or
-# label answer's reasoned call, llm/answers.py), "escalate_answer/<name>" (an
-# adaptive hits or label answer's reasoned call on the escalation model — its own
+# reasoned scoring call on the escalation model), "answer/<name>" (a hits, label
+# or value answer's reasoned call, llm/answers.py), "escalate_answer/<name>" (an
+# adaptive hits, label or value answer's reasoned call on the escalation model — its own
 # prefix, so a rating criterion named "answer/x" never reads as one),
 # "bbox/<name>#<n>", "refine/<name>#<n>" (the marks refine's
 # "refine/marks/<name>#<n>" too), "verify/<name>#<n>" (the box loop, reasoned),
@@ -349,8 +350,8 @@ _KIND_PREFIXES: tuple[tuple[str, str], ...] = (
 CALL_KINDS: tuple[str, ...] = tuple(dict.fromkeys(kind for _, kind in _KIND_PREFIXES)) + ("other",)
 # The kinds that are SCORING calls (a ModelSpec.body(..., "score") body), so
 # call_model measures their confidence per the entry's confidence.method: the
-# plain / guided scoring call and an adaptive criterion's escalation. A hits
-# or label answer's calls (answer, escalate_answer, resolve) are not: no
+# plain / guided scoring call and an adaptive criterion's escalation. A hits,
+# label or value answer's calls (answer, escalate_answer, resolve) are not: no
 # logprobs or n ride on their body, they hold one slot and nothing is
 # measured.
 _SCORING_KINDS: frozenset[str] = frozenset({"score", "escalate"})
@@ -1210,7 +1211,8 @@ async def call_written(
     prompt: dict, *, label: str = "", model: Optional[ModelSpec] = None,
 ) -> Written:
     """A short GREEDY answer written out — the box loop's fast marks (``options.boxes.mode:
-    "fast"``, label ``refine_marks_fast/<name>#<n>``, call kind ``fast_refine``): ``prompt``
+    "fast"``, label ``refine_marks_fast/<name>#<n>``, call kind ``fast_refine``) and a value
+    answer's fast readout (label ``fast/<name>``, call kind ``fast``): ``prompt``
     is a ``ModelSpec.fast_body`` (greedy, logprobs, reasoning off, ``max_tokens`` a ceiling).
 
     Posted ONCE through the readout's request path (``_readout_data``) — greedy, so a retry
@@ -1218,7 +1220,7 @@ async def call_written(
     ``llm_calls`` row like every call. The entries are read at the entry's
     ``confidence.logprobs.entries_path`` with ``common.logprobs.written_tokens`` and the
     payload is dropped once read. Nothing is parsed here: the caller reads the text
-    (``llm.boxes.read_fast_marks``).
+    (``llm.boxes.read_fast_marks``, ``llm.answers.read_written_value``).
 
     Raises:
         LLMCallError: ``model`` has no ``fast:`` block; an HTTP failure (a 4xx about

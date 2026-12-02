@@ -86,8 +86,10 @@ criteria are ``model_dump()``ed into payloads and validated again.
 ``answer`` (``llm`` and ``text`` — ``config.ANSWER_CRITERION_TYPES``; on cv /
 detector a named 400, ``config.ANSWER_FIXED_RATING``) is the UNIT the criterion
 answers and is judged in (ZT-603 phase 3b): ``rating`` (a 1-10 score, its
-pass block ``{min, marginal_min}``), ``hits`` (a count, ``{min}``) or ``label``
-(``kind`` yesno / choice / levels, ``{labels}``) — ``llm.answers``: the models,
+pass block ``{min, marginal_min}``), ``hits`` (a count, ``{min}``), ``label``
+(``kind`` yesno / choice / levels, ``{labels}``) or ``value`` (llm only: the value
+read off the page, ``format`` text / number / date; no pass block — PASS when
+found) — ``llm.answers``: the models,
 the shape checks the two ``answer`` field validators delegate to, the
 canonical form, ``GET /answer-types``. Null is the criterion type's default:
 llm ``rating``, text ``hits`` (``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``). An
@@ -95,9 +97,12 @@ answer is JUDGED by its ``pass`` block (every key optional, its default when
 unset) — a rating, a hits count and a yesno always, a choice / levels only
 with ``pass.labels`` (without it the answer has no verdict:
 ``units.has_verdict``). The criterion's ``score`` plays no part here: it only
-says whether the criterion counts toward the overall. An llm hits or label
-answer takes no rubric (``hint`` other than ``auto``), only a rating or a
-label yesno locates (``boxes``), and neither is guided by references.
+says whether the criterion counts toward the overall. ``hint`` belongs to the
+rating alone: it defaults to unset (null) and ``resolve()`` fills ``auto`` for
+a rating only; ANY hint on an llm hits, label or value answer is a 400
+(``config.ANSWER_HINT_REFUSED``) and its ``options_used`` carries none. Only a
+rating, a label yesno or a value locates (``boxes``), and none but a rating is
+guided by references.
 ``resolve()`` ALWAYS carries the canonical form (``llm.answers.resolve`` —
 every default filled in, labels cleaned, ``pass.labels`` in label order),
 last; it is part of a criterion's identity unless it equals the type's null
@@ -207,6 +212,7 @@ from config import (
     CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS,
     DEFAULT_ANSWER_TYPE_BY_CRITERION,
     DEFAULT_BOX_MODE,
+    DEFAULT_HINT,
     DEFAULT_MODE,
     DETECTOR_MIN_SCORE,
     ESCALATE_BELOW_MAX,
@@ -253,6 +259,7 @@ from config import (
     REFERENCE_OPTIONS_INTRO,
     TEXT_ANSWER_FIELD_DESCRIPTION,
     TEXT_RATING_AGGREGATE,
+    VALUE_AGGREGATE,
     LABEL_AGGREGATE_NOTE,
     LABEL_AGGREGATE,
     UNIT_NOTE,
@@ -317,18 +324,22 @@ def default_aggregate(
         llm hits                                pages sum    documents sum
         llm label, judged                       pages worst  documents worst
         llm label choice / levels, no pass      pages mean   documents mean
+        llm value                               pages any    documents any
         text hits (its default)                 pages sum    documents sum
         text rating                        pages any    documents any
 
     A presence question asks "is it on SOME page" of each document, and then
     wants every document to have it; a quality question wants every page good.
-    The hits and label rows are ``config.HITS_AGGREGATE`` / ``LABEL_AGGREGATE`` and the text
-    rating's ``TEXT_RATING_AGGREGATE`` — the homes ``GET /answer-types`` (``llm.answers``'
-    specs) serves too, so the two cannot drift; a hint is ignored off an llm rating.
+    The hits, label and value rows are ``config.HITS_AGGREGATE`` / ``LABEL_AGGREGATE`` /
+    ``VALUE_AGGREGATE`` and the text rating's ``TEXT_RATING_AGGREGATE`` — the homes
+    ``GET /answer-types`` (``llm.answers``' specs) serves too, so the two cannot drift; a hint
+    is ignored off an llm rating.
     """
     answer_type = answer_type or DEFAULT_ANSWER_TYPE_BY_CRITERION[type_]
     if answer_type == "hits":
         return dict(HITS_AGGREGATE)
+    if answer_type == "value":
+        return dict(VALUE_AGGREGATE)
     if answer_type == "label":
         return dict(LABEL_AGGREGATE["judged" if judged else "unjudged"])
     if type_ == "text":
@@ -593,13 +604,17 @@ class LLMOptions(_Options):
 
     _CRITERION_TYPE: ClassVar[str] = "llm"
 
-    hint: Literal["quality", "presence", "auto"] = Field(
-        default="auto",
+    # The rating's rubric — null (unset) here, filled with config.DEFAULT_HINT for a rating by
+    # resolve() only: the check that a typed answer has none is on the VALUE (criteria are
+    # dumped and re-validated), so a default of "auto" could not be told from a sent one.
+    hint: Optional[Literal["quality", "presence", "auto"]] = Field(
+        default=None,
         description=(
-            "Which rubric the model applies. 'quality': 1-3 FAIL, 4-6 MARGINAL, "
-            "7-10 PASS. 'presence': 10 present, 5 uncertain, 1 absent, with "
-            "evidence-first reasoning. 'auto': the model infers the rubric from "
-            "the name. See GET /hints."
+            "Which rubric a RATING answer applies (the 1-10 score — options.answer unset or "
+            "rating). 'quality': 1-3 FAIL, 4-6 MARGINAL, 7-10 PASS. 'presence': 10 present, "
+            "5 uncertain, 1 absent, with evidence-first reasoning. 'auto': the model infers the "
+            "rubric from the name. Unset = 'auto' on a rating; on a hits, label or value answer "
+            "any hint is a 400 (it has no rubric). See GET /hints."
         ),
     )
     # The box loop and its own settings (module docstring): true is {}, false
@@ -670,16 +685,18 @@ class LLMOptions(_Options):
 
     @model_validator(mode="after")
     def _answer_rules(self) -> "LLMOptions":
-        """A hits or label answer takes no rubric (``hint`` other than ``auto``, the stored
-        default, which it ignores), and only a label yesno locates (``boxes``); a rating takes
-        both, as always — on the VALUE."""
-        if not (llm_answers.is_label(self.answer) or llm_answers.is_hits(self.answer)):
+        """A hits, label or value answer takes no rubric — ANY ``hint``, ``auto`` included, is
+        refused (``config.ANSWER_HINT_REFUSED``: hint picks a rating's 1-10 rubric) — and only a
+        label yesno or a value locates (``boxes``); a rating takes both, as always — on the
+        VALUE (unset is null, so a dump re-validates)."""
+        if not (llm_answers.is_label(self.answer) or llm_answers.is_hits(self.answer)
+                or llm_answers.is_value(self.answer)):
             return self
         kind = llm_answers.kind_of(self.answer)
         what = self.answer.type if kind is None else f"{self.answer.type} {kind}"
-        if self.hint != "auto":
+        if self.hint is not None:
             raise ValueError(ANSWER_HINT_REFUSED.format(hint=self.hint, type=what))
-        if self.boxes is not None and kind != "yesno":
+        if self.boxes is not None and kind != "yesno" and not llm_answers.is_value(self.answer):
             raise ValueError(ANSWER_BOXES_REFUSED.format(type=what))
         return self
 
@@ -755,14 +772,18 @@ class LLMOptions(_Options):
         """The options as they will run. The answer's canonical form comes first: whether it
         has a verdict (``units.has_verdict`` — a choice / levels without ``pass.labels`` has
         none) picks a label's default aggregate. The criterion's ``score`` plays no part.
+        ``hint`` is a rating's alone: filled (``config.DEFAULT_HINT`` when unset) and carried
+        first for a rating, absent for a hits, label or value answer (which refused one).
         Every fill-in happens HERE, never in the model."""
         answer = llm_answers.resolve(self.answer, criterion_type="llm")
+        rating = answer["type"] == "rating"
+        hint = (self.hint or DEFAULT_HINT) if rating else None
         defaults = default_aggregate(
-            "llm", self.hint, answer_type=answer["type"],
+            "llm", hint, answer_type=answer["type"],
             judged=units.has_verdict("llm", {"answer": answer}),
         )
         resolved = {
-            "hint": self.hint,
+            **({"hint": hint} if rating else {}),
             # The loop as it will run — ALWAYS the full object (mode included,
             # "reasoned" when unset), each unset setting its service default —
             # or None when it is off.
@@ -1080,8 +1101,8 @@ def reads_out(type_: str, resolved: dict[str, Any]) -> bool:
 
 def reports_answer(type_: str, resolved: dict[str, Any]) -> bool:
     """Whether a criterion's answer is reported as ``detail.answer`` — a model answered a hits
-    count or a label (``llm.answers.reports_answer``, ``config.ANSWER_DETAIL_TYPES``) rather
-    than the 1-10 rating."""
+    count, a label or a value (``llm.answers.reports_answer``, ``config.ANSWER_DETAIL_TYPES``)
+    rather than the 1-10 rating."""
     return type_ in ANSWER_CRITERION_TYPES and llm_answers.reports_answer(type_, resolved.get("answer"))
 
 
@@ -1091,7 +1112,7 @@ def guided_by_references(type_: str, name: str, resolved: dict[str, Any]) -> boo
     readout has no reasoning for an example to steer, and an adaptive
     criterion starts with one (its escalation is never guided either), so
     neither is guided (the same precedent as a cv name an OpenCV detector
-    answers); nor is a hits or label answer (a reference records reasoned
+    answers); nor is a hits, label or value answer (a reference records reasoned
     1-10 answers)."""
     return (answered_by_llm(type_, name, resolved) and not reads_out(type_, resolved)
             and not reports_answer(type_, resolved))
@@ -1192,6 +1213,7 @@ def criterion_types() -> dict[str, Any]:
                 "llm (label, judged)": default_aggregate("llm", answer_type="label", judged=True),
                 "llm (label choice / levels, no pass.labels)": default_aggregate(
                     "llm", answer_type="label", judged=False),
+                "llm (value)": default_aggregate("llm", answer_type="value"),
                 "cv": default_aggregate("cv"),
                 "detector": default_aggregate("detector"),
                 "text": default_aggregate("text"),

@@ -19,6 +19,10 @@ rating, ``text`` its hits — ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``):
                       readout in both orders, the two raw readouts averaged);
               levels  one of ``levels``, LOWEST FIRST; ``pass.labels`` any subset (a middle
                       band works).
+    value   (llm only) the value the criterion names, read off the page, in its ``format``:
+            ``text`` (exactly as written, trimmed at both ends), ``number`` (a JSON number in
+            plain notation) or ``date`` (ISO ``YYYY-MM-DD``); no ``pass`` — PASS when found,
+            FAIL when not (score 10 / 1, never MARGINAL).
 
 How an answer passes lives ONLY in its ``pass`` block; every key is optional with its
 default, so ``"pass": {}`` is the type's defaults (a choice / levels has a verdict only with
@@ -27,14 +31,16 @@ rounded, is over 0.5; score 10 / 1, never MARGINAL — and a hits count by ``pas
 an answer HAS a verdict is a property of the answer (``units.has_verdict``: a rating, a hits
 count and a yesno always; a choice / levels only with ``pass.labels``), never of the criterion's
 ``score`` — which only says whether it counts toward the overall. ``units`` judges and combines
-every unit.
+every unit. ``options.hint`` belongs to the rating alone: it picks the rating's 1-10 rubric, and
+any hint on another answer type is refused (``LLMOptions``; ``resolve`` never fills it).
 
 Everything here is pure (no I/O, no model call) and imports only ``config``, pydantic,
 ``common.logprobs``, ``units`` and ``utils`` — never ``llm.client`` /
 ``llm.validate`` and never ``api`` / ``analysis`` (they import this):
 
     The models        ``RatingAnswer`` (``RatingPass``), ``HitsAnswer`` (``HitsPass``),
-                      ``YesNoAnswer`` / ``ChoiceAnswer`` / ``LevelsAnswer`` (``LabelPass``):
+                      ``YesNoAnswer`` / ``ChoiceAnswer`` / ``LevelsAnswer`` (``LabelPass``),
+                      ``ValueAnswer``:
                       ``AnswerOptions`` (llm) and ``TextAnswerOptions`` (text, hits / rating)
                       — the ``pass`` field is ``pass_`` aliased and dumped as ``"pass"``
                       (``serialize_by_alias``, pydantic >= 2.11).
@@ -59,8 +65,12 @@ Everything here is pure (no I/O, no model call) and imports only ``config``, pyd
                       label-order distribution, a debiased answer's (the raw mean), and the
                       judgement read off one (shared with ``bin/confidence_calibration.py``).
     rate_hits() / stated_hits_detail()                      a hits answer's ``detail.answer``.
+    parse_value() / read_stated_value() / read_written_value() / rate_written_value() /
+    stated_value_detail()   a value answer: its format's parse (the one place a value is
+                      normalised), a reasoned answer's value, a fast WRITTEN answer read
+                      (``llm.client.call_written``) and rated, ``detail.answer``.
     pick() / combine() an aggregate's ``detail.answer``.
-    LABEL_DETAIL / HITS_DETAIL   ``detail.answer``'s declared keys, per type.
+    LABEL_DETAIL / HITS_DETAIL / VALUE_DETAIL   ``detail.answer``'s declared keys, per type.
     @answer_spec      each type's declaration (``AnswerSpec``; a label's kinds ``KindSpec``),
                       served by ``GET /answer-types`` (``answer_types_payload``).
 
@@ -72,11 +82,13 @@ caps; the spec prose stays in each declaration (the result-shape exception of
 
 from __future__ import annotations
 
+import datetime
 import json
 import math
 import re
 import unicodedata
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Sequence, Union
 
@@ -87,6 +99,7 @@ from common.logprobs import TRIM_CHARS, platt, softmax_temperature
 from config import (
     ANSWER_ACCEPTS,
     ANSWER_ACCEPTS_KIND,
+    ANSWER_ALLOWS_NO_HINT,
     ANSWER_ALLOWS_SCORE_FALSE,
     ANSWER_ALLOWS_SCORE_FALSE_LIST,
     ANSWER_APPLIES_TO,
@@ -153,6 +166,8 @@ from config import (
     FAST_LABEL_REASON_TOP_N,
     FAST_LABEL_REASON_UNJUDGED,
     FAST_SCORE_OFFSET,
+    FAST_VALUE_REASON,
+    FAST_VALUE_REASON_NONE,
     FIXED_ANSWER_TYPE,
     HITS_AGGREGATE,
     HITS_CAP,
@@ -179,8 +194,22 @@ from config import (
     SCORE_PASS_MIN,
     STATED_CONFIDENCE_DEFAULT,
     TEXT_ANSWER_TYPE_REFUSED,
+    TEXT_ANSWER_TYPE_WHY,
     TEXT_RATING_AGGREGATE,
     UNIT_NOTE,
+    VALUE_AGGREGATE,
+    VALUE_DATE_PATTERN,
+    VALUE_DEFAULT_FORMAT,
+    VALUE_FAST_MAX_TOKENS,
+    VALUE_FORMATS,
+    VALUE_NUMBER_PATTERN,
+    VALUE_PASS_REFUSED,
+    VALUE_READOUT_CEILING,
+    VALUE_READOUT_HIDDEN,
+    VALUE_READOUT_NO_PROBABILITIES,
+    VALUE_READOUT_UNPARSED,
+    VALUE_THOUSANDS_SEPARATOR,
+    VALUE_UNPARSED,
     YESNO_DEFAULT_PASS,
     YESNO_LABELS,
 )
@@ -314,12 +343,33 @@ class LevelsAnswer(_Answer):
                     "verdict, which needs score: false.")
 
 
+# A value answer's formats — written out for type checkers like AnswerType below; a test pins
+# typing.get_args(ValueFormat) == config.VALUE_FORMATS.
+ValueFormat = Literal["text", "number", "date"]
+
+
+class ValueAnswer(_Answer):
+    """The value the criterion names, read off the page (an llm criterion only)."""
+
+    type: Literal["value"]
+    format: Optional[ValueFormat] = Field(
+        default=None,
+        description=(
+            "text (the value exactly as written, trimmed at both ends), number (a JSON number in "
+            "plain notation — digits, an optional sign, thousands separators and a decimal point; "
+            "no unit, credit marker or range) or date (a full date, ISO YYYY-MM-DD); unset = "
+            f"{VALUE_DEFAULT_FORMAT}. No pass block: PASS when found, FAIL when not."
+        ),
+    )
+
+
 LabelAnswer = Annotated[Union[YesNoAnswer, ChoiceAnswer, LevelsAnswer], Field(discriminator="kind")]
-AnswerOptions = Annotated[Union[RatingAnswer, HitsAnswer, LabelAnswer], Field(discriminator="type")]
+AnswerOptions = Annotated[Union[RatingAnswer, HitsAnswer, LabelAnswer, ValueAnswer],
+                          Field(discriminator="type")]
 TextAnswerOptions = Annotated[Union[HitsAnswer, RatingAnswer], Field(discriminator="type")]
 # Written out for type checkers (a Literal cannot take a variable); a test pins
 # typing.get_args(AnswerType) == config.ANSWER_TYPES and LabelKind == config.LABEL_KINDS.
-AnswerType = Literal["rating", "hits", "label"]
+AnswerType = Literal["rating", "hits", "label", "value"]
 LabelKind = Literal["yesno", "choice", "levels"]
 
 # Each criterion type's union (the one resolve() validates a dict against).
@@ -334,13 +384,16 @@ _MODELS: dict[tuple[str, Optional[str]], type] = {
     ("label", "yesno"): YesNoAnswer,
     ("label", "choice"): ChoiceAnswer,
     ("label", "levels"): LevelsAnswer,
+    ("value", None): ValueAnswer,
 }
 # A choice's / levels' list key, by kind (yesno's labels are fixed).
 _LIST_KEYS: dict[str, str] = {"choice": "labels", "levels": "levels"}
 # The debias field (the kinds in config.DEBIAS_KINDS have it; anywhere else it is
 # config.ANSWER_DEBIAS_KIND).
 _DEBIAS_KEY = "debias"
-# Each type's pass keys.
+# A value answer's format field.
+_FORMAT_KEY = "format"
+# Each type's pass keys (a value takes no pass block — config.VALUE_PASS_REFUSED).
 _PASS_KEYS: dict[str, tuple[str, ...]] = {
     "rating": tuple(RatingPass.model_fields),
     "hits": tuple(HitsPass.model_fields),
@@ -416,6 +469,11 @@ def is_hits(answer: Any) -> bool:
     return _field(answer, "type") == "hits"
 
 
+def is_value(answer: Any) -> bool:
+    """Whether ``answer`` (a model, a resolved dict or None) is a value answer."""
+    return _field(answer, "type") == "value"
+
+
 def is_debiased(answer: Any) -> bool:
     """Whether ``answer`` (a model, a resolved dict or None) is a label yesno / choice with
     ``debias`` true — read in both orders (:func:`rate_label`'s ``reversed_readout``)."""
@@ -424,7 +482,7 @@ def is_debiased(answer: Any) -> bool:
 
 def reports_answer(criterion_type: str, answer: Any) -> bool:
     """Whether a criterion's answer is reported as ``detail.answer`` — a MODEL answered it (an
-    llm hits or label answer, ``config.ANSWER_DETAIL_TYPES``)."""
+    llm hits, label or value answer, ``config.ANSWER_DETAIL_TYPES``)."""
     return _field(answer, "type") in ANSWER_DETAIL_TYPES.get(criterion_type, ())
 
 
@@ -546,10 +604,12 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
     pydantic's location supplies ``options.answer: ``; every refusal of a type, a kind, a key,
     a pass block or ``up_to`` ends with the type's accepted schema). Null, a model instance and
     anything this lets through go on to pydantic unchanged. In order: an object;
-    a known ``type`` the criterion type takes; a label's known ``kind``; only the type / kind's
-    keys (``debias`` off a label yesno / choice is ``config.ANSWER_DEBIAS_KIND``); ``debias`` a
-    bool or null; ``up_to`` on text; ``pass`` an object of the type's keys, each of its type and
-    range; a hits ``up_to``; a label's items (phase 3's checks). Whether ``debias: true`` has a
+    a known ``type`` the criterion type takes (a label or a value on text: ``config.TEXT_ANSWER_TYPE_REFUSED``);
+    a label's known ``kind``; only the type / kind's keys (``debias`` off a label yesno / choice
+    is ``config.ANSWER_DEBIAS_KIND``, ``pass`` on a value ``config.VALUE_PASS_REFUSED``);
+    ``debias`` a bool or null; a value's ``format`` one of ``config.VALUE_FORMATS`` or null;
+    ``up_to`` on text; ``pass`` an object of the type's keys, each of its type and range; a hits
+    ``up_to``; a label's items (phase 3's checks). Whether ``debias: true`` has a
     readout to debias (the criterion's mode) is the options model's check
     (``config.ANSWER_DEBIAS_NEEDS_READOUT``).
 
@@ -564,8 +624,9 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
                                              accepts=CRITERION_ACCEPTS[criterion_type],
                                              got=_describe(value)))
     type_ = value.get("type")
-    if criterion_type == "text" and type_ == "label":
+    if criterion_type == "text" and isinstance(type_, str) and type_ in TEXT_ANSWER_TYPE_WHY:
         raise ValueError(TEXT_ANSWER_TYPE_REFUSED.format(
+            type=type_, why=TEXT_ANSWER_TYPE_WHY[type_],
             criterion_accepts=CRITERION_ACCEPTS["text"], accepts_hits=ANSWER_ACCEPTS["hits"],
             accepts_rating=ANSWER_ACCEPTS["rating"]))
     if not isinstance(type_, str) or type_ not in types:
@@ -590,11 +651,19 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
         if key == _DEBIAS_KEY:
             raise ValueError(ANSWER_DEBIAS_KIND.format(what=what, why=ANSWER_DEBIAS_WHY[what],
                                                        accepts=accepted))
+        if key == "pass" and type_ == "value":
+            raise ValueError(VALUE_PASS_REFUSED.format(accepts=accepted))
         raise ValueError(ANSWER_UNKNOWN_KEY.format(key=key, what=what, accepts=accepted))
     debias = value.get(_DEBIAS_KEY)
     if debias is not None and not isinstance(debias, bool):
         raise ValueError(ANSWER_FIELD_TYPE.format(key=_DEBIAS_KEY, expected=ANSWER_FIELD_EXPECTED[_DEBIAS_KEY],
                                                   got=_describe(debias), accepts=accepted))
+    if type_ == "value":
+        fmt = value.get(_FORMAT_KEY)
+        if fmt is not None and (not isinstance(fmt, str) or fmt not in VALUE_FORMATS):
+            raise ValueError(ANSWER_FIELD_TYPE.format(key=_FORMAT_KEY, expected=ANSWER_FIELD_EXPECTED[_FORMAT_KEY],
+                                                      got=_describe(fmt), accepts=accepted))
+        return value
     if type_ == "hits" and criterion_type == "text" and value.get("up_to") is not None:
         raise ValueError(HITS_UP_TO_TEXT.format(accepts=accepted))
     block = value.get("pass")
@@ -846,6 +915,11 @@ _REASONED_HITS = (
     '"reason"} (call kind answer, no measured confidence); a count that is not a whole number is '
     "a retry, never made up"
 )
+_REASONED_VALUE = (
+    f'the scaffold {{"value": <string, or null when it is not on the page>, "confidence": '
+    f'{CONFIDENCE_MIN}-{CONFIDENCE_MAX}, "reason"}} (call kind answer, no measured confidence); '
+    "a value that does not parse as its format is a retry, never stored as text"
+)
 # An answer type's `allows.references` when references do not guide it.
 _NO_REFERENCES = f"no — a reference records reasoned {SCORE_LO}-{SCORE_HI} answers"
 # choice's / levels' description: the labels maximum, by its env var.
@@ -883,7 +957,7 @@ _DEBIAS_ALLOWED = (
         "reasoned": 'the scoring call\'s {"score", "verdict", "confidence", "reason"}',
     },
     allows={
-        "hint": "quality | presence | auto (llm)",
+        "hint": "quality | presence | auto (llm; unset = auto) — the one answer that takes one",
         "boxes": "yes (llm) — the loop runs when the score reaches the criterion's pass.min",
         "references": "yes (reasoned llm)",
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
@@ -923,7 +997,7 @@ def _resolve_rating(answer: RatingAnswer) -> dict:
         "reasoned": _REASONED_HITS,
     },
     allows={
-        "hint": "auto only (accepted and ignored)",
+        "hint": ANSWER_ALLOWS_NO_HINT,
         "boxes": "no — a count names no single feature",
         "references": _NO_REFERENCES,
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
@@ -958,7 +1032,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
             "reasoned": _REASONED_LABEL,
         },
         allows={
-            "hint": "auto only (accepted and ignored)",
+            "hint": ANSWER_ALLOWS_NO_HINT,
             "boxes": f"yes — located where the answer is {YESNO_LABELS[0]}, whatever pass says",
             "references": _NO_REFERENCES,
             "score_false": ANSWER_ALLOWS_SCORE_FALSE,
@@ -977,7 +1051,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
         defaults={},
         readout={"fast": _LIST_READOUT, "reasoned": _REASONED_LABEL},
         allows={
-            "hint": "auto only (accepted and ignored)",
+            "hint": ANSWER_ALLOWS_NO_HINT,
             "boxes": "no — a choice names no single feature",
             "references": _NO_REFERENCES,
             "score_false": ANSWER_ALLOWS_SCORE_FALSE_LIST,
@@ -998,7 +1072,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
         defaults={},
         readout={"fast": _LIST_READOUT, "reasoned": _REASONED_LABEL},
         allows={
-            "hint": "auto only (accepted and ignored)",
+            "hint": ANSWER_ALLOWS_NO_HINT,
             "boxes": "no — a level names no single feature",
             "references": _NO_REFERENCES,
             "score_false": ANSWER_ALLOWS_SCORE_FALSE_LIST,
@@ -1019,7 +1093,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
     aggregate={"llm": LABEL_AGGREGATE},
     readout={"fast": _LIST_READOUT, "reasoned": _REASONED_LABEL},
     allows={
-        "hint": "auto only (accepted and ignored)",
+        "hint": ANSWER_ALLOWS_NO_HINT,
         "boxes": f"yesno only — located where the answer is {YESNO_LABELS[0]}",
         "references": _NO_REFERENCES,
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
@@ -1061,6 +1135,40 @@ def _resolve_label(answer: Any) -> dict:
     return out
 
 
+@answer_spec(AnswerSpec(
+    type="value",
+    description=(
+        "The value the criterion names, read off the page (an llm criterion; its name is the "
+        "question, instructions included): text exactly as written, a number, or a full date — "
+        "PASS when found"
+    ),
+    schema=ValueAnswer,
+    pass_rule=(
+        f"no pass block: PASS (score {SCORE_HI}) when the value was found, FAIL (score {SCORE_LO}) "
+        "when it is not on the page; never MARGINAL"
+    ),
+    defaults={"format": VALUE_DEFAULT_FORMAT},
+    aggregate={"llm": VALUE_AGGREGATE},
+    readout={
+        "fast": f"the value written out, greedy, posted once (at most {VALUE_FAST_MAX_TOKENS} tokens), "
+                "or an empty answer (the end token alone) when it is not on the page; its "
+                "confidence the probability of the whole written answer (uncalibrated)",
+        "reasoned": _REASONED_VALUE,
+    },
+    allows={
+        "hint": ANSWER_ALLOWS_NO_HINT,
+        "boxes": "yes — the loop runs where the value was found (the final answer's found)",
+        "references": _NO_REFERENCES,
+        "score_false": ANSWER_ALLOWS_SCORE_FALSE,
+        "debias": "no — a value has no list to reverse (a 400)",
+    },
+    signal_floor=ANSWER_SIGNAL_FLOORS["value"],
+    result="detail.answer and detail.unit",
+))
+def _resolve_value(answer: ValueAnswer) -> dict:
+    return {"type": "value", "format": answer.format or VALUE_DEFAULT_FORMAT}
+
+
 def resolve(answer: Any, *, criterion_type: str) -> dict:
     """The canonical form of a ``criterion_type`` criterion's answer (a model, a dict that
     validates as one, or None = the criterion type's default) — a VALID input, which
@@ -1075,7 +1183,8 @@ def resolve(answer: Any, *, criterion_type: str) -> dict:
         texts IN LABEL ORDER — yesno's default ``["yes"]`` when unset; a choice / levels' as
         sent, else null: it then has NO verdict (``units.has_verdict``); a yesno or a choice
         (``config.DEBIAS_KINDS``) adds ``debias`` (false when unset) — a debiased answer is
-        another measurement, so it is part of the identity.
+        another measurement, so it is part of the identity;
+      * value → ``{type, format}`` (``format`` ``config.VALUE_DEFAULT_FORMAT`` when unset).
 
     ``"pass": {}`` (or a block missing a key) resolves as unset.
     """
@@ -1121,7 +1230,8 @@ def answer_types_payload() -> dict[str, Any]:
         "result": {
             "unit": {t: {k: _field_dict(f) for k, f in fields.items()} for t, fields in units.UNIT_DETAIL.items()},
             "answer": {"hits": {k: f.as_dict() for k, f in HITS_DETAIL.items()},
-                       "label": {k: f.as_dict() for k, f in LABEL_DETAIL.items()}},
+                       "label": {k: f.as_dict() for k, f in LABEL_DETAIL.items()},
+                       "value": {k: f.as_dict() for k, f in VALUE_DETAIL.items()}},
         },
         "types": {t: spec.as_dict() for t, spec in _ANSWER_SPECS.items()},
     }
@@ -1434,6 +1544,44 @@ HITS_DETAIL: dict[str, AnswerField] = {
         "boolean", f"A stated answer's confidence was missing and made up "
                    f"({STATED_CONFIDENCE_DEFAULT}); null for a readout.", nullable=True),
 }
+# A value answer's detail.answer (rate_written_value, stated_value_detail; an aggregate keeps a
+# member's whole — any / worst / all, the only rules a value takes). Its unit (detail.unit) is
+# the format, the value and found — no distribution: the readout's own data is `written_tokens`.
+VALUE_DETAIL: dict[str, AnswerField] = {
+    "type": AnswerField("string", "value."),
+    "format": AnswerField("string", "text | number | date — options.answer.format as resolved."),
+    "value": AnswerField(
+        "string_or_number",
+        "The value read: text — the string exactly as the model wrote it, only trimmed at both "
+        "ends (symbols, composition and line breaks kept); number — a JSON number in plain "
+        "notation, never an exponent (an int when whole, else a decimal equal to what was "
+        "written); date — YYYY-MM-DD. Null when it is not on the page. At an aggregate level, "
+        "the kept member's.", nullable=True),
+    "written": AnswerField(
+        "string",
+        "The answer exactly as the model wrote it, untrimmed: a readout's whole written text "
+        "('' for the empty answer that is not found), a stated answer's `value` (a JSON number "
+        "as its plain decimal text). For a number it keeps what the JSON number cannot ('7.60'). "
+        "Null when a stated answer wrote null.", nullable=True),
+    "found": AnswerField(
+        "boolean", f"The value is on the page — the verdict: PASS (score {SCORE_HI}) when found, "
+                   f"FAIL (score {SCORE_LO}) when not."),
+    "confidence": AnswerField(
+        "integer", f"{CONFIDENCE_MIN}-{CONFIDENCE_MAX}. A readout: 100 × the probability of the "
+                   "whole written answer — the product of its written tokens' probabilities "
+                   "(`written_tokens`; the empty answer's too: its end token's), uncalibrated (no "
+                   "fast.calibration.value leaf yet); a stated answer: the stated number. At an "
+                   "aggregate level, the kept member's own."),
+    "source": AnswerField("string", "readout | stated."),
+    "written_tokens": AnswerField(
+        "array", "A readout's written tokens in order — [{token, p}], each token's text and "
+                 "probability (rounded), the end token included where the server lists it "
+                 "(common.logprobs.written_tokens): the data `confidence` is the product of. Null "
+                 "for a stated answer.", nullable=True),
+    "stated_defaulted": AnswerField(
+        "boolean", f"A stated answer's confidence was missing and made up "
+                   f"({STATED_CONFIDENCE_DEFAULT}); null for a readout.", nullable=True),
+}
 
 
 def _r(x: float) -> float:
@@ -1702,8 +1850,12 @@ def stated_label_unit(parsed: Mapping[str, Any], answer: Mapping[str, Any], judg
 
 def wants_boxes(detail: Any) -> bool:
     """An answer's box gate: a label yesno answered yes — judged or not, whatever
-    ``pass`` says (choice / levels and hits never locate)."""
-    return (isinstance(detail, Mapping) and detail.get("type") == "label" and detail.get("kind") == "yesno"
+    ``pass`` says — or a value that was found (choice / levels and hits never locate)."""
+    if not isinstance(detail, Mapping):
+        return False
+    if detail.get("type") == "value":
+        return detail.get("found") is True
+    return (detail.get("type") == "label" and detail.get("kind") == "yesno"
             and detail.get("label") == YESNO_LABELS[0])
 
 
@@ -1803,6 +1955,219 @@ def stated_hits_unit(parsed: Mapping[str, Any]) -> "units.Unit":
     return units.hits_unit(int(parsed["count"]))
 
 
+# ── value ─────────────────────────────────────────────────────────────────────────────────────
+
+
+_NUMBER = re.compile(VALUE_NUMBER_PATTERN)
+_DATE = re.compile(VALUE_DATE_PATTERN)
+
+
+class ValueUnparsed(ValueError):
+    """A value does not parse as its format. ``reason`` is a ``config.VALUE_UNPARSED`` key, its
+    sentence the message — a ``ValueError``, so a reasoned call retries it (``call_model``)."""
+
+    def __init__(self, reason: str) -> None:
+        if reason not in VALUE_UNPARSED:
+            raise ValueError(f"unknown value refusal {reason!r}")
+        self.reason = reason
+        super().__init__(VALUE_UNPARSED[reason])
+
+
+class ValueUnreadable(Exception):
+    """A fast value answer that cannot be read (:func:`read_written_value`) — NOT a ``ValueError``:
+    a written readout is posted once and never retried. ``summary`` is its sentence
+    (``config.VALUE_READOUT_*``); ``analysis.llm_eval`` raises it as the readout's refusal
+    (``llm.client.ReadoutIncomplete``: fast fails the unit, adaptive escalates)."""
+
+    def __init__(self, summary: str) -> None:
+        self.summary = summary
+        super().__init__(summary)
+
+
+def _json_number(d: Decimal) -> Any:
+    """A number's JSON value: an int when whole, else the float whose shortest form (its JSON
+    text) has no exponent and equals ``d`` exactly.
+
+    Raises:
+        ValueUnparsed: ``number_plain`` — no such float (a decimal under 0.0001, or more digits
+            than a double keeps).
+    """
+    if d == d.to_integral_value():
+        return int(d)
+    f = float(d)
+    text = repr(f)
+    if "e" in text or "E" in text or not math.isfinite(f) or Decimal(text) != d:
+        raise ValueUnparsed("number_plain")
+    return f
+
+
+def _number_text(value: Any) -> str:
+    """A JSON number (the model wrote one) as plain decimal text: an int's digits, a float's
+    shortest form without an exponent."""
+    if isinstance(value, int):
+        return str(value)
+    return format(Decimal(repr(value)), "f")
+
+
+def parse_value(text: str, format: str) -> Any:
+    """The ONE normalisation of a value: ``text`` (trimmed, non-empty) as ``format`` stores it —
+
+      * text: ``text`` itself (the service never rewrites it);
+      * number: ``config.VALUE_NUMBER_PATTERN`` (an optional sign, digits with well-formed
+        thousands separators, a decimal point — no unit, currency sign, credit marker or range),
+        the separators dropped, then its JSON number (:func:`_json_number`: an int when whole,
+        else a plain-notation float equal to what was written);
+      * date: ``config.VALUE_DATE_PATTERN`` and a valid calendar date — the ISO string.
+
+    Raises:
+        ValueUnparsed: It does not parse (``number`` / ``number_plain`` / ``date``).
+    """
+    if format == "text":
+        return text
+    if format == "number":
+        if not _NUMBER.fullmatch(text):
+            raise ValueUnparsed("number")
+        try:
+            d = Decimal(text.replace(VALUE_THOUSANDS_SEPARATOR, ""))
+        except InvalidOperation:
+            raise ValueUnparsed("number") from None
+        return _json_number(d)
+    if format == "date":
+        if not _DATE.fullmatch(text):
+            raise ValueUnparsed("date")
+        try:
+            return datetime.date.fromisoformat(text).isoformat()
+        except ValueError:
+            raise ValueUnparsed("date") from None
+    raise ValueError(f"unknown value format {format!r}")
+
+
+def read_stated_value(raw: Any, format: str) -> tuple[Optional[str], Any, bool]:
+    """A reasoned value answer's ``value`` (``llm.validate.value_validator``) →
+    ``(written, value, found)``: null → not found (``written`` null); a string → as written,
+    its trimmed text parsed (:func:`parse_value`; blank = not found); a JSON number (not a bool)
+    → its plain decimal text, parsed the same way (a number may come as one).
+
+    Raises:
+        ValueUnparsed: Anything else (``type``), or a value that does not parse as ``format``
+            — the call's retry; a value is never stored as text in its place.
+    """
+    if raw is None:
+        return None, None, False
+    if isinstance(raw, bool):
+        raise ValueUnparsed("type")
+    if isinstance(raw, str):
+        written = raw
+    elif isinstance(raw, int) or (isinstance(raw, float) and math.isfinite(raw)):
+        written = _number_text(raw)
+    else:
+        raise ValueUnparsed("type")
+    text = written.strip()
+    if not text:
+        return written, None, False
+    return written, parse_value(text, format), True
+
+
+def _value_detail(**values: Any) -> dict:
+    """A value ``detail.answer`` in ``VALUE_DETAIL``'s key order."""
+    out = {"type": "value", **values}
+    return {key: out[key] for key in VALUE_DETAIL}
+
+
+def read_written_value(written: Any, resolved: Mapping[str, Any]) -> dict[str, Any]:
+    """A fast value answer as the model WROTE it (``llm.client.call_written``'s ``Written``: the
+    text, the finish reason and each token's probability) → ``{written, text, value, found, p,
+    tokens}``: ``text`` trimmed, ``p`` the probability of the whole written answer (the product
+    of its listed tokens', the end token included where listed). The first rule that applies
+    wins:
+
+      1. ``finish_reason`` ``length`` — the answer reached ``VALUE_FAST_MAX_TOKENS``: never read;
+      2. an EMPTY answer (no text, or whitespace only — the model ended its answer at once):
+         not found when the server lists its token probabilities (the end token's, and any
+         whitespace's before it) — ``written`` the empty answer as written (``""``; a server's
+         null content reads as ``""``), ``p`` the listed tokens' product; with none listed its
+         probability cannot be read; a listed token BEFORE the last (the end token) that writes
+         text means the answer was filed outside the content — never read as not found;
+      3. no token probabilities (``tokens`` None or empty): its probability cannot be read;
+      4. else the trimmed text parsed as the answer's format (:func:`parse_value`) — whatever
+         it says ("not found" written out is text, read as the value).
+
+    Raises:
+        ValueUnreadable: 1, 2 or 3 unread, or 4 that does not parse (``config.VALUE_READOUT_*``;
+            its shape only — never its text).
+    """
+    fmt = resolved.get("format") or VALUE_DEFAULT_FORMAT
+    if written.finish_reason == "length":
+        raise ValueUnreadable(VALUE_READOUT_CEILING.format(n=VALUE_FAST_MAX_TOKENS))
+    raw = written.text
+    tokens = [(str(token), float(p)) for token, p in (written.tokens or ())]
+    if raw is None or not raw.strip():
+        if not tokens:
+            raise ValueUnreadable(VALUE_READOUT_NO_PROBABILITIES)
+        if any(token.strip() for token, _ in tokens[:-1]):
+            raise ValueUnreadable(VALUE_READOUT_HIDDEN)
+        p = math.prod(q for _, q in tokens)
+        return {"written": raw or "", "text": "", "value": None, "found": False, "p": p,
+                "tokens": tokens}
+    if not tokens:
+        raise ValueUnreadable(VALUE_READOUT_NO_PROBABILITIES)
+    p = math.prod(q for _, q in tokens)
+    text = raw.strip()
+    try:
+        value = parse_value(text, fmt)
+    except ValueUnparsed as exc:
+        raise ValueUnreadable(VALUE_READOUT_UNPARSED.format(chars=len(text), format=fmt, why=exc)) from exc
+    return {"written": raw, "text": text, "value": value, "found": True, "p": p, "tokens": tokens}
+
+
+def rate_written_value(read: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
+    """A fast value answer from :func:`read_written_value`'s reading: the verdict
+    (``units.judge_value``: PASS when found), ``confidence`` 100 × the probability of the whole
+    written answer — raw, no calibration (``fast.calibration`` has no value leaf yet) — the
+    service's reason (``config.FAST_VALUE_REASON``: what was written, as a JSON string, and its
+    probability; ``_NONE``: not on the page — the empty answer — and its probability),
+    ``detail.answer`` (its written tokens kept) and the unit.
+
+    Returns ``{score, verdict, confidence, reason, value, found, signal, detail, unit}``
+    (``signal`` = ``confidence``, the adaptive threshold's input)."""
+    fmt = resolved.get("format") or VALUE_DEFAULT_FORMAT
+    found = bool(read["found"])
+    score, verdict = units.judge_value(found)
+    confidence = _pct(read["p"])
+    if found:
+        reason = FAST_VALUE_REASON.format(written=json.dumps(read["text"], ensure_ascii=False),
+                                          p=read["p"], decimals=DETAIL_FLOAT_DECIMALS)
+    else:
+        reason = FAST_VALUE_REASON_NONE.format(p=read["p"], decimals=DETAIL_FLOAT_DECIMALS)
+    detail = _value_detail(
+        format=fmt, value=read["value"], written=read["written"], found=found,
+        confidence=confidence, source="readout",
+        written_tokens=[{"token": t, "p": _r(q)} for t, q in read["tokens"]],
+        stated_defaulted=None,
+    )
+    return {"score": score, "verdict": verdict, "confidence": confidence, "reason": reason,
+            "value": read["value"], "found": found, "signal": confidence, "detail": detail,
+            "unit": units.value_unit(read["value"], found=found, format=fmt)}
+
+
+def stated_value_detail(parsed: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict:
+    """``detail.answer`` for a STATED value answer (a reasoned call, or an adaptive escalation):
+    ``parsed`` is ``llm.validate.value_validator``'s ``{score, verdict, confidence, reason,
+    stated_defaulted, value, found, written}``; no written tokens."""
+    return _value_detail(
+        format=resolved.get("format") or VALUE_DEFAULT_FORMAT, value=parsed["value"],
+        written=parsed["written"], found=bool(parsed["found"]), confidence=int(parsed["confidence"]),
+        source="stated", written_tokens=None,
+        stated_defaulted=bool(parsed.get("stated_defaulted", False)),
+    )
+
+
+def stated_value_unit(parsed: Mapping[str, Any], resolved: Mapping[str, Any]) -> "units.Unit":
+    """A STATED value answer's unit: the value and whether it was found."""
+    return units.value_unit(parsed["value"], found=bool(parsed["found"]),
+                            format=resolved.get("format") or VALUE_DEFAULT_FORMAT)
+
+
 # ---------------------------------------------------------------------------------------------
 # Aggregation (analysis/aggregate.py _answer_level; the `answer` rebuild)
 # ---------------------------------------------------------------------------------------------
@@ -1860,6 +2225,8 @@ def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[
     count always has one) — each type's formula, nothing new:
 
       * a hits answer: :func:`_combine_hits`;
+      * a value answer (any / worst / all, its only rules): the chosen member's, whole — the
+        first that found it (any) / that did not (worst), ``units.pick``;
       * a label answer, any / worst / all: the chosen member's, whole — its own confidence
         (phase 3);
       * a label answer, mean: ``label`` / ``index`` the mixture's (judged, the most probable on
@@ -1882,9 +2249,11 @@ def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[
         if rule not in ANSWER_RULES["hits"]:
             raise ValueError(f"a hits answer aggregates by {ANSWER_RULES['hits']}, not {rule!r}")
         return _combine_hits(details, rule=rule, answer=answer, unit=unit, chosen=chosen)
+    if is_value(answer) and rule not in ("any", "worst"):
+        raise ValueError(f"a value answer aggregates by {ANSWER_RULES['value']}, not {rule!r}")
     if rule in ("any", "worst"):
         if chosen is None:
-            raise ValueError("a label any / worst aggregate keeps the member its rule chose")
+            raise ValueError("a label or value any / worst aggregate keeps the member its rule chose")
         return dict(details[chosen])
     if rule != "mean":
         raise ValueError(f"a label answer aggregates by any, worst / all or mean, not {rule!r}")

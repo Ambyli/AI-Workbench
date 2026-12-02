@@ -185,8 +185,9 @@ def _relabel(region: Region, name: str) -> Region:
 
 def _could_locate(c: CriterionInput) -> bool:
     """Whether the creation job could have boxed it (it forces ``boxes`` on
-    presence / auto llm criteria) — so "located nothing" is worth saying."""
-    return c.type == "llm" and c.options.hint in ("presence", "auto")
+    presence / auto llm criteria — a rating's RESOLVED hint: unset is auto) — so "located
+    nothing" is worth saying."""
+    return c.type == "llm" and c.resolved_options().get("hint") in ("presence", "auto")
 
 
 def _observed_view(obs: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:

@@ -335,9 +335,12 @@ def test_reference_boxes_without_references_are_refused():
     ({"mode": "fast", "model": "qwen3.8-solo"}, "options.mode 'fast' is a one-token readout"),
     ({"mode": "adaptive", "model": "qwen3.8-solo"},
      "options.mode 'adaptive' starts with a one-token"),
-    # A label yesno locates; a hits answer takes no loop at all (ANSWER_BOXES_REFUSED).
-    ({"hint": "auto", "answer": {"type": "label", "kind": "yesno"}},
+    # A label yesno and a value locate; a hits answer takes no loop at all (ANSWER_BOXES_REFUSED).
+    # (hint null — unset: hint belongs to the rating alone.)
+    ({"hint": None, "answer": {"type": "label", "kind": "yesno"}},
      "options.reference: references guide the 1-10 scoring call, and options.answer 'label'"),
+    ({"hint": None, "answer": {"type": "value"}},
+     "options.reference: references guide the 1-10 scoring call, and options.answer 'value'"),
 ])
 def test_options_references_refusals_cover_reference_boxes(options, fragment):
     """No new reference refusals: options.reference's existing ones (fast / adaptive scoring,

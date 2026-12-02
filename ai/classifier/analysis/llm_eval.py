@@ -75,6 +75,22 @@ answered yes (``llm.answers.wants_boxes``), never a score.
 its rule (``analysis.aggregate._answer_level``): any / worst the kept
 member's, a hits mean / sum and a label mean the level's result.
 
+**A value ``options.answer``** (``{type: value, format: text | number | date}``)
+asks for the value the criterion names and reports it (``detail.answer``): reasoned,
+``build_llm_prompt(answer=…)`` and ``llm.validate.value_validator`` (label
+``answer/<name>``, kind ``answer``; a value that does not parse as its format is a
+retry, never stored as text); fast, a WRITTEN answer (``llm.client.call_written``,
+label ``fast/<name>``, kind ``fast`` — greedy, posted once) read by
+``llm.answers.read_written_value`` and rated by ``rate_written_value`` (its
+confidence the probability of the whole written answer, uncalibrated; an answer
+that reached ``VALUE_FAST_MAX_TOKENS``, was empty, carried no token probabilities
+or does not parse is the readout's refusal — the unit errors in fast, it escalates
+in adaptive); adaptive, that and — under ``fast.escalate_below.value`` or
+unreadable — the reasoned value call on the escalation model
+(``escalate_answer/<name>``). PASS when found, FAIL when not (10 / 1); its box
+gate is ``found``; never guided; ``options.hint`` never reaches it (refused at
+submit).
+
 **Every path sets the unit it judged from** (``Outcome.unit`` — ZT-603 phase
 3b): a rating's score and the distribution ``detail.confidence`` measured (a
 point when none; a guided ``combine: mean`` the mixture of its calls'), a
@@ -243,7 +259,7 @@ from llm import confidence as llm_confidence
 from llm import models as llm_models
 from llm.models import ModelSpec
 from llm.prompts import ReferenceExample, build_llm_prompt
-from llm.validate import answer_validator, hits_validator, label_validator
+from llm.validate import answer_validator, hits_validator, label_validator, value_validator
 from logger import logger
 from metrics import escalations_total, reference_calls_total
 import units
@@ -381,8 +397,12 @@ HITS_DETAIL_FIELDS: dict[str, FieldSpec] = {
     key: FieldSpec(f.description, f.kind, nullable=f.nullable)
     for key, f in llm_answers.HITS_DETAIL.items()
 }
+VALUE_DETAIL_FIELDS: dict[str, FieldSpec] = {
+    key: FieldSpec(f.description, f.kind, nullable=f.nullable)
+    for key, f in llm_answers.VALUE_DETAIL.items()
+}
 
-# When `hint` and `confidence` are present: a hits or label answer has neither.
+# When `hint` and `confidence` are present: a hits, label or value answer has neither.
 _RATING_WHEN = "the answer is the 1-10 rating (options.answer unset or rating)"
 
 
@@ -397,7 +417,7 @@ LLM_RESULT = ResultSpec(
         "metric": METRIC_FIELD,
         "value": FieldSpec(
             f"The model's score, {SCORE_LO}-{SCORE_HI}; under a rating `mean` the members' mean, "
-            "unrounded; a hits or label answer (options.answer): "
+            "unrounded; a hits, label or value answer (options.answer): "
             f"{SCORE_HI} PASS / {SCORE_LO} FAIL — under a `mean` / `sum` aggregate too, where it is "
             f"the aggregate's score (never a mean of the members' {SCORE_HI}s and {SCORE_LO}s); "
             "null for a label choice / levels without pass.labels, which has no verdict",
@@ -440,21 +460,24 @@ LLM_RESULT = ResultSpec(
             "object", when=_RATING_WHEN,
         ),
         "answer": FieldSpec(
-            "A hits or label answer (options.answer {type: hits} or {type: label, kind: yesno / "
-            "choice / levels}) — what the model answered, in place of `hint` and `confidence`: "
+            "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno "
+            "/ choice / levels} or {type: value, format}) — what the model answered, in place of "
+            "`hint` and `confidence`: "
             "hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, "
             "unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, "
             "label, index, confidence, source, calibrated, coverage, unseen_bound, readout, "
             "tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), "
-            "`orders` — each of its two readouts' own data, raw (`$defs.answer_detail`, the union on "
-            "`type`; GET "
-            "/answer-types `result.answer`). Its distribution and P(pass) are detail.unit's. A "
+            "`orders` — each of its two readouts' own data, raw —, value `{type, format, value, "
+            "written, found, confidence, source, written_tokens, stated_defaulted}` "
+            "(`$defs.answer_detail`, the union on `type`; GET "
+            "/answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A "
             "readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or "
             "adaptive when it escalated — `source` says which). Rebuilt at every aggregate level "
-            "by its rule: any / worst / all keep the chosen member's whole (its own confidence); a "
+            "by its rule: any / worst / all keep the chosen member's whole (its own confidence; a "
+            "value's the first member that found it / that did not); a "
             "hits mean / sum takes the level's count and the members' lowest confidence, a label "
             "mean the mixture's label and confidence",
-            "object", when="options.answer is hits or label",
+            "object", when="options.answer is hits, label or value",
             rebuild=combine_answers, ref="answer_detail",
         ),
         "mode": FieldSpec(
@@ -479,7 +502,8 @@ LLM_RESULT = ResultSpec(
             "`{model, score, verdict, confidence, label, count, coverage}` (score / verdict / "
             "confidence null when the readout was incomplete, and score / verdict for a label "
             "without a verdict; `label` a label answer's label, "
-            "`count` a hits answer's count, null otherwise)",
+            "`count` a hits answer's count, null otherwise; a value answer's adds `value`, the "
+            "value it read — null when not found or unreadable)",
             "object", when="options.mode was 'adaptive'",
         ),
         "escalations": FieldSpec(
@@ -523,12 +547,13 @@ LLM_RESULT = ResultSpec(
         "readout was incomplete too. detail.escalations counts what happened over every "
         "page the result covers ('escalated on 2 of 5 pages'); each page's "
         "detail.escalation is in items[].",
-        "A hits or label answer (options.answer {type: hits | label}) reports `answer` "
-        "instead of `hint` and `confidence`: a count PASSES at pass.min or more, a "
-        f"label iff its P(pass) — rounded, detail.unit.bands.PASS — is over {LABEL_PASS_ABOVE} "
-        f"(score {SCORE_HI}, else FAIL and {SCORE_LO}; never MARGINAL), the top-level "
-        "confidence the answer's; a choice / levels without pass.labels has no verdict and "
-        "reports its label alone. A label yesno's box loop runs on a yes; a count never locates.",
+        "A hits, label or value answer (options.answer {type: hits | label | value}) reports "
+        "`answer` instead of `hint` and `confidence`: a count PASSES at pass.min or more, a "
+        f"label iff its P(pass) — rounded, detail.unit.bands.PASS — is over {LABEL_PASS_ABOVE}, "
+        f"a value when it was found (score {SCORE_HI}, else FAIL and {SCORE_LO}; never "
+        "MARGINAL), the top-level confidence the answer's; a choice / levels without pass.labels "
+        "has no verdict and reports its label alone. A label yesno's box loop runs on a yes, a "
+        "value's where it was found; a count never locates.",
         "Box-loop results are in `localization`, not `detail`.",
         "A cv criterion answered by the llm fallback has this shape, `reference` included.",
     ),
@@ -536,13 +561,16 @@ LLM_RESULT = ResultSpec(
 
 # The keys of detail.escalation and of its `fast` (the readout an escalation
 # replaced) — the shape LLM_RESULT's `escalation` field describes, built by
-# _adaptive below; for the tests and for callers.
+# _adaptive below; for the tests and for callers. A value answer's `fast` adds
+# its readout's `value` (ESCALATION_FAST_VALUE_KEYS), so every other answer's
+# stays byte-identical.
 ESCALATION_KEYS: tuple[str, ...] = (
     "escalated", "model", "threshold", "signal", "why", "error", "fast",
 )
 ESCALATION_FAST_KEYS: tuple[str, ...] = (
     "model", "score", "verdict", "confidence", "label", "count", "coverage",
 )
+ESCALATION_FAST_VALUE_KEYS: tuple[str, ...] = ESCALATION_FAST_KEYS + ("value",)
 
 
 @result_spec(LLM_RESULT)
@@ -574,13 +602,13 @@ async def evaluate_with(
     reports exactly as a ``score: true`` one (``score`` only leaves the
     overall, ``analysis.weighting``).
 
-    A hits or label ``opts["answer"]`` answers a count or a label: reasoned
+    A hits, label or value ``opts["answer"]`` answers a count, a label or the value read: reasoned
     by its prompt and validator (call kind ``answer``), fast by
     :func:`_answer_readout`, adaptive by both (the escalation's kind
     ``escalate_answer``); never measured (no ``detail.confidence``, no
-    ``detail.hint`` — ``detail.answer`` instead), never guided (its
-    ``detail.reference`` is ``applied: false``), and it locates only as a
-    yesno answered yes.
+    ``detail.hint`` — ``detail.answer`` instead; its resolved options carry no
+    ``hint``), never guided (its ``detail.reference`` is ``applied: false``), and
+    it locates only as a yesno answered yes or a value that was found.
 
     Raises:
         llm.client.LLMCallError: The scoring call failed (HTTP error, or no
@@ -620,7 +648,7 @@ async def evaluate_with(
         )
 
     mode = opts.get("mode")
-    # A hits or label options.answer — the RESOLVED one; None or a rating is the 1-10 rating.
+    # A hits, label or value options.answer — the RESOLVED one; None or a rating is the 1-10 rating.
     typed_answer = (opts.get("answer") if llm_answers.reports_answer("llm", opts.get("answer"))
                     else None)
     typed = typed_answer is not None
@@ -680,7 +708,7 @@ async def evaluate_with(
         # (call kind `answer`, never measured); never guided by references.
         answer = await llm_client.call_model(
             build_llm_prompt(
-                page_b64, name, opts["hint"], text, document_kind=ctx.doc.kind,
+                page_b64, name, None, text, document_kind=ctx.doc.kind,
                 text_truncated=truncated, model=spec, answer=typed_answer,
             ),
             label=f"answer/{name}", validator=_answer_validator(name, typed_answer, judged),
@@ -760,13 +788,15 @@ async def evaluate_with(
         logger.info("llm_eval: '%s' asked for boxes but there is no page image", name)
         return outcome
     if typed:
-        # A label answer's gate is its FINAL answer — a yesno answered yes,
-        # whatever `pass` says — never a score (a `pass: ["no"]` yesno scores
-        # 10 on a "no"); a count never locates (refused at submit).
+        # A typed answer's gate is its FINAL answer — a yesno answered yes,
+        # whatever `pass` says, or a value that was found — never a score (a
+        # `pass: ["no"]` yesno scores 10 on a "no"); a count never locates
+        # (refused at submit).
         if not llm_answers.wants_boxes(answer_detail):
             logger.info(
                 "llm_eval: '%s' not located — answer %r (the loop runs on a label yesno "
-                "answered yes)", name, (answer_detail or {}).get("label"),
+                "answered yes, or a value that was found)", name,
+                (answer_detail or {}).get("label", (answer_detail or {}).get("found")),
             )
             return outcome
     elif not llm_boxes.wants_boxes(opts["hint"], answer, rating_pass):
@@ -858,20 +888,25 @@ def _text_sent(text: str, truncated: bool, spec: ModelSpec, layer: Any) -> dict:
 
 
 def _answer_validator(name: str, answer: dict, judged: bool):
-    """The reasoned call's validator for a hits or label answer (``answer/<name>``,
-    ``escalate_answer/<name>``); ``judged`` whether a label has a verdict (a hits count
-    always does)."""
+    """The reasoned call's validator for a hits, label or value answer (``answer/<name>``,
+    ``escalate_answer/<name>``); ``judged`` whether a label has a verdict (a hits count and a
+    value always do)."""
     if llm_answers.is_hits(answer):
         return hits_validator(name, answer)
+    if llm_answers.is_value(answer):
+        return value_validator(name, answer)
     return label_validator(name, answer, judged)
 
 
 def _stated(parsed: dict, answer: dict, judged: bool) -> tuple[dict, Any]:
-    """A STATED hits or label answer's ``(detail.answer, unit)`` (a reasoned call, or an
+    """A STATED hits, label or value answer's ``(detail.answer, unit)`` (a reasoned call, or an
     adaptive escalation)."""
     if llm_answers.is_hits(answer):
         return (llm_answers.stated_hits_detail(parsed),
                 llm_answers.stated_hits_unit(parsed))
+    if llm_answers.is_value(answer):
+        return (llm_answers.stated_value_detail(parsed, answer),
+                llm_answers.stated_value_unit(parsed, answer))
     return (llm_answers.stated_label_detail(parsed, answer, judged),
             llm_answers.stated_label_unit(parsed, answer, judged))
 
@@ -945,9 +980,20 @@ async def _answer_readout(
     answer: dict,
     judged: bool,
 ) -> tuple[dict, Any]:
-    """A hits or label answer's readout for one unit, rated: ``(rated, readout)`` — beside
+    """A hits, label or value answer's readout for one unit, rated: ``(rated, readout)`` — beside
     :func:`_readout`, which stays the 1-10 rating's. Each scheme is computed on the RUN-TIME
     spec by the same function the submit check called:
+
+      * value — no scheme: ONE written answer (``build_llm_prompt(style="fast")`` for the
+        value, ``llm.client.call_written``, label ``fast/<name>``, kind ``fast``; greedy, posted
+        once, at most ``config.VALUE_FAST_MAX_TOKENS``), read by
+        ``llm.answers.read_written_value`` — an empty answer (the end token alone, its
+        probability listed) is not found; an answer that reached the ceiling, carries no token
+        probabilities (an empty one included) or does not parse as the format raises
+        ``llm.client.ReadoutIncomplete`` with its sentence (fast fails the unit, adaptive
+        escalates) — and rated by ``rate_written_value`` (never calibrated). ``rated`` is
+        ``{score, verdict, confidence, reason, value, found, signal, detail, unit}``; the
+        ``readout`` returned is the ``Written`` answer;
 
       * hits — ``llm.answers.hits_scheme`` (one digit, or the number written out with its
         unwritten digit branches resolved by prefilled continuations on an entry with
@@ -982,6 +1028,25 @@ async def _answer_readout(
     """
     if spec.fast is None:
         raise _no_fast_block(spec)
+    if llm_answers.is_value(answer):
+        prompt = build_llm_prompt(
+            page_b64, name, None, text,
+            document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
+            answer=answer,
+        )
+        written = await llm_client.call_written(prompt, label=f"fast/{name}", model=spec)
+        try:
+            read = llm_answers.read_written_value(written, answer)
+        except llm_answers.ValueUnreadable as exc:
+            # The readout's refusal, as an unreadable one-token readout's: fast fails the unit,
+            # adaptive escalates (`why` the sentence, counted as incomplete).
+            raise llm_client.ReadoutIncomplete(exc.summary, summary=exc.summary) from exc
+        rated = llm_answers.rate_written_value(read, answer)
+        logger.info(
+            "llm_eval: '%s' value fast readout (%s) on %s → found %s (%s, confidence %d)",
+            name, answer["format"], spec.id, rated["found"], rated["verdict"], rated["confidence"],
+        )
+        return rated, written
     if llm_answers.is_hits(answer):
         try:
             scheme = llm_answers.hits_scheme(answer, spec.fast)
@@ -990,7 +1055,7 @@ async def _answer_readout(
             raise EvaluationError(READOUT_SCHEME_CHANGED.format(model=spec.id, why=why)
                                   + FAST_UNIT_ERROR_FIX) from exc
         prompt = build_llm_prompt(
-            page_b64, name, opts["hint"], text,
+            page_b64, name, None, text,
             document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
             answer=answer, scheme=scheme,
         )
@@ -1014,7 +1079,7 @@ async def _answer_readout(
 
     def label_prompt(reverse: bool) -> dict:
         return build_llm_prompt(
-            page_b64, name, opts["hint"], text,
+            page_b64, name, None, text,
             document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
             answer=answer, scheme=scheme, **({"reverse": True} if reverse else {}),
         )
@@ -1091,7 +1156,7 @@ async def _fast_answer(
     answer: dict,
     judged: bool,
 ) -> tuple[dict, dict, Any]:
-    """The fast readout of a hits or label answer for one unit: ``(answer,
+    """The fast readout of a hits, label or value answer for one unit: ``(answer,
     detail.answer, unit)`` — :func:`_answer_readout`, whose refusal fails the
     unit as :func:`_fast`'s does.
 
@@ -1153,7 +1218,7 @@ class _Adaptive:
     escalation: dict            # detail.escalation (ESCALATION_KEYS)
     escalations: dict           # detail.escalations: this unit's tally (ESCALATIONS_KEYS)
     sent: Optional[_Sent]       # the escalation call, when it answered; None = the readout's
-    # A hits or label answer's detail.answer: the readout's, or the escalation's when
+    # A hits, label or value answer's detail.answer: the readout's, or the escalation's when
     # it escalated — the one the box gate reads. None for the rating.
     answer_detail: Optional[dict] = None
     # The unit of the answer that stood (units.Unit): the readout's or the escalation's.
@@ -1312,20 +1377,26 @@ async def _adaptive(
         "label": rated.get("label") if rated is not None else None,
         "count": rated.get("count") if rated is not None else None,
         # A hits or label answer's detail.answer.coverage (its readout's, rounded — a debiased
-        # answer's the lower of its two); the rating's readout, or a refused one's, rounded.
+        # answer's the lower of its two); the rating's readout, or a refused one's, rounded; a
+        # value's written answer has none.
         "coverage": (
-            rated["detail"]["coverage"] if typed and rated is not None
+            rated["detail"].get("coverage") if typed and rated is not None
+            else None if typed and llm_answers.is_value(answer)
             else round(float(readout.coverage), DETAIL_FLOAT_DECIMALS) if readout is not None
             else None
         ),
     }
+    if typed and llm_answers.is_value(answer):
+        # The value the readout read (null when not found, or when it could not be read).
+        detail["fast"]["value"] = rated.get("value") if rated is not None else None
     if typed:
         # A stated hits or label answer: never measured; its headline is its own.
         block, headline = None, escalated["confidence"]
         answer_detail, unit = _stated(escalated, answer, judged)
         logger.info(
             "llm_eval: '%s' adaptive: escalated to %s (%s) → %r (%s)",
-            name, escalation.id, detail["why"], escalated.get("label", escalated.get("count")),
+            name, escalation.id, detail["why"],
+            escalated.get("label", escalated.get("count", escalated.get("found"))),
             escalated["verdict"],
         )
     else:
@@ -1363,12 +1434,12 @@ async def _escalate(
     text-only entry), its reasoning, budgets and ``confidence`` request.
     Never reference-guided. ``(answer, what was sent)``.
 
-    A hits or label ``answer`` (resolved) asks its reasoned prompt instead,
+    A hits, label or value ``answer`` (resolved) asks its reasoned prompt instead,
     label ``escalate_answer/<name>`` (call kind ``escalate_answer`` — never
     measured, so ``llm.client`` neither asks for logprobs / samples nor looks
     for a ``score``), parsed by ``llm.validate.hits_validator`` /
-    ``label_validator`` (``judged`` whether a label has a verdict). A rating
-    is parsed under the criterion's ``rating_pass``.
+    ``label_validator`` / ``value_validator`` (``judged`` whether a label has a
+    verdict). A rating is parsed under the criterion's ``rating_pass``.
 
     Raises:
         _EscalationFailed: The entry is unavailable now (its key unset since
@@ -1387,7 +1458,7 @@ async def _escalate(
         ))
     if answer is not None:
         prompt = build_llm_prompt(
-            page_b64, name, opts["hint"], text,
+            page_b64, name, None, text,
             document_kind=ctx.doc.kind, text_truncated=truncated, model=escalation, answer=answer,
         )
         result = await llm_client.call_model(

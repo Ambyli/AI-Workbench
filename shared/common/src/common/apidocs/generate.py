@@ -17,7 +17,8 @@ over the model, the spec or the tools.
 * :func:`from_output_spec` -- route-policy's ``OutputSpec``: one evaluator
   type's vote ``detail``. :func:`from_result_spec` -- the classifier's
   ``ResultSpec`` (a criterion type's ``detail``). Both read ``fields``:
-  ``kind`` -> JSON type, ``nullable`` -> ``"null"`` allowed, ``when`` None ->
+  ``kind`` -> JSON type (``string_or_number`` -> either of the two),
+  ``nullable`` -> ``"null"`` allowed, ``when`` None ->
   required, ``description`` kept, an optional ``ref`` -> a ``$ref`` to a
   ``$defs`` entry the caller generates (:func:`field_schema`). Closed objects.
 * :func:`from_detector_spec` -- the classifier's ``DetectorSpec``: a
@@ -41,7 +42,8 @@ from .schemas import is_object_schema, transform
 
 GENERATED_PREFIX = "generated from "
 
-# A FieldSpec's kind -> its JSON Schema type.
+# A FieldSpec's kind -> its JSON Schema type (a list where the value may be either of two: a
+# value read as a string or as a number, by a sibling's choice the declaration cannot state).
 KIND_TYPES = {
     "string": "string",
     "number": "number",
@@ -49,6 +51,7 @@ KIND_TYPES = {
     "boolean": "boolean",
     "array": "array",
     "object": "object",
+    "string_or_number": ["string", "number"],
 }
 
 
@@ -113,7 +116,9 @@ def field_schema(spec: Any) -> Dict[str, Any]:
         return out
     json_type: Any = KIND_TYPES[kind]
     if nullable:
-        json_type = [json_type, "null"]
+        json_type = [*json_type, "null"] if isinstance(json_type, list) else [json_type, "null"]
+    elif isinstance(json_type, list):
+        json_type = list(json_type)
     out = {"type": json_type}
     if description:
         out["description"] = description

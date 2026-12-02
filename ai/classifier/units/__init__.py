@@ -1,14 +1,17 @@
 """Units: what every criterion is judged on, and what each level hands up (ZT-603 phase 3b).
 
-A criterion answers in one of three answer types — ``rating`` (a 1-10 score), ``hits`` (a
-count) or ``label`` (one label of a list; ``kind`` yesno / choice / levels) — and every unit it
-produces is a :class:`Unit`: the POINT its verdict is read from and the unit's OWN distribution
-of that quantity (a readout's, a measured one, one-hot for a stated label, else one point), exact
-and in memory (``Outcome.unit``; the result reports it as ``detail.unit``).
+A criterion answers in one of four answer types — ``rating`` (a 1-10 score), ``hits`` (a
+count), ``label`` (one label of a list; ``kind`` yesno / choice / levels) or ``value`` (the value
+read off the page, in its ``format``; PASS when found) — and every unit it produces is a
+:class:`Unit`: the POINT its verdict is read from and the unit's OWN distribution of that
+quantity (a readout's, a measured one, one-hot for a stated label, else one point; a value has
+none — its point is the value and ``found`` its verdict), exact and in memory (``Outcome.unit``;
+the result reports it as ``detail.unit``).
 
 This package is the ONE place a verdict is read off a unit (``judging``: :func:`judge_rating`,
-:func:`judge_hits_llm`, :func:`judge_hits_text`, :func:`judge_label`), the one place a level
-applies its rule to its members' units (``combining``: :func:`combine`) and the one place a unit
+:func:`judge_hits_llm`, :func:`judge_hits_text`, :func:`judge_label`, :func:`judge_value`), the
+one place a level applies its rule to its members' units (``combining``: :func:`combine`) and the
+one place a unit
 is reported (``detail``: :func:`report`, :func:`handed_up`). A level's rule is its type's
 formula: any / worst / all PICK a member (:func:`pick`), mean averages the members'
 points (unrounded), sum adds them (hits), a label mean mixes the members' probabilities (phase
@@ -19,12 +22,13 @@ by :func:`handed_up`), so a stored result keeps what a corrected formula would n
 
     distribution.py   a unit's distribution — Bucket, Dist, from_buckets, from_probs,
                       point_dist, likeliest
-    unit.py           the unit — Unit, and its builders rating_unit, hits_unit, label_unit
+    unit.py           the unit — Unit, and its builders rating_unit, hits_unit, label_unit,
+                      value_unit
     answer_types.py   answer types and pass blocks — answer_type_of, kind_of, pass_block, has_verdict,
                       rating_pass, rating_lines, hits_need, labels_of, pass_indexes, reporting
     judging.py        a verdict read off a unit — judge_rating, judge_hits_llm,
-                      judge_hits_text, rate_closeness, judge_label, rating_bands, bands,
-                      verdict_of, label_confidence, normalised_score
+                      judge_hits_text, rate_closeness, judge_label, judge_value, rating_bands,
+                      bands, verdict_of, label_confidence, normalised_score
     combining.py      a level's rule — combine, pick, pick_hits
     rounding.py       numbers as stored and printed — as_number, score_text, count_text
     detail.py         detail.unit — report, report_for, handed_up, attach, UNIT_DETAIL
@@ -71,6 +75,7 @@ from units.judging import (
     judge_hits_text,
     judge_label,
     judge_rating,
+    judge_value,
     label_confidence,
     normalised_score,
     rate_closeness,
@@ -78,7 +83,7 @@ from units.judging import (
     verdict_of,
 )
 from units.rounding import as_number, count_text, score_text
-from units.unit import Unit, hits_unit, label_unit, rating_unit
+from units.unit import Unit, hits_unit, label_unit, rating_unit, value_unit
 
 __all__ = [
     # distribution
@@ -93,6 +98,7 @@ __all__ = [
     "hits_unit",
     "label_unit",
     "rating_unit",
+    "value_unit",
     # answer_types
     "answer_type_of",
     "has_verdict",
@@ -110,6 +116,7 @@ __all__ = [
     "judge_hits_text",
     "judge_label",
     "judge_rating",
+    "judge_value",
     "label_confidence",
     "normalised_score",
     "rate_closeness",

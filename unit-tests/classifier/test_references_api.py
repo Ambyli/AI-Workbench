@@ -5,20 +5,32 @@ FastAPI's TestClient with its real worker pool, Postgres queue, artifact store
 and reference store (all on the session temp directory conftest.py sets up),
 and the vision model is replaced at the transport (``llm.client._send``) so
 the process-wide call limit stays in play. The fake model answers by the kind
-of call — scoring, box ask, verify, describe — read off the prompt.
+of call — scoring (a rating, a typed hits / label / value answer, a fast
+readout), box ask, verify, describe — read off the prompt.
 
-What is pinned here:
+What is pinned here (ZT-603 phase 7a — record schema 2):
 
   * the lifecycle — 202 pending, the creation job, ready, the record and the
-    files (page, working copy, one composite per llm-guiding criterion);
-  * the merge — the caller's breakdown and regions beat the pipeline, the
-    pipeline's answer is kept as ``observed``, ``[]`` is the whole page, a
-    fully supplied criterion costs no model call, grid → px, a PDF page;
+    files (page, working copy, one composite per criterion the model
+    answers); the record's entry keys in order, ``expected`` written from the
+    observed answer (the answer key per type), ``observed`` = the creation
+    run's WHOLE result for the page (its unit entry, ``method``, ``job_id``);
+  * every answer type and mode stored whole and run AS SENT — a rating, a hits
+    count, a yesno, a choice, a value and a fast rating (its readout's service
+    sentence kept in ``observed`` only, ``expected.reason`` null) — with the box
+    loop forced on what can locate (a presence rating, a yesno, a value) and
+    on nothing else (hits, choice); ``criteria_summary`` showing each type's
+    expected answer;
+  * supplied regions — ``[]`` is the whole page, grid → px, a caller's region
+    drawn ``manual`` — never skip the criterion (its answer is observed), only
+    the box loop; a PDF page;
   * the refusals at submit — .txt, a page that is not there, a region off
-    the page, a verdict that disagrees with its score, the count cap;
+    the page, ``breakdown`` (gone: an unknown key), a regions key naming no
+    criterion, the count cap;
   * the description — generated only when none was sent;
   * ``from_job`` — 404 / 409 / 410 (a result that records no request
-    included), the job's answers and accepted regions;
+    included), the job's whole result for the item and its accepted regions
+    (no model call when both are there), PATCH after it;
   * the fast box loop (``options.boxes.mode: "fast"``, ZT-603 phase 4 B9) —
     ``POST /references`` locates with it on a fast-capable model (and refuses it
     on one without a fast block), and ``from_job`` copies its accepted regions as
@@ -26,9 +38,20 @@ What is pinned here:
   * criterion keys — unique (case-folded) within a reference, a ``from_job``
     inheriting the job's keys (and refusing a repeated one unless
     ``criteria`` is sent), ``key`` in the summary;
-  * PATCH (metadata, and ``criteria_keys``: set, clear, refusals, nothing
-    else in the record touched), DELETE (409 while a live job uses it,
-    ``?force=true``), the list filters, the files route's name grammar;
+  * PATCH — metadata; ``criteria_keys`` (set, clear, refusals, nothing else in
+    the record touched); ``answers`` per type (a rating's decimal score, a hits
+    count, a label by its key in the criterion's spelling, a value parsed as its
+    format, null = not on the page; the verdict derived under the criterion's
+    own pass block, none for a choice without pass.labels; ``source: caller``;
+    null clears it — unusable), every refusal (a verdict, no / two answer
+    fields, another type's field, a label it lacks, a value that does not
+    parse, out of range, an unknown name, an unknown key), nothing written by a
+    refused patch; ``regions`` px / grid / ``[]`` drawing the composite again
+    and rewriting ``regions.json``; ready references only; DELETE (409 while a
+    live job uses it, ``?force=true``), the list filters, the files route's name
+    grammar;
+  * the rating guide's fit rule (phase 7a) — a stored hits / label / value
+    example never reaches a rating's plan, ``auto`` pool or catalogue;
   * failure — nothing answered → ``failed``; a pending reference whose job is
     gone is reconciled to ``failed``;
   * retention — after the sweeper runs with a TTL of 0 the creation job is
@@ -46,6 +69,7 @@ import base64
 import json
 import math
 import pathlib
+import re
 import time
 
 import httpx
@@ -59,6 +83,11 @@ DOCS = HERE / "documents"
 HOUSE = "has a house"
 SHARP = "sharpness"
 GOOD_BOX = [100, 200, 300, 400]
+# A confident fast rating readout: digit 9 (score 10) and enough listed tokens that the
+# unseen-mass bound stays under any entry's cap.
+CONFIDENT = {"9": 0.90, "8": 0.04, "7": 0.02, "5": 0.01, "1": 0.01,
+             **{f"x{i}": 1e-6 for i in range(30)}}
+_LISTED = re.compile(r'^  - "(.*?)"', re.MULTILINE)
 
 
 # ---------------------------------------------------------------------------
@@ -74,6 +103,15 @@ def client(need_postgres):
         yield c
 
 
+def _readout(top: dict[str, float]) -> dict:
+    """A one-token completion with its alternatives (``{token: p}``)."""
+    token = max(top, key=top.get)
+    entry = {"token": token, "logprob": math.log(top[token]),
+             "top_logprobs": [{"token": t, "logprob": math.log(p)} for t, p in top.items()]}
+    return {"choices": [{"message": {"content": token}, "finish_reason": "length",
+                         "logprobs": {"content": [entry]}}]}
+
+
 class FakeModel:
     """A scripted vision model, answering by call kind; records every call."""
 
@@ -84,6 +122,11 @@ class FakeModel:
         self.bbox = bbox
         self.verify = verify
         self.fail_scoring = fail_scoring
+        # A typed (hits / label / value) reasoned answer's JSON body, by criterion name;
+        # unset: 3 hits, the first listed label, the value "0042-1777-3".
+        self.typed: dict[str, dict] = {}
+        # A fast rating readout's tokens.
+        self.top = dict(CONFIDENT)
         # A fast verify's one-digit readout of the crop (options.boxes.mode fast):
         # its top tokens, digit 8 = score 9.
         self.readout = {"8": 0.95, "7": 0.05}
@@ -100,17 +143,29 @@ class FakeModel:
             return "verify"
         return "score"
 
+    @staticmethod
+    def is_readout(prompt: dict) -> bool:
+        return prompt.get("logprobs") is True and "response_format" not in prompt
+
     def kinds(self) -> list[str]:
         return [k for k, _ in self.calls]
+
+    def readouts(self) -> list[dict]:
+        return [p for k, p in self.calls if k == "score" and self.is_readout(p)]
+
+    @staticmethod
+    def user_text(prompt: dict) -> str:
+        content = prompt["messages"][1]["content"]
+        if isinstance(content, str):
+            return content
+        return next(p["text"] for p in content if p["type"] == "text")
 
     def scored(self) -> list[str]:
         """The criterion names the scoring calls were about, in order."""
         out = []
         for kind, prompt in self.calls:
             if kind == "score":
-                text = next(p["text"] for p in prompt["messages"][1]["content"]
-                            if p["type"] == "text")
-                out.append(text.split("CRITERION: ", 1)[1].split("\n", 1)[0])
+                out.append(self.user_text(prompt).split("CRITERION: ", 1)[1].split("\n", 1)[0])
         return out
 
     async def __call__(self, prompt):
@@ -124,26 +179,32 @@ class FakeModel:
             body = {"bbox": self.bbox, "confidence": 90, "reason": "a house"}
         elif kind == "verify" and prompt.get("logprobs"):
             # The fast verify: one token, read from its probabilities.
-            token = max(self.readout, key=self.readout.get)
-            entry = {"token": token, "logprob": math.log(self.readout[token]),
-                     "top_logprobs": [{"token": t, "logprob": math.log(p)}
-                                      for t, p in self.readout.items()]}
-            return {"choices": [{"message": {"content": token}, "finish_reason": "length",
-                                 "logprobs": {"content": [entry]}}]}
+            return _readout(self.readout)
         elif kind == "verify":
             body = {"score": self.verify, "reason": "a house"}
+        elif self.is_readout(prompt):
+            return _readout(self.top)                       # a fast rating readout
         else:
             if self.fail_scoring:
                 raise httpx.ConnectError("model down")
             name = self.scored()[-1]
-            score = self.scores.get(name, 9)
-            body = {"score": score, "verdict": "PASS", "confidence": 80,
-                    "reason": f"model says {score}"}
+            text = self.user_text(prompt)
+            if '"count": 0' in text:
+                body = self.typed.get(name) or {"count": 3, "confidence": 80, "reason": "counted 3"}
+            elif '"answer": "..."' in text:
+                body = self.typed.get(name) or {"answer": _LISTED.search(text).group(1),
+                                                "confidence": 80, "reason": "read it"}
+            elif '"value": "..."' in text:
+                body = self.typed.get(name) or {"value": "0042-1777-3", "confidence": 80,
+                                                "reason": "printed top right"}
+            else:
+                score = self.scores.get(name, 9)
+                body = {"score": score, "verdict": "PASS", "confidence": 80,
+                        "reason": f"model says {score}"}
         return {"choices": [{"message": {"content": json.dumps(body)}}]}
 
 
-@pytest.fixture
-def model(monkeypatch):
+def _patch_model(monkeypatch) -> FakeModel:
     from llm import boxes as llm_boxes
     from llm import client as llm_client
 
@@ -154,6 +215,11 @@ def model(monkeypatch):
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     return fake
+
+
+@pytest.fixture
+def model(monkeypatch):
+    return _patch_model(monkeypatch)
 
 
 def _png(width=400, height=300, value=180) -> bytes:
@@ -217,6 +283,32 @@ def _run(coro):
     return asyncio.run(coro)
 
 
+def _page_result(job: dict, name: str, item: int = 0) -> dict:
+    """What a reference keeps as ``observed`` from ``job`` (an /assess job, or a creation job —
+    its run is the result's ``pipeline``): its unit entry for ``item`` as the result has it,
+    after the job's id and the answering method."""
+    result = job["result"].get("pipeline") or job["result"]
+    entry = result["assessment"]["per_criterion_scores"][name]
+    unit = next(u for u in entry["items"] if u["item"] == item)
+    return {"job_id": job["job_id"], "method": entry["method"], **unit}
+
+
+def _invalid(name: str, instance) -> list[str]:
+    """Every way ``instance`` fails ``$defs.<name>`` of classifier.schemas.json — the record and
+    its summaries are hand-written and closed, and only these Postgres-backed tests see real
+    ones (test_api_schemas.py validates the routes that need no database)."""
+    from common.apidocs import schemas
+
+    defs = schemas.load_schemas(HERE.parents[1] / "ai" / "classifier" / "classifier.schemas.json").defs
+    return schemas.validate(schemas.standalone({"$ref": f"#/$defs/{name}"}, defs), instance)
+
+
+# The record's entry keys, in order (references.finalize.merge; record schema 2).
+ENTRY_KEYS = ["input", "slug", "guides", "composite", "regions", "region_source", "expected",
+              "observed", "usable"]
+EXPECTED_KEYS = ["answer", "verdict", "score", "reason", "reason_source", "source"]
+
+
 # ---------------------------------------------------------------------------
 # The lifecycle
 # ---------------------------------------------------------------------------
@@ -234,21 +326,36 @@ def test_lifecycle_pending_then_ready_with_record_and_files(client, model):
     assert ref["source"] == {"kind": "document", "job_id": None, "item": None}
 
     record = ref["record"]
+    assert record["schema"] == 2
     house = record["criteria"][HOUSE]
-    assert house["expected"] == {"score": 9, "verdict": "PASS", "reason": "model says 9",
-                                 "source": "pipeline"}
-    assert house["region_source"] == "pipeline" and house["usable"] is True
+    assert list(house) == ENTRY_KEYS
+    assert house["expected"] == {
+        "answer": {"type": "rating", "score": 9}, "verdict": "PASS", "score": 9,
+        "reason": "model says 9", "reason_source": "model", "source": "pipeline",
+    }
+    assert list(house["expected"]) == EXPECTED_KEYS
+    assert house["guides"] is True and house["region_source"] == "pipeline"
+    assert house["usable"] is True
     (region,) = house["regions"]
     # 0-1000 grid on a 400×300 page: [100, 200, 300, 400] → x 40-120, y 60-120.
     assert region["points"] == [[40.0, 60.0], [120.0, 120.0]]
     assert region["source"] == "llm" and region["page"] == 0
-    # The cv criterion is stored (it is inherited) but is no example for the llm.
+    # The cv criterion is stored (it is inherited) but is no example: the model does not answer it.
     sharp = record["criteria"][SHARP]
-    assert sharp["guides_llm"] is False and sharp["composite"] is None
+    assert sharp["guides"] is False and sharp["composite"] is None and sharp["usable"] is False
     assert sharp["observed"]["method"] == "cv"
-    # The observed answer keeps its unit (detail.unit), so a corrected formula can be applied later.
-    assert house["observed"]["unit"]["type"] == "rating" and house["observed"]["unit"]["point"] == 9
-    assert sharp["observed"]["unit"]["type"] == "rating" and "distribution" in sharp["observed"]["unit"]
+    # A cv reason is the service's: kept in observed, never the answer key's.
+    assert sharp["expected"]["reason"] is None and sharp["expected"]["reason_source"] is None
+    assert sharp["observed"]["reason"]
+
+    # observed is the creation run's WHOLE result for the page — its unit entry for item 0, the
+    # answering method and the job — never edited (detail.unit kept for a corrected formula).
+    job = _wait_job(client, ref["job_id"])
+    assert house["observed"] == _page_result(job, HOUSE)
+    assert sharp["observed"] == _page_result(job, SHARP)
+    assert house["observed"]["detail"]["unit"]["type"] == "rating"
+    assert house["observed"]["detail"]["unit"]["point"] == 9
+    assert "distribution" in sharp["observed"]["detail"]["unit"]
     assert record["page"]["kind"] == "image" and record["page"]["geometry"]["width"] == 400
 
     names = {f["name"] for f in ref["files"]}
@@ -257,15 +364,15 @@ def test_lifecycle_pending_then_ready_with_record_and_files(client, model):
     assert composite.status_code == 200 and composite.headers["content-type"] == "image/jpeg"
     assert composite.content[:3] == b"\xff\xd8\xff"
     stored = client.get(f"/references/{ref['reference_id']}/files/record.json").json()
-    assert stored["criteria"][HOUSE]["expected"]["score"] == 9
+    assert stored == record
 
     # The creation job is an ordinary job with its own artifacts, typed "reference".
-    job = _wait_job(client, ref["job_id"])
     assert job["phase"] == "completed"
     assert job["metadata"]["type"] == "reference"
     assert job["metadata"]["reference_id"] == ref["reference_id"]
     assert job["result"]["reference_id"] == ref["reference_id"]
     assert job["result"]["pipeline"]["schema_version"] == 3
+    assert job["result"]["criteria"][HOUSE]["expected"] == house["expected"]
     # The loop was forced on for the presence criterion (no regions supplied): every
     # default, the object an unset options.boxes becomes.
     run = {c["name"]: c for c in job["result"]["pipeline"]["request"]["criteria"]}
@@ -273,6 +380,8 @@ def test_lifecycle_pending_then_ready_with_record_and_files(client, model):
         "mode": None, "max_attempts": None, "refine": None, "verify_partial": None,
         "verify_min_span": None}
     assert model.kinds().count("bbox") == 1 and model.kinds().count("verify") == 1
+    assert _invalid("reference_full", ref) == []
+    assert _invalid("reference_result", job["result"]) == []
 
 
 def test_the_assess_result_records_its_criteria(client, model):
@@ -286,53 +395,111 @@ def test_the_assess_result_records_its_criteria(client, model):
     assert set(job["metadata"]) == {"type", "request_id", "progress"}
 
 
-def test_caller_answers_beat_the_pipeline_and_observed_is_kept(client, model):
-    model.scores[HOUSE] = 3
-    ref = _create(client, {
-        "document": _doc(),
-        "criteria": [_house()],
-        "breakdown": {HOUSE: {"score": 10, "reason": "a two-storey house"}},
-        "description": "a house photo",
-    })
-    house = ref["record"]["criteria"][HOUSE]
-    assert house["expected"] == {"score": 10, "verdict": "PASS",
-                                 "reason": "a two-storey house", "source": "caller"}
-    assert house["observed"]["score"] == 3 and house["observed"]["verdict"] == "FAIL"
-    # Scored 3, so the box loop never ran: nothing located, the whole page.
-    assert house["region_source"] == "whole_page" and house["regions"] == []
-    assert any("you said PASS, the model scored the example 3 and located nothing" in w
-               for w in ref["record"]["warnings"])
-    assert "describe" not in model.kinds()
-    assert ref["description"] == "a house photo" and ref["description_source"] == "caller"
+METER = "the account number"
+COUNT = "solar panels"
+YESNO = "has a meter"
+KIND = "document kind"
+FAST = "has a roof"
+CHOICE = {"type": "label", "kind": "choice", "labels": ["utility bill", "permit"],
+          "pass": {"labels": ["utility bill"]}}
 
 
-def test_fully_supplied_criteria_cost_no_model_call(client, model):
+def _every_type() -> list[dict]:
+    """One criterion per answer type, plus a fast rating — all of which POST accepts."""
+    return [
+        _house(),
+        {"name": COUNT, "options": {"answer": {"type": "hits"}}},
+        {"name": YESNO, "options": {"answer": {"type": "label", "kind": "yesno"}}},
+        {"name": KIND, "options": {"answer": CHOICE}},
+        {"name": METER, "options": {"answer": {"type": "value", "format": "text"}}},
+        {"name": FAST, "options": {"hint": "presence", "model": "qwen3.8-solo", "mode": "fast"}},
+    ]
+
+
+def test_every_answer_type_and_mode_is_stored_whole_and_run_as_sent(client, model):
+    """§ 4: POST takes every criterion /assess takes; the creation job runs each AS SENT (the
+    fast one fast) and forces the box loop on what can locate — the presence rating, the yesno,
+    the value — and on nothing else. § 3: each expected answer in its type's own fields, the
+    readout's service sentence left in observed."""
+    model.typed[KIND] = {"answer": "utility bill", "confidence": 80, "reason": "a bill"}
+    ref = _create(client, {"document": _doc(), "criteria": _every_type(), "description": "x"})
+    entries = ref["record"]["criteria"]
+    job = _wait_job(client, ref["job_id"])
+
+    run = {c["name"]: c["options"] for c in job["result"]["pipeline"]["request"]["criteria"]}
+    assert run[FAST]["mode"] == "fast" and run[FAST]["model"] == "qwen3.8-solo"
+    assert {n for n, o in run.items() if o.get("boxes") is not None} == {HOUSE, YESNO, METER, FAST}
+    assert len(model.readouts()) == 1                       # the fast criterion's readout
+
+    expected = {name: e["expected"] for name, e in entries.items()}
+    assert expected[COUNT] == {"answer": {"type": "hits", "count": 3, "censored": False},
+                               "verdict": "PASS", "score": 10, "reason": "counted 3",
+                               "reason_source": "model", "source": "pipeline"}
+    assert expected[YESNO]["answer"] == {"type": "label", "kind": "yesno", "label": "yes"}
+    assert (expected[YESNO]["verdict"], expected[YESNO]["score"]) == ("PASS", 10)
+    assert expected[KIND]["answer"] == {"type": "label", "kind": "choice", "label": "utility bill"}
+    assert expected[KIND]["reason"] == "a bill"
+    assert expected[METER] == {
+        "answer": {"type": "value", "format": "text", "value": "0042-1777-3", "found": True},
+        "verdict": "PASS", "score": 10, "reason": "printed top right", "reason_source": "model",
+        "source": "pipeline"}
+    # The fast rating: its answer is an example like any other, its service sentence is not.
+    assert expected[FAST] == {"answer": {"type": "rating", "score": 10}, "verdict": "PASS",
+                              "score": 10, "reason": None, "reason_source": None,
+                              "source": "pipeline"}
+    assert entries[FAST]["observed"]["reason"].startswith("Fast readout")
+    assert entries[FAST]["observed"]["detail"]["mode"] == "fast"
+    assert entries[FAST]["input"]["options"]["mode"] == "fast"   # stored as sent
+
+    for name, entry in entries.items():
+        assert list(entry) == ENTRY_KEYS
+        assert entry["observed"] == _page_result(job, name)
+        assert entry["guides"] is True and entry["usable"] is True and entry["composite"]
+        assert entry["composite"] in {f["name"] for f in ref["files"]}
+    # The located ones: the rating, the yesno answered yes, the value found, the fast rating.
+    assert {n for n, e in entries.items() if e["region_source"] == "pipeline"} == {
+        HOUSE, YESNO, METER, FAST}
+
+    # The summary shows each type's expected answer.
+    summary = {row["name"]: row for row in ref["criteria"]}
+    assert list(summary[COUNT]) == ["name", "key", "type", "guides", "usable", "answer", "verdict",
+                                    "score", "region_source"]
+    assert summary[COUNT]["answer"] == {"type": "hits", "count": 3, "censored": False}
+    assert summary[METER]["answer"]["value"] == "0042-1777-3"
+    assert summary[HOUSE]["answer"] == {"type": "rating", "score": 9}
+    assert _invalid("reference_full", ref) == []
+    assert _invalid("reference_result", job["result"]) == []
+    listed = client.get("/references", params={"limit": 200}).json()["references"]
+    (row,) = [r for r in listed if r["reference_id"] == ref["reference_id"]]
+    assert _invalid("reference_summary", row) == []
+
+
+def test_supplied_regions_never_skip_the_answer_only_the_box_loop(client, model):
+    """With no answer key on POST, a criterion with supplied regions still runs (its answer is
+    observed) — without the box loop, its regions being given."""
     ref = _create(client, {
         "document": _doc(),
         "criteria": [_house(), {"name": "a roof", "type": "llm",
                                 "options": {"hint": "presence"}}],
-        "breakdown": {HOUSE: {"score": 10, "verdict": "PASS"},
-                      "a roof": {"score": 2, "reason": "flat, no roof visible"}},
         "regions": {HOUSE: [{"box": [10, 20, 110, 120]}], "a roof": []},
         "description": "given",
     })
-    assert model.calls == []
+    assert model.kinds() == ["score", "score"]
     house = ref["record"]["criteria"][HOUSE]
-    assert house["region_source"] == "caller" and house["observed"] is None
+    assert house["region_source"] == "caller" and house["expected"]["score"] == 9
     (region,) = house["regions"]
     assert region["source"] == "manual" and region["points"] == [[10.0, 20.0], [110.0, 120.0]]
     roof = ref["record"]["criteria"]["a roof"]
-    assert roof["region_source"] == "whole_page"
-    assert roof["expected"]["verdict"] == "FAIL" and roof["usable"] is True
+    assert roof["region_source"] == "whole_page" and roof["usable"] is True
     job = _wait_job(client, ref["job_id"])
-    assert job["result"]["pipeline"] is None and job["result"]["artifacts"] is None
+    run = {c["name"]: c["options"] for c in job["result"]["pipeline"]["request"]["criteria"]}
+    assert run[HOUSE]["boxes"] is None and run["a roof"]["boxes"] is None
 
 
 def test_grid_regions_are_converted_to_page_pixels(client, model):
     ref = _create(client, {
         "document": _doc(_png(400, 300)),
         "criteria": [_house()],
-        "breakdown": {HOUSE: {"score": 9}},
         "regions": {HOUSE: [{"box": [100, 100, 500, 500]},
                             {"polygon": [[0, 0], [1000, 0], [1000, 1000]]}]},
         "region_units": "grid",
@@ -356,7 +523,8 @@ def test_a_pdf_page_is_one_reference(client, model):
     assert page["geometry"]["pdf_points"] is not None
     # A text criterion is stored, located by its own path, but guides nothing.
     entry = ref["record"]["criteria"]["Net 30"]
-    assert entry["guides_llm"] is False and entry["observed"]["method"] == "text"
+    assert entry["guides"] is False and entry["observed"]["method"] == "text"
+    assert entry["expected"]["answer"]["type"] == "hits"
     # The page that was not asked for is a 400.
     r = client.post("/references", json={
         "document": {"type": "base64", "data": _b64(raw)}, "page": 2,
@@ -366,12 +534,12 @@ def test_a_pdf_page_is_one_reference(client, model):
 
 
 def test_multipart_is_the_same_request(client, model):
+    model.scores[HOUSE] = 8
     r = client.post(
         "/references",
         files={"file": ("house.png", _png(), "image/png")},
         data={
             "criteria": json.dumps([_house()]),
-            "breakdown": json.dumps({HOUSE: {"score": 8}}),
             "regions": json.dumps({HOUSE: []}),
             "tags": ["one", "two"],
             "description": "given",
@@ -381,7 +549,11 @@ def test_multipart_is_the_same_request(client, model):
     ref = _wait_ref(client, r.json()["reference_id"])
     assert ref["status"] == "ready" and ref["tags"] == ["one", "two"]
     assert ref["record"]["criteria"][HOUSE]["expected"]["score"] == 8
-    assert model.calls == []
+    assert model.kinds() == ["score"]
+    r = client.post("/references", files={"file": ("house.png", _png(), "image/png")},
+                    data={"criteria": json.dumps([_house()]),
+                          "breakdown": json.dumps({HOUSE: {"score": 8}})})
+    assert r.status_code == 400 and "Unknown form field(s) ['breakdown']" in r.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -398,11 +570,14 @@ def test_multipart_is_the_same_request(client, model):
     ({"document": _doc(), "criteria": [_house()],
       "regions": {HOUSE: [{"box": [10, 10, 1200, 100]}]}, "region_units": "grid"},
      "grid coordinates run 0-1000"),
+    # The answer key is gone from POST (PATCH answers sets one).
     ({"document": _doc(), "criteria": [_house()],
       "breakdown": {HOUSE: {"score": 3, "verdict": "PASS"}}},
-     "verdict PASS does not match score 3"),
-    ({"document": _doc(), "criteria": [_house()], "breakdown": {"nope": {"score": 3}}},
-     "breakdown names ['nope']"),
+     "breakdown: Extra inputs are not permitted"),
+    ({"document": _doc(), "criteria": [_house()], "regions": {"nope": []}},
+     "regions names ['nope']"),
+    ({"document": _doc(), "criteria": [_house(reference={})]},
+     "a reference's own criteria are not guided"),
     ({"document": _doc(), "criteria": [_house()], "page": 1}, "an image has one page"),
     ({"document": _doc()}, "'criteria' is required"),
     ({"document": _doc(), "from_job": "abcdefabcdef", "criteria": [_house()]},
@@ -439,23 +614,22 @@ def test_the_count_cap_is_a_409(client, model, monkeypatch):
 
 def test_a_description_is_generated_only_when_none_was_sent(client, model):
     generated = _create(client, {"document": _doc(), "criteria": [_house()],
-                                 "breakdown": {HOUSE: {"score": 9}}, "regions": {HOUSE: []}})
-    assert model.kinds() == ["describe"]
+                                 "regions": {HOUSE: []}})
+    assert model.kinds() == ["score", "describe"]
     assert generated["description"] == "A grey test card with nothing on it."
     assert generated["description_source"] == "model"
 
     model.calls.clear()
     given = _create(client, {"document": _doc(), "criteria": [_house()],
-                             "breakdown": {HOUSE: {"score": 9}}, "regions": {HOUSE: []},
-                             "description": "mine"})
-    assert model.calls == []
+                             "regions": {HOUSE: []}, "description": "mine"})
+    assert model.kinds() == ["score"]
     assert (given["description"], given["description_source"]) == ("mine", "caller")
 
 
 def test_a_failed_description_still_readies_the_reference(client, model):
     model.describe = None
     ref = _create(client, {"document": _doc(), "criteria": [_house()],
-                           "breakdown": {HOUSE: {"score": 9}}, "regions": {HOUSE: []}})
+                           "regions": {HOUSE: []}})
     assert ref["description"] is None and ref["description_source"] is None
     assert any("could not be described" in w for w in ref["record"]["warnings"])
 
@@ -471,28 +645,33 @@ def test_from_job_saves_a_reviewed_job_item(client, model):
     ref = _create(client, {"from_job": job["job_id"], "description": "from a job"})
     assert ref["source"] == {"kind": "from_job", "job_id": job["job_id"], "item": 0}
     house = ref["record"]["criteria"][HOUSE]
-    assert house["expected"]["source"] == "pipeline" and house["expected"]["score"] == 9
+    assert house["expected"] == {
+        "answer": {"type": "rating", "score": 9}, "verdict": "PASS", "score": 9,
+        "reason": "model says 9", "reason_source": "model", "source": "pipeline"}
+    # The job's whole result for the item, kept unedited (its detail.unit with it).
+    assert house["observed"] == _page_result(job, HOUSE)
     assert house["observed"]["job_id"] == job["job_id"]
-    # The job's unit (its page's detail.unit) is kept beside the copied answer.
-    assert house["observed"]["unit"] == job["result"]["assessment"]["per_criterion_scores"][HOUSE]["items"][0][
-        "detail"]["unit"]
     assert house["region_source"] == "pipeline"
     assert house["regions"][0]["points"] == [[40.0, 60.0], [120.0, 120.0]]
     # The job's answer and its accepted box were enough: no model call at all.
     assert model.calls == []
     # The page is the job's base image, at its original size.
     assert ref["record"]["page"]["geometry"]["width"] == 400
+    assert _invalid("reference_full", ref) == []
 
 
-def test_from_job_caller_breakdown_still_wins(client, model):
+def test_from_job_then_patch_answers_sets_the_answer_key(client, model):
     job = _assess(client, [_house(boxes=True)])
-    ref = _create(client, {
-        "from_job": job["job_id"],
-        "breakdown": {HOUSE: {"score": 4, "reason": "only a shed"}},
-        "description": "x",
-    })
-    house = ref["record"]["criteria"][HOUSE]
-    assert house["expected"]["source"] == "caller" and house["expected"]["verdict"] == "MARGINAL"
+    ref = _create(client, {"from_job": job["job_id"], "description": "x"})
+    r = client.patch(f"/references/{ref['reference_id']}",
+                     json={"answers": {HOUSE: {"score": 4, "reason": "only a shed"}}})
+    assert r.status_code == 200, r.text
+    house = r.json()["record"]["criteria"][HOUSE]
+    assert house["expected"] == {
+        "answer": {"type": "rating", "score": 4}, "verdict": "MARGINAL", "score": 4,
+        "reason": "only a shed", "reason_source": "caller", "source": "caller"}
+    # observed is never edited.
+    assert house["observed"] == ref["record"]["criteria"][HOUSE]["observed"]
     assert house["observed"]["score"] == 9
 
 
@@ -556,7 +735,7 @@ def test_post_references_locates_with_a_fast_loop(client, model):
     regions it was not given — on a fast-capable model; the registry default has no fast
     block (BOX_MODE_NO_FAST_BLOCK at submit)."""
     body = {"document": _doc(), "criteria": [_house(boxes={"mode": "fast"})],
-            "breakdown": {HOUSE: {"score": 10, "reason": "a house"}}, "description": "fast"}
+            "description": "fast"}
     r = client.post("/references", json=body)
     assert r.status_code == 400 and "has options.boxes.mode 'fast'" in r.json()["detail"]
     ref = _create(client, {**body, "model": "qwen3.8-solo"})
@@ -612,8 +791,7 @@ def test_from_job_with_a_repeated_key_needs_explicit_criteria(client, model):
 
 def _quick(client, **extra) -> dict:
     return _create(client, {"document": _doc(), "criteria": [_house()],
-                            "breakdown": {HOUSE: {"score": 9}}, "regions": {HOUSE: []},
-                            "description": "q", **extra})
+                            "regions": {HOUSE: []}, "description": "q", **extra})
 
 
 def test_patch_edits_metadata_only(client, model):
@@ -629,7 +807,10 @@ def test_patch_edits_metadata_only(client, model):
     assert r.json()["description_source"] is None
 
     r = client.patch(f"/references/{rid}", json={"criteria": []})
-    assert r.status_code == 400 and "a new answer key is a new reference" in r.json()["detail"]
+    assert r.status_code == 400
+    assert "the editable fields are title, description, tags, criteria_keys, answers, regions" in (
+        r.json()["detail"])
+    assert "a new question is a new reference" in r.json()["detail"]
     assert client.patch(f"/references/{rid}", json={}).status_code == 400
     assert client.patch("/references/r000000000000", json={"title": "x"}).status_code == 404
 
@@ -645,10 +826,10 @@ def _without(record: dict, *keys: str) -> str:
 
 
 def test_patch_criteria_keys_sets_and_clears_keys_and_nothing_else(client, model):
+    model.scores["a roof"] = 2
     ref = _create(client, {
         "document": _doc(),
         "criteria": [_house(), _roof()],
-        "breakdown": {HOUSE: {"score": 9, "reason": "a house"}, "a roof": {"score": 2}},
         "regions": {HOUSE: [{"box": [10, 20, 110, 120]}], "a roof": []},
         "description": "q", "title": "keyed later",
     })
@@ -695,15 +876,200 @@ def test_patch_criteria_keys_sets_and_clears_keys_and_nothing_else(client, model
     assert {c["name"]: c["key"] for c in r.json()["criteria"]} == {HOUSE: "roof", "a roof": "Shape"}
 
 
-def test_patch_criteria_keys_needs_a_ready_reference(client):
+UNJUDGED = "document kind, unjudged"
+NUMBER = "the meter reading"
+
+
+def _typed_reference(client, model) -> dict:
+    """A ready reference holding every answer type: a rating, a hits count, a yesno, a choice
+    with pass.labels and one without, a number value."""
+    model.typed[KIND] = {"answer": "utility bill", "confidence": 80, "reason": "a bill"}
+    model.typed[UNJUDGED] = {"answer": "permit", "confidence": 80, "reason": "a permit"}
+    model.typed[NUMBER] = {"value": "1,200", "confidence": 80, "reason": "the dial"}
+    return _create(client, {"document": _doc(), "description": "typed", "criteria": [
+        _house(),
+        {"name": COUNT, "options": {"answer": {"type": "hits", "pass": {"min": 2}}}},
+        {"name": YESNO, "options": {"answer": {"type": "label", "kind": "yesno"}}},
+        {"name": KIND, "options": {"answer": CHOICE}},
+        {"name": UNJUDGED, "score": False, "options": {
+            "answer": {"type": "label", "kind": "choice", "labels": ["utility bill", "permit"]}}},
+        {"name": NUMBER, "options": {"answer": {"type": "value", "format": "number"}}},
+    ], "regions": {HOUSE: [], YESNO: [], NUMBER: []}})
+
+
+def test_patch_answers_sets_each_types_answer_key(client, model):
+    ref = _typed_reference(client, model)
+    rid, before = ref["reference_id"], ref["record"]
+    assert before["criteria"][NUMBER]["expected"]["answer"]["value"] == 1200
+    assert before["criteria"][UNJUDGED]["expected"]["verdict"] is None
+
+    r = client.patch(f"/references/{rid}", json={"answers": {
+        HOUSE: {"score": 6.5, "reason": "a shed"},
+        COUNT: {"count": 1},
+        YESNO: {"label": " NO "},
+        KIND: {"label": "Permit", "reason": "a building permit"},
+        UNJUDGED: {"label": "utility bill"},
+        NUMBER: {"value": "2,345.5"},
+    }})
+    assert r.status_code == 200, r.text
+    after = r.json()["record"]["criteria"]
+    expected = {name: entry["expected"] for name, entry in after.items()}
+    # The verdict is derived under each criterion's OWN pass block; source caller.
+    assert expected[HOUSE] == {"answer": {"type": "rating", "score": 6.5}, "verdict": "MARGINAL",
+                               "score": 6.5, "reason": "a shed", "reason_source": "caller",
+                               "source": "caller"}
+    assert expected[COUNT] == {"answer": {"type": "hits", "count": 1, "censored": False},
+                               "verdict": "FAIL", "score": 1, "reason": None,
+                               "reason_source": None, "source": "caller"}
+    # A label by its key, stored in the criterion's own spelling.
+    assert expected[YESNO]["answer"] == {"type": "label", "kind": "yesno", "label": "no"}
+    assert (expected[YESNO]["verdict"], expected[YESNO]["score"]) == ("FAIL", 1)
+    assert expected[KIND]["answer"]["label"] == "permit" and expected[KIND]["verdict"] == "FAIL"
+    assert expected[KIND]["reason"] == "a building permit"
+    # A choice without pass.labels has no verdict.
+    assert expected[UNJUDGED]["answer"]["label"] == "utility bill"
+    assert (expected[UNJUDGED]["verdict"], expected[UNJUDGED]["score"]) == (None, None)
+    # A value parsed as its format.
+    assert expected[NUMBER]["answer"] == {"type": "value", "format": "number", "value": 2345.5,
+                                          "found": True}
+    for name, entry in after.items():
+        assert entry["observed"] == before["criteria"][name]["observed"]   # never edited
+        assert entry["usable"] is True and list(entry["expected"]) == EXPECTED_KEYS
+        assert entry["regions"] == before["criteria"][name]["regions"]
+    assert client.get(f"/references/{rid}/files/record.json").json() == r.json()["record"]
+    summary = {row["name"]: row for row in r.json()["criteria"]}
+    assert summary[NUMBER]["answer"]["value"] == 2345.5 and summary[KIND]["verdict"] == "FAIL"
+    assert _invalid("reference_full", r.json()) == []
+
+    # null for a value: not on the page (FAIL); a whole rating score; a count at pass.min.
+    r = client.patch(f"/references/{rid}", json={"answers": {
+        NUMBER: {"value": None}, HOUSE: {"score": 10}, COUNT: {"count": 2}}})
+    assert r.status_code == 200, r.text
+    after = r.json()["record"]["criteria"]
+    assert after[NUMBER]["expected"]["answer"] == {"type": "value", "format": "number",
+                                                   "value": None, "found": False}
+    assert (after[NUMBER]["expected"]["verdict"], after[NUMBER]["expected"]["score"]) == ("FAIL", 1)
+    assert after[HOUSE]["expected"]["answer"] == {"type": "rating", "score": 10}
+    assert after[COUNT]["expected"]["verdict"] == "PASS"
+    assert after[YESNO]["expected"]["answer"]["label"] == "no"          # untouched
+
+    # null instead of the object clears the expected answer: no example any more.
+    r = client.patch(f"/references/{rid}", json={"answers": {HOUSE: None}})
+    assert r.status_code == 200, r.text
+    house = r.json()["record"]["criteria"][HOUSE]
+    assert house["expected"] is None and house["usable"] is False
+    (row,) = [c for c in r.json()["criteria"] if c["name"] == HOUSE]
+    assert row["answer"] is None and row["usable"] is False
+    assert _invalid("reference_full", r.json()) == []
+
+
+def test_patch_answers_refusals_write_nothing(client, model):
+    ref = _typed_reference(client, model)
+    rid, before = ref["reference_id"], ref["record"]
+    for body, needle in [
+        ({"answers": {HOUSE: {"score": 8, "verdict": "PASS"}}}, "'verdict' is never sent"),
+        ({"answers": {HOUSE: {"reason": "why"}}}, "send exactly one answer field"),
+        ({"answers": {HOUSE: {"score": 8, "count": 2}}}, "send exactly one answer field"),
+        ({"answers": {HOUSE: {"count": 2}}},
+         "answers['has a house']: criterion 'has a house' answers a rating, which takes "
+         '{"score": 1-10 (a decimal allowed), "reason"?}'),
+        ({"answers": {COUNT: {"score": 8}}}, "answers a hits count"),
+        ({"answers": {KIND: {"value": "permit"}}}, "answers a label (choice)"),
+        ({"answers": {NUMBER: {"label": "x"}}}, "answers a value (format number)"),
+        ({"answers": {YESNO: {"label": "maybe"}}}, "'maybe' is not one of its labels (['yes', 'no'])"),
+        ({"answers": {NUMBER: {"value": "12 kWh"}}}, "not a number value — a number is digits"),
+        ({"answers": {HOUSE: {"score": 0}}}, "greater than or equal to 1"),
+        ({"answers": {HOUSE: {"score": 11}}}, "less than or equal to 10"),
+        ({"answers": {HOUSE: {"score": True}}}, "score"),
+        ({"answers": {COUNT: {"count": 1001}}}, "less than or equal to 1000"),
+        ({"answers": {COUNT: {"count": 2.0}}}, "valid integer"),
+        ({"answers": {HOUSE: {"score": 8, "confidence": 3}}}, "Extra inputs are not permitted"),
+        ({"answers": {HOUSE: {"score": 8, "reason": ""}}}, "at least 1 character"),
+        ({"answers": {"a chimney": {"score": 8}}}, "answers names ['a chimney'], which are not criteria"),
+        ({"answers": {}}, "answers is empty"),
+        ({"answers": None}, "answers is an object"),
+        # One bad entry refuses the whole patch: the good one is not written either.
+        ({"answers": {HOUSE: {"score": 2}, YESNO: {"label": "maybe"}}}, "is not one of its labels"),
+    ]:
+        r = client.patch(f"/references/{rid}", json=body)
+        assert r.status_code == 400 and needle in r.json()["detail"], (body, r.text)
+    # An unknown key INSIDE an answer is that answer's own, not the editable-fields hint.
+    r = client.patch(f"/references/{rid}", json={"answers": {HOUSE: {"score": 8, "x": 1}}})
+    assert "the editable fields are" not in r.json()["detail"]
+    assert client.get(f"/references/{rid}").json()["record"] == before
+    assert client.get(f"/references/{rid}/files/record.json").json() == before
+
+
+def test_patch_regions_px_grid_and_the_whole_page_draw_the_composite_again(client, model):
+    ref = _quick(client)
+    rid, before = ref["reference_id"], ref["record"]
+    name = before["criteria"][HOUSE]["composite"]
+    whole = client.get(f"/references/{rid}/files/{name}").content
+    assert before["criteria"][HOUSE]["region_source"] == "whole_page"
+
+    r = client.patch(f"/references/{rid}", json={"regions": {HOUSE: [{"box": [10, 20, 110, 120]}]}})
+    assert r.status_code == 200, r.text
+    house = r.json()["record"]["criteria"][HOUSE]
+    assert house["region_source"] == "caller" and _invalid("reference_full", r.json()) == []
+    (region,) = house["regions"]
+    assert region["source"] == "manual" and region["label"] == HOUSE and region["page"] == 0
+    assert region["points"] == [[10.0, 20.0], [110.0, 120.0]]
+    assert house["expected"] == before["criteria"][HOUSE]["expected"]       # the answer stays
+    boxed = client.get(f"/references/{rid}/files/{name}").content
+    assert boxed[:3] == b"\xff\xd8\xff" and boxed != whole
+    regions_file = client.get(f"/references/{rid}/files/regions.json").json()
+    assert regions_file["criteria"][HOUSE] == {
+        "slug": house["slug"], "region_source": "caller", "regions": house["regions"]}
+    assert client.get(f"/references/{rid}/files/record.json").json() == r.json()["record"]
+
+    # grid → page pixels (400×300).
+    r = client.patch(f"/references/{rid}", json={
+        "regions": {HOUSE: [{"box": [100, 100, 500, 500]}]}, "region_units": "grid"})
+    assert r.status_code == 200, r.text
+    assert r.json()["record"]["criteria"][HOUSE]["regions"][0]["points"] == [
+        [40.0, 30.0], [200.0, 150.0]]
+    gridded = client.get(f"/references/{rid}/files/{name}").content
+    assert gridded != boxed
+
+    # [] — the whole page again.
+    r = client.patch(f"/references/{rid}", json={"regions": {HOUSE: []}})
+    assert r.status_code == 200, r.text
+    house = r.json()["record"]["criteria"][HOUSE]
+    assert house["region_source"] == "whole_page" and house["regions"] == []
+    assert client.get(f"/references/{rid}/files/{name}").content != gridded
+
+    current = client.get(f"/references/{rid}").json()["record"]
+    for body, needle in [
+        ({"regions": {HOUSE: [{"box": [10, 10, 500, 100]}]}}, "falls outside the 400×300 page"),
+        ({"regions": {HOUSE: [{"box": [10, 10, 1200, 100]}]}, "region_units": "grid"},
+         "grid coordinates run 0-1000"),
+        ({"regions": {HOUSE: [{"box": [30, 10, 20, 50]}]}}, "x1 < x2"),
+        ({"regions": {"a chimney": []}}, "regions names ['a chimney'], which are not criteria"),
+        ({"region_units": "grid"}, "send it with regions"),
+        ({"title": "t", "region_units": "grid"}, "send it with regions"),
+        ({"regions": {}}, "regions is empty"),
+        ({"regions": None}, "regions is an object"),
+    ]:
+        r = client.patch(f"/references/{rid}", json=body)
+        assert r.status_code == 400 and needle in r.json()["detail"], (body, r.text)
+    assert client.get(f"/references/{rid}").json()["record"] == current
+
+
+def test_patch_answers_and_regions_need_a_ready_reference(client):
     from references.model import new_reference_id
     from references.store import reference_registry
 
     rid = new_reference_id()
     _run(reference_registry.create(rid, source_kind="document", job_id=None))
     try:
-        r = client.patch(f"/references/{rid}", json={"criteria_keys": {HOUSE: "x"}})
-        assert r.status_code == 409 and "is pending" in r.json()["detail"]
+        for body, fields in [({"criteria_keys": {HOUSE: "x"}}, "criteria_keys"),
+                             ({"answers": {HOUSE: {"score": 8}}}, "answers"),
+                             ({"regions": {HOUSE: []}}, "regions"),
+                             ({"answers": {HOUSE: None}, "regions": {HOUSE: []}},
+                              "answers / regions")]:
+            r = client.patch(f"/references/{rid}", json=body)
+            assert r.status_code == 409, r.text
+            assert f"is pending; {fields} needs a ready reference" in r.json()["detail"]
         assert client.get(f"/references/{rid}").json()["record"] is None
     finally:
         _run(reference_registry.delete(rid))
@@ -736,8 +1102,9 @@ def test_list_filters_by_status_and_tag(client, model):
     listing = client.get("/references", params={"tag": "FILTER-ME"}).json()
     assert [r["reference_id"] for r in listing["references"]] == [tagged["reference_id"]]
     assert listing["total"] == 1
-    assert listing["references"][0]["criteria"][0]["name"] == HOUSE
-    assert listing["references"][0]["criteria"][0]["key"] is None
+    row = listing["references"][0]["criteria"][0]
+    assert row["name"] == HOUSE and row["key"] is None
+    assert row["answer"] == {"type": "rating", "score": 9} and row["guides"] is True
     assert "record" not in listing["references"][0]
 
     ready = client.get("/references", params={"status": "ready", "limit": 200}).json()
@@ -750,8 +1117,10 @@ def test_list_filters_by_status_and_tag(client, model):
 
 @pytest.fixture(scope="module")
 def stored(client):
-    """One ready reference for the read-only tests; fully supplied, so no model."""
-    return _quick(client)
+    """One ready reference for the read-only tests, built with a scripted model."""
+    with pytest.MonkeyPatch.context() as mp:
+        _patch_model(mp)
+        return _quick(client)
 
 
 @pytest.mark.parametrize("name", [
@@ -775,6 +1144,145 @@ def test_unknown_or_malformed_ids_are_404(client):
     assert client.get("/references/r000000000000").status_code == 404
     assert client.get("/references/not-an-id").status_code == 404
     assert client.get("/references/not-an-id/files/page.jpg").status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Phase 7a's fit rule: the rating guide is shown rating examples only
+# ---------------------------------------------------------------------------
+
+
+class _Store:
+    """A reference store stub: get() by id, list() for the auto pool."""
+
+    def __init__(self, refs):
+        self.refs = {r.id: r for r in refs}
+
+    async def get(self, ref_id):
+        return self.refs.get(ref_id)
+
+    async def list(self, **_):
+        return list(self.refs.values()), len(self.refs)
+
+
+def _entry(answer: dict, verdict="PASS", score=10) -> dict:
+    return {"usable": True, "guides": True,
+            "expected": {"answer": answer, "verdict": verdict, "score": score, "reason": None,
+                         "reason_source": None, "source": "pipeline"},
+            "input": {"name": "x", "type": "llm", "options": {}},
+            "region_source": "whole_page", "regions": [], "composite": "c.x.jpg"}
+
+
+def _stored_reference(rid: str, **entries):
+    from references.model import Reference
+
+    return Reference(id=rid, status="ready", source_kind="document", created_at="",
+                     updated_at="", title="t", record={"page": {}, "criteria": entries})
+
+
+def test_the_rating_guide_is_only_ever_shown_rating_examples():
+    """A typed example stored under a rating criterion's name (or key) is never its example:
+    not in the explicit plan (an explicit ``criterion`` naming it is a 400), not an ``auto``
+    pool member, not in the plan's ``auto`` examples or catalogue."""
+    from api.schemas import AssessRequest
+    from references.render import catalogue_entry
+    from references.resolve import ReferenceResolutionError, auto_pool, resolve_references
+
+    rating = _entry({"type": "rating", "score": 9}, score=9)
+    typed = _entry({"type": "label", "kind": "yesno", "label": "yes"})
+    counted = _entry({"type": "hits", "count": 3, "censored": False})
+    mixed = _stored_reference("r0000000000a1", **{HOUSE: rating, YESNO: typed, COUNT: counted})
+    only_typed = _stored_reference("r0000000000b2", **{YESNO: typed})
+    store = _Store([mixed, only_typed])
+    doc = {"type": "text", "data": "x"}
+
+    def request(**extra):
+        return AssessRequest.model_validate({"documents": [doc], "criteria": [
+            {"name": HOUSE, "options": {"reference": {}}},
+            {"name": YESNO, "options": {"reference": {}}},       # a RATING here
+        ], **extra})
+
+    plan = _run(resolve_references(request(references=["r0000000000a1", "r0000000000b2"]),
+                                   store)).plan
+    assert [e["criterion"] for e in plan["criteria"][HOUSE]["examples"]] == [HOUSE]
+    assert plan["criteria"][YESNO]["examples"] == []
+    assert plan["criteria"][HOUSE]["examples"][0]["expected"] == rating["expected"]
+
+    with pytest.raises(ReferenceResolutionError) as info:
+        _run(resolve_references(AssessRequest.model_validate({
+            "documents": [doc], "references": ["r0000000000b2"],
+            "criteria": [{"name": "q", "options": {"reference": {"criterion": YESNO}}}]}), store))
+    assert info.value.status == 400 and "is not a usable criterion" in info.value.detail
+
+    auto = request(references="auto")
+    pool, _ = _run(auto_pool(auto, store))
+    assert [r.id for r in pool] == ["r0000000000a1"]                 # b2 holds a typed one only
+    plan = _run(resolve_references(auto, store)).plan
+    assert list(plan["examples"]["r0000000000a1"]) == [HOUSE.casefold()]
+    (catalogue,) = plan["catalogue"]
+    assert catalogue["criteria"] == [{"name": HOUSE, "verdict": "PASS", "score": 9}]
+    assert catalogue_entry(only_typed)["criteria"] == []
+
+
+def test_the_creation_job_runs_each_criterion_as_sent():
+    """§ 4 (``jobs.runners._criteria_to_run``): every criterion runs as sent — its mode kept,
+    ``depends_on`` stripped — with the box loop forced (every default) where it can locate and
+    no regions were supplied (a presence / auto rating, a yesno, a value; never hits, a choice
+    or a quality rating), and is skipped only when ``from_job`` supplied an answer and either
+    regions or no way to locate (the run's answer would be discarded, and it locates nothing)."""
+    from api.schemas import CriterionInput
+    from jobs.runners import _criteria_to_run
+
+    criteria = [CriterionInput.model_validate(c) for c in [
+        {"name": "auto rating"},
+        {"name": "quality rating", "options": {"hint": "quality"}},
+        {"name": "fast rating", "depends_on": "auto rating",
+         "options": {"hint": "presence", "model": "qwen3.8-solo", "mode": "fast"}},
+        {"name": COUNT, "options": {"answer": {"type": "hits"}}},
+        {"name": YESNO, "options": {"answer": {"type": "label", "kind": "yesno"}}},
+        {"name": KIND, "options": {"answer": CHOICE}},
+        {"name": METER, "options": {"answer": {"type": "value"}}},
+        {"name": "regions given", "options": {"hint": "presence"}},
+        {"name": "answered and located", "options": {"hint": "presence"}},
+        {"name": "answered only", "options": {"hint": "presence"}},
+        {"name": "errored and located", "options": {"hint": "presence"}},
+        {"name": "answered, cannot locate", "options": {"hint": "quality"}},
+    ]]
+    answered = {"status": "ok", "method": "llm", "score": 9, "verdict": "PASS", "reason": "r",
+                "detail": {}}
+    supplied = {
+        "regions given": {"regions": [], "regions_source": "caller"},
+        "answered and located": {"observed": answered, "regions": [], "regions_source": "pipeline"},
+        "answered only": {"observed": answered},
+        "errored and located": {"observed": {"status": "error", "detail": None},
+                                "regions": [], "regions_source": "pipeline"},
+        "answered, cannot locate": {"observed": answered},
+    }
+    run = {c.name: c for c in _criteria_to_run(criteria, supplied)}
+    skipped = {"answered and located", "answered, cannot locate"}
+    assert set(run) == {c.name for c in criteria} - skipped
+    looped = {n for n, c in run.items() if c.resolved_options().get("boxes") is not None}
+    assert looped == {"auto rating", "fast rating", YESNO, METER, "answered only"}
+    assert run["fast rating"].is_fast() and run["fast rating"].depends_on is None
+    assert run["fast rating"].resolved_options()["boxes"]["mode"] == "reasoned"
+
+
+def test_criteria_summary_shows_each_types_expected_answer():
+    from references.model import Reference
+
+    value = _entry({"type": "value", "format": "date", "value": "2026-11-02", "found": True})
+    cleared = {**_entry({"type": "rating", "score": 3}), "expected": None, "usable": False}
+    ref = Reference(id="r0000000000c3", status="ready", source_kind="document", created_at="",
+                    updated_at="", record={"criteria": {
+                        "bill date": {**value, "input": {"name": "bill date", "type": "llm",
+                                                         "key": "date"}},
+                        "a shed": cleared}})
+    assert ref.criteria_summary() == [
+        {"name": "bill date", "key": "date", "type": "llm", "guides": True, "usable": True,
+         "answer": {"type": "value", "format": "date", "value": "2026-11-02", "found": True},
+         "verdict": "PASS", "score": 10, "region_source": "whole_page"},
+        {"name": "a shed", "key": None, "type": "llm", "guides": True, "usable": False,
+         "answer": None, "verdict": None, "score": None, "region_source": "whole_page"},
+    ]
 
 
 # ---------------------------------------------------------------------------

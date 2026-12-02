@@ -474,7 +474,9 @@ def _guided_plan(name: str) -> dict:
     reference_files.write(rid, composite_name(name), _png(90))
     example = {
         "reference_id": rid, "title": None, "criterion": name,
-        "expected": {"score": 10, "verdict": "PASS", "reason": "it", "source": "caller"},
+        # A stored expected answer (record schema 2), as the plan carries it.
+        "expected": {"answer": {"type": "rating", "score": 10}, "verdict": "PASS", "score": 10,
+                     "reason": "it", "reason_source": "caller", "source": "caller"},
         "polarity": "pass", "region_source": "whole_page", "regions": [],
         "composite": composite_name(name), "geometry": None,
     }

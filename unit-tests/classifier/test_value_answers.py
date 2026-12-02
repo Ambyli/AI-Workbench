@@ -9,10 +9,10 @@ Pinned here:
     ``hint`` belongs to the rating alone (a typed answer's echo shows it null, its
     ``options_used`` carries none, ANY hint on it is a 400; a rating's is filled ``auto``); the
     400s — ``pass``, an unknown ``format``, ``mean`` / ``sum``, ``debias``, a value on text / cv /
-    detector, ``options.reference``, POST /references (explicit) and ``from_job``, fast /
-    adaptive on a model without a ``fast`` block; what is accepted (``boxes``, ``depends_on`` on
-    a value, ``score: false``, fast / adaptive on a fast-capable model whatever its readout
-    scheme).
+    detector, ``options.reference``, fast / adaptive on a model without a ``fast`` block; what
+    is accepted (``boxes``, ``depends_on`` on a value, ``score: false``, fast / adaptive on a
+    fast-capable model whatever its readout scheme, and — ZT-603 phase 7a — POST /references
+    with a value criterion; ``from_job`` copies a value answer whole, Postgres).
   * **parse_value** — each format's parse and refusal (number: separators, a sign, a decimal
     point; never a unit, a credit marker, a range, an exponent or a lossy decimal — and the JSON
     number never written with an exponent; date: a full, valid ISO date only; text: kept exactly,
@@ -393,17 +393,17 @@ def test_what_the_request_accepts(checked_in):
     assert by_name["watts"].aggregate_rules() == {"pages": "worst", "documents": "all"}
 
 
-def test_post_references_refuses_an_explicit_value(checked_in):
+def test_post_references_accepts_an_explicit_value(checked_in):
+    """ZT-603 phase 7a: a reference stores a value criterion as sent."""
     import base64
 
     from api.reference_schemas import ReferenceRequest
 
-    with pytest.raises(ValidationError) as info:
-        ReferenceRequest.model_validate({
-            "document": {"type": "base64", "data": base64.b64encode(_png()).decode()},
-            "criteria": [{"name": "x", "options": {"answer": V_NUMBER}}, {"name": "y"}],
-        })
-    assert config.REFERENCE_REFUSES_ANSWER.format(names=["x"]) in str(info.value)
+    request = ReferenceRequest.model_validate({
+        "document": {"type": "base64", "data": base64.b64encode(_png()).decode()},
+        "criteria": [{"name": "x", "options": {"answer": V_NUMBER}}, {"name": "y"}],
+    })
+    assert request.criteria[0].answer_type() == "value"
 
 
 def test_a_value_is_never_guided():
@@ -1145,7 +1145,7 @@ def test_get_models_shows_escalate_below_value(registry):
 
 
 # ===========================================================================
-# References: from_job refuses a job with a value criterion (Postgres)
+# References: from_job copies a value answer whole (Postgres; ZT-603 phase 7a)
 # ===========================================================================
 
 
@@ -1159,7 +1159,7 @@ def client(need_postgres):
         yield c
 
 
-def test_from_job_refuses_a_job_with_a_value_criterion(client, monkeypatch):
+def test_from_job_copies_a_value_answer_whole(client, monkeypatch):
     import base64
 
     from test_fast_mode import _wait
@@ -1179,8 +1179,21 @@ def test_from_job_refuses_a_job_with_a_value_criterion(client, monkeypatch):
         assert stored["meter"]["options"]["hint"] is None
         meter = job["result"]["assessment"]["per_criterion_scores"]["meter"]
         assert meter["detail"]["answer"]["value"] == "12345678"
-        r = client.post("/references", json={"from_job": job["job_id"], "description": "x"})
-        assert r.status_code == 400, r.text
-        assert r.json()["detail"] == config.FROM_JOB_ANSWER.format(job_id=job["job_id"], names=["meter"])
+        model = llm_client._send
+        model.calls.clear()
+        r = client.post("/references", json={"from_job": job["job_id"], "description": "x",
+                                             "regions": {"meter": [], "plain": []}})
+        assert r.status_code == 202, r.text
+        ref = _wait(client, f"/references/{r.json()['reference_id']}", ("ready", "failed"), "status")
+        assert ref["status"] == "ready", ref
+        entry = ref["record"]["criteria"]["meter"]
+        unit = next(u for u in meter["items"] if u["item"] == 0)
+        assert entry["observed"] == {"job_id": job["job_id"], "method": "llm", **unit}
+        assert entry["expected"] == {
+            "answer": {"type": "value", "format": "text", "value": "12345678", "found": True},
+            "verdict": "PASS", "score": 10, "reason": "r", "reason_source": "model",
+            "source": "pipeline"}
+        assert entry["input"]["options"]["answer"] == {"type": "value", "format": None}
+        assert entry["usable"] is True and model.calls == []
     finally:
         llm_models.use_registry(previous)

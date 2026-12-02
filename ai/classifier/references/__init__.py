@@ -1,16 +1,20 @@
 """References: stored, reviewed examples the vision model is shown as guidance.
 
 A reference is ONE page — a photo (JPEG/PNG/HEIC/HEIF/AVIF), an SVG, or one
-page of a PDF — with the criteria asked of it, the answer each one should
-get, and where on the page
-the feature is. Creating one runs it as a job (``jobs.runners.run_reference``):
-whatever the caller supplied (a breakdown, regions) is kept, whatever is
-missing is classified and located by the pipeline, and the merged record is
-frozen. After that its content never changes; only its title, description
-and tags may be edited.
+page of a PDF — with the criteria asked of it, the answer each one gave (and
+should give), and where on the page the feature is. Creating one runs it as a
+job (``jobs.runners.run_reference``): every criterion runs as sent (unless the
+``from_job`` it was saved from answered and located it), its whole result is
+kept as ``observed`` and its answer becomes the ``expected`` answer key;
+supplied regions are kept, the rest located by the pipeline. After that its
+page and criteria never change; PATCH edits its title, description and tags,
+and each criterion's key, expected answer and regions
+(``api.references.patch_reference``).
 
-    model.py     the Reference row, the id grammar, the file-name grammar, and
-                 which criteria guide the vision model (``guides_llm``).
+    model.py     the Reference row, the record's shape, the id grammar, the
+                 file-name grammar, which criteria the model answers
+                 (``guides``) and which entries can guide a rating
+                 (``rating_example``).
     store.py     ``ReferenceRegistry`` (the ``reference_examples`` table in
                  the classifier-db Postgres) and the reference file store — a
                  ``common.vision.ArtifactStore`` rooted at
@@ -21,12 +25,13 @@ and tags may be edited.
                  examples guide which criterion — the plan the worker follows
                  (``analysis.references.JobReferences``), and the ``auto``
                  candidate pool.
-    finalize.py  caller answers + pipeline answers → the frozen record
-                 (caller beats pipeline; no region means the whole page).
+    finalize.py  observed answers + supplied regions → the record (the
+                 expected answer written from what was observed; supplied
+                 regions beat located ones; no region means the whole page).
     render.py    the files: page.jpg, working.jpg, and one composite
-                 ``c.<slug>.jpg`` per criterion that guides the vision model —
-                 the working image with that criterion's regions drawn, which
-                 is the exact image an example shows the model.
+                 ``c.<slug>.jpg`` per criterion the model answers — the
+                 working image with that criterion's regions drawn, which is
+                 the exact image an example shows the model.
 
 Layering: this package sits beside ``cv`` / ``llm`` / ``regions`` — it may
 import ``config``, ``api.schemas``, ``cv`` and ``common``, and must never

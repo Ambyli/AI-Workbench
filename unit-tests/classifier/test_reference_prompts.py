@@ -784,8 +784,14 @@ def _ref(rid="r0123456789ab", **record_criteria):
     from references.model import Reference
 
     criteria = record_criteria or {
-        "has a house": {"usable": True, "expected": {"verdict": "PASS", "score": 10}},
+        "has a house": {"usable": True, "expected": {
+            "answer": {"type": "rating", "score": 10}, "verdict": "PASS", "score": 10}},
         "Net 30": {"usable": False, "expected": None},
+        # Usable, but a yes / no example: it never guides a rating (ZT-603 phase 7a), so the
+        # catalogue never lists it.
+        "has a meter": {"usable": True, "expected": {
+            "answer": {"type": "label", "kind": "yesno", "label": "yes"}, "verdict": "PASS",
+            "score": 10}},
     }
     return Reference(
         id=rid, status="ready", source_kind="document", created_at="t", updated_at="t",
@@ -794,7 +800,7 @@ def _ref(rid="r0123456789ab", **record_criteria):
     )
 
 
-def test_the_catalogue_lists_usable_criteria_only():
+def test_the_catalogue_lists_usable_rating_criteria_only():
     from references.render import catalogue_entry, catalogue_text
 
     entry = catalogue_entry(_ref())

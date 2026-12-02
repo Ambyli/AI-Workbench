@@ -19,14 +19,20 @@ pages and truth the production way — over HTTP, with real references, real
                    (expected FAIL, score 1, the region its first decoy box).
                    Each holds one criterion: the production locate criterion
                    as a SCORED copy (same name and ``key``, ``type: llm``,
-                   ``hint: presence``, ``boxes: {}``; ``score`` only leaves an
-                   /assess overall, so it changes nothing here). Fully supplied
-                   (answer, region, a GENERIC title and description, tag
-                   ``zt527-e2e``), so creating one costs no model call. The
-                   run refuses to start when the store would pass
+                   ``hint: presence``; ``score`` only leaves an /assess
+                   overall, so it changes nothing here) without its box loop
+                   — the region is given, and the creation job runs a
+                   criterion as sent. Its region, a GENERIC title and
+                   description and tag ``zt527-e2e`` are supplied, so the
+                   creation job scores it once (one model call)
+                   and, once it is ``ready``, the run sets its answer key with
+                   ``PATCH /references/{id}`` ``answers`` (PASS 10 / FAIL 1,
+                   a fixed reason — POST takes none). The run refuses to
+                   start when the store would pass
                    ``CLASSIFIER_REFERENCE_MAX_COUNT``, waits until every
-                   reference is ``ready``, and leaves a ``failed`` one out
-                   (its id and error kind are reported).
+                   reference is ``ready`` and patched, and leaves a
+                   ``failed`` one out (its id and error kind are reported —
+                   a refused PATCH is ``answer refused: HTTP <status>``).
     2. jobs        ONE ``/assess`` job per (candidate page, repeat): the page,
                    and every criterion the truth asks of it (``absent`` ones
                    included) as the production locate criterion —
@@ -101,7 +107,7 @@ created. Run the same flags with and without ``--pdf-dir`` to compare.
 reasons (``verify_reason``, the scoring ``reason``), the fast marks
 answer's written tokens (``marks_tokens``: only their probabilities are
 copied, as ``marks_token_p``), or page content in a reference's title,
-description or breakdown reason. It prints ids, counts and rates. ``--out``
+description or answer reason. It prints ids, counts and rates. ``--out``
 holds, per run (candidate page x criterion x repeat): the page file name,
 criterion, key, repeat, config label, job id, whether the page went as a PDF
 or the image (``sent_as``), the reference ids sent (and the pages they came
@@ -225,7 +231,7 @@ from config import DEFAULT_BOX_MODE  # noqa: E402
 
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 TAG = "zt527-e2e"
-# Fixed wording: a reference's title, description and breakdown reasons say
+# Fixed wording: a reference's title, description and answer reasons say
 # nothing about its page (they become the model's caption).
 REASONS = {
     "pass": "The outlined area is an example of this criterion.",
@@ -385,11 +391,14 @@ def locate_criterion(
 
 def reference_criterion(name: str, key: Optional[str]) -> dict:
     """A reference's criterion: the locate criterion as a SCORED copy (``score``
-    only leaves an /assess overall). No overlay — the box-loop settings are the
-    candidate's, and a reference's criteria may not carry
-    ``options.reference``."""
+    only leaves an /assess overall), its hint ``presence`` (what lets a FAIL example
+    reach the loop). No box loop — its region is supplied, and the creation job runs a
+    criterion as sent, so a loop would only spend calls on a location already given — and
+    no overlay: the box-loop settings are the candidate's, and a reference's criteria may
+    not carry ``options.reference``. Matching is by ``key`` (or name), so the loop
+    settings are not compared."""
     criterion: dict[str, Any] = {"name": name, "type": "llm", "score": True,
-                                 "options": {"hint": "presence", "boxes": {}}}
+                                 "options": {"hint": "presence"}}
     if key is not None:
         criterion["key"] = key
     return criterion
@@ -463,20 +472,24 @@ def clamped(box: list[float], size: tuple[int, int]) -> list[float]:
 
 def reference_form(spec: RefSpec, key: Optional[str], size: tuple[int, int]) -> dict[str, str]:
     """The multipart fields of ``spec``'s ``POST /references`` (the page is
-    the ``file`` part): one scored criterion, its answer (PASS 10 / FAIL 1,
-    a fixed reason) and its region in page pixels, a generic title and
-    description, the run's tag — nothing from the page itself."""
-    score = 10 if spec.polarity == "pass" else 1
+    the ``file`` part): one scored criterion and its region in page pixels, a
+    generic title and description, the run's tag — nothing from the page
+    itself. Its answer is set once it is ready (``reference_answers``)."""
     return {
         "criteria": json.dumps([reference_criterion(spec.criterion, key)]),
-        "breakdown": json.dumps({spec.criterion: {"score": score,
-                                                  "reason": REASONS[spec.polarity]}}),
         "regions": json.dumps({spec.criterion: [{"box": clamped(spec.box, size)}]}),
         "region_units": "px",
         "title": reference_title(spec.page, spec.polarity),
         "description": DESCRIPTION.format(polarity=spec.polarity.upper()),
         "tags": json.dumps([TAG]),
     }
+
+
+def reference_answers(spec: RefSpec) -> dict:
+    """The ``PATCH /references/{id}`` body that sets ``spec``'s answer key: PASS 10 / FAIL 1
+    with a fixed reason — whatever the creation job scored."""
+    score = 10 if spec.polarity == "pass" else 1
+    return {"answers": {spec.criterion: {"score": score, "reason": REASONS[spec.polarity]}}}
 
 
 def error_kind(error: Any) -> Optional[str]:
@@ -1197,6 +1210,9 @@ def create_references(client: Any, state: Run, images: dict[str, pathlib.Path],
 
 
 def wait_for_references(client: Any, state: Run, args: argparse.Namespace) -> None:
+    """Poll each pending reference until it is ready or failed; a ready one gets its answer
+    key (``reference_answers``) — a refused PATCH fails it with its HTTP status only (a 400's
+    detail may quote the answer)."""
     deadline = time.monotonic() + args.timeout
     while True:
         pending = [s for s in state.references if s.status == "pending"]
@@ -1206,6 +1222,12 @@ def wait_for_references(client: Any, state: Run, args: argparse.Namespace) -> No
             if body.get("status") in ("ready", "failed"):
                 spec.status = body["status"]
                 spec.error_kind = error_kind(body.get("error"))
+            if spec.status == "ready":
+                response = client.patch(f"/references/{spec.reference_id}",
+                                        json=reference_answers(spec))
+                if response.status_code != 200:
+                    spec.status = "failed"
+                    spec.error_kind = f"answer refused: HTTP {response.status_code}"
         if not any(s.status == "pending" for s in state.references):
             return
         if time.monotonic() > deadline:

@@ -5,16 +5,22 @@
         ├── document + page        one page: a photo (JPEG/PNG/HEIC/HEIF/AVIF), an
         │                          SVG, or page `page` of a PDF
         │   (or from_job + from_job_item — a completed /assess job's item)
-        ├── criteria   : list[CriterionInput]   — the same model /assess uses
-        ├── breakdown  : {name: BreakdownInput} — the answer key, per criterion
+        ├── criteria   : list[CriterionInput]   — the same model /assess uses,
+        │                                          every criterion it accepts
         ├── regions    : {name: [RegionInput]}  — where; [] = the whole page
         ├── region_units : "px" | "grid"
         ├── model      : the creation job's registry model (vision only)
         └── title, description, tags
 
     PATCH /references/{id}
-      ReferencePatch — title / description / tags, and criteria_keys (each
-      criterion's matching key); the content is not editable.
+      ReferencePatch — title / description / tags, criteria_keys (each
+      criterion's matching key), answers (each criterion's expected answer —
+      AnswerPatch, or null to clear it) and regions (+ region_units).
+
+A reference stores what its creation job (or the ``from_job`` it was saved
+from) ANSWERED: there is no answer key on POST — every criterion runs as sent
+(a fast criterion fast, any answer type) and the expected answer is the
+observed one; ``PATCH answers`` replaces it.
 
 Everything checkable without the store or the bytes is checked HERE, so it is
 a 400 naming the field: one source, not two; ``page`` only with a document;
@@ -22,18 +28,15 @@ a 400 naming the field: one source, not two; ``page`` only with a document;
 rules (``api.schemas.check_criteria_rules`` — the same function /assess
 runs) and criterion keys unique within the reference
 (``check_unique_keys``, which /assess does not run: there keys may repeat);
-a breakdown verdict that disagrees with its score under the named
-criterion's resolved rating pass block (``units.judge_rating`` — the default
-bands unless its ``options.answer`` sends a pass block; checked with the
-criteria, ``ReferenceRequest.check_keys``); a request-level ``mode`` and a criterion with ``options.mode: "fast"``
-or ``"adaptive"`` (a reference records reasoned 1-10 answers —
-``config.REFERENCE_REFUSES_READOUT_MODE``), or with an llm hits or label
-``options.answer`` (``config.REFERENCE_REFUSES_ANSWER``; a rating with a pass
-block is accepted);
-breakdown / regions keys that name no criterion; a malformed box or polygon;
-grid coordinates outside 0–1000; a blank ``criteria_keys`` value. What needs
-the bytes (the page exists, a pixel region lies inside it) or the store
-(``from_job``'s job, PATCH's record) is checked by ``api.references`` before
+``options.reference`` on a reference's own criterion (a reference's criteria
+are never guided); the model rules (``check_model_rules``, every model a
+vision one); regions keys that name no criterion; a malformed box or polygon;
+grid coordinates outside 0–1000; a blank ``criteria_keys`` value; an
+``answers`` entry with no answer field, two of them, a ``verdict`` (always
+derived) or a value out of its field's range. What needs the bytes (the page
+exists, a pixel region lies inside it) or the store (``from_job``'s job,
+PATCH's record — which answer field a criterion takes, a label among its
+labels, a value in its format) is checked by ``api.references`` before
 anything is queued or written.
 
 Process flow position: imported by ``api.references`` only.
@@ -42,9 +45,18 @@ Process flow position: imported by ``api.references`` only.
 from __future__ import annotations
 
 import re
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictFloat,
+    StrictInt,
+    StrictStr,
+    field_validator,
+    model_validator,
+)
 
 from api.criterion_options import NAME_MAX_CHARS, check_model_id
 from api.schemas import (
@@ -56,43 +68,29 @@ from api.schemas import (
     clean_key,
 )
 from config import (
+    HITS_CAP,
     LLM_BBOX_GRID,
     MODE_NOT_REQUEST_LEVEL,
-    READOUT_MODES,
     REFERENCE_DESCRIPTION_MAX_CHARS,
     REFERENCE_MAX_TAGS,
+    REFERENCE_PATCH_ANSWER_FIELD,
+    REFERENCE_PATCH_EMPTY,
+    REFERENCE_PATCH_MAP_EMPTY,
+    REFERENCE_PATCH_MAP_NULL,
+    REFERENCE_PATCH_NULL_CLEARS,
+    REFERENCE_PATCH_ONE_ANSWER,
+    REFERENCE_PATCH_REGION_UNITS_ALONE,
+    REFERENCE_PATCH_VERDICT,
     REFERENCE_REASON_MAX_CHARS,
-    REFERENCE_REFUSES_READOUT_MODE,
-    REFERENCE_REFUSES_ANSWER,
+    REFERENCE_REGION_GRID_RANGE,
     REFERENCE_TAG_MAX_CHARS,
     REFERENCE_TITLE_MAX_CHARS,
     SCORE_HI,
     SCORE_LO,
 )
-import units
 
 # A job id is common.jobs' 12 hex.
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
-
-
-class BreakdownInput(BaseModel):
-    """One criterion's expected answer: the score, and optionally its verdict
-    (which must agree with the score under the criterion's rating pass block —
-    ``ReferenceRequest.check_keys``, which fills it in) and a reason."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    score: int = Field(ge=SCORE_LO, le=SCORE_HI, description="The expected 1-10 score.")
-    verdict: Optional[Literal["PASS", "MARGINAL", "FAIL"]] = Field(
-        default=None,
-        description="Optional; must be the score's verdict under the criterion's pass block "
-                    "(options.answer.pass; the defaults: 7-10 PASS, 4-6 MARGINAL, 1-3 FAIL).",
-    )
-    reason: Optional[str] = Field(
-        default=None,
-        max_length=REFERENCE_REASON_MAX_CHARS,
-        description="Why — shown to the model as the example's caption.",
-    )
 
 
 class RegionInput(BaseModel):
@@ -139,6 +137,28 @@ class RegionInput(BaseModel):
     @property
     def kind(self) -> str:
         return "box" if self.box is not None else "polygon"
+
+
+_REGIONS_DESCRIPTION = (
+    "{criterion name: [{box} | {polygon}]} — where, in region_units; [] means the whole page "
+    "is the example."
+)
+_REGION_UNITS_DESCRIPTION = (
+    "'px': original page pixels. 'grid': 0-1000 on both axes (recommended for a PDF page, "
+    "whose pixel size depends on the render DPI)."
+)
+
+
+def _check_grid(regions: Optional[dict[str, list[RegionInput]]], units: str) -> None:
+    """Grid regions run 0-1000 on both axes — POST and PATCH alike (a pixel region's bounds
+    need the page, ``api.references._regions_px``)."""
+    if units != "grid":
+        return
+    for name, items in (regions or {}).items():
+        for region in items:
+            if any(v > LLM_BBOX_GRID for v in region.coordinates()):
+                raise ValueError(REFERENCE_REGION_GRID_RANGE.format(
+                    field=f"regions[{name!r}]", grid=int(LLM_BBOX_GRID)))
 
 
 def _clean_tags(tags: Any) -> list[str]:
@@ -201,12 +221,10 @@ class ReferenceRequest(_Meta):
     criteria: Optional[list[CriterionInput]] = Field(
         default=None,
         min_length=1,
-        description="Required with `document`; with `from_job`, omitted means the job's own.",
-    )
-    breakdown: dict[str, BreakdownInput] = Field(
-        default_factory=dict,
-        description="{criterion name: {score, verdict?, reason?}} — the answer key. "
-                    "Missing names are classified by the creation job.",
+        description="Every criterion /assess accepts (any answer type, any mode), run as sent "
+                    "by the creation job; its answer becomes the expected answer (PATCH "
+                    "answers edits it). Required with `document`; with `from_job`, omitted "
+                    "means the job's own.",
     )
     regions: dict[str, list[RegionInput]] = Field(
         default_factory=dict,
@@ -214,9 +232,7 @@ class ReferenceRequest(_Meta):
                     "located automatically; [] means the whole page is the example.",
     )
     region_units: Literal["px", "grid"] = Field(
-        default="px",
-        description="'px': original page pixels. 'grid': 0-1000 on both axes "
-                    "(recommended for a PDF page, whose pixel size depends on the render DPI).",
+        default="px", description=_REGION_UNITS_DESCRIPTION,
     )
     model: Optional[str] = Field(
         default=None,
@@ -263,76 +279,106 @@ class ReferenceRequest(_Meta):
                     f"options.reference on {guided}: a reference's own criteria are "
                     "not guided by other references; drop it"
                 )
-            # Explicit fast / adaptive criteria (both start with a readout,
-            # and adaptive's stays the answer whenever it does not escalate).
-            for mode in READOUT_MODES:
-                names = [
-                    c.name for c in self.criteria
-                    if c.reads_out() and c.resolved_options().get("mode") == mode
-                ]
-                if names:
-                    raise ValueError(REFERENCE_REFUSES_READOUT_MODE.format(mode=mode, names=names))
-            # Hits and label answers: a reference records reasoned 1-10 answers
-            # (its expected answer becomes a later prompt's caption); a rating
-            # with a pass block is accepted.
-            typed = [c.name for c in self.criteria if c.reports_answer()]
-            if typed:
-                raise ValueError(REFERENCE_REFUSES_ANSWER.format(names=typed))
-            self.check_keys([c.name for c in self.criteria], {c.name: c for c in self.criteria})
+            self.check_keys([c.name for c in self.criteria])
         # Every model the creation job uses must see images: the job model,
         # and each criterion's own options.model. (A from_job reference's
         # criteria are only known once the job is read; api.references
         # checks them then.)
         check_model_rules(self.criteria or [], self.model, require_vision=True)
-        if self.region_units == "grid":
-            for name, regions in self.regions.items():
-                for region in regions:
-                    if any(v > LLM_BBOX_GRID for v in region.coordinates()):
-                        raise ValueError(
-                            f"regions[{name!r}]: grid coordinates run 0-{int(LLM_BBOX_GRID)}"
-                        )
+        _check_grid(self.regions, self.region_units)
         return self
 
-    def check_keys(self, names: list[str], by_name: dict[str, CriterionInput]) -> None:
-        """Every breakdown / regions key names a criterion; each breakdown's verdict agrees
-        with its score under the named criterion's resolved rating pass block
-        (``units.judge_rating``), and an omitted one is filled in from it — a ``score:
-        false`` criterion's like any other (``score`` only leaves the overall). Raises
-        ValueError. Called again by the endpoint once ``from_job`` has supplied the
-        criteria."""
+    def check_keys(self, names: list[str]) -> None:
+        """Every ``regions`` key names a criterion. Raises ValueError. Called again by the
+        endpoint once ``from_job`` has supplied the criteria."""
         known = set(names)
-        for field, keys in (("breakdown", self.breakdown), ("regions", self.regions)):
-            stray = sorted(k for k in keys if k not in known)
-            if stray:
-                raise ValueError(
-                    f"{field} names {stray}, which are not criteria of this reference "
-                    f"(known: {sorted(known)})"
-                )
-        for name, bd in self.breakdown.items():
-            c = by_name[name]
-            block = units.rating_pass(c.type, c.resolved_options())
-            derived = units.judge_rating(bd.score, block)
-            if bd.verdict is not None and bd.verdict != derived:
-                raise ValueError(
-                    f"breakdown[{name!r}]: verdict {bd.verdict} does not match score {bd.score} "
-                    f"(a {bd.score} is {derived} under the criterion's pass block "
-                    f"min {block['min']}, marginal_min {block['marginal_min']}); send the score alone or the matching verdict"
-                )
-            bd.verdict = derived
+        stray = sorted(k for k in self.regions if k not in known)
+        if stray:
+            raise ValueError(
+                f"regions names {stray}, which are not criteria of this reference "
+                f"(known: {sorted(known)})"
+            )
+
+
+# The answer fields, one per answer type (config.REFERENCE_PATCH_ANSWER_FIELD).
+_ANSWER_FIELDS: tuple[str, ...] = tuple(REFERENCE_PATCH_ANSWER_FIELD.values())
+
+
+class AnswerPatch(BaseModel):
+    """One criterion's new expected answer: the ONE field its answer type takes —
+    ``score`` (a rating), ``count`` (hits), ``label`` (a label) or ``value`` (a value; null =
+    not on the page) — and an optional ``reason``. Which field the reference criterion takes,
+    a label among its labels and a value in its format need the record
+    (``api.references._caller_expected``); the verdict is always derived there, under the
+    reference criterion's own pass block, so a ``verdict`` key is refused by name."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    score: Optional[Annotated[Union[StrictInt, StrictFloat], Field(ge=SCORE_LO, le=SCORE_HI)]] = Field(
+        default=None,
+        description=f"A rating's expected {SCORE_LO}-{SCORE_HI} score (a decimal allowed).",
+    )
+    count: Optional[StrictInt] = Field(
+        default=None, ge=0, le=HITS_CAP,
+        description="A hits answer's expected count (0 to CLASSIFIER_HITS_CAP).",
+    )
+    label: Optional[StrictStr] = Field(
+        default=None, min_length=1,
+        description="A label answer's expected label — one of its labels (compared as the "
+                    "answer compares them; stored in the criterion's own spelling).",
+    )
+    value: Optional[Union[StrictStr, StrictInt, StrictFloat]] = Field(
+        default=None,
+        description="A value answer's expected value, parsed as its format (text, number or "
+                    "date); null: the value is not on the page.",
+    )
+    reason: Optional[StrictStr] = Field(
+        default=None, min_length=1, max_length=REFERENCE_REASON_MAX_CHARS,
+        description="Why — shown to the model as the example's caption.",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _one_answer(cls, data: Any) -> Any:
+        """A ``verdict`` is named (it is derived), and exactly one answer field is sent."""
+        if isinstance(data, dict):
+            if "verdict" in data:
+                raise ValueError(REFERENCE_PATCH_VERDICT)
+            sent = [k for k in _ANSWER_FIELDS if k in data]
+            if len(sent) != 1:
+                raise ValueError(REFERENCE_PATCH_ONE_ANSWER.format(got=sent or "none"))
+        return data
+
+    def field(self) -> str:
+        """The answer field sent (``score`` / ``count`` / ``label`` / ``value``)."""
+        return next(k for k in _ANSWER_FIELDS if k in self.model_fields_set)
+
+
+def _map_field(field: str, value: Any) -> Any:
+    """A PATCH map (``criteria_keys`` / ``answers`` / ``regions``): an object naming at least
+    one criterion — null (the whole map) and ``{}`` are refused by name."""
+    if value is None:
+        raise ValueError(REFERENCE_PATCH_MAP_NULL.format(
+            field=field, what=REFERENCE_PATCH_NULL_CLEARS[field]))
+    if isinstance(value, dict) and not value:
+        raise ValueError(REFERENCE_PATCH_MAP_EMPTY.format(field=field))
+    return value
 
 
 class ReferencePatch(_Meta):
-    """PATCH /references/{id}: the metadata, and the criteria's keys.
+    """PATCH /references/{id}: the metadata, the criteria's keys, their expected answers and
+    their regions.
 
-    An explicit null clears a title or description. ``criteria_keys`` maps a
-    criterion name to its new key (null clears it): a key changes how the
-    reference is FOUND, not what it teaches, so it sits with the lookup
-    metadata — and a reference saved without keys can be keyed without being
-    re-created. Everything else (the criteria themselves, answers, regions,
-    page) is immutable — a new answer key is a new reference. Here only the
-    key grammar is checked (``api.schemas.clean_key`` and the length cap);
-    that each name is a criterion, that the reference is ready and that its
-    keys stay unique need the record — ``api.references.patch_reference``.
+    An explicit null clears a title or description. ``criteria_keys`` maps a criterion name
+    to its new key (null clears it): a key changes how the reference is FOUND. ``answers``
+    maps a criterion name to its new expected answer (``AnswerPatch``) or null (no expected
+    answer — the criterion is then no example). ``regions`` maps a criterion name to its new
+    outline (``[]`` = the whole page), in ``region_units``; its composite is drawn again. The
+    criteria themselves and the page are fixed — a new question is a new reference. Here only
+    the shapes are checked (``api.schemas.clean_key``, the length cap, ``AnswerPatch``, the
+    region shapes and the grid range); that each name is a criterion, that the reference is
+    ready, that keys stay unique, which answer field each criterion takes and that a pixel
+    region lies on the page need the record — ``api.references.patch_reference``.
     """
 
     criteria_keys: Optional[
@@ -343,28 +389,57 @@ class ReferencePatch(_Meta):
                     "named criterion's reference-matching key. Ready references only; "
                     "keys stay unique within the reference.",
     )
+    answers: Optional[dict[str, Optional[AnswerPatch]]] = Field(
+        default=None,
+        description="{criterion name: {<its answer field>, reason?} | null} — set each named "
+                    "criterion's expected answer (source: caller), the field its answer type "
+                    "takes: score (rating), count (hits), label (label) or value (value; null "
+                    "= not on the page); the verdict is derived under the criterion's own pass "
+                    "block. null clears the expected answer (the criterion is then no "
+                    "example). Ready references only.",
+    )
+    regions: Optional[dict[str, list[RegionInput]]] = Field(
+        default=None, description=_REGIONS_DESCRIPTION + " Each named criterion's composite "
+        "is drawn again; region_source becomes caller (whole_page for []). Ready references "
+        "only.",
+    )
+    region_units: Literal["px", "grid"] = Field(
+        default="px", description=_REGION_UNITS_DESCRIPTION + " Only with regions.",
+    )
 
     @field_validator("criteria_keys", mode="before")
     @classmethod
     def _criteria_keys(cls, value: Any) -> Any:
-        if value is None:
-            raise ValueError(
-                "criteria_keys is an object {criterion name: key | null}; null clears "
-                "one criterion's key, not the map"
-            )
+        value = _map_field("criteria_keys", value)
         if isinstance(value, dict):
-            if not value:
-                raise ValueError("criteria_keys is empty; name at least one criterion")
             return {
                 name: clean_key(key, f"the key for {name!r}", "null to clear it")
                 for name, key in value.items()
             }
         return value
 
+    @field_validator("answers", mode="before")
+    @classmethod
+    def _answers(cls, value: Any) -> Any:
+        return _map_field("answers", value)
+
+    @field_validator("regions", mode="before")
+    @classmethod
+    def _regions(cls, value: Any) -> Any:
+        return _map_field("regions", value)
+
     @model_validator(mode="after")
     def _something(self) -> "ReferencePatch":
-        if not self.model_fields_set:
+        fields = self.model_fields_set
+        if not fields - {"region_units"}:
             raise ValueError(
-                "send at least one of 'title', 'description', 'tags', 'criteria_keys'"
+                REFERENCE_PATCH_REGION_UNITS_ALONE if fields else REFERENCE_PATCH_EMPTY
             )
+        if "region_units" in fields and "regions" not in fields:
+            raise ValueError(REFERENCE_PATCH_REGION_UNITS_ALONE)
+        _check_grid(self.regions, self.region_units)
         return self
+
+    def record_fields(self) -> list[str]:
+        """The fields sent that edit the record (a ready reference's only), in order."""
+        return [f for f in ("criteria_keys", "answers", "regions") if f in self.model_fields_set]

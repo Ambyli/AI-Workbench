@@ -432,10 +432,12 @@ class CriterionInput(BaseModel):
     def guided_by_llm(self) -> bool:
         """Whether references CAN guide it: the model answers it
         (:meth:`answered_by_model`) by its REASONED 1-10 scoring call. A fast
-        or adaptive criterion, or a hits or label answer, cannot — explicit and
-        ``auto`` references skip it with a note, ``options.reference`` on it is
-        a 400, and it is never a reference's example. Whether it IS guided in
-        this request is :meth:`uses_references`."""
+        or adaptive criterion, or a hits, label or value answer, cannot —
+        explicit and ``auto`` references skip it with a note, and
+        ``options.reference`` on it is a 400. It may still BE a reference's
+        stored example (``references.model.guides`` — every criterion the model
+        answers); only a rating example guides (``references.model.rating_example``).
+        Whether it IS guided in this request is :meth:`uses_references`."""
         return guided_by_references(self.type, self.name, self.resolved_options())
 
     def uses_references(self) -> bool:

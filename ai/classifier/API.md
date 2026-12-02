@@ -402,13 +402,15 @@ ai/classifier/
                        the per-item byte cap, render_layer
     sweeper.py         the TTL task, the DELETE hook's directory half, the disk gauges
   references/          stored worked examples — never imports analysis or llm
-    model.py           the Reference row, the id and file-name grammar, guides_llm
+    model.py           the Reference row and its record (schema 2), the id and file-name
+                       grammar, guides (the model answers it), rating_example (7a's fit rule)
     store.py           ReferenceRegistry (`reference_examples` in classifier-db), the
                        sweeper-less file store at CLASSIFIER_REFERENCE_DIR, reconcile, gauges
     resolve.py         an /assess request's `references` against the store, at submit: the
                        plan the worker follows, the matching order (criterion → key →
                        name), inherited criteria, the `auto` pool
-    finalize.py        caller answers + pipeline answers → the frozen record
+    finalize.py        observed answers + supplied regions → the record: observed_on (a
+                       page's whole result), observed_expected (the answer key per type)
     render.py          page.jpg / working.jpg / c.<slug>.jpg, and the `auto` catalogue
   llm/
     models.py          the registry: models.yaml validated into ModelSpecs (endpoint, key,
@@ -1348,6 +1350,92 @@ adaptive). Changes:
 there (an unknown answer type), and a hits / label criterion sent without
 `hint` echoes `"auto"` again.
 
+**References store every answer type and every mode — record schema 2**
+(ZT-603 phase 7a, storage — [§ References](#references), [§ The
+record](#the-record), [§ `PATCH /references/{reference_id}`](#patch-referencesreference_id)).
+Code only: no env var, no `models.yaml` change, no vLLM change, no
+payload-schema bump (`schema: 6` — an `/assess` payload is unchanged) and no
+result `schema_version` bump (it stays **3**). `make build classifier && make
+up classifier` (a recreate).
+
+**Before deploying, delete every existing reference.** A reference record is
+now schema 2, and a schema-1 record is not read, migrated or even detected —
+the new build would misread it. List them (`GET /references?limit=200`,
+paging with `offset`) and `DELETE /references/{id}` each — a `pending` one with
+`?force=true` (its queued creation job then fails as deleted), so no
+old-shape creation payload is left in the queue either. Re-create the ones
+still needed after the deploy: `POST /references`, then `PATCH … answers` for
+any answer key the creation job's own answer does not match.
+
+Breaking changes (tell the Operations Assistant owner; route-policy sends no
+references — unaffected):
+
+* **`POST /references` takes no answer key.** `breakdown` is removed — a 400
+  (*breakdown: Extra inputs are not permitted*; multipart: *Unknown form
+  field(s) ['breakdown']*). The creation job's observed answer IS the
+  expected one; set another with `PATCH /references/{id}` `answers` once the
+  reference is ready. A criterion with supplied `regions` is therefore still
+  answered by the creation job (one model call) — a breakdown and regions
+  used to cost none.
+* **`POST /references` accepts every criterion `/assess` accepts** and runs
+  each AS SENT: `options.mode` `fast` / `adaptive` (was the 400
+  `REFERENCE_REFUSES_READOUT_MODE`) and hits / label / value answers (was the
+  400 `REFERENCE_REFUSES_ANSWER`). The creation job forces the box loop on a
+  label yesno and a value too (as on a presence / auto rating) when no
+  regions were supplied; never on hits / choice / levels.
+* **`from_job` copies everything as the job ran it**: its criteria keep
+  `options.mode` / `options.escalate_below` (were dropped; only
+  `options.reference` is dropped), and every criterion takes the job's whole
+  result for the item — a fast readout's, an adaptive readout's that stood,
+  an errored unit's (were never copied: a `FROM_JOB_READOUT_NOT_COPIED`
+  warning, and the creation job re-scored them reasoned). A job with hits /
+  label / value criteria is no longer the 400 `FROM_JOB_ANSWER`.
+* **The record** (`GET /references/{id}` `record`, `record.json`): `schema` 2;
+  `guides_llm` → **`guides`**, now "the model answers it" (fast, adaptive and
+  typed criteria included — was "it can be guided"), and such a criterion now
+  gets a composite; `expected` `{score, verdict, reason, source}` →
+  **`{answer, verdict, score, reason, reason_source, source}`** — `answer` in
+  the type's own fields, `reason` null (was `""`) when nobody wrote one, and
+  null for a readout's service sentence and a text / cv / detector reason;
+  `observed` is the page's WHOLE result — the result's unit entry plus
+  `method` and `job_id` (was `{status, method, score, verdict, confidence,
+  reason, error, job_id?, unit}`: the unit is now `observed.detail.unit`);
+  each entry's keys in the order `input, slug, guides, composite, regions,
+  region_source, expected, observed, usable`.
+* **The summaries** (`GET /references`, `GET /references/{id}`):
+  `criteria[]` `guides_llm` → `guides`, plus `answer` (the expected answer in
+  its type's fields, or null).
+* **`PATCH /references/{id}`** gains `answers`, `regions` and `region_units`
+  (additive); its unknown-key 400 is reworded (*the editable fields are …; the
+  criteria and the page are fixed: a new question is a new reference*), and
+  its not-ready 409 names the fields sent (*… is pending; answers needs a
+  ready reference …*).
+* **The creation job's warnings**: *"you said PASS, the model scored …"* is
+  gone (no answer key on POST); *"… no expected answer — the pipeline returned
+  status …"* now ends *"; set one with PATCH /references/{id} answers"* (was
+  *"and no breakdown was supplied"*); the failed reference's error reads *no
+  criterion of this reference has an expected answer: the pipeline answered
+  none of them (and from_job supplied none) — …*.
+* **Guidance is unchanged** — still the reasoned rating's alone (7b extends
+  it): a rating is guided only by examples whose `expected.answer.type` is
+  `rating` (a stored hits / label / value example is never its example,
+  explicit or `auto`), and the fast / adaptive / typed refusals and
+  `detail.reference.note`s keep their wording. Every `/assess` request is
+  answered as before — every prompt, body and result pin passes unchanged —
+  except that a guided result's top-level `references.criteria[name].examples[]
+  .expected` echoes the stored expected answer, so it now carries `answer` and
+  `reason_source` (and `reason: null` where a schema-1 record had `""`).
+* **Removed** (`config.py`): `REFERENCE_REFUSES_READOUT_MODE`,
+  `REFERENCE_REFUSES_ANSWER`, `FROM_JOB_ANSWER`, `FROM_JOB_READOUT_NOT_COPIED`,
+  `FROM_JOB_RAN_AS`, `FROM_JOB_THEN_BREAKDOWN`, `FROM_JOB_THEN_RESCORED`.
+* **`bin/reference_box_assess.py`** creates its references with their region
+  only (one scoring call each) and sets their answer key with `PATCH …
+  answers`; `unit-tests/classifier/utility_bill_reference_report.py` likewise.
+
+**Rolling BACK**: delete the schema-2 references first (an older build
+cannot read them), then rebuild; a `POST /references` with a fast / adaptive or
+typed criterion is a 400 again there.
+
 ---
 
 ## Documents
@@ -1816,8 +1904,8 @@ result holds every page's unit:
 ```
 
 So every unit's own data reaches the result and the stored job, and a
-reference keeps the unit of each answer its creation observed
-(`record.criteria[name].observed.unit`,
+reference keeps the whole result its creation observed, unit included
+(`record.criteria[name].observed.detail.unit`,
 [§ `GET /references/{reference_id}`](#get-referencesreference_id)). Every
 level's point, its verdict (a text hits one through its `best_ratio`) and a
 label level's distribution can be computed again from `aggregate.units`
@@ -2555,8 +2643,10 @@ label's probability, and no criterion may depend on it
 
 A **reference** is a stored, reviewed example: ONE page — a JPEG/PNG/HEIC/HEIF/AVIF
 photo, an SVG, or one
-page of a PDF — with the criteria asked of it, the answer each one should get
-(`score`, `verdict`, `reason`) and where on the page the feature is. An
+page of a PDF — with the criteria asked of it, everything the model answered
+for each (`observed`), the answer each one should get (`expected`, the answer
+key — a rating's score, a hits count, a label, a value, with its verdict and
+reason) and where on the page the feature is. An
 `/assess` that lists references shows the vision model those examples **beside
 the candidate**, so the model knows what a criterion means HERE: a reference
 whose `has a house` was PASS (10) with the house boxed teaches "a house" by
@@ -2582,9 +2672,24 @@ to `cv` names that fall back to the llm (no OpenCV detector, `fallback`
 resolving to `llm`). A `text`, `detector` or OpenCV-answered `cv` criterion is
 not answered by the model, so `options.reference` on one is a 400: *references
 guide the vision model; this criterion is not answered by it*. A reference
-may still STORE criteria of any type — they are inherited by an `/assess` that
-lists it (below) — but only its llm-answered criteria with an expected answer
-are examples (`usable: true`), and only they get a composite image.
+STORES criteria of any type — they are inherited by an `/assess` that lists it
+(below) — but only the criteria the model answers (`guides: true`: `llm`, and
+a `cv` name answered by its llm fallback) with an expected answer are examples
+(`usable: true`), and only they get a composite image.
+
+**A reference stores every answer type and every mode** (ZT-603 phase 7a):
+`POST /references` takes every criterion `/assess` takes — a rating, a hits
+count, a label yesno / choice / levels, a value, in mode reasoned, fast or
+adaptive, any box mode — and its creation job runs each AS SENT; `from_job`
+copies a job's answer whatever answered it. **Guidance is still the reasoned
+rating's alone** (phase 7b extends it): a stored example guides a criterion
+only when the example's answer is a rating (`expected.answer.type: "rating"`)
+and the request criterion is a reasoned rating — a hits / label / value
+example never reaches a rating's prompt, its `auto` pool or its catalogue
+line, so it is no example for it (scored unguided, *no listed reference has
+a usable criterion named …*; an explicit `options.reference.criterion`
+naming it is a 400). A rating example recorded by a fast readout has no
+reason (its `expected.reason` is null), so its caption has no "why".
 
 **References guide the REASONED scoring call only.** A fast criterion
 (`options.mode: "fast"`, [§ Fast mode](#fast-mode--a-one-token-readout)) is
@@ -2594,22 +2699,16 @@ reasoning for an example to steer — and neither is an adaptive one
 which starts with that readout; its escalation is never guided either.
 Explicit and `auto` references skip both (no plan entry, never an `auto`
 target; their `detail.reference` is `applied: false` with a note saying
-why), and `options.reference` on one is a 400. Nor is a readout ever stored
-as a reference's expected answer: `POST /references` refuses explicit fast
-and adaptive criteria, and `from_job` (below) drops `options.mode` /
-`options.escalate_below` and re-scores such a criterion reasoned — unless
-the job's adaptive unit escalated, whose answer is a reasoned one.
+why), and `options.reference` on one is a 400.
 
 **References never guide a hits, label or value answer** (`options.answer` hits /
-label / value, [§ Answers](#answers--optionsanswer)), in any mode: a reference
-records reasoned 1-10 answers, and its expected answer becomes a caption in
-later prompts. Explicit and `auto` references skip such a criterion
+label / value, [§ Answers](#answers--optionsanswer)), in any mode, until
+phase 7b. Explicit and `auto` references skip such a criterion
 (`detail.reference.applied: false`, note *a label answer (options.answer) is
-not guided by references: a reference records reasoned 1-10 answers*),
-`options.reference` on one is a 400, `POST /references` refuses explicit
-hits / label / value criteria, and `from_job` without `criteria` on a job with such
-criteria is a 400 (below). Hits and label answers in references are a later
-phase. **A rating with its own pass block is guided**: every stored verdict
+not guided by references: a reference records reasoned 1-10 answers* — the
+note's wording is unchanged until 7b replaces it, though a reference now
+stores every answer type), and `options.reference` on one is a 400. **A
+rating with its own pass block is guided**: every stored verdict
 the model or the loop sees — an example's caption, its PASS / FAIL side
 (`polarity`, which `box_selection` follows) and the `auto` selection
 prompt's `'name' was VERDICT (score)` line — is re-judged from its stored
@@ -2627,9 +2726,10 @@ JSON, or multipart parsed into the same model (`api.reference_schemas.ReferenceR
   "page": 0,
   "criteria": [
     {"name": "has a house", "type": "llm", "options": {"hint": "presence"}},
-    {"name": "a roof", "type": "llm", "options": {"hint": "presence"}}
+    {"name": "a roof", "type": "llm", "options": {"hint": "presence"}},
+    {"name": "account number", "options": {"model": "qwen3.8-solo", "mode": "fast",
+                                           "answer": {"type": "value", "format": "text"}}}
   ],
-  "breakdown": {"has a house": {"score": 10, "reason": "a two-storey brick house"}},
   "regions": {"has a house": [{"box": [120, 80, 940, 700]}]},
   "region_units": "px",
   "title": "Brick house, front",
@@ -2643,15 +2743,14 @@ JSON, or multipart parsed into the same model (`api.reference_schemas.ReferenceR
 |---|---|
 | `document` + `page` | The example page: base64, URL (SSRF-checked, fetched at submit) or — refused — inline text. A JPEG/PNG/HEIC/HEIF/AVIF photo or an SVG (page `0`), or page `page` (0-based, default 0) of a PDF. `.txt` / `.docx` are a 400: a reference is shown to the model as an image |
 | `from_job` + `from_job_item` | **Instead of a document**: save item `from_job_item` (default 0) of a completed `/assess` job — see below |
-| `criteria` | The same `CriterionInput` list as `/assess` (the same cross-criterion rules). Required with `document`; with `from_job`, omitted means the job's own. `options.reference` is refused here — a reference's own criteria are never guided — and so is `options.mode: "fast"` or `"adaptive"`, and a hits, label or value `options.answer`: a reference records reasoned 1-10 answers (its expected answer becomes a caption in later prompts) — a rating with its own pass block is accepted. A criterion's `key` is stored with it and is how keyed `/assess` criteria find it ([§ matching order](#how-a-criterion-finds-its-examples--the-matching-order)); keys are **unique within a reference** (case-insensitive — a 400 naming both criteria), though they may repeat on `/assess` |
-| `breakdown` | `{name: {score, verdict?, reason?}}` — the answer key. `verdict` is optional and must be the score's (`score 3` with `verdict PASS` is a 400). A `score: false` criterion takes one like any other. A name left out is classified by the creation job |
-| `regions` | `{name: [{"box": [x1, y1, x2, y2]} \| {"polygon": [[x, y], …]}]}` — where. A name left out is **located** by the creation job; `[]` means **the whole page** is the example |
+| `criteria` | The same `CriterionInput` list as `/assess` — **every criterion it accepts** (any answer type, any `options.mode`, any box mode; the same cross-criterion rules and model rules). Required with `document`; with `from_job`, omitted means the job's own. The creation job runs each AS SENT and its answer becomes the expected answer — there is no answer key on POST: set one with [`PATCH … answers`](#patch-referencesreference_id) once the reference is ready. `options.reference` is refused here — a reference's own criteria are never guided. A criterion's `key` is stored with it and is how keyed `/assess` criteria find it ([§ matching order](#how-a-criterion-finds-its-examples--the-matching-order)); keys are **unique within a reference** (case-insensitive — a 400 naming both criteria), though they may repeat on `/assess` |
+| `regions` | `{name: [{"box": [x1, y1, x2, y2]} \| {"polygon": [[x, y], …]}]}` — where. A name left out is **located** by the creation job (when it can be); `[]` means **the whole page** is the example. A criterion with regions is still answered by the creation job — only its box loop is not forced |
 | `region_units` | `px` (default — ORIGINAL page pixels, after EXIF rotation; one pixel of overshoot is tolerated and clamped) \| `grid` (0–1000 on both axes; recommended for a PDF page, whose pixel size depends on `CLASSIFIER_PDF_RENDER_DPI`) |
 | `model` | Optional: the creation job's registry model (`GET /models`) — scoring, the box loop and the description. Must be a **vision** model (400 otherwise), and so must every criterion's own `options.model`: a reference is an image example. Default: the registry default |
-| `title` / `description` / `tags` | Catalogue metadata, the only editable part (`PATCH`). Title ≤ 120 characters; description ≤ `CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS` (500) — **omitted, it is generated** from the page by one model call when `CLASSIFIER_REFERENCE_DESCRIBE` is on; tags are lowercased, stripped and de-duplicated, at most 20 of ≤ 40 characters |
+| `title` / `description` / `tags` | Catalogue metadata, editable with `PATCH` (as are, once it is ready, each criterion's key, expected answer and regions). Title ≤ 120 characters; description ≤ `CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS` (500) — **omitted, it is generated** from the page by one model call when `CLASSIFIER_REFERENCE_DESCRIBE` is on; tags are lowercased, stripped and de-duplicated, at most 20 of ≤ 40 characters |
 
 Multipart: ONE `file` part, and the other keys as
-form fields — `criteria`, `breakdown` and `regions` holding JSON, `page` /
+form fields — `criteria` and `regions` holding JSON, `page` /
 `from_job_item` integers, `tags` a JSON array or repeated once per tag. A
 `text` field, a second file, or any unknown field is a 400.
 
@@ -2667,54 +2766,47 @@ a `text` criterion on the reference relies on OCR). The criteria are the job's
 `result.request.criteria`; a result without them is a 409 (*the result of
 job 'j' records no request (result.request.criteria), so from_job cannot read
 its criteria; send criteria explicitly, with the page as 'document'*), and so is
-one whose criteria do not validate on this container. Inherited criteria keep
-their `key`s; two of them sharing
-one is a 400 — send `criteria` explicitly to choose. They lose
-`options.reference`, `options.mode` and `options.escalate_below` (a
-reference's criteria are never guided, and it records reasoned answers).
+one whose criteria do not validate on this container. Inherited criteria are
+the job's **as it ran them** — every mode (`options.mode`,
+`options.escalate_below`), answer type and box loop — keeping their `key`s
+(two of them sharing one is a 400 — send `criteria` explicitly to choose) and
+losing only `options.reference` (a reference's criteria are never guided).
 Every criterion whose type, `score` and resolved options match the job's (a
 `key` is not compared — it changes how a reference is found, not the
 question; nor are `options.model`, `options.mode` and
-`options.escalate_below`, which change who answered and how) takes the job's answer on
-that item and its ACCEPTED regions there as supplied (`source: "pipeline"`,
-`observed.job_id`), so a reviewed job usually costs no model call at all; the
-caller's own `breakdown` / `regions` still win. **Except a criterion the job
-ran as a fast readout** (its `options.mode: "fast"` — so an errored readout,
-whose unit has an empty `detail`, too) **or adaptive without escalating**
-(its `options.mode: "adaptive"` and the unit's `detail.escalation.escalated`
-not `true` — the readout stood, or the unit errored): its answer and its
-observation are never copied — the reason is a service-written line, which
-would become a caption in later prompts — so the creation job scores that
-criterion reasoned, and a warning on the reference says so (*'X': job 'j'
-ran it as a fast readout …* / *ran it adaptive … and has no reasoned answer
-for it …*; send `breakdown[name]` to set it yourself). Its accepted regions
-are still copied — and so are a `boxes.mode: "fast"` loop's, exactly as a
-reasoned loop's: a fast box is a location like any other (it then guides
-later REASONED loops — a fast loop is never shown examples). An adaptive unit that escalated (and is `ok`) answered by
-the escalation model's reasoned call, and is copied like any reasoned answer.
-**A job with hits, label or value criteria** (`options.answer` hits / label / value) cannot
-hand its criteria down: `from_job` without `criteria` is a 400 (*job 'j' has
-hits / label / value criteria ['X'] (options.answer), and a reference records
-reasoned 1-10 answers; send criteria explicitly, without them*). With
-explicit `criteria` the job's hits and label answers are never copied — such
-a criterion and a rating one with the same name are different questions, as
-are two ratings with different pass blocks. A copied `expected.score` is the
-job's number as stored (a mean's or a text closeness's may be a decimal), and
-agrees with its verdict at the stored precision.
+`options.escalate_below`, which change who answered and how) takes the job's
+**whole result for that item** as its `observed` — whatever answered it: a
+reasoned call, a fast readout, an adaptive readout that stood or escalated, a
+hits / label / value answer, an errored unit — and the expected answer from it
+(`source: "pipeline"`; a readout's service-written reason stays in `observed`
+and the expected `reason` is null), plus its ACCEPTED regions there — a
+`boxes.mode: "fast"` loop's exactly as a reasoned loop's (it then guides later
+REASONED loops — a fast loop is never shown examples). The caller's own
+`regions` win over the job's. A criterion whose job answer AND regions are
+both there is not run again, so a reviewed, located job costs no model call
+at all; one with no answer (an errored unit) or no regions is run by the
+creation job as sent — the job's answer, when it has one, stays the
+reference's (the run then only locates it). With explicit `criteria`, a
+criterion and the job's of the same name that are different questions (a
+hits and a rating answer, two ratings with different pass blocks) take
+nothing from the job. A copied `expected.score` is the job's number as stored
+(a mean's or a text closeness's may be a decimal), and agrees with its verdict
+at the stored precision.
 
 **A reference criterion may carry `options.boxes`**, `mode: "fast"`
-included: the creation job then locates the regions it was not given with
-that loop, on the criterion's model — which for a fast loop needs a `fast`
-block (the request's `model` defaults to the registry default, `muse-glimmer`,
-which has none: a 400). `options.boxes` (its `mode` included) is part of the
-question's identity, so two references holding one criterion under different
-box modes conflict when inherited together.
+included: the creation job then runs that loop (as sent — with supplied
+regions too, whose regions win), on the criterion's model — which for a fast
+loop needs a `fast` block (the request's `model` defaults to the registry
+default, `muse-glimmer`, which has none: a 400). `options.boxes` (its `mode`
+included) is part of the question's identity, so two references holding one
+criterion under different box modes conflict when inherited together; a
+criterion's `options.mode` is not (`identity`).
 
 **Refused at submit**, nothing queued:
 
 | Status | When |
 |---|---|
-| 400 | Any malformed input — both or neither of `document` / `from_job`; `page` with `from_job` or `from_job_item` with `document`; `criteria` missing with `document`; a criterion rule; a top-level `mode` (JSON or a multipart field — as on `/assess`); an explicit criterion with `options.mode: "fast"` or `"adaptive"` (*options.mode 'fast' on ['X']: a reference records reasoned 1-10 answers …*) or with a hits, label or value `options.answer` (*options.answer hits / label / value on ['X']: a reference records reasoned 1-10 answers …*); `from_job` without `criteria` on a job with hits, label or value criteria; two criteria with the same `key` (case-insensitive — a `from_job`'s inherited criteria too); a verdict that disagrees with its score; a `breakdown` / `regions` key naming no criterion; a malformed box (`x1 < x2`, `y1 < y2`) or polygon (≥ 3 vertices); negative coordinates; grid coordinates past 1000; a pixel region outside the page; a `.txt` / `.docx`; a page the PDF does not have; a page image under the 32 × 32 floor; an item of `from_job` that does not exist or has no page image |
+| 400 | Any malformed input — both or neither of `document` / `from_job`; `page` with `from_job` or `from_job_item` with `document`; `criteria` missing with `document`; a criterion rule (the same model rules as `/assess`: fast / adaptive on a model without a `fast` block, …); `options.reference` on a criterion; a top-level `mode` (JSON or a multipart field — as on `/assess`); `breakdown` (an unknown key — POST takes no answer key); two criteria with the same `key` (case-insensitive — a `from_job`'s inherited criteria too); a `regions` key naming no criterion; a malformed box (`x1 < x2`, `y1 < y2`) or polygon (≥ 3 vertices); negative coordinates; grid coordinates past 1000; a pixel region outside the page; a `.txt` / `.docx`; a page the PDF does not have; a page image under the 32 × 32 floor; an item of `from_job` that does not exist or has no page image |
 | 404 | `from_job`: no such job |
 | 409 | `from_job`: the job is not a completed `/assess` job (still running, failed, or a reference job); its result records no `request`; its criteria do not validate on this container. **And** `CLASSIFIER_REFERENCE_MAX_COUNT` (500) references already exist |
 | 410 | `from_job`: the job's artifacts are gone — the TTL sweeper or a `DELETE` took the directory, or the byte cap dropped `p{item}.base.jpg` |
@@ -2727,46 +2819,95 @@ box modes conflict when inherited together.
 `GET /jobs` and writes an ordinary artifact directory while it lives. It:
 
 1. loads the page;
-2. drops the criteria the submit fully supplied — a breakdown AND a
-   `regions` key;
+2. drops only the criteria `from_job` fully supplied — the job's answer AND
+   regions (the job's, or the caller's; `[]` counts). Regions alone never drop
+   a criterion: its answer is what the run observes;
 3. strips `depends_on` from the rest, so every one is evaluated on the example
-   (the stored criteria keep theirs);
-4. forces the loop on presence / auto `llm` criteria that have no
-   supplied regions, so the example is located: a sent `options.boxes`
-   object is kept (a `boxes.mode: "fast"` criterion locates with the fast
-   loop), an unset one becomes `{}`;
+   (the stored criteria keep theirs); every other setting is **as sent** — a
+   fast criterion reads out, an adaptive one may escalate, a typed answer
+   answers in its type;
+4. forces the loop on criteria that can locate and have no supplied regions —
+   an `llm` rating under hint presence / auto, a label yesno, a value — so the
+   example is located: a sent `options.boxes` object is kept (a
+   `boxes.mode: "fast"` criterion locates with the fast loop), an unset one
+   becomes `{}`. Hits, choice and levels never locate (they refuse `boxes`);
+   the loop's own gate still decides (a yesno answered yes, a value found, a
+   rating at its `pass.min`);
 5. runs the pipeline on what is left;
-6. merges (`references.finalize`): **the caller beats the pipeline**. The
-   expected answer is the breakdown (`source: "caller"`), else the pipeline's
-   answer (`source: "pipeline"`); the regions are the supplied ones
+6. merges (`references.finalize`). **`observed`** is each criterion's WHOLE
+   result for the page — the result's unit entry for the item (status, score,
+   verdict, confidence, reason, error and its whole `detail`: `answer`,
+   `unit`, the confidence block, `mode`, `escalation`, …) plus the answering
+   `method` and the `job_id` — never edited (references are never swept, so a
+   corrected aggregate or judging formula can be applied later). A `from_job`
+   observation with an answer wins over the run's; an errored one is replaced
+   by the run's. **`expected`** is written from it (`source: "pipeline"`, the
+   [record](#the-record)); the regions are the supplied ones
    (`region_source: "caller"`, drawn with the `manual` stroke), else the
-   pipeline's ACCEPTED regions (`"pipeline"`), else `"whole_page"`. What the
-   pipeline itself answered is kept as `observed`, with its unit (`unit`, the
-   answer's `detail.unit` — kept so a corrected aggregate or judging formula
-   can be applied to the reference later; references are never swept).
-   Disagreement is a
-   **warning**, not a failure — *"'has a house': you said PASS, the model
-   scored the example 3 and located nothing"* — because the caller's review is
-   the answer key;
+   pipeline's ACCEPTED regions (`"pipeline"`), else `"whole_page"`. A
+   criterion with no answer (its unit errored) has `expected: null` and a
+   **warning** (*"… no expected answer — the pipeline returned status 'error'
+   …; set one with PATCH /references/{id} answers"*), and so does a PASS that
+   could have been located and was not (*"… no region was supplied or located,
+   so the whole page is the example"*);
 7. describes the page with one single-image call when no `description` was
    sent (a failure is a warning; the reference is readied without one);
 8. renders the files — `page.jpg` (original pixels), `working.jpg` (≤ 1000 px),
-   and one `c.<slug>.jpg` per usable criterion: the working image with that
-   criterion's regions drawn, the exact image an example shows the model,
-   rendered once and never re-derived;
+   and one `c.<slug>.jpg` per criterion the model answers: the working image
+   with that criterion's regions drawn, the exact image an example shows the
+   model;
 9. marks the reference `ready`.
 
 An exception marks it `failed` (`error` says why) — including the one hard
 failure of the merge: **no criterion ended with an expected answer**
-(nothing was supplied and every model call failed). A shutdown mid-job leaves
-it `pending` for the requeued job to finish; a `pending` reference whose job
-is gone, or finished without readying it, is failed at the next startup.
-After `ready` its content never changes — PATCH edits only `title`,
-`description` and `tags`, and the one exception inside the record: each
-criterion's `key` (`criteria_keys`), because a key changes how the reference
-is FOUND, not what it teaches — so a reference saved without keys can
-be keyed without being re-created. The answers, regions and page stay
-immutable; a new answer key is a new reference.
+(every model call failed and `from_job` supplied none). A shutdown mid-job
+leaves it `pending` for the requeued job to finish; a `pending` reference whose
+job is gone, or finished without readying it, is failed at the next startup.
+After `ready` its page and criteria never change. PATCH edits `title`,
+`description` and `tags`, and inside the record each criterion's `key`
+(`criteria_keys` — how the reference is FOUND), its expected answer
+(`answers` — the answer key) and its regions (`regions`, the composite drawn
+again) — [§ `PATCH /references/{reference_id}`](#patch-referencesreference_id).
+`observed` is never edited; a new question is a new reference.
+
+### The record
+
+`GET /references/{id}` `record` (and `record.json`), **schema 2**
+(`classifier.schemas.json` `$defs.reference_record`):
+
+```json
+{"schema": 2,
+ "page": {"kind": "image", "filename": "house.jpg", "page": 0, "geometry": {…}, "working": {…}},
+ "criteria": {
+   "has a house": {
+     "input": {"name": "has a house", "key": null, "type": "llm", …},
+     "slug": "has-a-house-3f1a", "guides": true, "composite": "c.has-a-house-3f1a.jpg",
+     "regions": [{"kind": "box", "points": [[120, 80], [940, 700]], …}],
+     "region_source": "caller",
+     "expected": {"answer": {"type": "rating", "score": 9}, "verdict": "PASS", "score": 9,
+                  "reason": "a two-storey brick house", "reason_source": "model",
+                  "source": "pipeline"},
+     "observed": {"job_id": "…", "method": "llm", "item": 0, "document": 0, "page": 0,
+                  "status": "ok", "score": 9, "verdict": "PASS", "confidence": 88,
+                  "reason": "a two-storey brick house", "detail": {…}, "error": null,
+                  "regions": 1, "text_layer": null},
+     "usable": true}},
+ "source": {"kind": "document", "job_id": null, "item": null, "page": 0},
+ "job_id": "…",
+ "warnings": []}
+```
+
+| Key | Meaning |
+|---|---|
+| `input` | The criterion as validated and stored — as sent: its mode, answer, box loop, `key` |
+| `guides` | Whether the model answers it (`llm`; a `cv` name answered by the llm fallback) — such a criterion has a `composite` |
+| `regions` / `region_source` | Where, in ORIGINAL page pixels — `caller` (POST or PATCH), `pipeline` (located), `whole_page` |
+| `expected` | The ANSWER KEY — what an example teaches — or null (no example). `answer` is the answer in its type's own fields: `{"type": "rating", "score"}`, `{"type": "hits", "count", "censored"}`, `{"type": "label", "kind", "label"}`, `{"type": "value", "format", "value", "found"}`; `verdict` / `score` under the criterion's OWN pass block, as recorded (null for a choice / levels without `pass.labels`); `reason` only when the model or the caller wrote it (`reason_source` `model` \| `caller` \| null — a readout's service sentence, and a text / cv / detector reason, stay in `observed`); `source` `pipeline` (observed) \| `caller` (PATCH) |
+| `observed` | The creation run's (or the `from_job` job's) whole result for the page — never edited; null when nothing ran |
+| `usable` | `guides` and an expected answer: the criterion is an example. Today only an example whose `expected.answer.type` is `rating` guides (a reasoned rating) |
+
+A schema-1 record (before ZT-603 phase 7a) is not read — delete those
+references before deploying ([§ Deploying this version](#deploying-this-version)).
 
 ### Using them — `references` on `/assess`
 
@@ -2809,7 +2950,10 @@ selected reference is the example). For each criterion with
 * **A key-less criterion matches by name** — a reference criterion that HAS
   a key included: a key adds a way to be found and takes none away.
 * **Only `usable` reference criteria are examples** — answered by the vision
-  model, with an expected answer (`usable: true` on the reference).
+  model, with an expected answer (`usable: true` on the reference) — and,
+  until phase 7b, only those whose expected answer is a rating
+  (`expected.answer.type: "rating"`): a stored hits, label or value example is
+  never a rating's.
 * **Finding nothing is a 400 under rule 1 only.** An
   `options.reference.criterion` that no listed reference has is a 400 — the
   caller named it. An unmatched key or name is not an error: that criterion
@@ -2834,12 +2978,12 @@ selected reference is the example). For each criterion with
   `references.criteria[name]` carries `matched_by` (`criterion` | `key` |
   `name`) and `matched`, the value it matched.
 
-Worked example — one reference, saved once:
+Worked example — one reference, saved once (and its answer key set with
+`PATCH … {"answers": {"is this square": {"score": 10}}}` once it is ready):
 
 ```json
 {"criteria": [{"name": "is this square", "key": "shape", "type": "llm",
                "options": {"hint": "presence"}}],
- "breakdown": {"is this square": {"score": 10}},
  "document": {"type": "base64", "data": "<base64>"}}
 ```
 
@@ -2873,7 +3017,8 @@ references is a 400 naming both; the merged list goes back through every
 request rule. A stored reference criterion never holds `options.reference`
 (its own criteria are never guided), so each inherited criterion references
 can guide gets `options.reference: {}` — the inherited request is guided with
-the defaults; the others (hits / label / value answers) stay unguided, and if none can
+the defaults; the others (hits / label / value answers, fast / adaptive
+criteria — inherited as stored, so a fast one runs fast) stay unguided, and if none can
 be guided the rebuilt request is refused (references with no guided
 criterion), inside the "the criteria inherited from the references are not a
 valid request" 400.
@@ -2883,7 +3028,7 @@ four default quality criteria apply.
 
 **`auto`.** Needs `criteria` (an omitted list is a 400 — there is nothing to
 match on). The **pool** is fixed at submit: ready references with a usable
-criterion that one of the request's criteria with `options.reference`
+rating criterion that one of the request's criteria with `options.reference`
 matches (by the
 same [matching order](#how-a-criterion-finds-its-examples--the-matching-order)
 — a keyed criterion admits references by key only), filtered by tags, newest
@@ -2891,7 +3036,7 @@ first, capped at `CLASSIFIER_REFERENCE_AUTO_POOL_MAX` (20; `pool_truncated`
 says when it cut).
 In the worker, each **item** makes ONE selection call — the candidate page as
 the one image, plus a text catalogue of the pool (id, title, description,
-tags, each usable criterion with its expected verdict and score) — answered
+tags, each usable rating criterion with its expected verdict and score) — answered
 with a ranked `{"matches": [{"id", "confidence", "reason"}]}`; ids outside
 the pool are dropped and confidences clamped 0–100. It is memoised per item
 and shared by every criterion on it, and it runs before a unit takes its slot.
@@ -3072,7 +3217,7 @@ the first attempt saves the retries (the hard amount-due pages fell from
 
 | Status | Rule |
 |---|---|
-| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits, label or value answer (`options.answer` — a reference records reasoned 1-10 answers); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
+| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits, label or value answer (`options.answer` — not guided until phase 7b, though a reference stores them); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
 | 409 | A listed reference is not `ready` (`pending` or `failed`) |
 
 ### Retention
@@ -4952,14 +5097,14 @@ without one keeps its first member's whole detail).
   `null` (`auto` on a rating, filled by `resolve()`); ANY `hint` — `auto`
   included — with a hits, label or value answer is a 400, and their
   `options_used` carries none.
-* **References never guide a hits, label or value answer** — a reference records
-  reasoned 1-10 answers. `options.reference` on one is a 400; with
-  `references` on the request it is answered unguided
-  (`detail.reference.applied: false`, note *a label answer (options.answer)
-  is not guided by references …*); `POST /references` refuses explicit hits /
-  label criteria, and `from_job` without `criteria` on a job with such
-  criteria is a 400 ([§ Creating one](#creating-one--post-references)). A
-  **rating with a pass block** is guided: each example's verdict — its
+* **References never guide a hits, label or value answer** — until phase 7b.
+  `options.reference` on one is a 400; with `references` on the request it is
+  answered unguided (`detail.reference.applied: false`, note *a label answer
+  (options.answer) is not guided by references …*). A reference STORES them
+  (ZT-603 phase 7a): `POST /references` runs a hits / label / value criterion as
+  sent and `from_job` copies its answer whole — `expected.answer` in the type's
+  own fields ([§ The record](#the-record)) — but such an example never guides a
+  rating. A **rating with a pass block** is guided: each example's verdict — its
   caption, its PASS / FAIL side (`polarity`, which `box_selection` follows)
   and the `auto` selection prompt's `'name' was VERDICT (score)` line — is
   re-judged from its stored score under the guided criterion's block.
@@ -6725,21 +6870,27 @@ Both can be one request — each criterion runs the loop its own way.
 criterion's expected answer is FAIL (score 1–3) and whose region outlines
 the thing that is NOT the feature. The usual way to get one is a job that
 went wrong: an `/assess` that boxed a temperature graph as the usage chart.
-Save that job's page as a reference and mark the criterion FAIL — its
-accepted box, on the look-alike, becomes the region:
+Save that job's page as a reference — its accepted box, on the look-alike,
+becomes the region —
 
 ```json
 {
   "from_job": "0f1e2d3c4b5a",
   "from_job_item": 0,
-  "breakdown": {"the monthly energy usage chart": {
-    "score": 1, "reason": "a bar graph of average daily temperature, not energy usage"}},
   "title": "Temperature graph — not the usage chart"
 }
 ```
 
-(With a `document` instead, send the criterion, a FAIL `breakdown` and a
-`regions` box around the look-alike yourself.) The reference criterion's
+then, once it is ready, mark the criterion FAIL with
+[`PATCH /references/{id}`](#patch-referencesreference_id):
+
+```json
+{"answers": {"the monthly energy usage chart": {
+  "score": 1, "reason": "a bar graph of average daily temperature, not energy usage"}}}
+```
+
+(With a `document` instead, send the criterion and a `regions` box around the
+look-alike yourself, then the same PATCH.) The reference criterion's
 hint must be **`presence`**: only there does FAIL mean "not there", so the
 outline can only be the look-alike. Under `quality` / `auto`, FAIL can mean
 "there, but bad" (an illegible signature), and the loop never shows such an
@@ -7573,12 +7724,14 @@ curl http://localhost:4001/v1/classifier/references \
   -H "Authorization: Bearer sk-1234" \
   -F "file=@house.jpg" \
   -F 'criteria=[{"name":"has a house","type":"llm","options":{"hint":"presence"}}]' \
-  -F 'breakdown={"has a house":{"score":10,"reason":"a two-storey brick house"}}' \
   -F 'regions={"has a house":[{"box":[120,80,940,700]}]}' \
   -F "title=Brick house, front" -F "tags=houses" -F "tags=exterior"
 ```
 
-From a reviewed job: `{"from_job": "abc123", "from_job_item": 0}` (JSON).
+From a reviewed job: `{"from_job": "abc123", "from_job_item": 0}` (JSON). There
+is no answer key on POST (a `breakdown` field is a 400): the creation job's
+answer is the expected one, and
+[`PATCH`](#patch-referencesreference_id) `answers` replaces it.
 
 ---
 
@@ -7588,9 +7741,10 @@ Summaries, newest first: `{"references": [...], "total", "limit", "offset"}`.
 Each summary is `reference_id`, `status`, `title`, `description`,
 `description_source` (`caller` | `model` | null), `tags`, `job_id`, `source`
 (`{kind: document | from_job, job_id, item}`), `error`, `created_at`,
-`updated_at`, and `criteria` — `[{name, key, type, guides_llm, usable,
-verdict, score, region_source}]` (`key` null when unset) — never the full
-record.
+`updated_at`, and `criteria` — `[{name, key, type, guides, usable, answer,
+verdict, score, region_source}]` (`key` null when unset; `answer` the expected
+answer in its type's own fields — a rating's score, a hits count, a label, a
+value — or null without one) — never the full record.
 
 | Param | Effect |
 |---|---|
@@ -7602,16 +7756,15 @@ record.
 
 ### `GET /references/{reference_id}`
 
-The summary plus `record` — the frozen per-criterion record (`input` — the
-criterion as validated, its `key` included; `slug`,
-`guides_llm`, `expected` `{score, verdict, reason, source}`, `observed`
-`{status, method, score, verdict, confidence, reason, error, job_id?, unit}` —
-`unit` the observed answer's `detail.unit` —, `regions` in page pixels,
-`region_source`, `composite`, `usable`), the page
-(`kind`, `filename`, `page`, `geometry`, `working`), `source`, the creation
-`job_id` and `warnings` — and `files`: `[{name, bytes, content_type, url}]`.
-`record` is null until the reference is ready. **404** for an unknown or
-malformed id.
+The summary plus `record` — the per-criterion record, schema 2 ([§ The
+record](#the-record): `input` — the criterion as validated and stored, its
+`key` included; `slug`, `guides`, `composite`, `regions` in page pixels,
+`region_source`, `expected` — the answer key `{answer, verdict, score, reason,
+reason_source, source}` or null —, `observed` — the page's whole result, never
+edited —, `usable`), the page (`kind`, `filename`, `page`, `geometry`,
+`working`), `source`, the creation `job_id` and `warnings` — and `files`:
+`[{name, bytes, content_type, url}]`. `record` is null until the reference is
+ready. **404** for an unknown or malformed id.
 
 ---
 
@@ -7627,34 +7780,84 @@ is not there (every file is written when the reference becomes ready).
 
 ### `PATCH /references/{reference_id}`
 
-`{"title"?, "description"?, "tags"?, "criteria_keys"?}` — the only editable
-fields; an explicit `null` clears a title or description (a set description
-becomes `description_source: "caller"`). Returns the full reference.
+`{"title"?, "description"?, "tags"?, "criteria_keys"?, "answers"?, "regions"?,
+"region_units"?}` — the editable fields; an explicit `null` clears a title or
+description (a set description becomes `description_source: "caller"`).
+Returns the full reference. The last four edit a **ready** reference's record
+(a 409 on a pending or failed one); everything is checked before anything is
+written, then ONE row update, then the files (the composites, `record.json`,
+`regions.json`) — a refused patch writes nothing. The criteria themselves and
+the page are fixed; `observed` is never edited.
 
 `criteria_keys` is `{criterion name: key | null}`: it sets (stripped, 1–200
 characters) or clears (`null`) each named criterion's `key` — the label keyed
 `/assess` criteria find it by
 ([§ matching order](#how-a-criterion-finds-its-examples--the-matching-order)).
-It is the one change a ready reference's record takes, because a key changes
-how the reference is found, not what it teaches: only `record.criteria[name].input.key`
-moves (and `record.json` with it); the answers, regions, composites and page
-stay byte-identical. Jobs already queued keep the examples their submit
-resolved.
+Only `record.criteria[name].input.key` moves (and `record.json` with it); the
+answers, regions, composites and page stay byte-identical.
+
+`answers` is `{criterion name: {<its answer field>, "reason"?} | null}` — each
+named criterion's new expected answer (the answer key), in the ONE field its
+answer type takes, validated against the REFERENCE criterion's own answer:
+
+| Its answer | Send | Validated | Stored `expected.answer` |
+|---|---|---|---|
+| rating | `{"score": 8}` | 1–10, a decimal allowed (stored on its verdict's side of each line) | `{"type": "rating", "score": 8}` |
+| hits | `{"count": 18}` | an integer 0–`CLASSIFIER_HITS_CAP` | `{"type": "hits", "count": 18, "censored": false}` |
+| label (yesno / choice / levels) | `{"label": "Utility bill", "reason": "PG&E statement"}` | one of its labels, compared as the answer compares them (`label_key`: case, spacing, brackets and quotes ignored) | `{"type": "label", "kind": "choice", "label": "utility bill"}` — in the criterion's own spelling |
+| value | `{"value": "12,345"}` / `{"value": null}` | its format's parser (the one a value answer uses): text kept, number a plain number (`1,200` → 1200), date `YYYY-MM-DD`; `null` = not on the page | `{"type": "value", "format": "number", "value": 12345, "found": true}` |
+
+The verdict and score are DERIVED under the reference criterion's own pass
+block, exactly as its evaluator judges (a rating's bands; a hits count against
+`pass.min`; a label PASS iff it is a pass label — none for a choice / levels
+without `pass.labels`; a value PASS when found); a `verdict` key is a 400.
+`reason` (≤ 1000 characters) is optional — it becomes the example's caption;
+without it the caption has no "why". The entry becomes `source: "caller"`
+(`reason_source: "caller"` with a reason, else null), and `usable` is
+recomputed. `null` instead of the object clears the expected answer: the
+criterion is then no example (`usable: false`).
 
 ```json
-{"criteria_keys": {"is this square": "shape", "has a house": null}}
+{"answers": {"has a house": {"score": 4, "reason": "only a shed"},
+             "panel count": {"count": 18},
+             "document kind": {"label": "Utility bill"},
+             "account number": {"value": "0042-1777-3"},
+             "meter reading": {"value": null},
+             "a roof": null}}
 ```
 
-**400** for an empty body, any other key ("only title, description, tags and
-criteria_keys are editable; a new answer key is a new reference"), an empty
-or `null` `criteria_keys`, a blank or over-long key, a name that is not one of
-the reference's criteria (the known ones listed), or keys that would no longer
-be unique within the reference (case-insensitive — the two criteria named;
-swapping two keys in one patch is fine). **409** for `criteria_keys` on a
-reference that is not `ready` (a pending one has no criteria yet), or one
-whose stored criterion no longer validates on this container. **404** for an
-unknown id. Through LiteLLM this needs `PATCH` in the `/v1/classifier`
-pass-through's `methods` (`ai/litellm/litellm_config.yaml`).
+`regions` is `{criterion name: [{"box": …} | {"polygon": …}] | []}` in
+`region_units` (`px`, the default — ORIGINAL page pixels — or `grid`, 0–1000;
+`region_units` only with `regions`): each named criterion's new outline, as
+on POST (`[]` = the whole page). Its `region_source` becomes `caller`
+(`whole_page` for `[]`), the regions are drawn with the `manual` stroke, its
+composite is drawn again from the stored `working.jpg` and `regions.json` is
+rewritten. A job already queued keeps the expected answers its submit resolved,
+but reads a composite when it runs — so it may be shown the new one.
+
+```json
+{"regions": {"has a house": [{"box": [100, 100, 500, 500]}]}, "region_units": "grid"}
+```
+
+**400** for an empty body, any other key (*… the editable fields are title,
+description, tags, criteria_keys, answers, regions (with region_units); the
+criteria and the page are fixed: a new question is a new reference*), an empty
+or `null` `criteria_keys` / `answers` / `regions`, `region_units` without
+`regions`, a blank or over-long key, a name that is not one of the reference's
+criteria (the known ones listed), keys that would no longer be unique within
+the reference (case-insensitive — the two criteria named; swapping two keys in
+one patch is fine); an answer with no answer field or two, a `verdict`, an
+unknown key, another type's field (*criterion 'X' answers a rating, which takes
+{"score": 1-10 (a decimal allowed), "reason"?}; got 'count'*), a score outside
+1–10, a count outside 0–`CLASSIFIER_HITS_CAP` or not an integer, a label it
+does not have (its labels listed), a value that does not parse as its format,
+an empty or over-long reason; a malformed region, one outside the page or grid
+coordinates past 1000. **409** for `criteria_keys` / `answers` / `regions` on a
+reference that is not `ready` (a pending one has no criteria yet), one whose
+stored criterion no longer validates on this container, or (`regions`) whose
+`working.jpg` is missing or unreadable. **404** for an unknown id. Through
+LiteLLM this needs `PATCH` in the `/v1/classifier` pass-through's `methods`
+(`ai/litellm/litellm_config.yaml`).
 
 ---
 

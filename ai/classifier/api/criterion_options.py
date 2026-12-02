@@ -1112,8 +1112,10 @@ def guided_by_references(type_: str, name: str, resolved: dict[str, Any]) -> boo
     readout has no reasoning for an example to steer, and an adaptive
     criterion starts with one (its escalation is never guided either), so
     neither is guided (the same precedent as a cv name an OpenCV detector
-    answers); nor is a hits, label or value answer (a reference records reasoned
-    1-10 answers)."""
+    answers); nor is a hits, label or value answer. A reference STORES every
+    criterion the model answers, any mode and answer type (ZT-603 phase 7a,
+    ``references.model.guides``); only a rating example guides, and only this
+    criterion (``references.model.rating_example``)."""
     return (answered_by_llm(type_, name, resolved) and not reads_out(type_, resolved)
             and not reports_answer(type_, resolved))
 

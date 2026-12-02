@@ -59,8 +59,8 @@ def _env_flag(name: str, default: str) -> bool:
 # — 7-10, 4-6, 1-3. A DEFINITION, not a knob: the same scale is written out as
 # text the model and the caller read — HINT_RUBRICS, the scoring and verify
 # prompts in llm/prompts.py (pinned by hash), FAST_RUBRICS / FAST_INSTRUCTION
-# (the readout's digits are this scale moved down by one), the BreakdownInput
-# descriptions (api/reference_schemas.py), classifier.schemas.json's score
+# (the readout's digits are this scale moved down by one), the AnswerPatch
+# score description (api/reference_schemas.py), classifier.schemas.json's score
 # bounds and API.md — and each CV detector's curve places its scores in these
 # bands (cv/features.py, cv/quality.py: the curve is the detector's own, only
 # its clamp to the scale reads these). Change all of them together. A clamp
@@ -1290,33 +1290,10 @@ ADAPTIVE_ESCALATION_UNAVAILABLE: str = (
     "available, point " + ESCALATION_MODEL_ENV + " at an available entry, or use mode "
     "'fast' or 'reasoned'"
 )
-# 400: POST /references with an explicit fast / adaptive criterion
-# (api/reference_schemas.py ReferenceRequest); {mode} and {names} filled in.
-REFERENCE_REFUSES_READOUT_MODE: str = (
-    "options.mode {mode!r} on {names}: a reference records reasoned 1-10 answers (its "
-    "expected answer becomes a later prompt's caption); drop options.mode or use 'reasoned'"
-)
-# A reference's warning when from_job does not copy a unit's answer and
-# observation (api/references.py _resolve_from_job): the job ran the
-# criterion fast, or adaptive and its readout stood (it did not escalate — or
-# the unit errored). {name}, {job_id}, {ran} (FROM_JOB_RAN_AS by mode) and
-# {then} (FROM_JOB_THEN_BREAKDOWN / FROM_JOB_THEN_RESCORED) filled in.
-FROM_JOB_READOUT_NOT_COPIED: str = (
-    "{name!r}: job {job_id!r} {ran}, which is never copied as an expected answer or an "
-    "observation — {then}"
-)
-FROM_JOB_RAN_AS: dict[str, str] = {
-    "fast": "ran it as a fast readout (options.mode 'fast')",
-    "adaptive": "ran it adaptive (options.mode 'adaptive') and has no reasoned answer for it "
-                "— the fast readout stood (it did not escalate) or the unit errored",
-}
-FROM_JOB_THEN_BREAKDOWN: str = "your breakdown is the answer"
-FROM_JOB_THEN_RESCORED: str = (
-    "the creation job scores it reasoned; send breakdown[{name!r}] to set it yourself"
-)
 # A fast result's `reason` (llm/confidence.py rate_readout): a readout writes
-# none, so the service writes the band probabilities. Never copied into a
-# reference's caption.
+# none, so the service writes the band probabilities. A reference keeps it in its
+# `observed` entry only — never as `expected.reason` (references/finalize.py
+# observed_expected), so it never becomes an example's caption.
 FAST_REASON: str = (
     "Fast readout (no reasoning): PASS {PASS:.2f}, MARGINAL {MARGINAL:.2f}, FAIL {FAIL:.2f}."
 )
@@ -1625,20 +1602,6 @@ ANSWER_READOUT_MARKER_SAME: str = (
     "criterion {name!r}: model {model!r}'s fast prompt removes its chat-template markers "
     "(fast.strip_markers) from the labels, and labels {a!r} and {b!r} are the same without "
     "them — rename one, or use mode 'reasoned'"
-)
-# 400: POST /references with an explicit hits, label or value criterion
-# (api/reference_schemas.py _shape); {names} filled in. A rating with a pass
-# block is accepted.
-REFERENCE_REFUSES_ANSWER: str = (
-    "options.answer hits / label / value on {names}: a reference records reasoned 1-10 answers "
-    "(its expected answer becomes a later prompt's caption); drop options.answer"
-)
-# 400: POST /references from_job (no explicit criteria) on a job with hits, label
-# or value criteria (api/references.py _resolve_from_job — the one seam a later
-# phase that lets references record those answers changes).
-FROM_JOB_ANSWER: str = (
-    "job {job_id!r} has hits / label / value criteria {names} (options.answer), and a reference "
-    "records reasoned 1-10 answers; send criteria explicitly, without them"
 )
 # 409: POST /references from_job on a completed job whose result records no
 # request — no result.request.criteria, which from_job reads the job's criteria
@@ -3160,16 +3123,126 @@ REFERENCE_DESCRIPTION_MAX_CHARS: int = max(
 # Code constants for references (not env knobs). The describe call's
 # completion budget is per model (models.yaml `max_tokens.describe`). Title /
 # tag bounds keep a catalogue line short. REFERENCE_REASON_MAX_CHARS is the
-# longest breakdown `reason` a caller may store (api/reference_schemas.py
-# BreakdownInput): it is pasted into the example's caption, so it is kept to
-# a few sentences. REFERENCE_JPEG_QUALITY is for page.jpg / working.jpg / the
-# composites: a composite is what the model will SEE as the example, so it is
-# kept higher than a preview.
+# longest `reason` a caller may store with an expected answer (PATCH
+# /references/{id} `answers` — api/reference_schemas.py AnswerPatch): it is
+# pasted into the example's caption, so it is kept to a few sentences.
+# REFERENCE_JPEG_QUALITY is for page.jpg / working.jpg / the composites: a
+# composite is what the model will SEE as the example, so it is kept higher
+# than a preview.
 REFERENCE_TITLE_MAX_CHARS: int = 120
 REFERENCE_MAX_TAGS: int = 20
 REFERENCE_TAG_MAX_CHARS: int = 40
 REFERENCE_REASON_MAX_CHARS: int = 1000
 REFERENCE_JPEG_QUALITY: int = 90
+
+# ── The reference record and its edits (references/finalize.py,
+#    api/reference_schemas.py, api/references.py) ───────────────────────────
+# A record's warnings (references/finalize.py merge). {name}, {status} and
+# {error} (" (<the unit's error>)" or "") filled in.
+REFERENCE_NO_EXPECTED: str = (
+    "{name!r}: no expected answer — the pipeline returned status {status!r}{error}; set one "
+    "with PATCH /references/{{id}} answers"
+)
+REFERENCE_WHOLE_PAGE: str = (
+    "{name!r}: no region was supplied or located, so the whole page is the example"
+)
+# The creation job's one hard failure (references/finalize.py ReferenceIncomplete): no
+# criterion ended with an expected answer. {why} is the warnings, joined.
+REFERENCE_INCOMPLETE: str = (
+    "no criterion of this reference has an expected answer: the pipeline answered none of "
+    "them (and from_job supplied none) — {why}"
+)
+REFERENCE_INCOMPLETE_SEE_JOB: str = "see the creation job"
+# 400s on a reference's regions, POST and PATCH alike (api/reference_schemas.py,
+# api/references.py _regions_px). {field} is "regions[<name>]" / "regions[<name>][<i>]".
+REFERENCE_REGION_GRID_RANGE: str = "{field}: grid coordinates run 0-{grid}"
+REFERENCE_REGION_OFF_PAGE: str = (
+    "{field} falls outside the {width}×{height} page (at {at}); pixel regions are in "
+    "ORIGINAL page pixels — use region_units 'grid' for 0-1000"
+)
+# PATCH /references/{id} (api/reference_schemas.py ReferencePatch / AnswerPatch,
+# api/references.py patch_reference). The editable fields, as the empty-patch and
+# unknown-key 400s name them.
+REFERENCE_PATCH_FIELDS: tuple[str, ...] = (
+    "title", "description", "tags", "criteria_keys", "answers", "regions",
+)
+REFERENCE_PATCH_EMPTY: str = "send at least one of " + ", ".join(
+    f"'{f}'" for f in REFERENCE_PATCH_FIELDS
+)
+REFERENCE_PATCH_UNKNOWN_KEY: str = (
+    " — the editable fields are " + ", ".join(REFERENCE_PATCH_FIELDS)
+    + " (with region_units); the criteria and the page are fixed: a new question is a new "
+    "reference"
+)
+# A map field sent as null, or empty ({field}: criteria_keys / answers / regions; {what}: what
+# a null value clears).
+REFERENCE_PATCH_MAP_NULL: str = (
+    "{field} is an object {{criterion name: …}}; null {what}, not the map"
+)
+REFERENCE_PATCH_MAP_EMPTY: str = "{field} is empty; name at least one criterion"
+REFERENCE_PATCH_NULL_CLEARS: dict[str, str] = {
+    "criteria_keys": "clears one criterion's key",
+    "answers": "clears one criterion's expected answer",
+    "regions": "is not a region list — [] means the whole page",
+}
+REFERENCE_PATCH_REGION_UNITS_ALONE: str = (
+    "region_units says what `regions` is in; send it with regions"
+)
+# 400: a name in criteria_keys / answers / regions that is not a criterion of the reference.
+REFERENCE_PATCH_NOT_CRITERIA: str = (
+    "{field} names {unknown}, which are not criteria of reference {id!r} (known: {known})"
+)
+# 409: criteria_keys / answers / regions on a reference that is not ready ({fields} the ones sent),
+# or whose stored criterion no longer validates on this container.
+REFERENCE_PATCH_NOT_READY: str = (
+    "reference {id!r} is {status}; {fields} needs a ready reference (its criteria are fixed "
+    "when it is ready)"
+)
+REFERENCE_PATCH_STALE_CRITERION: str = (
+    "reference {id!r}'s criterion {name!r} does not validate on this container ({why}); it "
+    "cannot be edited — save a new reference"
+)
+# 409: regions on a reference whose working image (working.jpg, what a composite is drawn on)
+# is missing or unreadable.
+REFERENCE_PATCH_NO_WORKING_IMAGE: str = (
+    "reference {id!r}'s working image (working.jpg) is missing or unreadable, so its "
+    "composites cannot be drawn again — save a new reference"
+)
+# answers: one entry is {<the answer's field>, "reason"?} — the field named by the reference
+# criterion's answer type (REFERENCE_PATCH_ANSWER_FIELD) — or null (clears it).
+REFERENCE_PATCH_ANSWER_FIELD: dict[str, str] = {
+    "rating": "score", "hits": "count", "label": "label", "value": "value",
+}
+# What each answer type takes, as its refusals end ("… takes {accepts}").
+REFERENCE_PATCH_ACCEPTS: dict[str, str] = {
+    "rating": f'{{"score": {SCORE_LO}-{SCORE_HI} (a decimal allowed), "reason"?}}',
+    "hits": f'{{"count": 0-{HITS_CAP}, "reason"?}}',
+    "label": '{"label": one of its labels, "reason"?}',
+    "value": '{"value": a value in its format, or null when it is not on the page, "reason"?}',
+}
+REFERENCE_PATCH_VERDICT: str = (
+    "'verdict' is never sent — it is derived from the answer under the criterion's own pass "
+    "block; send the answer alone"
+)
+REFERENCE_PATCH_ONE_ANSWER: str = (
+    "send exactly one answer field — score (a rating), count (hits), label or value — and "
+    "optionally reason; or null instead of the object to clear the expected answer (got {got})"
+)
+# What a criterion answers, as REFERENCE_PATCH_WRONG_FIELD names it ({kind} / {format} filled in).
+REFERENCE_PATCH_ANSWERS_WHAT: dict[str, str] = {
+    "rating": "a rating", "hits": "a hits count", "label": "a label ({kind})",
+    "value": "a value (format {format})",
+}
+REFERENCE_PATCH_WRONG_FIELD: str = (
+    "answers[{name!r}]: criterion {name!r} answers {what}, which takes {accepts}; got "
+    "{field!r}"
+)
+REFERENCE_PATCH_LABEL_UNKNOWN: str = (
+    "answers[{name!r}]: {label!r} is not one of its labels ({labels})"
+)
+REFERENCE_PATCH_VALUE_UNPARSED: str = (
+    "answers[{name!r}]: not a {format} value — {why}"
+)
 
 # ── options.reference as a caller reads it (api/criterion_options.py,
 #    api/schemas.py) ─────────────────────────────────────────────────────────

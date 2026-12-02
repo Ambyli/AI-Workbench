@@ -1,47 +1,71 @@
-"""The reference row, its id and file-name grammar, and what guides the llm.
+"""The reference row, its id and file-name grammar, and what the model answers.
 
     Reference            one row of ``reference_examples``: the editable
                          metadata (title, description, tags), where it came
                          from (a document page, or an /assess job's item), its
                          creation job, its status, and — once ready — the
-                         frozen ``record``.
+                         ``record``.
     new_reference_id()   ``r`` + 12 hex.
     is_reference_id()    the id grammar, checked before any lookup or path.
     composite_name()     ``c.<slug>.jpg`` — one criterion's example image.
     FILE_NAME_RE         every file a reference directory may hold; the files
                          route refuses anything else BEFORE touching the disk.
-    guides_llm()         whether a criterion is answered by the vision model
-                         (an ``llm`` criterion, or a ``cv`` name with no
-                         OpenCV detector whose fallback resolves to the llm) —
-                         the only criteria a reference is an example FOR.
+    guides()             whether the model answers a criterion (an ``llm``
+                         criterion — any answer type, any mode — or a ``cv``
+                         name with no OpenCV detector whose fallback resolves
+                         to the llm): the criteria a reference keeps an
+                         example image for.
+    rating_example()     whether a record entry can guide a RATING today — the
+                         one fit rule phase 7a applies (only a rating example
+                         ever reaches a rating prompt).
 
 Statuses: ``pending`` (its creation job has not finished), ``ready`` (the
-record is frozen and usable), ``failed`` (``error`` says why). A pending
+record is written and usable), ``failed`` (``error`` says why). A pending
 reference whose job is gone is reconciled to failed at startup
 (``references.store.reconcile``).
 
-The record, once ready::
+The record, once ready (``RECORD_SCHEMA`` 2 — a schema-1 record is not read;
+API.md § Deploying this version says to delete them first)::
 
-    {"schema": 1,
+    {"schema": 2,
      "page": {"kind", "filename", "page", "geometry", "working"},
-     "criteria": {name: {"input", "slug", "guides_llm", "expected",
-                         "observed", "regions", "region_source",
-                         "composite", "usable"}},
-     "source": {"kind": "document" | "from_job", "job_id", "item"},
+     "criteria": {name: {"input", "slug", "guides", "composite", "regions",
+                         "region_source", "expected", "observed", "usable"}},
+     "source": {"kind": "document" | "from_job", "job_id", "item", "page"},
+     "job_id": the creation job,
      "warnings": [...]}
 
-``input`` is the criterion as validated (``CriterionInput.model_dump``) —
-including its ``key``, the label ``references.resolve`` matches keyed
-criteria by; ``key`` is optional, and a criterion without one is matched by
-name. ``input.key`` is the ONE part of a ready record that changes: PATCH
-``criteria_keys`` sets or clears it, since a key changes how the reference is
-found, not what it teaches.
+``input`` is the criterion as validated (``CriterionInput.model_dump``) — as
+sent: its mode, answer, box loop and ``key`` (the label ``references.resolve``
+matches keyed criteria by; optional — a criterion without one is matched by
+name). ``guides`` is whether the model answers it (:func:`guides`) — such a
+criterion has a ``composite``.
 
-``expected`` is ``{score, verdict, reason, source: caller | pipeline}`` (None
-when nothing answered it); ``observed``
-is what the pipeline itself answered (None when the caller supplied
-everything and it did not run); ``regions`` are in ORIGINAL page pixels;
-``region_source`` is ``caller`` | ``pipeline`` | ``whole_page``.
+``expected`` is the ANSWER KEY — what an example teaches — or None (no
+example)::
+
+    {"answer": {"type": "rating", "score"}
+             | {"type": "hits", "count", "censored"}
+             | {"type": "label", "kind", "label"}
+             | {"type": "value", "format", "value", "found"},
+     "verdict": PASS | MARGINAL | FAIL | None,   # under the criterion's own pass block
+     "score": 1-10 | None,
+     "reason": str | None, "reason_source": "model" | "caller" | None,
+     "source": "pipeline" | "caller"}
+
+written from the observed answer at creation (``references.finalize``,
+``source: "pipeline"``) and replaced by ``PATCH answers`` (``source:
+"caller"``). ``observed`` is the creation run's (or the ``from_job`` job's)
+WHOLE result for the page — the result's unit entry for the item (status,
+score, verdict, confidence, reason, error, its whole ``detail``, …) plus the
+answering ``method`` and the ``job_id`` — never edited; None when nothing ran.
+``usable`` is ``guides`` and an expected answer. ``regions`` are in ORIGINAL
+page pixels; ``region_source`` is ``caller`` | ``pipeline`` | ``whole_page``.
+
+What a ready record's PATCH changes (``api.references.patch_reference``):
+``input.key`` (``criteria_keys`` — how the reference is found), ``expected``
+and ``usable`` (``answers``), and ``regions`` / ``region_source`` with the
+composite drawn again (``regions``). The criteria and the page never change.
 
 Process flow position: the bottom of the references package — imported by
 every other module in it and by ``api.references``.
@@ -58,7 +82,7 @@ from common.vision import slugify_criterion
 
 from api.schemas import CriterionInput
 
-RECORD_SCHEMA = 1
+RECORD_SCHEMA = 2
 
 STATUSES: tuple[str, ...] = ("pending", "ready", "failed")
 
@@ -98,19 +122,30 @@ def file_url(reference_id: str, name: str) -> str:
     return f"/references/{reference_id}/files/{name}"
 
 
-def guides_llm(c: CriterionInput) -> bool:
-    """True when the vision model answers ``c`` — the only kind of criterion a
-    reference is a worked example for.
+def guides(c: CriterionInput) -> bool:
+    """True when the model answers ``c`` — the criteria a reference is a worked example for,
+    and keeps a composite for.
 
-    ``llm`` always; ``cv`` only when no OpenCV detector matches the name and
-    the resolved fallback is the llm (the fallback's answer has the llm
-    shape). ``text`` / ``detector`` / an OpenCV-answered ``cv`` never — the
-    model is not what scores them, so an example cannot steer them — nor an
-    ``options.mode: "fast"`` or ``"adaptive"`` criterion (a readout has no
-    reasoning to steer; POST /references refuses one, and ``from_job`` drops
-    the mode).
+    ``llm`` always — every answer type, every mode (a fast readout's answer is an example
+    like any other); ``cv`` only when no OpenCV detector matches the name and the resolved
+    fallback is the llm (the fallback's answer has the llm shape). ``text`` / ``detector`` /
+    an OpenCV-answered ``cv`` never — the model is not what answers them, so an example
+    cannot steer them. Whether a request criterion CAN be guided today is
+    ``CriterionInput.guided_by_llm`` (a reasoned rating); which stored examples fit it is
+    :func:`rating_example`.
     """
-    return c.guided_by_llm()  # api.criterion_options.guided_by_references — one rule
+    return c.answered_by_model()
+
+
+def rating_example(entry: dict[str, Any]) -> bool:
+    """Whether a record ``entry`` can guide a RATING: usable, and its expected answer a
+    rating (``expected.answer.type``). Phase 7a's one fit rule — the only guidance there is
+    guides a reasoned rating, and a hits / label / value example (stored since 7a) never
+    reaches its prompt, its ``auto`` catalogue line or its pool."""
+    if not entry.get("usable"):
+        return False
+    answer = (entry.get("expected") or {}).get("answer") or {}
+    return answer.get("type") == "rating"
 
 
 @dataclass
@@ -133,9 +168,11 @@ class Reference:
     record: Optional[dict[str, Any]] = None
 
     def criteria_summary(self) -> list[dict[str, Any]]:
-        """``[{name, key, type, expected verdict / score, region_source,
-        guides_llm}]`` — what the list endpoint (and, later, the ``auto``
-        catalogue) shows without the full record. ``key`` is None when unset."""
+        """``[{name, key, type, guides, usable, answer, verdict, score, region_source}]`` —
+        what the list endpoint shows without the full record: each criterion's expected
+        answer in its type's own fields (``answer``: a rating's score, a hits count, a
+        label, a value and whether it was found — None without an expected answer) and its
+        verdict and score. ``key`` is None when unset."""
         entries = ((self.record or {}).get("criteria") or {})
         out = []
         for name, entry in entries.items():
@@ -144,8 +181,9 @@ class Reference:
                 "name": name,
                 "key": (entry.get("input") or {}).get("key"),
                 "type": (entry.get("input") or {}).get("type"),
-                "guides_llm": bool(entry.get("guides_llm")),
+                "guides": bool(entry.get("guides")),
                 "usable": bool(entry.get("usable")),
+                "answer": expected.get("answer"),
                 "verdict": expected.get("verdict"),
                 "score": expected.get("score"),
                 "region_source": entry.get("region_source"),

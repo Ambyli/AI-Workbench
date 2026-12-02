@@ -448,8 +448,10 @@ class JobReferences:
         guided: an empty guide whose note says so
         (``config.FAST_NOT_GUIDED_NOTE`` / ``ADAPTIVE_NOT_GUIDED_NOTE``), so
         its ``detail.reference`` reads ``applied: false`` with the reason. So
-        is a hits or label answer (``options.answer``; a reference records reasoned
-        1-10 answers — ``config.ANSWER_NOT_GUIDED_NOTE``), reasoned too."""
+        is a hits, label or value answer (``options.answer`` —
+        ``config.ANSWER_NOT_GUIDED_NOTE``), reasoned too: references store every
+        answer type since ZT-603 phase 7a, but only a reasoned rating is guided
+        (phase 7b lifts these notes; their wording is unchanged until then)."""
         if c.answered_by_model() and c.reads_out():
             note = ADAPTIVE_NOT_GUIDED_NOTE if c.is_adaptive() else FAST_NOT_GUIDED_NOTE
             return CriterionGuide(c.name, self.mode, self._options(c), [], note=note)

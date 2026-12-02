@@ -52,8 +52,10 @@ Pinned here:
     reasoned choice (kind ``answer``), number codes and their cap, the box
     gate (a yesno answered yes, never a score), adaptive (stands, escalates
     to ``escalate_answer/``, keeps a verdict-less signal, a failed escalation,
-    the per-type threshold), references (never guided; POST /references and
-    ``from_job`` refuse typed criteria).
+    the per-type threshold), references (never guided; ZT-603 phase 7a: POST
+    /references accepts typed criteria and ``from_job`` copies a typed answer whole —
+    a reasoned choice, a fast yes / no, its readout's sentence never the expected
+    reason).
   * **Aggregation** — judged any / worst = max / min by score (a stored 0.5
     fails), a mean mixes and is never MARGINAL (vote shares for stated
     members), verdict-less levels order, a verdict-less choice's mean, the
@@ -1970,17 +1972,20 @@ def test_a_typed_answer_in_a_request_with_references_is_unguided(e2e, monkeypatc
     assert reference["applied"] is False and reference["note"] == guide.note
 
 
-def test_post_references_refuses_explicit_typed_criteria(checked_in):
+def test_post_references_accepts_explicit_typed_criteria(checked_in):
+    """ZT-603 phase 7a: a reference stores every answer type (its creation job runs each as
+    sent); ``options.reference`` on one is still refused there — a reference's criteria are
+    never guided."""
     import base64
 
     from api.reference_schemas import ReferenceRequest
 
-    with pytest.raises(ValidationError) as info:
-        ReferenceRequest.model_validate({
-            "document": {"type": "base64", "data": base64.b64encode(_png()).decode()},
-            "criteria": [{"name": "x", "options": {"answer": {"type": "label", "kind": "yesno"}}}, {"name": "y"}],
-        })
-    assert config.REFERENCE_REFUSES_ANSWER.format(names=["x"]) in str(info.value)
+    doc = {"type": "base64", "data": base64.b64encode(_png()).decode()}
+    request = ReferenceRequest.model_validate({"document": doc, "criteria": [
+        {"name": "x", "options": {"answer": {"type": "label", "kind": "yesno"}}},
+        {"name": "c", "options": {"answer": _choice_answer(UTILITY_LABELS, ["permit"])}},
+        {"name": "y"}]})
+    assert [c.answer_type() for c in request.criteria] == ["label", "label", "rating"]
 
 
 @pytest.fixture(scope="module")
@@ -1993,27 +1998,54 @@ def client(need_postgres):
         yield c
 
 
-def test_from_job_refuses_a_job_with_typed_criteria(client, monkeypatch):
+def test_from_job_copies_a_typed_answer_whole(client, monkeypatch):
+    """ZT-603 phase 7a: ``from_job`` inherits typed criteria as the job ran them and copies each
+    unit's whole result as ``observed`` — a reasoned choice (its reason the model's) and a fast
+    yes / no (its readout's sentence left in observed) — with the answer key in each type's
+    fields; with every answer and region there, no model call."""
     import base64
 
     from test_fast_mode import _wait
 
     previous = llm_models.use_registry(load_registry(env={}))
     try:
-        monkeypatch.setattr(llm_client, "_send", Typed())
+        model = Typed(tops={"fastq": {"yes": 0.9, "no": 0.1}})
+        monkeypatch.setattr(llm_client, "_send", model)
         doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"), "filename": "p.png"}
         r = client.post("/assess", json={"document": doc, "criteria": [
             {"name": "kind", "options": {"answer": _choice_answer(UTILITY_LABELS, ["utility bill"])}},
+            {"name": "fastq", "options": {"model": "qwen3.8-solo", "mode": "fast",
+                                          "answer": {"type": "label", "kind": "yesno"}}},
             {"name": "plain"}]})
         assert r.status_code == 202, r.text
         job = _wait(client, f"/jobs/{r.json()['job_id']}", ("completed", "failed"), "phase")
         assert job["phase"] == "completed", job
+        per = job["result"]["assessment"]["per_criterion_scores"]
         stored = {c["name"]: c for c in job["result"]["request"]["criteria"]}
         assert stored["kind"]["options"]["answer"]["pass"] == {"labels": ["utility bill"]}
-        assert stored["plain"]["options"]["answer"] is None
-        r = client.post("/references", json={"from_job": job["job_id"], "description": "x"})
-        assert r.status_code == 400, r.text
-        assert r.json()["detail"] == config.FROM_JOB_ANSWER.format(job_id=job["job_id"], names=["kind"])
+
+        model.calls.clear()
+        r = client.post("/references", json={"from_job": job["job_id"], "description": "x",
+                                             "regions": {"kind": [], "fastq": [], "plain": []}})
+        assert r.status_code == 202, r.text
+        ref = _wait(client, f"/references/{r.json()['reference_id']}", ("ready", "failed"), "status")
+        assert ref["status"] == "ready", ref
+        entries = ref["record"]["criteria"]
+        for name in ("kind", "fastq", "plain"):
+            unit = next(u for u in per[name]["items"] if u["item"] == 0)
+            assert entries[name]["observed"] == {"job_id": job["job_id"], "method": "llm", **unit}
+            assert entries[name]["usable"] is True
+        assert entries["fastq"]["input"]["options"]["mode"] == "fast"
+        assert entries["kind"]["expected"] == {
+            "answer": {"type": "label", "kind": "choice", "label": "utility bill"},
+            "verdict": "PASS", "score": 10, "reason": "I read it.", "reason_source": "model",
+            "source": "pipeline"}
+        assert entries["fastq"]["expected"] == {
+            "answer": {"type": "label", "kind": "yesno", "label": "yes"}, "verdict": "PASS",
+            "score": 10, "reason": None, "reason_source": None, "source": "pipeline"}
+        assert entries["fastq"]["observed"]["detail"]["mode"] == "fast"
+        assert entries["plain"]["expected"]["answer"] == {"type": "rating", "score": 8}
+        assert model.calls == []
     finally:
         llm_models.use_registry(previous)
 

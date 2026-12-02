@@ -3,9 +3,10 @@
 Same harness as test_references_api.py — the app in-process through
 TestClient, its real queue and stores on the session temp directory, the
 model scripted at ``llm.client._send`` (so every call takes a real slot of
-its model's ``max_concurrent`` limit). References are created fully supplied (a
-breakdown and regions for every criterion, and a description), so building
-one costs no model call and the fake model only ever sees /assess traffic.
+its model's ``max_concurrent`` limit). References are created with regions for
+every criterion and a description, their creation job answered by a model of
+its own (``_reference``), then given their answer key with ``PATCH answers``
+— so the test's fake model only ever sees /assess traffic.
 
 Every criterion a test expects guided carries ``options.reference`` (``_guided``
 gives it ``{}``): a criterion is guided by the request's references only with
@@ -64,6 +65,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import pathlib
+import re
 import time
 
 import httpx
@@ -72,6 +75,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 HOUSE = "has a house"
+# A reasoned label prompt's listed labels ('  - "yes"').
+_LISTED = re.compile(r'^  - "(.*?)"', re.MULTILINE)
 GOOD_BOX = [100, 200, 300, 400]     # grid; on 400×300 → x 40-120, y 60-120
 
 
@@ -148,6 +153,10 @@ class FakeModel:
                  "reason": "same kind of thing"}
                 for i in ids if self.select_conf.get(i, self.select_default) is not None
             ]}
+        elif '"answer": "..."' in FakeModel.texts(prompt)[-1]:
+            # A reasoned label answer (a reference's typed criterion): its first listed label.
+            first = _LISTED.search(FakeModel.texts(prompt)[-1])
+            body = {"answer": first.group(1), "confidence": 70, "reason": "read it"}
         else:
             text = json.dumps(prompt)
             score = self.default
@@ -205,25 +214,39 @@ def _wait(client, path: str, done, timeout=20.0) -> dict:
 
 
 def _reference(client, *, criteria=None, score=10, reason="a two-storey house",
-               regions=None, tags=None) -> str:
-    """A ready reference, fully supplied — no model call."""
+               regions=None, tags=None, document=None, page=None) -> str:
+    """A ready reference whose every llm criterion's answer key is ``score`` with ``reason``.
+
+    POST takes no answer key: the creation job scores each criterion (on a FakeModel of its
+    own, so the test's ``model`` never sees it — every criterion has regions, so no box loop,
+    and a description, so no describe call), then ``PATCH answers`` sets the answer key."""
+    from llm import client as llm_client
+
     criteria = criteria or [_house()]
     body = {
-        "document": _doc(),
+        "document": document or _doc(),
         "criteria": criteria,
-        "breakdown": {c["name"]: {"score": score, "reason": reason}
-                      for c in criteria if c.get("score", True)},
         "regions": {c["name"]: ([{"box": [40, 60, 120, 120]}] if regions is None else regions)
                     for c in criteria},
         "description": "given",
         "tags": tags or [],
     }
-    r = client.post("/references", json=body)
-    assert r.status_code == 202, r.text
-    rid = r.json()["reference_id"]
-    ref = _wait(client, f"/references/{rid}", lambda b: b.get("status") != "pending")
-    assert ref["status"] == "ready", ref
-    _wait(client, f"/jobs/{ref['job_id']}", lambda b: b.get("phase") == "completed")
+    if page is not None:
+        body["page"] = page
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(llm_client, "_send", FakeModel())
+        r = client.post("/references", json=body)
+        assert r.status_code == 202, r.text
+        rid = r.json()["reference_id"]
+        ref = _wait(client, f"/references/{rid}", lambda b: b.get("status") != "pending")
+        assert ref["status"] == "ready", ref
+        _wait(client, f"/jobs/{ref['job_id']}", lambda b: b.get("phase") == "completed")
+    answers = {c["name"]: {"score": score, "reason": reason}
+               for c in criteria if c.get("type", "llm") == "llm"
+               and ((c.get("options") or {}).get("answer") or {}).get("type", "rating") == "rating"}
+    if answers:
+        r = client.patch(f"/references/{rid}", json={"answers": answers})
+        assert r.status_code == 200, r.text
     return rid
 
 
@@ -1426,10 +1449,43 @@ def test_auto_selects_only_for_the_criteria_that_use_references(client, model, a
 def test_inheriting_only_unguidable_criteria_is_refused(client, model):
     from config import REFERENCES_UNUSED
 
+    # A text criterion is answered by the text layer: a PDF page that has one.
+    raw = (pathlib.Path(__file__).resolve().parent / "documents" / "invoice_two_page.pdf").read_bytes()
     rid = _reference(client, criteria=[{"name": "Net 30", "type": "text"}],
-                     reason="a text-only reference")
+                     reason="a text-only reference", page=1,
+                     document={"type": "base64", "data": base64.b64encode(raw).decode(),
+                               "filename": "two.pdf"})
     detail = _refuse(client, {"references": [rid]})
     assert "the criteria inherited from the references are not a valid request" in detail
     assert REFERENCES_UNUSED in detail
     assert model.calls == []
+    assert client.delete(f"/references/{rid}").status_code == 204
+
+
+# ---------------------------------------------------------------------------
+# ZT-603 phase 7a: a reference stores every answer type; a rating is guided by
+# rating examples only
+# ---------------------------------------------------------------------------
+
+
+def test_a_stored_typed_example_never_guides_a_rating(client, model):
+    """A reference may hold a yes / no example (stored, usable) under a rating criterion's
+    name: the rating is scored unguided — no example, one image, the no-example note — and an
+    explicit ``options.reference.criterion`` naming it is a 400."""
+    rid = _reference(client, criteria=[{"name": HOUSE, "type": "llm", "options": {
+        "answer": {"type": "label", "kind": "yesno"}}}], regions=[])
+    entry = client.get(f"/references/{rid}").json()["record"]["criteria"][HOUSE]
+    assert entry["usable"] is True
+    assert entry["expected"]["answer"] == {"type": "label", "kind": "yesno", "label": "yes"}
+
+    job = _assess(client, {"criteria": [_guided()], "references": [rid]})
+    reference = _entry(job)["detail"]["reference"]
+    assert reference["applied"] is False
+    assert reference["note"] == f"no listed reference has a usable criterion named {HOUSE!r}"
+    assert [FakeModel.images(p) for p in model.scoring()] == [1]
+    assert job["result"]["references"]["criteria"][HOUSE]["examples"] == []
+
+    detail = _refuse(client, {"criteria": [_house(reference={"criterion": HOUSE})],
+                              "references": [rid]})
+    assert "is not a usable criterion" in detail
     assert client.delete(f"/references/{rid}").status_code == 204

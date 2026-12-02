@@ -130,31 +130,37 @@ def test_a_reference_form_carries_no_page_content():
         assert "customer" not in form[field] and "0042" not in form[field]
     assert form["title"] == f"zt527 e2e reference {rba.page_id(spec.page)} fail"
     assert json.loads(form["tags"]) == ["zt527-e2e"]
-    assert json.loads(form["breakdown"]) == {USAGE: {"score": 1, "reason": rba.REASONS["fail"]}}
-    # The scored copy of the locate criterion — never options.reference.
+    # POST takes no answer key: it is PATCHed once the reference is ready.
+    assert "breakdown" not in form
+    assert rba.reference_answers(spec) == {
+        "answers": {USAGE: {"score": 1, "reason": rba.REASONS["fail"]}}}
+    # The scored copy of the locate criterion — never options.reference, and no box loop
+    # (its region is given).
     assert json.loads(form["criteria"]) == [{
         "name": USAGE, "type": "llm", "score": True, "key": "usage_history",
-        "options": {"hint": "presence", "boxes": {}}}]
+        "options": {"hint": "presence"}}]
     # The region held inside the page.
     assert json.loads(form["regions"]) == {USAGE: [{"box": [0.0, 10.0, 800.0, 30.0]}]}
     assert form["region_units"] == "px"
-    passed = rba.reference_form(rba.RefSpec("x.jpg", AMOUNT, "pass", BOX), None, (100, 100))
-    assert json.loads(passed["breakdown"])[AMOUNT]["score"] == 10
-    assert "key" not in json.loads(passed["criteria"])[0]
+    passed = rba.RefSpec("x.jpg", AMOUNT, "pass", BOX)
+    assert rba.reference_answers(passed)["answers"][AMOUNT]["score"] == 10
+    assert "key" not in json.loads(rba.reference_form(passed, None, (100, 100))["criteria"])[0]
 
 
 def test_the_form_validates_as_a_reference_request():
-    from api.reference_schemas import ReferenceRequest
+    from api.reference_schemas import ReferencePatch, ReferenceRequest
 
-    form = rba.reference_form(rba.RefSpec("x.jpg", AMOUNT, "pass", BOX), "amount_due_figure",
-                              (100, 100))
-    body = {k: json.loads(v) if k in ("criteria", "breakdown", "regions", "tags") else v
+    spec = rba.RefSpec("x.jpg", AMOUNT, "pass", BOX)
+    form = rba.reference_form(spec, "amount_due_figure", (100, 100))
+    body = {k: json.loads(v) if k in ("criteria", "regions", "tags") else v
             for k, v in form.items()}
     request = ReferenceRequest.model_validate({**body, "document": {
         "type": "base64", "data": "aGVsbG8="}})
     (criterion,) = request.criteria
     assert criterion.key == "amount_due_figure" and criterion.score is True
-    assert request.breakdown[AMOUNT].verdict == "PASS"
+    assert criterion.resolved_options()["boxes"] is None
+    patch = ReferencePatch.model_validate(rba.reference_answers(spec))
+    assert patch.answers[AMOUNT].score == 10 and patch.answers[AMOUNT].field() == "score"
 
 
 def test_image_size_follows_exif_rotation():
@@ -961,6 +967,16 @@ def e2e(tmp_path, monkeypatch, client):
                       encoding="utf-8")
     model = PageModel()
     monkeypatch.setattr(llm_client, "_send", model)
+    # Each PATCH the run sends: (path, body, status).
+    patches: list[tuple[str, dict, int]] = []
+    patch = client.patch
+
+    def spy(path, **kwargs):
+        response = patch(path, **kwargs)
+        patches.append((path, kwargs.get("json"), response.status_code))
+        return response
+
+    monkeypatch.setattr(client, "patch", spy)
     # The scripted asks answer on the PAGE grid; a refine crop has its own,
     # so the refine pass is off (the verify still sees every crop).
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
@@ -968,7 +984,7 @@ def e2e(tmp_path, monkeypatch, client):
             "--repeats", "2", "--poll", "0.05", "--timeout", "120",
             "--key", "total the customer owes=amount_due_figure",
             "--key", "usage history=usage_history"]
-    return {"base": base, "model": model, "tmp": tmp_path}
+    return {"base": base, "model": model, "tmp": tmp_path, "patches": patches}
 
 
 GUIDED_OPTIONS = [
@@ -992,12 +1008,17 @@ def test_end_to_end_with_references_and_options(client, e2e, capsys):
     assert report["complete"] is True
 
     # 1. References: 3 amount PASS, 2 usage PASS (a, c), 2 usage FAIL (b, c)
-    #    — all ready, made without a single model call.
+    #    — all ready (one scoring call each, no description call), their answer keys
+    #    PATCHed: PASS 10 / FAIL 1.
     refs = report["references"]
     assert sorted((r["page"], r["polarity"]) for r in refs if r["criterion"] == USAGE) == [
         ("a.jpg", "pass"), ("b.jpg", "fail"), ("c.png", "fail"), ("c.png", "pass")]
     assert len(refs) == 7 and {r["status"] for r in refs} == {"ready"}
     assert "describe" not in e2e["model"].kinds()
+    # Every reference's answer key was PATCHed (PASS 10 / FAIL 1), and taken.
+    assert sorted(next(iter(body["answers"].values()))["score"]
+                  for _, body, _ in e2e["patches"]) == [1, 1, 10, 10, 10, 10, 10]
+    assert {status for _, _, status in e2e["patches"]} == {200}
 
     # 2. Jobs: 3 pages × 2 repeats, both criteria each (usage absent on b).
     records = report["records"]

@@ -243,9 +243,10 @@ class ReferenceRegistry:
         record: Any = UNSET,
     ) -> Optional[Reference]:
         """PATCH: title / description / tags, and ``record`` — the whole
-        record, which PATCH ``criteria_keys`` rewrites with only its
-        criteria's keys changed (``api.references`` builds it; the content
-        stays immutable). Returns the updated row, or None when the id is
+        record, which PATCH ``criteria_keys`` / ``answers`` / ``regions``
+        rewrite (``api.references`` builds it: keys, expected answers and
+        regions; the criteria and the page are fixed), in this ONE update.
+        Returns the updated row, or None when the id is
         unknown. Setting a description marks it ``description_source:
         "caller"`` (clearing it, None). ``record`` is written as ``finish``
         writes it — ``json.dumps`` into the JSON column, criteria order kept."""

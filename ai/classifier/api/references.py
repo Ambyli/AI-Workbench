@@ -5,8 +5,10 @@
     GET    /references/{id}              the summary, the full record, the file URLs
     GET    /references/{id}/files/{name} page.jpg | working.jpg | c.<slug>.jpg |
                                          regions.json | record.json
-    PATCH  /references/{id}              title / description / tags, and criteria_keys
-                                         (a ready reference's matching keys) — nothing else
+    PATCH  /references/{id}              title / description / tags, and — a ready
+                                         reference's — criteria_keys, answers (each
+                                         criterion's expected answer) and regions
+                                         (+ region_units); the criteria and page are fixed
     DELETE /references/{id}              204; 409 while a queued or running job uses it
                                          (``?force=true`` deletes anyway)
 
@@ -14,7 +16,7 @@ POST takes the same two encodings /assess does, parsed into ONE model
 (``api.reference_schemas.ReferenceRequest``):
 
     application/json     {"document": {"type", "data", "filename"}, "page": 0,
-                          "criteria": [...], "breakdown": {...}, "regions": {...},
+                          "criteria": [...], "regions": {...},
                           "region_units": "px", "title", "description", "tags",
                           "model"}
                          — or "from_job" + "from_job_item" instead of a document.
@@ -22,9 +24,14 @@ POST takes the same two encodings /assess does, parsed into ONE model
                          model and must be a VISION model (400 otherwise), as
                          must every criterion's own ``options.model``.
     multipart/form-data  ONE `file` part, and the
-                          other keys as fields — `criteria`, `breakdown`,
-                          `regions` and `tags` holding JSON (`tags` may instead
-                          repeat, one tag per field).
+                          other keys as fields — `criteria`, `regions` and
+                          `tags` holding JSON (`tags` may instead repeat, one
+                          tag per field).
+
+There is no answer key on POST: every criterion /assess accepts is accepted
+(any answer type, any mode, any box mode) and the creation job runs it AS SENT;
+what it answers is the reference's expected answer, and PATCH ``answers``
+replaces one.
 
 Then, before anything is queued — every one of these is an error on THIS
 request, never a creation job that fails a minute later:
@@ -33,8 +40,8 @@ request, never a creation job that fails a minute later:
      (``queue.check_room``) — at CLASSIFIER_QUEUE_LIMIT open jobs a 429 with
      a Retry-After;
   1. the model (``ReferenceRequest``): shape, criteria rules, keys unique
-     within the reference, breakdown verdicts, region shapes and grid
-     ranges — 400;
+     within the reference, the model rules, region shapes and grid ranges —
+     400;
   2. CLASSIFIER_REFERENCE_MAX_COUNT references already exist — 409;
   3. the source:
        ``document``  its bytes resolved like /assess (base64, inline text, an
@@ -54,29 +61,22 @@ request, never a creation job that fails a minute later:
                      ``result.request.criteria`` — a result without them is
                      a 409 (``config.FROM_JOB_NO_REQUEST``), and so is one
                      whose criteria do not validate here (send ``criteria``
-                     explicitly). Inherited criteria keep their ``key``s, and two
-                     sharing one is a 400 (send ``criteria`` explicitly),
-                     and lose ``options.reference``, ``options.mode`` and
-                     ``options.escalate_below``. A job with hits / label
-                     criteria (``options.answer``) and no explicit
-                     ``criteria`` is a 400 (``config.FROM_JOB_ANSWER``:
-                     a reference records reasoned 1-10 answers — the one
-                     seam a later phase changes).
+                     explicitly). Inherited criteria are the job's as it ran
+                     them — every mode and answer type — keeping their
+                     ``key``s (two sharing one is a 400: send ``criteria``
+                     explicitly) and losing only ``options.reference`` (a
+                     reference's own criteria are never guided).
                      Each criterion whose type, ``score`` and resolved
-                     options match the job's takes the job's answer on that
-                     item and its ACCEPTED regions there as supplied (the key
-                     is not compared: it changes how a reference is found,
-                     not the question) — except a criterion the job ran as
-                     a fast readout (its ``options.mode: "fast"``, so an
-                     errored readout too) or adaptive without escalating
-                     (``detail.escalation.escalated`` not true — an errored
-                     unit too), whose answer and observation are never
-                     copied (a warning says so; the creation job scores it
-                     reasoned unless the caller's breakdown answers it). An
-                     adaptive unit that escalated answered reasoned and is
-                     copied;
-  4. every breakdown / regions key names a criterion; every pixel region lies
-     inside the page (``grid`` regions are converted to pixels here) — 400;
+                     options match the job's (``_same_question``: the key,
+                     ``options.model``, ``options.mode`` and
+                     ``options.escalate_below`` are not compared) takes the
+                     job's WHOLE result for that item as its observation
+                     (``references.finalize.observed_on`` — a fast readout's,
+                     an adaptive one's escalated or not, a hits / label /
+                     value answer's, an errored unit's) and its ACCEPTED
+                     regions there as supplied;
+  4. every regions key names a criterion; every pixel region lies inside the
+     page (``grid`` regions are converted to pixels here) — 400;
   5. register the creation job ("staging", metadata type "reference" —
      ``queue.admit``, a 429 if the queue filled meanwhile), insert the
      ``pending`` reference, write the payload, wake a worker — 202.
@@ -85,12 +85,23 @@ The creation job (``jobs.runners.run_reference``) does the rest and marks the
 reference ``ready`` or ``failed``. References are kept until DELETE: nothing
 sweeps them, and their creation jobs expire on JOB_TTL_HOURS like any job.
 
+PATCH edits a READY reference's record (``_edited``) in one write: each named
+criterion's ``key`` (``criteria_keys``), its expected answer (``answers`` —
+validated against the REFERENCE criterion's answer type by ``_caller_expected``:
+a rating's score 1-10, a hits count 0..CLASSIFIER_HITS_CAP, a label among its
+labels, a value parsed as its format; the verdict derived under its own pass
+block; null clears it) and its regions (``regions`` + ``region_units``, the
+composite drawn again from ``working.jpg``). Everything is checked before
+anything is written; the row first, then the files (the composites,
+``record.json``, ``regions.json``).
+
 Process flow position: the top of the stack beside ``api.assess``. Mounted
 by ``main``; hands work to ``jobs.queue``.
 """
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import copy
 import io
@@ -110,13 +121,13 @@ from common.documents import (
     pdf_page_size,
     svg_page_size,
 )
-from common.vision import content_type_for
+from common.vision import PageGeometry, content_type_for
 
 from analysis import load_input_bytes, resolve_svg_images, validate_content_type
 from analysis.loading import _validate_image_dimensions
 from api.assess import _json_filename
 from api.criterion_options import identity
-from api.reference_schemas import ReferencePatch, ReferenceRequest
+from api.reference_schemas import AnswerPatch, ReferencePatch, RegionInput, ReferenceRequest
 from api.schemas import (
     ClassifierMetadata,
     CriterionInput,
@@ -128,43 +139,55 @@ from api.schemas import (
 # A module, not names: SVG_FETCH_IMAGES is read at call time (see api.assess).
 import config
 from config import (
-    FROM_JOB_RAN_AS,
-    FROM_JOB_READOUT_NOT_COPIED,
-    FROM_JOB_ANSWER,
     FROM_JOB_NO_REQUEST,
-    FROM_JOB_THEN_BREAKDOWN,
-    FROM_JOB_THEN_RESCORED,
     LLM_BBOX_GRID,
     MODE_NOT_REQUEST_LEVEL,
     PDF_RENDER_DPI,
     REFERENCE_MAX_COUNT,
+    REFERENCE_PATCH_ACCEPTS,
+    REFERENCE_PATCH_ANSWER_FIELD,
+    REFERENCE_PATCH_ANSWERS_WHAT,
+    REFERENCE_PATCH_LABEL_UNKNOWN,
+    REFERENCE_PATCH_NO_WORKING_IMAGE,
+    REFERENCE_PATCH_NOT_CRITERIA,
+    REFERENCE_PATCH_NOT_READY,
+    REFERENCE_PATCH_STALE_CRITERION,
+    REFERENCE_PATCH_UNKNOWN_KEY,
+    REFERENCE_PATCH_VALUE_UNPARSED,
+    REFERENCE_PATCH_WRONG_FIELD,
+    REFERENCE_REGION_OFF_PAGE,
 )
 from jobs.payloads import SubmittedDocument, build_reference_payload
-import units
 from jobs.queue import jobs_registry, queue
+from llm import answers as llm_answers
 from logger import logger
 from metrics import jobs_total
 from middleware import request_id_var
+from references.finalize import observed_on, stored_regions
 from references.model import (
     FILE_NAME_RE,
     RECORD_FILE,
+    REGIONS_FILE,
     STATUSES,
+    WORKING_FILE,
     file_url,
     is_reference_id,
     new_reference_id,
 )
+from references.render import redraw_composites, regions_document
 from references.store import UNSET, reference_files, reference_registry, refresh_gauges
 from regions.artifacts import base_image_name
 from regions.store import store as artifact_store
+import units
 
 router = APIRouter(tags=["references"])
 
 # Multipart fields this endpoint reads. `file` is the ONE page.
 _FORM_FIELDS = {
-    "file", "page", "from_job", "from_job_item", "criteria", "breakdown",
+    "file", "page", "from_job", "from_job_item", "criteria",
     "regions", "region_units", "title", "description", "tags", "model",
 }
-_JSON_FORM_FIELDS = ("criteria", "breakdown", "regions")
+_JSON_FORM_FIELDS = ("criteria", "regions")
 _INT_FORM_FIELDS = ("page", "from_job_item")
 
 # How far a pixel region may overshoot the page before it is refused: one
@@ -186,7 +209,6 @@ _OPENAPI = {
                         "from_job": {"type": "string"},
                         "from_job_item": {"type": "integer"},
                         "criteria": {"type": "string", "description": "JSON array"},
-                        "breakdown": {"type": "string", "description": "JSON object"},
                         "regions": {"type": "string", "description": "JSON object"},
                         "region_units": {"type": "string", "enum": ["px", "grid"]},
                         "title": {"type": "string"},
@@ -237,10 +259,9 @@ class _Source:
     criteria: list[CriterionInput]
     source: dict[str, Any]
     supplied: dict[str, dict[str, Any]] = field(default_factory=dict)
-    warnings: list[str] = field(default_factory=list)
     # What the submit noticed about the page's FILE (an SVG image not
-    # fetched) — rides on the payload's document entry, not the reference's
-    # own warnings; the creation job merges it into those.
+    # fetched) — rides on the payload's document entry; the creation job
+    # merges it into the reference's warnings.
     document_warnings: list[str] = field(default_factory=list)
 
 
@@ -413,47 +434,13 @@ def _same_question(a: CriterionInput, b: CriterionInput) -> bool:
     )
 
 
-def _readout_answered(
-    name: str, unit: Optional[dict], readout_modes: dict[str, str]
-) -> Optional[str]:
-    """The mode (``fast`` | ``adaptive``) whose READOUT answered the job's
-    ``unit`` of criterion ``name`` — so it must not be copied as an expected
-    answer or an observation — or None (a reasoned answer, or no unit).
-
-    ``readout_modes`` is the job's own criteria's readout modes by name (an
-    errored unit's ``detail`` is ``{}`` and cannot say). A fast criterion's
-    unit always is; an adaptive one's is unless ``detail.escalation
-    .escalated`` is true (its answer then came from the escalation model's
-    reasoned call). A unit whose ``detail.mode`` is ``fast`` is a readout's
-    whatever the criteria say."""
-    if unit is None:
-        return None
-    detail = unit.get("detail") or {}
-    mode = readout_modes.get(name)
-    if mode == "adaptive":
-        escalated = (detail.get("escalation") or {}).get("escalated") is True
-        return None if escalated and unit.get("status") == "ok" else "adaptive"
-    if mode == "fast" or detail.get("mode") == "fast":
-        return "fast"
-    return None
-
-
 def _as_reference_criterion(c: CriterionInput) -> CriterionInput:
-    """A job's criterion as a reference's: ``options.reference`` dropped, its
-    ``boxes`` included (a reference's own criteria are never guided), and
-    ``options.mode`` and ``options.escalate_below`` dropped (a reference
-    records reasoned answers; the creation job scores it reasoned — and a
-    threshold without adaptive would be a 400 when the criterion is validated
-    again). The rest — the question — is unchanged, ``options.boxes`` included
-    (``boxes.mode`` too: it is part of the criterion's identity, and a fast
-    loop's regions are copied as a reasoned one's)."""
-    update = {
-        key: None for key in ("reference", "mode", "escalate_below")
-        if getattr(c.options, key, None) is not None
-    }
-    if not update:
+    """A job's criterion as a reference's: as the job ran it — every mode, answer type and
+    box loop — with only ``options.reference`` dropped (a reference's own criteria are never
+    guided; the job's answer still stands)."""
+    if getattr(c.options, "reference", None) is None:
         return c
-    return c.model_copy(update={"options": c.options.model_copy(update=update)})
+    return c.model_copy(update={"options": c.options.model_copy(update={"reference": None})})
 
 
 async def _resolve_from_job(model: ReferenceRequest) -> _Source:
@@ -493,7 +480,6 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
     if raw is None or regions_doc is None:
         raise HTTPException(status_code=410, detail=gone)
 
-    warnings: list[str] = []
     stored = (result.get("request") or {}).get("criteria")
     if stored is None:
         raise HTTPException(status_code=409, detail=FROM_JOB_NO_REQUEST.format(job_id=job_id))
@@ -505,27 +491,9 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
             detail=f"job {job_id!r}'s criteria do not validate on this container "
                    f"({validation_message(exc)}); send 'criteria' explicitly",
         )
-    if model.criteria is None:
-        # A reference records reasoned 1-10 answers, so the job's hits / label
-        # criteria cannot be inherited — and dropping them would break a
-        # depends_on on them. The ONE seam a later phase (hits and label answers
-        # in references) changes. With explicit criteria, _same_question keeps a
-        # hits / label job answer off any criterion that is not the same question.
-        typed = [c.name for c in job_criteria if c.reports_answer()]
-        if typed:
-            raise _bad(FROM_JOB_ANSWER.format(job_id=job_id, names=typed))
-    # Which of the job's criteria started with a readout, by mode — read from
-    # the job's OWN criteria, before the mode is stripped below: an errored
-    # fast / adaptive unit (an incomplete or capped readout, and for
-    # adaptive a failed escalation too) has `detail: {}`, so its unit cannot
-    # say how it ran, and its observation must not be copied either.
-    readout_modes = {
-        c.name: c.options.mode for c in job_criteria if c.reads_out()
-    }
     # A guided job's criteria carry options.reference; a reference's own
     # criteria are never guided, so it is dropped (the answer still stands).
-    # options.mode / escalate_below are dropped too: a reference records
-    # reasoned answers (a readout's answer is not copied below).
+    # Everything else is as the job ran it — its mode and answer included.
     job_criteria = [_as_reference_criterion(c) for c in job_criteria]
     criteria = list(model.criteria) if model.criteria is not None else job_criteria
     if model.criteria is None:
@@ -553,43 +521,13 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
         if theirs is None or not _same_question(c, theirs):
             continue
         entry: dict[str, Any] = {}
-        unit = next(
-            (u for u in (per.get(c.name) or {}).get("items") or [] if u.get("item") == item),
-            None,
-        )
-        ran = _readout_answered(c.name, unit, readout_modes)
-        if ran is not None:
-            # A readout's answer is never an expected answer: its reason is
-            # service-written ("Fast readout (no reasoning): …") and would
-            # become a caption in later prompts. Neither it nor the unit's
-            # observation is copied — an errored unit's included; the
-            # creation job scores the criterion (reasoned — its mode was
-            # dropped above) unless the caller supplies the answer. Regions
-            # still are. An adaptive unit that ESCALATED answered reasoned
-            # (on the escalation model) and is copied like any reasoned one.
-            then = (
-                FROM_JOB_THEN_BREAKDOWN if c.name in model.breakdown
-                else FROM_JOB_THEN_RESCORED.format(name=c.name)
-            )
-            warnings.append(FROM_JOB_READOUT_NOT_COPIED.format(
-                name=c.name, job_id=job_id, ran=FROM_JOB_RAN_AS[ran], then=then,
-            ))
-            unit = None
-        if unit is not None:
-            entry["observed"] = {
-                "status": unit.get("status"), "method": unit.get("method"),
-                "score": unit.get("score"), "verdict": unit.get("verdict"),
-                "confidence": unit.get("confidence"), "reason": unit.get("reason"),
-                "error": unit.get("error"), "job_id": job_id,
-                # The unit's own data, kept in the record for a corrected formula.
-                "unit": (unit.get("detail") or {}).get("unit"),
-            }
-            if unit.get("status") == "ok" and unit.get("score") is not None:
-                entry["breakdown"] = {
-                    # The observed number as stored — never int().
-                    "score": units.as_number(unit["score"]), "verdict": unit["verdict"],
-                    "reason": unit.get("reason") or "", "source": "pipeline",
-                }
+        # The job's WHOLE result for the item, whatever answered it — a fast readout, an
+        # adaptive one (escalated or not), a hits / label / value answer, an errored unit.
+        # references.finalize writes the expected answer from it (a readout's service
+        # sentence never becomes expected.reason).
+        observed = observed_on(per.get(c.name), item, job_id)
+        if observed is not None:
+            entry["observed"] = observed
         located = [
             {"kind": r.get("kind", "box"), "points": r.get("points") or []}
             for r in (region_entries.get(c.name) or {}).get("regions") or []
@@ -606,41 +544,46 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
         pages=1, page=0, width=int(geo["width"]), height=int(geo["height"]),
         criteria=criteria,
         source={"kind": "from_job", "job_id": job_id, "item": item, "page": None},
-        supplied=supplied, warnings=warnings,
+        supplied=supplied,
     )
 
 
-def _caller_answers(model: ReferenceRequest, src: _Source) -> None:
-    """The caller's breakdown and regions over whatever ``from_job`` supplied,
-    regions converted to page pixels and checked against the page."""
+def _regions_px(
+    name: str, regions: list[RegionInput], units_: str, width: int, height: int,
+) -> list[dict[str, Any]]:
+    """One criterion's regions as sent → ``[{kind, points}]`` in ORIGINAL page pixels
+    (``grid`` converted), each checked against the ``width`` × ``height`` page — POST and
+    PATCH alike.
+
+    Raises:
+        HTTPException: 400, a region falls outside the page.
+    """
+    sx = width / LLM_BBOX_GRID if units_ == "grid" else 1.0
+    sy = height / LLM_BBOX_GRID if units_ == "grid" else 1.0
+    converted = []
+    for i, region in enumerate(regions):
+        points = [(x * sx, y * sy) for x, y in region.points()]
+        over = [
+            (round(x, 1), round(y, 1)) for x, y in points
+            if x > width + _PX_SLACK or y > height + _PX_SLACK
+        ]
+        if over:
+            raise _bad(REFERENCE_REGION_OFF_PAGE.format(
+                field=f"regions[{name!r}][{i}]", width=width, height=height, at=over[0]))
+        converted.append({"kind": region.kind, "points": [[x, y] for x, y in points]})
+    return converted
+
+
+def _caller_regions(model: ReferenceRequest, src: _Source) -> None:
+    """The caller's regions over whatever ``from_job`` supplied, converted to page pixels
+    and checked against the page."""
     try:
-        model.check_keys([c.name for c in src.criteria], {c.name: c for c in src.criteria})
+        model.check_keys([c.name for c in src.criteria])
     except ValueError as exc:
         raise _bad(f"Invalid reference: {exc}")
-    for name, bd in model.breakdown.items():
-        src.supplied.setdefault(name, {})["breakdown"] = {
-            "score": bd.score, "verdict": bd.verdict, "reason": bd.reason or "",
-            "source": "caller",
-        }
-    sx = src.width / LLM_BBOX_GRID if model.region_units == "grid" else 1.0
-    sy = src.height / LLM_BBOX_GRID if model.region_units == "grid" else 1.0
     for name, regions in model.regions.items():
-        converted = []
-        for i, region in enumerate(regions):
-            points = [(x * sx, y * sy) for x, y in region.points()]
-            over = [
-                (round(x, 1), round(y, 1)) for x, y in points
-                if x > src.width + _PX_SLACK or y > src.height + _PX_SLACK
-            ]
-            if over:
-                raise _bad(
-                    f"regions[{name!r}][{i}] falls outside the {src.width}×{src.height} page "
-                    f"(at {over[0]}); pixel regions are in ORIGINAL page pixels — use "
-                    "region_units 'grid' for 0-1000"
-                )
-            converted.append({"kind": region.kind, "points": [[x, y] for x, y in points]})
         entry = src.supplied.setdefault(name, {})
-        entry["regions"] = converted
+        entry["regions"] = _regions_px(name, regions, model.region_units, src.width, src.height)
         entry["regions_source"] = "caller"
 
 
@@ -695,7 +638,7 @@ async def create_reference(request: Request):
                 check_model_rules(src.criteria, model.model, require_vision=True)
             except ValueError as exc:
                 raise _bad(f"Invalid reference: the job's criteria: {exc}")
-    _caller_answers(model, src)
+    _caller_regions(model, src)
 
     reference_id = new_reference_id()
     # The job row first ("staging", the authoritative queue-limit check):
@@ -727,7 +670,6 @@ async def create_reference(request: Request):
         criteria=src.criteria,
         supplied=src.supplied,
         source=src.source,
-        warnings=src.warnings,
         model=model.model,
     )
     try:
@@ -783,7 +725,7 @@ def _full(ref) -> dict[str, Any]:
 
 @router.get("/references/{reference_id}")
 async def get_reference(reference_id: str):
-    """One reference: its summary, the frozen record, and its file URLs."""
+    """One reference: its summary, the record, and its file URLs."""
     return _full(await _get_or_404(reference_id))
 
 
@@ -808,55 +750,147 @@ async def get_reference_file(reference_id: str, name: str):
     return Response(content=raw, media_type=content_type_for(name))
 
 
-def _rekeyed(ref, criteria_keys: dict[str, Optional[str]]) -> dict[str, Any]:
-    """A copy of ``ref.record`` with each named criterion's ``input.key`` set
-    (None clears it) — and nothing else touched: answers, regions, slugs,
-    composites and the page are the record's own, byte for byte.
+def _caller_expected(name: str, c: CriterionInput, answer: AnswerPatch) -> dict[str, Any]:
+    """A PATCH ``answers`` entry → the criterion's expected answer (``source: "caller"``),
+    validated against the REFERENCE criterion ``c``'s answer type: the one field it takes
+    (``config.REFERENCE_PATCH_ANSWER_FIELD``) — a rating's score (stored on its verdict's
+    side of each line), a hits count (0..CLASSIFIER_HITS_CAP, by its model;
+    ``censored`` false: the caller states the count), a label among its labels
+    (``llm.answers.label_key``, stored in the criterion's own spelling), a value parsed as
+    its format (``llm.answers.read_stated_value``, the parser a value answer uses; null = not
+    on the page). The verdict and score are derived under ``c``'s own pass block, as its
+    evaluator judges them (``units``); a choice / levels without ``pass.labels`` has none.
 
     Raises:
-        HTTPException: 409 the reference is not ready (a pending one has no
-            criteria yet, a failed one never will) or a criterion no longer
-            validates on this container; 400 a name that is not one of its
-            criteria, or keys that would no longer be unique.
+        HTTPException: 400 — another type's field, a label it does not have, a value that
+            does not parse.
     """
+    type_ = c.answer_type()
+    opts = c.resolved_options()
+    resolved = opts.get("answer") or {}
+    sent = answer.field()
+    if sent != REFERENCE_PATCH_ANSWER_FIELD[type_]:
+        raise _bad("Invalid patch: " + REFERENCE_PATCH_WRONG_FIELD.format(
+            name=name, what=REFERENCE_PATCH_ANSWERS_WHAT[type_].format(
+                kind=resolved.get("kind"), format=resolved.get("format")),
+            accepts=REFERENCE_PATCH_ACCEPTS[type_], field=sent,
+        ))
+    if type_ == "rating":
+        block = units.rating_pass(c.type, opts)
+        score = units.as_number(answer.score, units.rating_lines(block))
+        verdict = units.judge_rating(answer.score, block)
+        stated: dict[str, Any] = {"type": "rating", "score": score}
+    elif type_ == "hits":
+        if c.type == "text":
+            # The text rubric — no match ratio was stated, so a count under pass.min is a miss.
+            score, verdict = units.judge_hits_text(answer.count, None, opts)
+        else:
+            score, verdict = units.judge_hits_llm(answer.count, units.pass_block(c.type, opts))
+        stated = {"type": "hits", "count": answer.count, "censored": False}
+    elif type_ == "label":
+        labels = units.labels_of(resolved) or []
+        wanted = llm_answers.label_key(answer.label)
+        label = next((x for x in labels if llm_answers.label_key(x) == wanted), None)
+        if label is None:
+            raise _bad("Invalid patch: " + REFERENCE_PATCH_LABEL_UNKNOWN.format(
+                name=name, label=answer.label, labels=labels))
+        block = units.pass_block(c.type, opts)
+        if block is None:
+            score, verdict = None, None
+        else:
+            score, verdict = units.judge_label(1.0 if label in block["labels"] else 0.0)
+        stated = {"type": "label", "kind": resolved.get("kind"), "label": label}
+    else:
+        fmt = resolved.get("format")
+        try:
+            _, value, found = llm_answers.read_stated_value(answer.value, fmt)
+        except llm_answers.ValueUnparsed as exc:
+            raise _bad("Invalid patch: " + REFERENCE_PATCH_VALUE_UNPARSED.format(
+                name=name, format=fmt, why=exc))
+        score, verdict = units.judge_value(found)
+        stated = {"type": "value", "format": fmt, "value": value, "found": found}
+    return {
+        "answer": stated,
+        "verdict": verdict,
+        "score": score,
+        "reason": answer.reason,
+        "reason_source": "caller" if answer.reason is not None else None,
+        "source": "caller",
+    }
+
+
+def _edited(ref, patch: ReferencePatch) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """A copy of ``ref.record`` with the patch's record fields applied — each named
+    criterion's ``input.key`` (``criteria_keys``), ``expected`` and ``usable``
+    (``answers``), ``regions`` and ``region_source`` (``regions``, in page pixels) — and the
+    entries whose regions changed (their composites to draw again). Nothing else moves: the
+    criteria's questions, ``observed``, slugs, the page.
+
+    Raises:
+        HTTPException: 409 the reference is not ready (a pending one has no criteria yet, a
+            failed one never will) or a criterion no longer validates on this container;
+            400 a name that is not one of its criteria, keys that would no longer be
+            unique, an answer its criterion does not take, a region off the page.
+    """
+    fields = patch.record_fields()
     if ref.status != "ready" or not isinstance(ref.record, dict):
-        raise HTTPException(
-            status_code=409,
-            detail=f"reference {ref.id!r} is {ref.status}; criteria_keys needs a ready "
-                   "reference (its criteria are fixed when it is ready)",
-        )
+        raise HTTPException(status_code=409, detail=REFERENCE_PATCH_NOT_READY.format(
+            id=ref.id, status=ref.status, fields=" / ".join(fields)))
     record = copy.deepcopy(ref.record)
     entries = record.get("criteria") or {}
-    unknown = sorted(name for name in criteria_keys if name not in entries)
-    if unknown:
-        raise _bad(
-            f"Invalid patch: criteria_keys names {unknown}, which are not criteria of "
-            f"reference {ref.id!r} (known: {sorted(entries)})"
-        )
-    for name, key in criteria_keys.items():
+    for edit in fields:
+        unknown = sorted(name for name in getattr(patch, edit) if name not in entries)
+        if unknown:
+            raise _bad("Invalid patch: " + REFERENCE_PATCH_NOT_CRITERIA.format(
+                field=edit, unknown=unknown, id=ref.id, known=sorted(entries)))
+    for name, key in (patch.criteria_keys or {}).items():
         entries[name]["input"] = {**(entries[name].get("input") or {}), "key": key}
-    criteria: list[CriterionInput] = []
+    criteria: dict[str, CriterionInput] = {}
     for name, entry in entries.items():
         try:
-            criteria.append(CriterionInput.model_validate(entry.get("input") or {}))
+            criteria[name] = CriterionInput.model_validate(entry.get("input") or {})
         except ValidationError as exc:
-            raise HTTPException(
-                status_code=409,
-                detail=f"reference {ref.id!r}'s criterion {name!r} does not validate on "
-                       f"this container ({validation_message(exc)}); its keys cannot be "
-                       "changed — save a new reference",
-            )
-    try:
-        check_unique_keys(criteria)
-    except ValueError as exc:
-        raise _bad(f"Invalid patch: criteria_keys: {exc}")
-    return record
+            raise HTTPException(status_code=409, detail=REFERENCE_PATCH_STALE_CRITERION.format(
+                id=ref.id, name=name, why=validation_message(exc)))
+    if patch.criteria_keys:
+        try:
+            check_unique_keys(list(criteria.values()))
+        except ValueError as exc:
+            raise _bad(f"Invalid patch: criteria_keys: {exc}")
+    for name, answer in (patch.answers or {}).items():
+        entry = entries[name]
+        entry["expected"] = None if answer is None else _caller_expected(name, criteria[name], answer)
+        entry["usable"] = bool(entry.get("guides") and entry["expected"] is not None)
+    redraw: dict[str, dict[str, Any]] = {}
+    if patch.regions:
+        page = PageGeometry.from_dict((record.get("page") or {}).get("geometry") or {})
+        for name, regions in patch.regions.items():
+            entry = entries[name]
+            px = _regions_px(name, regions, patch.region_units, page.width, page.height)
+            entry["regions"] = stored_regions(px, name, "caller", page)
+            entry["region_source"] = "caller" if entry["regions"] else "whole_page"
+            if entry.get("composite"):      # a criterion the model does not answer has none
+                redraw[name] = entry
+    return record, redraw
+
+
+def _patch_refused(exc: ValidationError) -> str:
+    """A refused ``ReferencePatch`` as its 400 detail — an unknown TOP-LEVEL key names the
+    editable fields (an unknown key inside an ``answers`` entry is that entry's own)."""
+    message = validation_message(exc)
+    if any(e.get("type") == "extra_forbidden" and len(e.get("loc") or ()) == 1
+           for e in exc.errors()):
+        message += REFERENCE_PATCH_UNKNOWN_KEY
+    return f"Invalid patch: {message}"
 
 
 @router.patch("/references/{reference_id}")
 async def patch_reference(reference_id: str, request: Request):
-    """Edit the title, description or tags, or set / clear a criterion's
-    ``key`` (``criteria_keys``). The rest of the content is immutable."""
+    """Edit the title, description or tags, and — on a READY reference — each named
+    criterion's ``key`` (``criteria_keys``), expected answer (``answers``) or regions
+    (``regions`` + ``region_units``, its composite drawn again). Everything is checked
+    before anything is written (``_edited``); then ONE row update, then the files. The
+    criteria and the page are fixed."""
     ref = await _get_or_404(reference_id)
     try:
         body = await request.json()
@@ -867,17 +901,25 @@ async def patch_reference(reference_id: str, request: Request):
     try:
         patch = ReferencePatch.model_validate(body)
     except ValidationError as exc:
-        message = validation_message(exc)
-        if "Extra inputs" in message:
-            message += (
-                " — only title, description, tags and criteria_keys are editable; a new "
-                "answer key is a new reference"
-            )
-        raise _bad(f"Invalid patch: {message}")
+        raise _bad(_patch_refused(exc))
     fields = patch.model_fields_set
-    record = (
-        _rekeyed(ref, patch.criteria_keys or {}) if "criteria_keys" in fields else UNSET
-    )
+    record: Any = UNSET
+    composites: dict[str, bytes] = {}
+    if patch.record_fields():
+        record, redraw = _edited(ref, patch)
+        if redraw:
+            working = reference_files.open(ref.id, WORKING_FILE)
+            geometry = PageGeometry.from_dict(record["page"]["geometry"])
+            try:
+                if working is None:
+                    raise ValueError("no working image")
+                composites = await asyncio.to_thread(
+                    redraw_composites, working, geometry, redraw
+                )
+            except ValueError:
+                raise HTTPException(
+                    status_code=409, detail=REFERENCE_PATCH_NO_WORKING_IMAGE.format(id=ref.id)
+                )
     ref = await reference_registry.update_meta(
         reference_id,
         title=patch.title if "title" in fields else UNSET,
@@ -888,10 +930,15 @@ async def patch_reference(reference_id: str, request: Request):
     if ref is None:  # deleted between the two calls
         raise HTTPException(status_code=404, detail=f"no reference {reference_id!r}")
     if record is not UNSET:
-        # record.json is the record's copy on disk (the files route serves
-        # it), so it follows the row.
+        # The files follow the row: the redrawn composites, record.json (the record's copy
+        # the files route serves) and, after a regions edit, regions.json.
+        for name, data in composites.items():
+            reference_files.write(ref.id, name, data)
         reference_files.write_json(ref.id, RECORD_FILE, ref.record)
-        logger.info("references: %s criteria_keys %s", ref.id, patch.criteria_keys)
+        if patch.regions:
+            reference_files.write_json(ref.id, REGIONS_FILE, regions_document(
+                ref.id, ref.record["page"]["geometry"], ref.record["criteria"]))
+        logger.info("references: %s patched %s", ref.id, ", ".join(patch.record_fields()))
     return _full(ref)
 
 

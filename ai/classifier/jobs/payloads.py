@@ -27,10 +27,11 @@ already known here, and the runner needs it to name the artifact directory.
     build_assess_payload() — an /assess job's payload.
     build_reference_payload() — a reference creation job's (POST
                              /references): ONE document and the page of it,
-                             the reference's criteria, and what the submit
-                             already resolved — the caller's breakdown and
-                             regions (in page pixels) over a ``from_job``'s
-                             answers. Same schema number, with ``type:
+                             the reference's criteria (as sent — the job
+                             runs them so), and what the submit already
+                             resolved — a ``from_job``'s observations and
+                             regions, the caller's regions (in page pixels)
+                             over them. Same schema number, with ``type:
                              "reference"``.
 
 The bytes are the ones resolved AT SUBMIT: a URL was fetched, inline text
@@ -130,14 +131,14 @@ def build_reference_payload(
     criteria: list[CriterionInput],
     supplied: dict[str, dict[str, Any]],
     source: dict[str, Any],
-    warnings: Optional[list[str]] = None,
     model: Optional[str] = None,
 ) -> dict[str, Any]:
     """Serialise one validated POST /references for the payload store.
 
-    ``supplied`` is ``{name: {"breakdown"?, "regions"?, "regions_source"?,
-    "observed"?}}`` exactly as ``references.finalize.merge`` reads it; the
-    regions are already in ORIGINAL page pixels (grid converted at submit).
+    ``supplied`` is ``{name: {"observed"?, "regions"?, "regions_source"?}}``
+    exactly as ``references.finalize.merge`` reads it — ``observed`` a
+    ``from_job``'s whole result for the item (``references.finalize.observed_on``);
+    the regions are already in ORIGINAL page pixels (grid converted at submit).
     ``model`` (the creation job's registry id) is present only when the
     request named one.
     """
@@ -151,7 +152,6 @@ def build_reference_payload(
         "criteria": [c.model_dump() for c in criteria],
         "supplied": supplied,
         "source": source,
-        "warnings": list(warnings or []),
     }
     if model is not None:
         payload["model"] = model

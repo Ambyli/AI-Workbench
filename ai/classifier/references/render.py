@@ -20,19 +20,29 @@ costs a 1000-px encode. Colours and strokes are ``common.vision``'s — one hue
 per criterion, the heavy ``manual`` stroke for a caller's region — so a
 composite and the job's own layers read the same way.
 
+``PATCH /references/{id}`` ``regions`` is the one later change: it draws the
+named criteria's composites again (``redraw_composites``) from the stored
+``working.jpg`` — the working image as encoded, the closest copy kept — and
+rewrites ``regions.json`` (``regions_document``, the same writer the creation
+job uses). A job already queued reads a composite when it runs, so it may be
+shown the new one.
+
 The CATALOGUE is the other rendering of a reference: one text entry per
-reference (id, title, description, tags, and its usable criteria with their
-expected verdict and score) — what the per-item selection call of
-``references: "auto"`` reads beside the candidate page.
+reference (id, title, description, tags, and its criteria that can guide a
+rating — ``references.model.rating_example`` — with their expected verdict and
+score) — what the per-item selection call of ``references: "auto"`` reads
+beside the candidate page.
 
     catalogue_entry()  one reference → its entry (plain data; the submit puts
                        the pool's entries in the job's plan).
     catalogue_text()   entries → the text block the selection prompt carries.
 
-Blocking (JPEG encodes), so the runner calls ``render_files`` in a thread.
+Blocking (JPEG encodes), so the runner calls ``render_files`` in a thread, and
+PATCH ``redraw_composites``.
 
 Process flow position: called by ``jobs.runners.run_reference`` after
-``references.finalize``; the bytes go to ``references.store.reference_files``.
+``references.finalize``, and by ``api.references`` (PATCH ``regions``); the
+bytes go to ``references.store.reference_files``.
 """
 
 from __future__ import annotations
@@ -42,7 +52,7 @@ from typing import Any
 from common.vision import PageGeometry, Region, annotate_to_jpeg, to_working
 
 from config import REFERENCE_DESCRIPTION_MAX_CHARS, REFERENCE_JPEG_QUALITY
-from references.model import PAGE_FILE, WORKING_FILE, Reference
+from references.model import PAGE_FILE, WORKING_FILE, Reference, rating_example
 import units
 
 
@@ -99,19 +109,65 @@ def render_files(
     return files
 
 
+def redraw_composites(
+    working_jpeg: bytes, geometry: PageGeometry, entries: dict[str, dict[str, Any]],
+) -> dict[str, bytes]:
+    """``{composite name: bytes}`` for each record entry in ``entries`` that has a composite,
+    drawn on the stored working image (``working.jpg``, decoded) with the entry's regions.
+
+    Raises:
+        ValueError: The working image does not decode.
+    """
+    import cv2
+    import numpy as np
+
+    working = cv2.imdecode(np.frombuffer(working_jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if working is None:
+        raise ValueError("the working image does not decode")
+    out: dict[str, bytes] = {}
+    for entry in entries.values():
+        name = entry.get("composite")
+        if name:
+            out[name] = composite(
+                working, geometry, [Region.from_dict(r) for r in entry.get("regions") or []]
+            )
+    return out
+
+
+def regions_document(
+    reference_id: str, geometry: dict[str, Any], criteria_record: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """``regions.json``: the page's frame and each criterion's slug, region source and regions
+    (page pixels) — written by the creation job and again by PATCH ``regions``."""
+    return {
+        "reference_id": reference_id,
+        "page": geometry,
+        "criteria": {
+            name: {
+                "slug": entry["slug"],
+                "region_source": entry["region_source"],
+                "regions": entry["regions"],
+            }
+            for name, entry in criteria_record.items()
+        },
+    }
+
+
 # ---------------------------------------------------------------------------
 # The catalogue
 # ---------------------------------------------------------------------------
 
 
 def catalogue_entry(ref: Reference, block_for: Any = None) -> dict[str, Any]:
-    """One reference's catalogue entry: who it is and what it can show. ``block_for(name,
-    entry)`` (``references.resolve``) gives the rating pass block of the request criterion a
-    reference criterion matches: its stored score is judged again under it; a criterion
-    no request criterion matches keeps its stored verdict."""
+    """One reference's catalogue entry: who it is and what it can show — its criteria that
+    can guide a rating (``rating_example``: the only guidance there is; a hits, label or
+    value example is never listed). ``block_for(name, entry)`` (``references.resolve``)
+    gives the rating pass block of the request criterion a reference criterion matches: its
+    stored score is judged again under it; a criterion no request criterion matches keeps
+    its stored verdict."""
     criteria = []
     for name, entry in ((ref.record or {}).get("criteria") or {}).items():
-        if not entry.get("usable"):
+        if not rating_example(entry):
             continue
         expected = entry.get("expected") or {}
         score = expected.get("score")

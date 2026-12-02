@@ -2966,7 +2966,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_jobs"}
 ```
 
-Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`reference_expected`](#def-reference_expected), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`reference_expected_answer`](#def-reference_expected_answer), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId`
 
@@ -2978,7 +2978,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_job"}
 ```
 
-Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`reference_expected`](#def-reference_expected), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`reference_expected_answer`](#def-reference_expected_answer), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId/progress`
 
@@ -3274,41 +3274,7 @@ Request body (`application/json`):
         {"type": "null"}
       ],
       "default": null,
-      "description": "Required with `document`; with `from_job`, omitted means the job's own."
-    },
-    "breakdown": {
-      "additionalProperties": {
-        "additionalProperties": false,
-        "description": "One criterion's expected answer: the score, and optionally its verdict\n(which must agree with the score under the criterion's rating pass block —\n``ReferenceRequest.check_keys``, which fills it in) and a reason.",
-        "properties": {
-          "score": {
-            "description": "The expected 1-10 score.",
-            "maximum": 10,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verdict": {
-            "anyOf": [
-              {"enum": ["PASS", "MARGINAL", "FAIL"], "type": "string"},
-              {"type": "null"}
-            ],
-            "default": null,
-            "description": "Optional; must be the score's verdict under the criterion's pass block (options.answer.pass; the defaults: 7-10 PASS, 4-6 MARGINAL, 1-3 FAIL)."
-          },
-          "reason": {
-            "anyOf": [
-              {"maxLength": 1000, "type": "string"},
-              {"type": "null"}
-            ],
-            "default": null,
-            "description": "Why — shown to the model as the example's caption."
-          }
-        },
-        "required": ["score"],
-        "type": "object"
-      },
-      "description": "{criterion name: {score, verdict?, reason?}} — the answer key. Missing names are classified by the creation job.",
-      "type": "object"
+      "description": "Every criterion /assess accepts (any answer type, any mode), run as sent by the creation job; its answer becomes the expected answer (PATCH answers edits it). Required with `document`; with `from_job`, omitted means the job's own."
     },
     "regions": {
       "additionalProperties": {
@@ -3387,11 +3353,6 @@ Request body (`multipart/form-data`):
       "type": "string",
       "contentMediaType": "application/json",
       "description": "JSON array: the same CriterionInput list /assess takes"
-    },
-    "breakdown": {
-      "type": "string",
-      "contentMediaType": "application/json",
-      "description": "JSON object: criterion name → {score, verdict?, reason?}"
     },
     "regions": {
       "type": "string",
@@ -3517,8 +3478,9 @@ Response `200` (`application/json`):
                 "name",
                 "key",
                 "type",
-                "guides_llm",
+                "guides",
                 "usable",
+                "answer",
                 "verdict",
                 "score",
                 "region_source"
@@ -3527,8 +3489,76 @@ Response `200` (`application/json`):
                 "name": {"type": "string"},
                 "key": {"type": ["string", "null"]},
                 "type": {"type": ["string", "null"]},
-                "guides_llm": {"type": "boolean"},
+                "guides": {
+                  "type": "boolean",
+                  "description": "The model answers it (it can be an example)"
+                },
                 "usable": {"type": "boolean"},
+                "answer": {
+                  "anyOf": [
+                    {"type": "null"},
+                    {
+                      "description": "The expected answer in its type's own fields — `detail.answer`'s vocabulary (API.md § The record)",
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["type", "score"],
+                          "properties": {
+                            "type": {"const": "rating"},
+                            "score": {
+                              "type": "number",
+                              "minimum": 1,
+                              "maximum": 10,
+                              "description": "The 1-10 score, as stored (a decimal on its verdict's side of each line)"
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["type", "count", "censored"],
+                          "properties": {
+                            "type": {"const": "hits"},
+                            "count": {"type": "integer", "minimum": 0},
+                            "censored": {
+                              "type": "boolean",
+                              "description": "The count is a lower bound ('9 or more'); a caller's (PATCH) never"
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["type", "kind", "label"],
+                          "properties": {
+                            "type": {"const": "label"},
+                            "kind": {"enum": ["yesno", "choice", "levels"]},
+                            "label": {
+                              "type": "string",
+                              "description": "One of the criterion's labels, in its own spelling"
+                            }
+                          }
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": false,
+                          "required": ["type", "format", "value", "found"],
+                          "properties": {
+                            "type": {"const": "value"},
+                            "format": {"enum": ["text", "number", "date"]},
+                            "value": {
+                              "type": ["string", "number", "null"],
+                              "description": "As its format stores it (text: a string; number: a JSON number; date: YYYY-MM-DD); null when not on the page"
+                            },
+                            "found": {"type": "boolean"}
+                          }
+                        }
+                      ]
+                    }
+                  ],
+                  "description": "The expected answer in its type's own fields; null without one"
+                },
                 "verdict": {
                   "anyOf": [
                     {"type": "null"},
@@ -3560,132 +3590,10 @@ Response `200` (`application/json`):
 Response `200` (`application/json`):
 
 ```json
-{
-  "type": "object",
-  "description": "One reference: its summary, the frozen record and its file URLs",
-  "allOf": [
-    {
-      "properties": {
-        "reference_id": {
-          "type": "string",
-          "pattern": "^r[0-9a-f]{12}$",
-          "description": "A reference's id: `r` and 12 hex characters"
-        },
-        "status": {"enum": ["pending", "ready", "failed"]},
-        "title": {"type": ["string", "null"]},
-        "description": {"type": ["string", "null"]},
-        "description_source": {"type": ["string", "null"]},
-        "tags": {
-          "type": "array",
-          "items": {"type": "string"}
-        },
-        "job_id": {
-          "anyOf": [
-            {"type": "null"},
-            {
-              "type": "string",
-              "pattern": "^[0-9a-f]{12}$",
-              "description": "A job's id: 12 hex characters"
-            }
-          ]
-        },
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "job_id", "item"],
-          "properties": {
-            "kind": {"type": "string", "description": "document | job"},
-            "job_id": {"type": ["string", "null"]},
-            "item": {"type": ["integer", "null"]}
-          }
-        },
-        "error": {"type": ["string", "null"]},
-        "created_at": {"type": "string"},
-        "updated_at": {"type": "string"},
-        "criteria": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "name",
-              "key",
-              "type",
-              "guides_llm",
-              "usable",
-              "verdict",
-              "score",
-              "region_source"
-            ],
-            "properties": {
-              "name": {"type": "string"},
-              "key": {"type": ["string", "null"]},
-              "type": {"type": ["string", "null"]},
-              "guides_llm": {"type": "boolean"},
-              "usable": {"type": "boolean"},
-              "verdict": {
-                "anyOf": [
-                  {"type": "null"},
-                  {"enum": ["PASS", "MARGINAL", "FAIL"]}
-                ]
-              },
-              "score": {
-                "type": ["number", "null"],
-                "description": "The expected score as stored (a decimal for a guided mean or a text rating)"
-              },
-              "region_source": {"type": ["string", "null"]}
-            }
-          }
-        }
-      }
-    }
-  ],
-  "properties": {
-    "record": {
-      "anyOf": [
-        {"type": "null"},
-        {
-          "type": "object",
-          "additionalProperties": true,
-          "description": "The frozen record (record.json): the criteria, the expected answers, the regions and the source page — § References"
-        }
-      ]
-    },
-    "files": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["name", "bytes", "content_type", "url"],
-        "properties": {
-          "name": {"type": "string"},
-          "bytes": {"type": "integer", "minimum": 0},
-          "content_type": {"type": "string"},
-          "url": {"type": "string"}
-        }
-      },
-      "description": "The reference's files (record.json, the page, the composites)"
-    }
-  },
-  "required": [
-    "reference_id",
-    "status",
-    "title",
-    "description",
-    "description_source",
-    "tags",
-    "job_id",
-    "source",
-    "error",
-    "created_at",
-    "updated_at",
-    "criteria",
-    "record",
-    "files"
-  ],
-  "unevaluatedProperties": false
-}
+{"$ref": "#/$defs/reference_full"}
 ```
+
+Uses: [`reference_full`](#def-reference_full), [`reference_summary_fields`](#def-reference_summary_fields), [`reference_record`](#def-reference_record), [`reference_id`](#def-reference_id), [`job_id`](#def-job_id), [`reference_expected_answer`](#def-reference_expected_answer), [`reference_criterion`](#def-reference_criterion), [`criterion_input`](#def-criterion_input), [`reference_region`](#def-reference_region), [`reference_expected`](#def-reference_expected), [`reference_observed`](#def-reference_observed), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`localization`](#def-localization), [`llm_whole_detail`](#def-llm_whole_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`box_attempt`](#def-box_attempt), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`detail_detector`](#def-detail_detector), [`detail_cv`](#def-detail_cv), [`cv_measurements`](#def-cv_measurements), [`answer_detail`](#def-answer_detail), [`unit_detail`](#def-unit_detail), [`aggregate_block`](#def-aggregate_block), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`unit_detail_values`](#def-unit_detail_values) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/references/:referenceId/files/:referenceFile`
 
@@ -3695,7 +3603,7 @@ Response `200` (`*/*`) — The file, typed by its name: record.json `application
 
 ## `PATCH /v1/classifier/references/:referenceId`
 
-Only `title`, `description`, `tags` and `criteria_keys` are editable. 400 an invalid patch (parsed by hand); 404 no such reference; 409 a `criteria_keys` edit the record refuses.
+Edits title, description, tags and — on a ready reference — criteria_keys, answers (each criterion's expected answer, in the field its answer type takes) and regions (+ region_units, the composite drawn again); the criteria and the page are fixed. 400 an invalid patch (parsed by hand; nothing written); 404 no such reference; 409 a record edit on a reference that is not ready, or one whose criterion no longer validates.
 
 Request body (`application/json`):
 
@@ -3703,7 +3611,7 @@ Request body (`application/json`):
 {
   "$comment": "generated from api.reference_schemas.ReferencePatch — do not edit",
   "additionalProperties": false,
-  "description": "PATCH /references/{id}: the metadata, and the criteria's keys.\n\nAn explicit null clears a title or description. ``criteria_keys`` maps a\ncriterion name to its new key (null clears it): a key changes how the\nreference is FOUND, not what it teaches, so it sits with the lookup\nmetadata — and a reference saved without keys can be keyed without being\nre-created. Everything else (the criteria themselves, answers, regions,\npage) is immutable — a new answer key is a new reference. Here only the\nkey grammar is checked (``api.schemas.clean_key`` and the length cap);\nthat each name is a criterion, that the reference is ready and that its\nkeys stay unique need the record — ``api.references.patch_reference``.",
+  "description": "PATCH /references/{id}: the metadata, the criteria's keys, their expected answers and\ntheir regions.\n\nAn explicit null clears a title or description. ``criteria_keys`` maps a criterion name\nto its new key (null clears it): a key changes how the reference is FOUND. ``answers``\nmaps a criterion name to its new expected answer (``AnswerPatch``) or null (no expected\nanswer — the criterion is then no example). ``regions`` maps a criterion name to its new\noutline (``[]`` = the whole page), in ``region_units``; its composite is drawn again. The\ncriteria themselves and the page are fixed — a new question is a new reference. Here only\nthe shapes are checked (``api.schemas.clean_key``, the length cap, ``AnswerPatch``, the\nregion shapes and the grid range); that each name is a criterion, that the reference is\nready, that keys stay unique, which answer field each criterion takes and that a pixel\nregion lies on the page need the record — ``api.references.patch_reference``.",
   "properties": {
     "title": {
       "anyOf": [
@@ -3746,6 +3654,128 @@ Request body (`application/json`):
       ],
       "default": null,
       "description": "{criterion name: key | null} — set (or, with null, clear) each named criterion's reference-matching key. Ready references only; keys stay unique within the reference."
+    },
+    "answers": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "additionalProperties": false,
+                "description": "One criterion's new expected answer: the ONE field its answer type takes —\n``score`` (a rating), ``count`` (hits), ``label`` (a label) or ``value`` (a value; null =\nnot on the page) — and an optional ``reason``. Which field the reference criterion takes,\na label among its labels and a value in its format need the record\n(``api.references._caller_expected``); the verdict is always derived there, under the\nreference criterion's own pass block, so a ``verdict`` key is refused by name.",
+                "properties": {
+                  "score": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {"type": "integer"},
+                          {"type": "number"}
+                        ],
+                        "ge": 1,
+                        "le": 10
+                      },
+                      {"type": "null"}
+                    ],
+                    "default": null,
+                    "description": "A rating's expected 1-10 score (a decimal allowed)."
+                  },
+                  "count": {
+                    "anyOf": [
+                      {"maximum": 1000, "minimum": 0, "type": "integer"},
+                      {"type": "null"}
+                    ],
+                    "default": null,
+                    "description": "A hits answer's expected count (0 to CLASSIFIER_HITS_CAP)."
+                  },
+                  "label": {
+                    "anyOf": [
+                      {"minLength": 1, "type": "string"},
+                      {"type": "null"}
+                    ],
+                    "default": null,
+                    "description": "A label answer's expected label — one of its labels (compared as the answer compares them; stored in the criterion's own spelling)."
+                  },
+                  "value": {
+                    "anyOf": [
+                      {"type": "string"},
+                      {"type": "integer"},
+                      {"type": "number"},
+                      {"type": "null"}
+                    ],
+                    "default": null,
+                    "description": "A value answer's expected value, parsed as its format (text, number or date); null: the value is not on the page."
+                  },
+                  "reason": {
+                    "anyOf": [
+                      {"maxLength": 1000, "minLength": 1, "type": "string"},
+                      {"type": "null"}
+                    ],
+                    "default": null,
+                    "description": "Why — shown to the model as the example's caption."
+                  }
+                },
+                "type": "object"
+              },
+              {"type": "null"}
+            ]
+          },
+          "type": "object"
+        },
+        {"type": "null"}
+      ],
+      "default": null,
+      "description": "{criterion name: {<its answer field>, reason?} | null} — set each named criterion's expected answer (source: caller), the field its answer type takes: score (rating), count (hits), label (label) or value (value; null = not on the page); the verdict is derived under the criterion's own pass block. null clears the expected answer (the criterion is then no example). Ready references only."
+    },
+    "regions": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "items": {
+              "additionalProperties": false,
+              "description": "One region: ``{\"box\": [x1, y1, x2, y2]}`` or ``{\"polygon\": [[x, y], ...]}``,\nin ``region_units``.",
+              "properties": {
+                "box": {
+                  "anyOf": [
+                    {
+                      "items": {"type": "number"},
+                      "type": "array"
+                    },
+                    {"type": "null"}
+                  ],
+                  "default": null,
+                  "description": "[x1, y1, x2, y2]"
+                },
+                "polygon": {
+                  "anyOf": [
+                    {
+                      "items": {
+                        "items": {"type": "number"},
+                        "type": "array"
+                      },
+                      "type": "array"
+                    },
+                    {"type": "null"}
+                  ],
+                  "default": null,
+                  "description": "Three or more [x, y] vertices."
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        },
+        {"type": "null"}
+      ],
+      "default": null,
+      "description": "{criterion name: [{box} | {polygon}]} — where, in region_units; [] means the whole page is the example. Each named criterion's composite is drawn again; region_source becomes caller (whole_page for []). Ready references only."
+    },
+    "region_units": {
+      "default": "px",
+      "description": "'px': original page pixels. 'grid': 0-1000 on both axes (recommended for a PDF page, whose pixel size depends on the render DPI). Only with regions.",
+      "enum": ["px", "grid"],
+      "type": "string"
     }
   },
   "type": "object"
@@ -3755,132 +3785,10 @@ Request body (`application/json`):
 Response `200` (`application/json`):
 
 ```json
-{
-  "type": "object",
-  "description": "One reference: its summary, the frozen record and its file URLs",
-  "allOf": [
-    {
-      "properties": {
-        "reference_id": {
-          "type": "string",
-          "pattern": "^r[0-9a-f]{12}$",
-          "description": "A reference's id: `r` and 12 hex characters"
-        },
-        "status": {"enum": ["pending", "ready", "failed"]},
-        "title": {"type": ["string", "null"]},
-        "description": {"type": ["string", "null"]},
-        "description_source": {"type": ["string", "null"]},
-        "tags": {
-          "type": "array",
-          "items": {"type": "string"}
-        },
-        "job_id": {
-          "anyOf": [
-            {"type": "null"},
-            {
-              "type": "string",
-              "pattern": "^[0-9a-f]{12}$",
-              "description": "A job's id: 12 hex characters"
-            }
-          ]
-        },
-        "source": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["kind", "job_id", "item"],
-          "properties": {
-            "kind": {"type": "string", "description": "document | job"},
-            "job_id": {"type": ["string", "null"]},
-            "item": {"type": ["integer", "null"]}
-          }
-        },
-        "error": {"type": ["string", "null"]},
-        "created_at": {"type": "string"},
-        "updated_at": {"type": "string"},
-        "criteria": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "name",
-              "key",
-              "type",
-              "guides_llm",
-              "usable",
-              "verdict",
-              "score",
-              "region_source"
-            ],
-            "properties": {
-              "name": {"type": "string"},
-              "key": {"type": ["string", "null"]},
-              "type": {"type": ["string", "null"]},
-              "guides_llm": {"type": "boolean"},
-              "usable": {"type": "boolean"},
-              "verdict": {
-                "anyOf": [
-                  {"type": "null"},
-                  {"enum": ["PASS", "MARGINAL", "FAIL"]}
-                ]
-              },
-              "score": {
-                "type": ["number", "null"],
-                "description": "The expected score as stored (a decimal for a guided mean or a text rating)"
-              },
-              "region_source": {"type": ["string", "null"]}
-            }
-          }
-        }
-      }
-    }
-  ],
-  "properties": {
-    "record": {
-      "anyOf": [
-        {"type": "null"},
-        {
-          "type": "object",
-          "additionalProperties": true,
-          "description": "The frozen record (record.json): the criteria, the expected answers, the regions and the source page — § References"
-        }
-      ]
-    },
-    "files": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["name", "bytes", "content_type", "url"],
-        "properties": {
-          "name": {"type": "string"},
-          "bytes": {"type": "integer", "minimum": 0},
-          "content_type": {"type": "string"},
-          "url": {"type": "string"}
-        }
-      },
-      "description": "The reference's files (record.json, the page, the composites)"
-    }
-  },
-  "required": [
-    "reference_id",
-    "status",
-    "title",
-    "description",
-    "description_source",
-    "tags",
-    "job_id",
-    "source",
-    "error",
-    "created_at",
-    "updated_at",
-    "criteria",
-    "record",
-    "files"
-  ],
-  "unevaluatedProperties": false
-}
+{"$ref": "#/$defs/reference_full"}
 ```
+
+Uses: [`reference_full`](#def-reference_full), [`reference_summary_fields`](#def-reference_summary_fields), [`reference_record`](#def-reference_record), [`reference_id`](#def-reference_id), [`job_id`](#def-job_id), [`reference_expected_answer`](#def-reference_expected_answer), [`reference_criterion`](#def-reference_criterion), [`criterion_input`](#def-criterion_input), [`reference_region`](#def-reference_region), [`reference_expected`](#def-reference_expected), [`reference_observed`](#def-reference_observed), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`localization`](#def-localization), [`llm_whole_detail`](#def-llm_whole_detail), [`text_whole_detail`](#def-text_whole_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`box_attempt`](#def-box_attempt), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`detail_detector`](#def-detail_detector), [`detail_cv`](#def-detail_cv), [`cv_measurements`](#def-cv_measurements), [`answer_detail`](#def-answer_detail), [`unit_detail`](#def-unit_detail), [`aggregate_block`](#def-aggregate_block), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`unit_detail_values`](#def-unit_detail_values) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `DELETE /v1/classifier/references/:referenceId`
 
@@ -8151,6 +8059,206 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-reference_criterion"></a>`reference_criterion`
+
+```json
+{
+  "type": "object",
+  "description": "One criterion of a reference record (API.md § The record)",
+  "additionalProperties": false,
+  "required": [
+    "input",
+    "slug",
+    "guides",
+    "composite",
+    "regions",
+    "region_source",
+    "expected",
+    "observed",
+    "usable"
+  ],
+  "properties": {
+    "input": {
+      "$ref": "#/$defs/criterion_input",
+      "description": "The criterion as validated and stored — as sent (its mode, answer, box loop, key)"
+    },
+    "slug": {"type": "string"},
+    "guides": {
+      "type": "boolean",
+      "description": "The model answers it (llm; a cv name answered by its llm fallback)"
+    },
+    "composite": {"type": ["string", "null"], "description": "c.<slug>.jpg — when it guides"},
+    "regions": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/reference_region"}
+    },
+    "region_source": {"enum": ["caller", "pipeline", "whole_page"]},
+    "expected": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/reference_expected"}
+      ]
+    },
+    "observed": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/reference_observed"}
+      ]
+    },
+    "usable": {"type": "boolean", "description": "guides and an expected answer: it is an example"}
+  }
+}
+```
+
+### <a id="def-reference_expected"></a>`reference_expected`
+
+```json
+{
+  "type": "object",
+  "description": "A reference criterion's expected answer — the ANSWER KEY an example teaches (API.md § The record)",
+  "additionalProperties": false,
+  "required": ["answer", "verdict", "score", "reason", "reason_source", "source"],
+  "properties": {
+    "answer": {"$ref": "#/$defs/reference_expected_answer"},
+    "verdict": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/verdict"}
+      ],
+      "description": "Under the reference criterion's own pass block; null for a choice / levels without pass.labels"
+    },
+    "score": {"type": ["number", "null"], "minimum": 1, "maximum": 10},
+    "reason": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The caption's why — the model's or the caller's; null for a readout's service sentence, a text / cv / detector reason, or none"
+    },
+    "reason_source": {"enum": ["model", "caller", null]},
+    "source": {
+      "enum": ["pipeline", "caller"],
+      "description": "pipeline: written from the observed answer; caller: PATCH answers"
+    }
+  }
+}
+```
+
+### <a id="def-reference_expected_answer"></a>`reference_expected_answer`
+
+```json
+{
+  "description": "The expected answer in its type's own fields — `detail.answer`'s vocabulary (API.md § The record)",
+  "anyOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "score"],
+      "properties": {
+        "type": {"const": "rating"},
+        "score": {
+          "type": "number",
+          "minimum": 1,
+          "maximum": 10,
+          "description": "The 1-10 score, as stored (a decimal on its verdict's side of each line)"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "count", "censored"],
+      "properties": {
+        "type": {"const": "hits"},
+        "count": {"type": "integer", "minimum": 0},
+        "censored": {
+          "type": "boolean",
+          "description": "The count is a lower bound ('9 or more'); a caller's (PATCH) never"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "kind", "label"],
+      "properties": {
+        "type": {"const": "label"},
+        "kind": {"enum": ["yesno", "choice", "levels"]},
+        "label": {
+          "type": "string",
+          "description": "One of the criterion's labels, in its own spelling"
+        }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "format", "value", "found"],
+      "properties": {
+        "type": {"const": "value"},
+        "format": {"enum": ["text", "number", "date"]},
+        "value": {
+          "type": ["string", "number", "null"],
+          "description": "As its format stores it (text: a string; number: a JSON number; date: YYYY-MM-DD); null when not on the page"
+        },
+        "found": {"type": "boolean"}
+      }
+    }
+  ]
+}
+```
+
+### <a id="def-reference_full"></a>`reference_full`
+
+```json
+{
+  "type": "object",
+  "description": "One reference: its summary, the frozen record and its file URLs",
+  "allOf": [
+    {"$ref": "#/$defs/reference_summary_fields"}
+  ],
+  "properties": {
+    "record": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/reference_record"}
+      ],
+      "description": "The record (record.json), null until the reference is ready — API.md § The record"
+    },
+    "files": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "bytes", "content_type", "url"],
+        "properties": {
+          "name": {"type": "string"},
+          "bytes": {"type": "integer", "minimum": 0},
+          "content_type": {"type": "string"},
+          "url": {"type": "string"}
+        }
+      },
+      "description": "The reference's files (record.json, the page, the composites)"
+    }
+  },
+  "required": [
+    "reference_id",
+    "status",
+    "title",
+    "description",
+    "description_source",
+    "tags",
+    "job_id",
+    "source",
+    "error",
+    "created_at",
+    "updated_at",
+    "criteria",
+    "record",
+    "files"
+  ],
+  "unevaluatedProperties": false
+}
+```
+
 ### <a id="def-reference_id"></a>`reference_id`
 
 ```json
@@ -8158,6 +8266,272 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
   "type": "string",
   "pattern": "^r[0-9a-f]{12}$",
   "description": "A reference's id: `r` and 12 hex characters"
+}
+```
+
+### <a id="def-reference_observed"></a>`reference_observed`
+
+```json
+{
+  "type": "object",
+  "description": "The creation run's (or the from_job job's) WHOLE result for the page — the result's unit entry for the item (`unit_entry`), after the job that answered and the answering method; never edited",
+  "additionalProperties": false,
+  "required": [
+    "job_id",
+    "method",
+    "item",
+    "document",
+    "page",
+    "status",
+    "score",
+    "verdict",
+    "confidence",
+    "reason",
+    "detail",
+    "error",
+    "regions",
+    "text_layer"
+  ],
+  "properties": {
+    "job_id": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/job_id"}
+      ]
+    },
+    "method": {
+      "anyOf": [
+        {"type": "null"},
+        {"enum": ["llm", "text", "detector", "cv"]}
+      ],
+      "description": "The path that answered (a cv fallback's) — the criterion entry's"
+    },
+    "item": {
+      "type": ["integer", "null"],
+      "description": "The global item; null for a document-scope unit"
+    },
+    "document": {"type": "integer", "minimum": 0},
+    "page": {
+      "type": ["integer", "null"],
+      "description": "Within its document; null for a document-scope unit"
+    },
+    "items": {
+      "type": "array",
+      "items": {"type": "integer"},
+      "description": "Document scope: the items it searched"
+    },
+    "status": {"enum": ["ok", "error", "skipped"]},
+    "score": {
+      "type": ["number", "null"],
+      "minimum": 1,
+      "maximum": 10,
+      "description": "1-10; a mean's is unrounded"
+    },
+    "verdict": {
+      "anyOf": [
+        {"type": "null"},
+        {"enum": ["PASS", "MARGINAL", "FAIL"]}
+      ]
+    },
+    "confidence": {"type": ["integer", "null"], "minimum": 0, "maximum": 100},
+    "reason": {"type": "string"},
+    "detail": {"description": "The criterion's method's detail (see the criterion)"},
+    "error": {"type": ["string", "null"]},
+    "regions": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "A COUNT of the unit's regions (the geometry is the criterion's `regions`)"
+    },
+    "text_layer": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/text_link"}
+      ]
+    },
+    "localization": {"$ref": "#/$defs/localization"}
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "method": {"const": "llm"}
+        },
+        "required": ["method"]
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "$ref": "#/$defs/llm_whole_detail",
+            "properties": {"aggregate": false}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {"const": "text"}
+        },
+        "required": ["method"]
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "$ref": "#/$defs/text_whole_detail",
+            "properties": {"aggregate": false}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {"const": "detector"}
+        },
+        "required": ["method"]
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "$ref": "#/$defs/detector_whole_detail",
+            "properties": {"aggregate": false}
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "method": {"const": "cv"}
+        },
+        "required": ["method"]
+      },
+      "then": {
+        "properties": {
+          "detail": {
+            "$ref": "#/$defs/cv_whole_detail",
+            "properties": {"aggregate": false}
+          }
+        }
+      }
+    }
+  ]
+}
+```
+
+### <a id="def-reference_record"></a>`reference_record`
+
+```json
+{
+  "type": "object",
+  "description": "A reference's record (`record.json`), schema 2 — API.md § The record",
+  "additionalProperties": false,
+  "required": ["schema", "page", "criteria", "source", "job_id", "warnings"],
+  "properties": {
+    "schema": {"const": 2},
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "filename", "page", "geometry", "working"],
+      "properties": {
+        "kind": {"enum": ["image", "pdf", "svg"]},
+        "filename": {"type": ["string", "null"]},
+        "page": {"type": "integer", "minimum": 0},
+        "geometry": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["page", "width", "height", "working_scale", "pdf_points"],
+          "properties": {
+            "page": {"const": 0},
+            "width": {"type": "integer", "minimum": 1},
+            "height": {"type": "integer", "minimum": 1},
+            "working_scale": {"type": "number", "exclusiveMinimum": 0},
+            "pdf_points": {
+              "anyOf": [
+                {"type": "null"},
+                {
+                  "type": "array",
+                  "items": {"type": "number"},
+                  "minItems": 2,
+                  "maxItems": 2
+                }
+              ]
+            }
+          },
+          "description": "The page's frame: ORIGINAL pixels (every region is in them) and the working copy's scale"
+        },
+        "working": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "height"],
+          "properties": {
+            "width": {"type": "integer", "minimum": 1},
+            "height": {"type": "integer", "minimum": 1}
+          }
+        }
+      }
+    },
+    "criteria": {
+      "type": "object",
+      "additionalProperties": {"$ref": "#/$defs/reference_criterion"},
+      "description": "By criterion name, in the order the reference was built with"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "job_id", "item", "page"],
+      "properties": {
+        "kind": {"enum": ["document", "from_job"]},
+        "job_id": {"type": ["string", "null"]},
+        "item": {"type": ["integer", "null"]},
+        "page": {"type": ["integer", "null"]}
+      }
+    },
+    "job_id": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/job_id"}
+      ],
+      "description": "The creation job"
+    },
+    "warnings": {
+      "type": "array",
+      "items": {"type": "string"}
+    }
+  }
+}
+```
+
+### <a id="def-reference_region"></a>`reference_region`
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["page", "kind", "points", "label", "score", "source", "attrs"],
+  "properties": {
+    "page": {"const": 0},
+    "kind": {"enum": ["box", "polygon"]},
+    "points": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": {"type": "number"},
+        "minItems": 2,
+        "maxItems": 2
+      },
+      "description": "[[x, y], …] in original page pixels"
+    },
+    "label": {"type": "string"},
+    "score": {"type": ["number", "null"], "description": "The producer's confidence"},
+    "source": {"enum": ["cv", "ocr", "pdf-text", "llm", "detector", "diff", "manual"]},
+    "attrs": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Free-form extras per source (`common.vision.Region.attrs`): a `text` snippet, `pdf_rect`, the llm loop's `attempt` / `accepted` / `verify_score`, …"
+    }
+  },
+  "description": "A reference criterion's region, page 0, in ORIGINAL page pixels (a caller's drawn `manual`)"
 }
 ```
 
@@ -8195,11 +8569,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "expected": {
             "anyOf": [
               {"type": "null"},
-              {
-                "type": "object",
-                "additionalProperties": true,
-                "description": "{score, verdict, reason, source}"
-              }
+              {"$ref": "#/$defs/reference_expected"}
             ]
           },
           "region_source": {"type": ["string", "null"]},
@@ -8224,6 +8594,89 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       ]
     },
     "usage": {"$ref": "#/$defs/job_usage_block"}
+  }
+}
+```
+
+### <a id="def-reference_summary_fields"></a>`reference_summary_fields`
+
+```json
+{
+  "properties": {
+    "reference_id": {"$ref": "#/$defs/reference_id"},
+    "status": {"enum": ["pending", "ready", "failed"]},
+    "title": {"type": ["string", "null"]},
+    "description": {"type": ["string", "null"]},
+    "description_source": {"type": ["string", "null"]},
+    "tags": {
+      "type": "array",
+      "items": {"type": "string"}
+    },
+    "job_id": {
+      "anyOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/job_id"}
+      ]
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "job_id", "item"],
+      "properties": {
+        "kind": {"type": "string", "description": "document | job"},
+        "job_id": {"type": ["string", "null"]},
+        "item": {"type": ["integer", "null"]}
+      }
+    },
+    "error": {"type": ["string", "null"]},
+    "created_at": {"type": "string"},
+    "updated_at": {"type": "string"},
+    "criteria": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "key",
+          "type",
+          "guides",
+          "usable",
+          "answer",
+          "verdict",
+          "score",
+          "region_source"
+        ],
+        "properties": {
+          "name": {"type": "string"},
+          "key": {"type": ["string", "null"]},
+          "type": {"type": ["string", "null"]},
+          "guides": {
+            "type": "boolean",
+            "description": "The model answers it (it can be an example)"
+          },
+          "usable": {"type": "boolean"},
+          "answer": {
+            "anyOf": [
+              {"type": "null"},
+              {"$ref": "#/$defs/reference_expected_answer"}
+            ],
+            "description": "The expected answer in its type's own fields; null without one"
+          },
+          "verdict": {
+            "anyOf": [
+              {"type": "null"},
+              {"enum": ["PASS", "MARGINAL", "FAIL"]}
+            ]
+          },
+          "score": {
+            "type": ["number", "null"],
+            "description": "The expected score as stored (a decimal for a guided mean or a text rating)"
+          },
+          "region_source": {"type": ["string", "null"]}
+        }
+      }
+    }
   }
 }
 ```
@@ -8290,9 +8743,8 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
                 "criterion": {"type": "string"},
                 "polarity": {"type": "string"},
                 "expected": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "description": "The expected answer: {score, verdict, reason, source}"
+                  "$ref": "#/$defs/reference_expected",
+                  "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)"
                 }
               }
             }
@@ -9985,6 +10437,15 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": true
     }
   }
+}
+```
+
+### <a id="def-verdict"></a>`verdict`
+
+```json
+{
+  "enum": ["PASS", "MARGINAL", "FAIL"],
+  "description": "From the score: PASS, MARGINAL or FAIL (§ Verdict thresholds)"
 }
 ```
 

@@ -9,9 +9,9 @@ registry or the worker pool — that is ``jobs.queue``.
                       load every page of every document, run
                       ``analysis.analyze_document``.
     run_reference() — build one reference (POST /references): load its page,
-                      run the pipeline for whatever the caller (or the
-                      ``from_job`` it was saved from) did not supply, merge
-                      (``references.finalize``), describe the page when no
+                      run the pipeline on its criteria as sent (all but those
+                      the ``from_job`` it was saved from fully supplied),
+                      merge (``references.finalize``), describe the page when no
                       description was given (``analysis.references``), render
                       its files (``references.render``), mark it ``ready``.
     _load()         — one document's base64 → Document, run in a worker thread.
@@ -39,23 +39,34 @@ kind is detected when the worker loads them. A document entry's ``warnings``
 (what the submit noticed) are handed to the loader, which puts them ahead of
 its own on ``Document.warnings``.
 
-How ``run_reference`` treats the pipeline:
+How ``run_reference`` treats the pipeline — every criterion runs AS SENT (a
+fast criterion fast, an adaptive one adaptive, any answer type), so the
+answer the reference records is the answer that criterion gives:
 
-  1. Drop the criteria the submit fully supplied (a breakdown AND regions —
-     ``[]`` counts: it means "the whole page").
+  1. Drop only the criteria ``from_job`` fully supplied — an observation
+     that has an answer (``references.finalize.observed_expected``) AND
+     either regions (the job's, or the caller's over them; ``[]`` counts: it
+     means "the whole page") or no way to get any (it cannot locate —
+     ``references.finalize.could_locate``: the run's answer would be
+     discarded, the job's wins, and it would locate nothing). Regions alone
+     (the caller's) never drop one: its answer is what the run observes.
   2. Strip ``depends_on`` from the rest, so every one is evaluated on the
      example — a dependency gate would otherwise SKIP what the reference
      exists to record. The stored criteria keep theirs.
-  3. Force the box loop on presence / auto ``llm`` criteria that have no
-     supplied regions, so the example is located when the model sees it: a
-     sent ``options.boxes`` object is kept (a reference criterion with
+  3. Force the box loop on criteria that can locate
+     (``references.finalize.could_locate``: an ``llm`` rating under hint
+     presence / auto, a label yesno, a value) and have no supplied regions,
+     so the example is located when the model sees it: a sent
+     ``options.boxes`` object is kept (a reference criterion with
      ``boxes.mode: "fast"`` locates with the fast loop, on a fast-capable
-     model), an unset one becomes ``{}`` — every default. Never on hint
-     quality (it has no location).
+     model), an unset one becomes ``{}`` — every default. The loop's own
+     gate still decides (a yesno answered yes, a value found, a rating over
+     its presence line).
   4. ``analyze_document`` with the creation job's id, so the run writes an
      ordinary artifact directory a reviewer can open while the job lives.
-     The reference copies what it needs; when the job expires on
-     JOB_TTL_HOURS the reference is untouched.
+     The reference copies what it needs — each criterion's whole result for
+     the page (``_observations``); when the job expires on JOB_TTL_HOURS the
+     reference is untouched.
 
 A failure raises — ``jobs.queue.handle_job`` then marks the reference
 ``failed`` — after removing any half-written reference files. A cancel (a
@@ -87,9 +98,9 @@ from llm import client as llm_client
 from llm.models import get_registry
 from logger import logger
 from metrics import reference_describe_total, references_created_total
-from references.finalize import merge
+from references.finalize import could_locate, merge, observed_expected, observed_on
 from references.model import RECORD_FILE, RECORD_SCHEMA, REGIONS_FILE, file_url
-from references.render import render_files
+from references.render import regions_document, render_files
 from references.store import UNSET, reference_files, reference_registry, refresh_gauges
 from regions.store import store as artifact_store
 
@@ -191,10 +202,9 @@ async def _build(payload: dict[str, Any], ref: Any, job_id: Optional[str]) -> di
     page = doc.pages[0]
     criteria = [CriterionInput.model_validate(c) for c in payload["criteria"]]
     supplied: dict[str, dict[str, Any]] = payload.get("supplied") or {}
-    warnings = list(payload.get("warnings") or [])
     # How the page was read (an SVG's references not drawn / not fetched)
     # belongs on the reference too: it explains a blank where a logo was.
-    warnings.extend(w for w in doc.warnings if w not in warnings)
+    warnings: list[str] = list(dict.fromkeys(doc.warnings))
 
     run = _criteria_to_run(criteria, supplied)
     pipeline: Optional[dict] = None
@@ -288,17 +298,18 @@ def _load_page(d: dict[str, Any], page: int):
 def _criteria_to_run(
     criteria: list[CriterionInput], supplied: dict[str, dict[str, Any]]
 ) -> list[CriterionInput]:
-    """The copies the pipeline evaluates — see the module docstring, 1–3."""
+    """The copies the pipeline evaluates, each as sent — see the module docstring, 1–3."""
     run = []
     for c in criteria:
         sup = supplied.get(c.name) or {}
-        has_answer = "breakdown" in sup
+        has_answer = observed_expected(c, sup.get("observed")) is not None
         has_regions = "regions" in sup
-        if has_answer and has_regions:
+        # The job's answer wins over the run's, so a run is only worth its regions: none
+        # supplied and the criterion can locate.
+        if has_answer and (has_regions or not could_locate(c)):
             continue
         copy = c.model_copy(update={"depends_on": None})
-        # A rating's RESOLVED hint (unset is auto; a typed answer has none — refused here anyway).
-        if c.type == "llm" and not has_regions and c.resolved_options().get("hint") in ("presence", "auto"):
+        if not has_regions and could_locate(c):
             boxes = c.options.boxes or BoxOptions()
             copy = copy.model_copy(
                 update={"options": c.options.model_copy(update={"boxes": boxes})}
@@ -310,24 +321,19 @@ def _criteria_to_run(
 def _observations(
     result: dict, job_id: Optional[str]
 ) -> tuple[dict[str, dict[str, Any]], dict[str, list[Region]]]:
-    """Each criterion's answer, and its ACCEPTED regions, from a pipeline run.
+    """Each criterion's WHOLE result for the page, and its ACCEPTED regions, from a
+    pipeline run.
 
-    The regions come from the job's ``regions.json`` — complete, where the
-    result's inline copy is capped at CLASSIFIER_INLINE_REGIONS_MAX — and a
-    rejected box-loop attempt (``attrs.accepted: false``) is not a location.
+    The result is ``references.finalize.observed_on`` — the unit entry for the one page
+    (item 0: status, score, verdict, confidence, reason, error and its whole ``detail`` —
+    answer, unit, confidence block, mode, escalation, …), the answering ``method`` and this
+    job's id — kept in the record unedited (references are never swept, so a corrected
+    formula can be applied later). The regions come from the job's ``regions.json`` —
+    complete, where the result's inline copy is capped at CLASSIFIER_INLINE_REGIONS_MAX —
+    and a rejected box-loop attempt (``attrs.accepted: false``) is not a location.
     """
     per = result["assessment"]["per_criterion_scores"]
-    # Each answer with its detail.unit — the unit's own data, kept in the record so a corrected
-    # formula can be applied to the reference later (references are never swept).
-    observed = {
-        name: {
-            "status": e.get("status"), "method": e.get("method"), "score": e.get("score"),
-            "verdict": e.get("verdict"), "confidence": e.get("confidence"),
-            "reason": e.get("reason"), "error": e.get("error"),
-            "unit": (e.get("detail") or {}).get("unit"),
-        }
-        for name, e in per.items()
-    }
+    observed = {name: observed_on(e, 0, job_id) for name, e in per.items()}
     stored = (artifact_store.read_json(job_id, "regions.json") or {}) if job_id else {}
     entries = stored.get("criteria") or {}
     regions: dict[str, list[Region]] = {}
@@ -349,18 +355,10 @@ def _write_files(
     reference_files.delete(reference_id)  # a requeued run must not inherit stale files
     for name, data in files.items():
         reference_files.write(reference_id, name, data)
-    reference_files.write_json(reference_id, REGIONS_FILE, {
-        "reference_id": reference_id,
-        "page": geometry.as_dict(),
-        "criteria": {
-            name: {
-                "slug": entry["slug"],
-                "region_source": entry["region_source"],
-                "regions": entry["regions"],
-            }
-            for name, entry in record["criteria"].items()
-        },
-    })
+    reference_files.write_json(
+        reference_id, REGIONS_FILE,
+        regions_document(reference_id, geometry.as_dict(), record["criteria"]),
+    )
     reference_files.write_json(reference_id, RECORD_FILE, record)
 
 
@@ -368,7 +366,7 @@ def _job_result(
     reference_id: str, record: dict, pipeline: Optional[dict], description: Optional[str]
 ) -> dict:
     """The creation job's ``result``: where the reference is, what it holds,
-    and the pipeline run (None when the caller supplied everything).
+    and the pipeline run (None when ``from_job`` supplied everything).
     ``artifacts`` is the run's, lifted to the top so the job's artifact
     routes treat it like any job's (404 vs 410)."""
     return {

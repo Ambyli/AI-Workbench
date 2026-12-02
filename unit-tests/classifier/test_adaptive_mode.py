@@ -26,9 +26,11 @@ usage row stay real), with ``test_fast_mode.py``'s helpers. What is pinned:
     ``options.reference``; with the escalation model unavailable; a
     text-only escalation model on a photo with no OCR), the payload round
     trip, identity.
-  * **References** — never guided; POST /references refuses explicit
-    adaptive criteria; ``from_job`` strips mode / escalate_below and copies
-    an adaptive unit only when it escalated (Postgres).
+  * **References** — never guided; (ZT-603 phase 7a) POST /references accepts
+    explicit adaptive criteria and runs them as sent; ``from_job`` keeps mode /
+    escalate_below and copies an adaptive unit whole whether it escalated or not
+    — the escalated one's reasoned reason as ``expected.reason``, the readout's
+    service sentence never (Postgres).
   * **Defaults unchanged** — a criterion without adaptive carries no new key,
     and the escalation env var changes no body.
   * **The calibration tool** — ``bin/confidence_calibration.py --mode fast`` on
@@ -1234,45 +1236,46 @@ def test_an_adaptive_unit_in_a_request_with_references_is_unguided(registry, mon
     assert _detail(entry)["escalation"]["escalated"] is True
 
 
-def test_explicit_adaptive_criteria_on_post_references_are_refused(registry):
+def test_explicit_adaptive_criteria_on_post_references_are_accepted(registry):
+    """ZT-603 phase 7a: POST /references takes an adaptive criterion as sent."""
     from api.reference_schemas import ReferenceRequest
 
-    with pytest.raises(Exception) as info:
-        ReferenceRequest.model_validate({
-            "document": {"type": "base64", "data": base64.b64encode(_png()).decode()},
-            "criteria": [{"name": "x", "options": {"model": "quick", "mode": "adaptive"}}],
-        })
-    assert config.REFERENCE_REFUSES_READOUT_MODE.format(mode="adaptive", names=["x"]) in str(
-        info.value)
+    request = ReferenceRequest.model_validate({
+        "document": {"type": "base64", "data": base64.b64encode(_png()).decode()},
+        "criteria": [{"name": "x", "options": {"model": "quick", "mode": "adaptive",
+                                               "escalate_below": 70}}],
+    })
+    (c,) = request.criteria
+    assert c.is_adaptive() and c.options.escalate_below == 70
 
 
-def test_from_job_strips_mode_and_escalate_below(registry):
+def test_from_job_keeps_mode_and_escalate_below(registry):
     from api.references import _as_reference_criterion
 
-    c = _as_reference_criterion(_ac(escalate_below=70))
-    assert c.options.mode is None and c.options.escalate_below is None
-    assert c.options.model == "quick" and c.guided_by_llm()
-    again = CriterionInput.model_validate(c.model_dump())      # validates: no stray threshold
-    assert again.resolved_options() == c.resolved_options()
+    c = _ac(escalate_below=70)
+    assert _as_reference_criterion(c) is c
+    again = CriterionInput.model_validate(c.model_dump())      # validates as stored
+    assert again.resolved_options() == c.resolved_options() and again.is_adaptive()
 
 
-@pytest.mark.parametrize("modes, unit, expected", [
-    ({"x": "adaptive"}, {"status": "ok", "detail": {"mode": "reasoned",
-                                                    "escalation": {"escalated": True}}}, None),
-    ({"x": "adaptive"}, {"status": "ok", "detail": {"mode": "fast",
-                                                    "escalation": {"escalated": False}}},
-     "adaptive"),
-    ({"x": "adaptive"}, {"status": "error", "detail": {}}, "adaptive"),
-    ({"x": "fast"}, {"status": "ok", "detail": {"mode": "fast"}}, "fast"),
-    ({"x": "fast"}, {"status": "error", "detail": {}}, "fast"),
-    ({}, {"status": "ok", "detail": {"mode": "fast"}}, "fast"),
-    ({}, {"status": "ok", "detail": {"mode": "reasoned"}}, None),
-    ({}, None, None),
+@pytest.mark.parametrize("unit, reason", [
+    # Escalated: the escalation model's reasoned answer — its reason is the model's.
+    ({"status": "ok", "method": "llm", "score": 9, "verdict": "PASS", "reason": "reasoned",
+      "detail": {"mode": "reasoned", "escalation": {"escalated": True}}}, "reasoned"),
+    # The readout stood: its reason is the service's sentence — never the answer key's.
+    ({"status": "ok", "method": "llm", "score": 9, "verdict": "PASS",
+      "reason": "Fast readout (no reasoning): …",
+      "detail": {"mode": "fast", "escalation": {"escalated": False}}}, None),
 ])
-def test_which_job_units_are_readout_answers(modes, unit, expected):
-    from api.references import _readout_answered
+def test_a_readouts_reason_never_becomes_the_expected_reason(registry, unit, reason):
+    from references.finalize import observed_expected
 
-    assert _readout_answered("x", unit, modes) == expected
+    expected = observed_expected(_ac(), unit)
+    assert expected["answer"] == {"type": "rating", "score": 9}
+    assert expected["reason"] == reason
+    assert expected["reason_source"] == ("model" if reason else None)
+    # An errored unit holds no answer.
+    assert observed_expected(_ac(), {"status": "error", "detail": {}}) is None
 
 
 # ---------------------------------------------------------------------------
@@ -1293,7 +1296,7 @@ def client(need_postgres):
         yield c
 
 
-def test_from_job_copies_an_adaptive_unit_only_when_it_escalated(client, monkeypatch):
+def test_from_job_copies_an_adaptive_unit_whole_escalated_or_not(client, monkeypatch):
     from llm import boxes as llm_boxes
 
     previous = llm_models.use_registry(load_registry(env={}))   # escalation: muse-glimmer
@@ -1327,21 +1330,34 @@ def test_from_job_copies_an_adaptive_unit_only_when_it_escalated(client, monkeyp
         assert ref["status"] == "ready", ref
         record = ref["record"]
         for name in (HOUSE, ROOF):
-            options = record["criteria"][name]["input"]["options"]
-            assert options.get("mode") is None and options.get("escalate_below") is None
-        # The escalated unit's reasoned answer is copied …
-        assert (record["criteria"][ROOF].get("observed") or {}).get("job_id") == job["job_id"]
-        # … the readout that stood is not, and the warning says why.
-        assert (record["criteria"][HOUSE].get("observed") or {}).get("job_id") != job["job_id"]
-        assert "Fast readout" not in json.dumps(record)
-        assert any("ran it adaptive" in w and "did not escalate" in w and HOUSE in w
-                   for w in record["warnings"])
-        assert not model.readouts()                   # the creation job scores reasoned
+            entry = record["criteria"][name]
+            options = entry["input"]["options"]
+            assert options["mode"] == "adaptive" and options["escalate_below"] == 75
+            # Both units are copied whole, escalated or not.
+            unit = next(u for u in per[name]["items"] if u["item"] == 0)
+            assert entry["observed"] == {"job_id": job["job_id"], "method": "llm", **unit}
+            assert entry["expected"]["source"] == "pipeline" and entry["usable"] is True
+        # The escalated unit's reason is the escalation model's …
+        assert record["criteria"][ROOF]["expected"]["reason"] == "the escalation reasoned"
+        assert record["criteria"][ROOF]["expected"]["reason_source"] == "model"
+        # … the readout that stood keeps its service sentence in observed only.
+        house = record["criteria"][HOUSE]
+        assert house["observed"]["reason"].startswith("Fast readout")
+        assert house["expected"]["reason"] is None and house["expected"]["reason_source"] is None
+        assert not record["warnings"]
+        assert model.calls == []                   # answers and boxes were all there
 
-        r = client.post("/references", json={"document": doc, "criteria": [
-            {"name": HOUSE, "options": {"model": "qwen3.8-solo", "mode": "adaptive"}}]})
-        assert r.status_code == 400
-        assert "options.mode 'adaptive' on ['has a house']" in r.json()["detail"]
+        # POST runs an explicit adaptive criterion as sent: its readout first.
+        r = client.post("/references", json={"document": doc, "description": "x",
+                                             "criteria": [{"name": HOUSE, "options": {
+                                                 "model": "qwen3.8-solo", "mode": "adaptive"}}],
+                                             "regions": {HOUSE: []}})
+        assert r.status_code == 202, r.text
+        ref = _wait(client, f"/references/{r.json()['reference_id']}", ("ready", "failed"),
+                    "status")
+        assert ref["status"] == "ready", ref
+        assert model.readouts()
+        assert ref["record"]["criteria"][HOUSE]["observed"]["detail"]["escalation"]
     finally:
         llm_models.use_registry(previous)
 

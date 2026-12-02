@@ -519,7 +519,6 @@ def _reference_body() -> dict:
         "document": {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"),
                      "filename": "card.png"},
         "criteria": [{"name": name, "type": "llm", "options": {"hint": "presence"}}],
-        "breakdown": {name: {"score": 10, "reason": "a grey card"}},
         "regions": {name: []},
         "description": "A grey test card.",
     }

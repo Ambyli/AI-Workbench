@@ -12,7 +12,8 @@ is refused on the POST:
     match_target()        how ONE criterion finds its examples — the matching
                           order below, as ``(matched_by, value)``.
     auto_pool()           ``references: "auto"``: the ready references with a
-                          usable criterion that one of the request's
+                          criterion that can guide a rating
+                          (``references.model.rating_example``) that one of the request's
                           criteria that use references (``options.reference``)
                           matches (the same order),
                           filtered by tags, newest first, capped at
@@ -52,8 +53,12 @@ examples), the first that is set deciding, every comparison case-folded:
      (``"key"``) — a keyed criterion never falls back to its name;
   3. its own ``name`` → the reference criteria with that NAME (``"name"``).
 
-Only reference criteria that are ``usable`` (they guide the llm and have an
-expected answer) are examples. A criterion is guided only when it asks:
+Only reference criteria that can guide a RATING are examples
+(``references.model.rating_example``: ``usable`` — the model answers them and
+they have an expected answer — and that answer a rating): the guidance there is
+guides a reasoned rating, and a stored hits, label or value example (any of
+them may be stored) never reaches its prompt, its pool or its catalogue. A
+criterion is guided only when it asks:
 ``CriterionInput.uses_references`` — it has ``options.reference`` (ZT-603
 phase 4, B21) and references CAN guide it (``guided_by_llm``: the model
 answers it by its reasoned rating call; a fast or adaptive one, which starts
@@ -66,10 +71,12 @@ both always written), and the worker reads them.
 
 Inheriting (``criteria`` omitted, explicit ids) adds ``options.reference: {}``
 to each copied criterion references can guide (``_inherit``): a stored
-reference criterion never holds the block (``api.references.
-_as_reference_criterion`` strips it), so without it the inherited request
-would guide nothing — and when none can be guided, the rebuilt request is
-``config.REFERENCES_UNUSED``.
+reference criterion never holds the block (POST refuses it, and
+``api.references._as_reference_criterion`` drops a job's), so without it the
+inherited request would guide nothing — and when none can be guided, the
+rebuilt request is ``config.REFERENCES_UNUSED``. A stored criterion is
+inherited as it was sent — a fast or adaptive one, or a typed answer, runs
+unguided.
 
 Process flow position: called by ``api.assess`` between validating the
 request and checking its documents. Imports the store and the request
@@ -86,7 +93,7 @@ from pydantic import ValidationError
 from api.criterion_options import identity
 from api.schemas import AssessRequest, CriterionInput, validation_message
 from config import REFERENCE_AUTO_POOL_MAX, REFERENCE_MAX_PER_CRITERION
-from references.model import Reference
+from references.model import Reference, rating_example
 from references.render import catalogue_entry
 from references.store import ReferenceRegistry
 import units
@@ -264,13 +271,14 @@ def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]
 def _examples_for(
     c: CriterionInput, refs: list[Reference]
 ) -> tuple[list[dict[str, Any]], str, str]:
-    """Every usable example for ``c`` across ``refs``, in list order, and
-    the rule and value it matched by (``match_target``)."""
+    """Every example for ``c`` across ``refs`` — each one that can guide a rating
+    (``rating_example``) — in list order, and the rule and value it matched by
+    (``match_target``)."""
     by, value = match_target(c)
     found = []
     for ref in refs:
         for name, entry in ((ref.record or {}).get("criteria") or {}).items():
-            if entry.get("usable") and _matches(by, value, name, entry):
+            if rating_example(entry) and _matches(by, value, name, entry):
                 found.append(_example(ref, name, entry))
     return found, by, value
 
@@ -279,9 +287,9 @@ async def auto_pool(
     request: AssessRequest, registry: ReferenceRegistry
 ) -> tuple[list[Reference], bool]:
     """The ``auto`` pool, fixed at submit: ``(references, truncated)``. A
-    reference joins when one of its usable criteria is what some criterion that
-    uses references (``uses_references``) asks for (``match_target``) — by name,
-    or by key."""
+    reference joins when one of its criteria that can guide a rating
+    (``rating_example``) is what some criterion that uses references
+    (``uses_references``) asks for (``match_target``) — by name, or by key."""
     auto = request.auto_references()
     assert auto is not None
     targets = [match_target(c) for c in request.criteria if c.uses_references()]
@@ -298,7 +306,7 @@ async def auto_pool(
                 continue
         usable = [
             (n, e) for n, e in ((ref.record or {}).get("criteria") or {}).items()
-            if e.get("usable")
+            if rating_example(e)
         ]
         names = {_fold(n) for n, _ in usable}
         keys = {_fold_key((e.get("input") or {}).get("key")) for _, e in usable} - {None}
@@ -338,7 +346,7 @@ async def resolve_references(
             ref.id: {
                 _fold(name): _example(ref, name, entry)
                 for name, entry in ((ref.record or {}).get("criteria") or {}).items()
-                if entry.get("usable")
+                if rating_example(entry)
             }
             for ref in pool
         }
@@ -349,7 +357,7 @@ async def resolve_references(
         for ref in pool:
             for name, entry in ((ref.record or {}).get("criteria") or {}).items():
                 key = (entry.get("input") or {}).get("key")
-                if entry.get("usable") and key is not None:
+                if rating_example(entry) and key is not None:
                     examples_by_key.setdefault(ref.id, {})[_fold(key)] = _example(
                         ref, name, entry
                     )

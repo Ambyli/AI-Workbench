@@ -37,14 +37,17 @@ usage row stay real). What is pinned:
     /references both ways), a criterion's top-level ``mode``, ``options.mode``
     on cv / text / detector, ``adaptive``, fast on a model without a fast block
     (naming where the model came from and the fast-capable ids),
-    ``options.reference`` on a fast criterion, explicit fast criteria on POST
-    /references.
+    ``options.reference`` on a fast criterion.
   * **The payload round trip** (``model_dump`` → JSON → validate, as the
     payload, the runner, inheritance and ``from_job`` do).
   * **References** — a fast criterion is answered but never guided (no plan
     entry, no ``auto`` target, an empty guide with its note); identity drops
-    ``model`` and ``mode``; (Postgres) ``from_job`` strips the mode and never
-    copies a fast unit's answer or observation — an errored readout's too.
+    ``model`` and ``mode``; (Postgres, ZT-603 phase 7a) a reference STORES a fast
+    criterion as sent: ``from_job`` keeps its mode and copies the fast unit's whole
+    result as ``observed`` and its answer as ``expected`` (the readout's service
+    sentence never as ``expected.reason``); an errored readout's observation is
+    answered again — fast, as sent — by the creation job; POST runs a fast
+    criterion fast.
   * **Introspection** — GET /models ``supports.fast`` / ``fast``, GET
     /criterion-types ``mode``.
 """
@@ -1209,16 +1212,21 @@ def test_a_fast_criterion_skips_the_references_image_rule(registry):
                                                {"name": "y", "options": {"reference": {}}}]})
 
 
-def test_explicit_fast_criteria_on_post_references_are_refused(registry):
+def test_explicit_fast_criteria_on_post_references_are_accepted(registry):
+    """ZT-603 phase 7a: POST /references takes every criterion /assess takes — a fast one
+    stays fast (its creation job runs it as sent); the model rules still apply."""
     from api.reference_schemas import ReferenceRequest
 
+    doc = {"type": "base64", "data": base64.b64encode(_png()).decode()}
+    request = ReferenceRequest.model_validate({
+        "document": doc, "criteria": [{"name": "x", "options": {"model": "quick", "mode": "fast"}}],
+    })
+    assert request.criteria[0].is_fast()
     with pytest.raises(Exception) as info:
         ReferenceRequest.model_validate({
-            "document": {"type": "base64", "data": base64.b64encode(_png()).decode()},
-            "criteria": [{"name": "x", "options": {"model": "quick", "mode": "fast"}}],
+            "document": doc, "criteria": [{"name": "x", "options": {"mode": "fast"}}],
         })
-    assert "options.mode 'fast' on ['x']: a reference records reasoned 1-10 answers" in str(
-        info.value)
+    assert "criterion 'x' has options.mode 'fast', and its model" in str(info.value)
 
 
 # ---------------------------------------------------------------------------
@@ -1288,7 +1296,9 @@ def _reference(ref_id: str, *names: str):
     return Reference(
         id=ref_id, status="ready", source_kind="document", created_at="", updated_at="",
         record={"page": {}, "criteria": {
-            n: {"usable": True, "expected": {"score": 9, "verdict": "PASS", "reason": "seen"},
+            n: {"usable": True, "expected": {"answer": {"type": "rating", "score": 9}, "score": 9,
+                                             "verdict": "PASS", "reason": "seen",
+                                             "reason_source": "model", "source": "pipeline"},
                 "input": {"name": n, "type": "llm", "options": {"hint": "presence"}},
                 "region_source": "whole_page", "regions": [], "composite": None}
             for n in names}},
@@ -1332,14 +1342,18 @@ def test_identity_drops_model_and_mode(registry):
     assert not _same(other, unset)
 
 
-def test_from_job_strips_the_mode_of_an_inherited_criterion(registry):
+def test_from_job_keeps_the_mode_of_an_inherited_criterion(registry):
+    """ZT-603 phase 7a: a reference's criterion is the job's as it ran — mode and model kept;
+    only options.reference is dropped (a reference's own criteria are never guided)."""
     from api.references import _as_reference_criterion
 
-    c = _as_reference_criterion(_c(model="quick", mode="fast"))
-    assert c.options.mode is None and c.options.model == "quick"
-    assert not c.is_fast() and c.guided_by_llm()
-    plain = _c(model="quick")
-    assert _as_reference_criterion(plain) is plain
+    fast = _c(model="quick", mode="fast")
+    assert _as_reference_criterion(fast) is fast and fast.is_fast()
+    guided = _c(model="quick", reference={})
+    stored = _as_reference_criterion(guided)
+    assert stored.options.reference is None and stored.options.model == "quick"
+    assert stored.resolved_options() == {
+        k: v for k, v in guided.resolved_options().items() if k != "reference"}
 
 
 # ---------------------------------------------------------------------------
@@ -1442,13 +1456,8 @@ def test_the_api_names_a_request_level_mode(client):
     assert r.status_code == 400 and "mode is per criterion" in r.json()["detail"]
 
 
-def test_from_job_never_copies_a_fast_answer(client, monkeypatch):
-    from llm import boxes as llm_boxes
-
-    monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
-    monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
+def _fast_job(client, model) -> dict:
+    """A completed /assess job of one fast presence criterion that locates."""
     doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"),
            "filename": "house.png"}
     r = client.post("/assess", json={"document": doc, "criteria": [
@@ -1457,6 +1466,26 @@ def test_from_job_never_copies_a_fast_answer(client, monkeypatch):
     assert r.status_code == 202, r.text
     job = _wait(client, f"/jobs/{r.json()['job_id']}", ("completed", "failed"), "phase")
     assert job["phase"] == "completed", job
+    return job
+
+
+def _unit(job: dict, item: int = 0) -> dict:
+    entry = job["result"]["assessment"]["per_criterion_scores"][HOUSE]
+    return {"job_id": job["job_id"], "method": entry["method"],
+            **next(u for u in entry["items"] if u["item"] == item)}
+
+
+def test_from_job_copies_a_fast_answer_whole(client, monkeypatch):
+    """Phase 7a: the fast unit's whole result is the reference's observation and its answer
+    the expected one — the readout's service sentence stays in observed only; the criterion is
+    stored fast; its answer and its accepted box were there, so no model call at all."""
+    from llm import boxes as llm_boxes
+
+    monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
+    monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
+    model = Model()
+    monkeypatch.setattr(llm_client, "_send", model)
+    job = _fast_job(client, model)
     unit = job["result"]["assessment"]["per_criterion_scores"][HOUSE]
     assert unit["detail"]["mode"] == "fast" and unit["reason"].startswith("Fast readout")
 
@@ -1466,58 +1495,59 @@ def test_from_job_never_copies_a_fast_answer(client, monkeypatch):
     ref = _wait(client, f"/references/{r.json()['reference_id']}", ("ready", "failed"), "status")
     assert ref["status"] == "ready", ref
     house = ref["record"]["criteria"][HOUSE]
-    # The mode was dropped; the answer is the creation job's REASONED one.
-    assert house["input"]["options"].get("mode") is None
-    assert house["expected"]["reason"] == "the model reasoned"
-    assert "Fast readout" not in json.dumps(ref["record"])
-    assert any("fast readout" in w for w in ref["record"]["warnings"])
-    assert model.calls and not model.readouts()          # scored reasoned, no readout
+    assert house["input"]["options"]["mode"] == "fast" and house["input"]["options"]["model"] == "qwen3.8-solo"
+    assert house["observed"] == _unit(job)
+    assert house["expected"] == {"answer": {"type": "rating", "score": 10}, "verdict": "PASS",
+                                 "score": 10, "reason": None, "reason_source": None,
+                                 "source": "pipeline"}
+    assert house["usable"] is True and house["region_source"] == "pipeline"
+    assert not ref["record"]["warnings"]
+    assert model.calls == []
 
-    # Explicit fast criteria are refused at submit.
-    r = client.post("/references", json={"document": doc, "criteria": [
-        {"name": HOUSE, "options": {"model": "qwen3.8-solo", "mode": "fast"}}]})
-    assert r.status_code == 400 and "a reference records reasoned 1-10 answers" in r.json()["detail"]
+    # POST runs an explicit fast criterion fast — one readout, its answer the expected one.
+    doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"), "filename": "h.png"}
+    r = client.post("/references", json={"document": doc, "description": "x", "criteria": [
+        {"name": HOUSE, "options": {"model": "qwen3.8-solo", "mode": "fast"}}],
+        "regions": {HOUSE: []}})
+    assert r.status_code == 202, r.text
+    ref = _wait(client, f"/references/{r.json()['reference_id']}", ("ready", "failed"), "status")
+    assert ref["status"] == "ready", ref
+    assert len(model.readouts()) == 1 and len(model.calls) == 1
+    house = ref["record"]["criteria"][HOUSE]
+    assert house["expected"]["reason"] is None and house["observed"]["detail"]["mode"] == "fast"
 
 
-def test_from_job_never_copies_an_errored_fast_units_observation(client, monkeypatch):
-    """A capped readout errors its unit with ``detail: {}`` — nothing on the
-    unit says it was fast. The job's own criterion does: its observation is
-    not copied and the warning is there, even when the caller's breakdown and
-    regions mean the criterion is not re-run (the copy would then show)."""
+def test_an_errored_fast_unit_from_job_is_answered_again_as_sent(client, monkeypatch):
+    """A capped readout errors its unit (``detail: {}``): its observation holds no answer, so
+    the creation job answers the criterion again — as sent: fast, with its own box loop — and
+    that observation is the reference's; the caller's regions win over the located ones."""
     from llm import boxes as llm_boxes
 
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     model = Model(SPREAD)
     monkeypatch.setattr(llm_client, "_send", model)
-    doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"),
-           "filename": "house.png"}
-    r = client.post("/assess", json={"document": doc, "criteria": [
-        {"name": HOUSE, "options": {"hint": "presence", "boxes": True,
-                                    "model": "qwen3.8-solo", "mode": "fast"}}]})
-    assert r.status_code == 202, r.text
-    job = _wait(client, f"/jobs/{r.json()['job_id']}", ("completed", "failed"), "phase")
-    assert job["phase"] == "completed", job
+    job = _fast_job(client, model)
     unit = job["result"]["assessment"]["per_criterion_scores"][HOUSE]
     assert unit["status"] == "error" and "probability cap reached" in unit["error"]
-    assert not (unit.get("detail") or {}).get("mode")      # the unit cannot say it
 
     model.calls.clear()
+    model.top = CONFIDENT_9
     r = client.post("/references", json={
         "from_job": job["job_id"], "description": "x",
-        "breakdown": {HOUSE: {"score": 9, "verdict": "PASS", "reason": "mine"}},
         "regions": {HOUSE: [{"box": [10, 10, 100, 100]}]},
     })
     assert r.status_code == 202, r.text
     ref = _wait(client, f"/references/{r.json()['reference_id']}", ("ready", "failed"), "status")
     assert ref["status"] == "ready", ref
     house = ref["record"]["criteria"][HOUSE]
-    assert house["expected"]["reason"] == "mine"
-    assert "probability cap" not in json.dumps(ref["record"])
-    assert (house.get("observed") or {}).get("job_id") != job["job_id"]
-    warnings = ref["record"]["warnings"]
-    assert any("fast readout" in w and "your breakdown is the answer" in w for w in warnings)
-    assert not model.readouts()
+    # Fast, then its own loop (sent with boxes: true) — an ask and a verify.
+    assert len(model.readouts()) == 1 and len(model.calls) == 3
+    assert house["observed"]["job_id"] == ref["job_id"] != job["job_id"]
+    assert house["observed"]["status"] == "ok" and house["observed"]["detail"]["mode"] == "fast"
+    assert house["expected"]["answer"] == {"type": "rating", "score": 10}
+    assert house["expected"]["reason"] is None and house["region_source"] == "caller"
+    assert house["regions"][0]["points"] == [[10.0, 10.0], [100.0, 100.0]]
 
 
 def test_the_literal_types_spell_out_their_config_tuples():

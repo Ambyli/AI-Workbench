@@ -36,12 +36,14 @@ usage row stay real). What is pinned:
   * **Every named 400** — request-level ``mode`` (JSON, multipart, POST
     /references both ways), a criterion's top-level ``mode``, ``options.mode``
     on cv / text / detector, ``adaptive``, fast on a model without a fast block
-    (naming where the model came from and the fast-capable ids),
-    ``options.reference`` on a fast criterion.
+    (naming where the model came from and the fast-capable ids); ``options.reference``
+    on a fast criterion is accepted (ZT-603 phase 7b).
   * **The payload round trip** (``model_dump`` → JSON → validate, as the
     payload, the runner, inheritance and ``from_job`` do).
-  * **References** — a fast criterion is answered but never guided (no plan
-    entry, no ``auto`` target, an empty guide with its note); identity drops
+  * **References** — a fast criterion is guided like any other, only with
+    ``options.reference`` (without it: no plan entry, no ``auto`` target, no guide;
+    with it a plan entry and a pool target — ``test_reference_guidance.py`` pins the
+    guided readouts); identity drops
     ``model`` and ``mode``; (Postgres, ZT-603 phase 7a) a reference STORES a fast
     criterion as sent: ``from_job`` keeps its mode and copies the fast unit's whole
     result as ``observed`` and its answer as ``expected`` (the readout's service
@@ -701,10 +703,13 @@ def test_a_text_only_fast_prompt_answers_4_when_it_cannot_judge(registry):
 def test_fast_prompt_refusals(registry):
     from llm.prompts import ReferenceExample
 
+    # A fast prompt takes references (ZT-603 phase 7b): the examples open it, the caption's
+    # score on the readout's 0-9 scale (test_reference_guidance.py pins the bytes).
     example = ReferenceExample(criterion="x", verdict="PASS", score=9, reason="", image_b64="AA")
-    with pytest.raises(ValueError, match="never reference-guided"):
-        build_llm_prompt("ZmFrZQ==", "x", model=registry.get("quick"), style="fast",
-                         references=[example])
+    guided = build_llm_prompt("ZmFrZQ==", "x", model=registry.get("quick"), style="fast",
+                              references=[example])
+    assert guided["messages"][1]["content"][0]["text"].startswith(
+        "REFERENCE EXAMPLE — in this reference 'x' was PASS (8);")
     with pytest.raises(ValueError, match="no fast block"):
         build_llm_prompt("ZmFrZQ==", "x", model=registry.get("slow"), style="fast")
     with pytest.raises(ValueError, match="style"):
@@ -1196,16 +1201,26 @@ def test_fast_on_a_fast_capable_model_is_accepted(registry):
     assert req.criteria[0].is_fast() and not req.criteria[1].is_fast()
 
 
-def test_a_reference_on_a_fast_criterion_is_named(registry):
+def test_a_reference_on_a_fast_criterion_is_accepted(registry):
+    """ZT-603 phase 7b: a fast criterion is guided like any other — with options.reference,
+    on a model that carries an example beside the candidate."""
+    request = AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
+                                            "criteria": [{"name": "x", "options": {
+                                                "model": "quick", "mode": "fast",
+                                                "reference": {}}}]})
+    assert request.criteria[0].uses_references()
+    assert request.criteria[0].resolved_options()["reference"] == {
+        "criterion": "x", "combine": "any", "boxes": None}
     message = _refusal({"documents": [TXT], "references": ["r0123456789ab"], "criteria": [
-        {"name": "x", "options": {"model": "quick", "mode": "fast", "reference": {}}}]})
-    assert "options.reference: references guide the reasoned scoring call" in message
+        {"name": "x", "options": {"model": "quicktext", "mode": "fast", "reference": {}}}]})
+    assert "which is text-only, so a reference example cannot be shown" in message
 
 
 def test_a_fast_criterion_skips_the_references_image_rule(registry):
     # quicktext is text-only: a GUIDED criterion on it would be refused with
-    # references on the request; a fast one is never guided (beside one that is —
-    # a request whose references would guide nothing is REFERENCES_UNUSED).
+    # references on the request; a fast one without options.reference is not guided
+    # (beside one that is — a request whose references would guide nothing is
+    # REFERENCES_UNUSED).
     AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
                                   "criteria": [{"name": "x", "options": {
                                       "model": "quicktext", "mode": "fast"}},
@@ -1258,23 +1273,27 @@ def test_criteria_round_trip_through_the_payload(registry):
 # ---------------------------------------------------------------------------
 
 
-def test_a_fast_criterion_is_answered_but_never_guided(registry):
+def test_a_fast_criterion_is_answered_and_can_be_guided(registry):
     fast = _c(model="quick", mode="fast")
-    assert fast.answered_by_model() and not fast.guided_by_llm()
+    assert fast.answered_by_model() and fast.guided_by_llm() and not fast.uses_references()
+    assert _c(model="quick", mode="fast", reference={}).uses_references()
     assert _c(model="quick").guided_by_llm() and _c(mode="reasoned").guided_by_llm()
 
 
-def test_the_job_guide_notes_why_a_fast_criterion_is_not_guided(registry):
+def test_a_fast_criterion_gets_a_guide_only_with_options_reference(registry):
     from analysis.references import JobReferences
-    from config import FAST_NOT_GUIDED_NOTE
 
     for mode in ("explicit", "auto"):
         refs = JobReferences(plan={"mode": mode, "criteria": {}})
-        guide = refs.guide(_c(model="quick", mode="fast"), 0)
-        assert guide is not None and not guide.applied and guide.note == FAST_NOT_GUIDED_NOTE
-        detail = guide.unapplied_detail()
-        assert detail["applied"] is False and detail["note"] == FAST_NOT_GUIDED_NOTE
+        assert refs.guide(_c(model="quick", mode="fast"), 0) is None
         assert not refs.needs_selection(_c(model="quick", mode="fast"))
+        guided = _c(model="quick", mode="fast", reference={})
+        guide = refs.guide(guided, 0)
+        # Not in this (empty) plan: an empty guide that says so.
+        assert guide is not None and not guide.applied
+        assert guide.note == config.REFERENCE_NOT_IN_PLAN_NOTE
+        assert guide.unapplied_detail()["calibration"] is None
+        assert refs.needs_selection(guided) is (mode == "auto")
 
 
 class _Refs:
@@ -1305,26 +1324,35 @@ def _reference(ref_id: str, *names: str):
     )
 
 
-def test_explicit_and_auto_references_skip_a_fast_criterion(registry):
+def test_explicit_and_auto_references_guide_a_fast_criterion_only_on_request(registry):
     from references.resolve import auto_pool, resolve_references
 
     store = _Refs([_reference("r0123456789ab", "has a house", "has a roof")])
     req = AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
                                         "criteria": [
         {"name": "has a house", "options": {"model": "quick", "mode": "fast"}},
-        {"name": "has a roof", "options": {"model": "quick", "reference": {}}},
+        {"name": "has a roof", "options": {"model": "quick", "mode": "fast", "reference": {}}},
     ]})
     plan = asyncio.run(resolve_references(req, store)).plan
+    # A fast criterion without the block gets no plan entry; with it, a rating example fits
+    # its rating (ZT-603 phase 7b).
     assert list(plan["criteria"]) == ["has a roof"]
+    assert [e["criterion"] for e in plan["criteria"]["has a roof"]["examples"]] == ["has a roof"]
+    assert plan["criteria"]["has a roof"]["skipped"] == []
 
-    # The fast criterion's name matches the reference; it admits nothing to the pool
-    # (the guided criterion beside it matches no stored criterion).
+    # The unguided fast criterion's name matches the reference; it admits nothing to the pool
+    # (the guided criterion beside it matches no stored criterion) — a guided one does.
     only_fast = AssessRequest.model_validate({"documents": [TXT], "references": "auto",
                                               "model": "quick", "criteria": [
         {"name": "has a house", "options": {"mode": "fast"}},
         {"name": "a barn", "options": {"reference": {}}}]})
     pool, _ = asyncio.run(auto_pool(only_fast, store))
     assert pool == []
+    guided_fast = AssessRequest.model_validate({"documents": [TXT], "references": "auto",
+                                                "model": "quick", "criteria": [
+        {"name": "has a house", "options": {"mode": "fast", "reference": {}}}]})
+    pool, _ = asyncio.run(auto_pool(guided_fast, store))
+    assert [r.id for r in pool] == ["r0123456789ab"]
 
 
 def test_identity_drops_model_and_mode(registry):
@@ -1344,7 +1372,7 @@ def test_identity_drops_model_and_mode(registry):
 
 def test_from_job_keeps_the_mode_of_an_inherited_criterion(registry):
     """ZT-603 phase 7a: a reference's criterion is the job's as it ran — mode and model kept;
-    only options.reference is dropped (a reference's own criteria are never guided)."""
+    only options.reference is dropped (a reference's own creation run is never guided)."""
     from api.references import _as_reference_criterion
 
     fast = _c(model="quick", mode="fast")

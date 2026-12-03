@@ -599,9 +599,12 @@ def test_the_hits_prompt_refusals(checked_in):
     from llm.prompts import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
-    example = ReferenceExample("x", "PASS", 9, "", "ZmFrZQ==")
-    with pytest.raises(ValueError, match="never reference-guided"):
-        build_llm_prompt(*IMG, model=spec, answer=_resolved(H_JUDGED), references=[example])
+    # A hits answer takes references (ZT-603 phase 7b; test_reference_guidance.py pins them).
+    example = ReferenceExample("x", "PASS", None, "", "ZmFrZQ==",
+                               answer={"type": "hits", "count": 3, "censored": False})
+    guided = build_llm_prompt(*IMG, model=spec, answer=_resolved(H_JUDGED), references=[example])
+    assert guided["messages"][1]["content"][0]["text"].startswith(
+        "REFERENCE EXAMPLE — in this reference 'x' counted 3 (PASS);")
     with pytest.raises(ValueError, match="needs its readout scheme"):
         build_llm_prompt(*IMG, model=spec, style="fast", answer=_resolved(H_JUDGED))
     with pytest.raises(ValueError, match="needs its readout scheme"):

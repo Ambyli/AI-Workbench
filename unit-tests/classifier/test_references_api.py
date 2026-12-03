@@ -77,6 +77,8 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+import config
+
 HERE = pathlib.Path(__file__).resolve().parent
 DOCS = HERE / "documents"
 
@@ -1147,7 +1149,7 @@ def test_unknown_or_malformed_ids_are_404(client):
 
 
 # ---------------------------------------------------------------------------
-# Phase 7a's fit rule: the rating guide is shown rating examples only
+# The fit rule (ZT-603 phase 7b, § 1): an example guides only a criterion it fits
 # ---------------------------------------------------------------------------
 
 
@@ -1164,11 +1166,13 @@ class _Store:
         return list(self.refs.values()), len(self.refs)
 
 
-def _entry(answer: dict, verdict="PASS", score=10) -> dict:
+def _entry(answer: dict, verdict="PASS", score=10, options=None) -> dict:
+    """A usable record entry whose stored criterion answers ``options`` (its input's options:
+    the answer the example was recorded under — a rating when unset)."""
     return {"usable": True, "guides": True,
             "expected": {"answer": answer, "verdict": verdict, "score": score, "reason": None,
                          "reason_source": None, "source": "pipeline"},
-            "input": {"name": "x", "type": "llm", "options": {}},
+            "input": {"name": "x", "type": "llm", "options": dict(options or {})},
             "region_source": "whole_page", "regions": [], "composite": "c.x.jpg"}
 
 
@@ -1179,48 +1183,78 @@ def _stored_reference(rid: str, **entries):
                      updated_at="", title="t", record={"page": {}, "criteria": entries})
 
 
-def test_the_rating_guide_is_only_ever_shown_rating_examples():
-    """A typed example stored under a rating criterion's name (or key) is never its example:
-    not in the explicit plan (an explicit ``criterion`` naming it is a 400), not an ``auto``
-    pool member, not in the plan's ``auto`` examples or catalogue."""
+def test_an_example_guides_only_a_criterion_it_fits():
+    """§ 1 / § 5: a usable example is an example only for a criterion of its own answer type
+    (and kind) — a typed example stored under a rating criterion's name (or key) is never its
+    example, nor the reverse: skipped in the explicit plan with why (``skipped``), a 400 when an
+    explicit ``criterion`` names it, never what admits an ``auto`` pool member; the ``auto``
+    plan's examples and catalogue hold every usable criterion, each line in its type's words
+    (§ 7)."""
     from api.schemas import AssessRequest
-    from references.render import catalogue_entry
+    from references.render import catalogue_entry, catalogue_text
     from references.resolve import ReferenceResolutionError, auto_pool, resolve_references
 
+    yesno = {"type": "label", "kind": "yesno"}
     rating = _entry({"type": "rating", "score": 9}, score=9)
-    typed = _entry({"type": "label", "kind": "yesno", "label": "yes"})
-    counted = _entry({"type": "hits", "count": 3, "censored": False})
+    typed = _entry({"type": "label", "kind": "yesno", "label": "yes"}, options={"answer": yesno})
+    counted = _entry({"type": "hits", "count": 3, "censored": False},
+                     options={"answer": {"type": "hits"}})
     mixed = _stored_reference("r0000000000a1", **{HOUSE: rating, YESNO: typed, COUNT: counted})
     only_typed = _stored_reference("r0000000000b2", **{YESNO: typed})
     store = _Store([mixed, only_typed])
     doc = {"type": "text", "data": "x"}
+    unfit = config.REFERENCE_UNFIT_TYPE.format(theirs="a label yesno", ours="a rating")
 
-    def request(**extra):
+    def request(*, as_yesno=False, **extra):
         return AssessRequest.model_validate({"documents": [doc], "criteria": [
             {"name": HOUSE, "options": {"reference": {}}},
-            {"name": YESNO, "options": {"reference": {}}},       # a RATING here
+            {"name": YESNO, "options": {"reference": {},
+                                        **({"answer": yesno} if as_yesno else {})}},
         ], **extra})
 
     plan = _run(resolve_references(request(references=["r0000000000a1", "r0000000000b2"]),
                                    store)).plan
     assert [e["criterion"] for e in plan["criteria"][HOUSE]["examples"]] == [HOUSE]
-    assert plan["criteria"][YESNO]["examples"] == []
     assert plan["criteria"][HOUSE]["examples"][0]["expected"] == rating["expected"]
+    assert plan["criteria"][HOUSE]["skipped"] == []
+    # YESNO is a RATING here: both stored yes / no examples are skipped, each with why.
+    assert plan["criteria"][YESNO]["examples"] == []
+    assert plan["criteria"][YESNO]["skipped"] == [
+        {"reference_id": "r0000000000a1", "criterion": YESNO, "why": unfit},
+        {"reference_id": "r0000000000b2", "criterion": YESNO, "why": unfit}]
+    # Asked as a yes / no, they fit — the rating one beside them does not reach it.
+    plan = _run(resolve_references(request(as_yesno=True,
+                                           references=["r0000000000a1", "r0000000000b2"]),
+                                   store)).plan
+    assert [e["reference_id"] for e in plan["criteria"][YESNO]["examples"]] == [
+        "r0000000000a1", "r0000000000b2"]
+    assert plan["criteria"][YESNO]["skipped"] == []
 
     with pytest.raises(ReferenceResolutionError) as info:
         _run(resolve_references(AssessRequest.model_validate({
             "documents": [doc], "references": ["r0000000000b2"],
             "criteria": [{"name": "q", "options": {"reference": {"criterion": YESNO}}}]}), store))
-    assert info.value.status == 400 and "is not a usable criterion" in info.value.detail
+    assert info.value.status == 400 and info.value.detail == config.REFERENCE_CRITERION_UNFIT.format(
+        name="q", value=YESNO, reference_id="r0000000000b2", criterion=YESNO, why=unfit)
 
     auto = request(references="auto")
     pool, _ = _run(auto_pool(auto, store))
-    assert [r.id for r in pool] == ["r0000000000a1"]                 # b2 holds a typed one only
+    assert [r.id for r in pool] == ["r0000000000a1"]          # b2 holds an unfit yes / no only
     plan = _run(resolve_references(auto, store)).plan
-    assert list(plan["examples"]["r0000000000a1"]) == [HOUSE.casefold()]
+    assert list(plan["examples"]["r0000000000a1"]) == [
+        HOUSE.casefold(), YESNO.casefold(), COUNT.casefold()]
+    assert plan["criteria"][YESNO]["skipped"] == [
+        {"reference_id": "r0000000000a1", "criterion": YESNO, "why": unfit}]
     (catalogue,) = plan["catalogue"]
-    assert catalogue["criteria"] == [{"name": HOUSE, "verdict": "PASS", "score": 9}]
-    assert catalogue_entry(only_typed)["criteria"] == []
+    assert catalogue["criteria"] == [
+        {"name": HOUSE, "answer": rating["expected"]["answer"], "verdict": "PASS", "score": 9},
+        {"name": YESNO, "answer": typed["expected"]["answer"], "verdict": "PASS", "score": 10},
+        {"name": COUNT, "answer": counted["expected"]["answer"], "verdict": "PASS", "score": 10},
+    ]
+    assert catalogue_text([catalogue]).splitlines()[-1] == (
+        f"  criteria: '{HOUSE}' was PASS (9); '{YESNO}' was 'yes' (PASS); "
+        f"'{COUNT}' counted 3 (PASS)")
+    assert [c["name"] for c in catalogue_entry(only_typed)["criteria"]] == [YESNO]
 
 
 def test_the_creation_job_runs_each_criterion_as_sent():

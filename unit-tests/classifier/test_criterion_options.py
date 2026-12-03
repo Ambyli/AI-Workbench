@@ -585,12 +585,17 @@ def test_adaptive_on_a_custom_rating_block_needs_its_own_threshold():
 
 def test_a_rating_pass_block_may_be_guided_by_references():
     """A rating with its own pass block takes options.reference (its examples are
-    re-judged under its block); a hits or label answer does not."""
+    re-judged under its block) — and so, since ZT-603 phase 7b, does every answer type."""
     c = CriterionInput.model_validate({"name": "x", "options": {
         "answer": {"type": "rating", "pass": {"min": 8}}, "reference": {}}})
     assert c.guided_by_llm()
-    message = _error({"name": "x", "options": {"answer": {"type": "hits"}, "reference": {}}})
-    assert "options.reference" in message and ANSWER_ACCEPTS["hits"] in message
+    hits = CriterionInput.model_validate({"name": "x", "options": {
+        "answer": {"type": "hits"}, "reference": {"combine": "mean"}}})
+    assert hits.guided_by_llm() and hits.resolved_options()["reference"]["combine"] == "mean"
+    # hits never sums its guided calls (the Literal has no sum): pydantic's literal 400.
+    message = _error({"name": "x", "options": {"answer": {"type": "hits"},
+                                               "reference": {"combine": "sum"}}})
+    assert "options.reference.combine" in message
 
 
 # ── key: reference matching only ───────────────────────────────────────────

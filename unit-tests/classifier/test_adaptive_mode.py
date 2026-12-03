@@ -15,18 +15,21 @@ usage row stay real), with ``test_fast_mode.py``'s helpers. What is pinned:
   * **The flow** — a readout under the threshold, an incomplete one and a
     capped one escalate to the escalation model's REASONED call (label
     ``escalate/<name>``, kind ``escalate``, its text budget, vision and
-    confidence method, never guided); one at or over the threshold stands;
+    confidence method); one at or over the threshold stands;
     ``options.escalate_below`` beats the entry's ``fast.escalate_below``;
     ``detail.escalation`` in every case and under ``score: false``; a failed
     escalation keeps a complete readout; an incomplete readout whose
     escalation failed errors the unit; the metric; the box loop on the
     criterion's own model.
   * **Submit** — every named 400 (``escalate_below`` without adaptive, on
-    another type, out of range; adaptive without a fast block; with
-    ``options.reference``; with the escalation model unavailable; a
-    text-only escalation model on a photo with no OCR), the payload round
-    trip, identity.
-  * **References** — never guided; (ZT-603 phase 7a) POST /references accepts
+    another type, out of range; adaptive without a fast block; with the
+    escalation model unavailable; a text-only escalation model on a photo with
+    no OCR; a guided one whose escalation model cannot carry an example), the
+    payload round trip, identity.
+  * **References** — (ZT-603 phase 7b) guided like any criterion: the readout
+    and the escalation shown the same examples (``test_reference_guidance.py``
+    pins how); a criterion without ``options.reference`` gets no guide and no
+    ``detail.reference``; (ZT-603 phase 7a) POST /references accepts
     explicit adaptive criteria and runs them as sent; ``from_job`` keeps mode /
     escalate_below and copies an adaptive unit whole whether it escalated or not
     — the escalated one's reasoned reason as ``expected.reason``, the readout's
@@ -472,10 +475,24 @@ def test_adaptive_on_a_model_without_a_fast_block_is_named(registry):
     assert "fast-capable models: ['quick', 'quicktext', 'capped', 'thresholded']" in message
 
 
-def test_a_reference_on_an_adaptive_criterion_is_named(registry):
-    message = _refusal({"documents": [TXT], "references": ["r0123456789ab"], "criteria": [
-        {"name": "x", "options": {"model": "quick", "mode": "adaptive", "reference": {}}}]})
-    assert f"options.reference: {config.ADAPTIVE_NOT_GUIDED} ('x')" in message
+def test_a_reference_on_an_adaptive_criterion_needs_an_escalation_model_that_carries_one(use):
+    """ZT-603 phase 7b, C: an adaptive criterion IS guided — its readout on its own model and
+    its escalation on the escalation model, so BOTH must carry an example beside the candidate
+    (REFERENCE_NEEDS_PAIR_MODEL, the escalation named by REFERENCE_ESCALATES_TO)."""
+    body = {"documents": [TXT], "references": ["r0123456789ab"], "criteria": [
+        {"name": "x", "options": {"model": "quick", "mode": "adaptive", "reference": {}}}]}
+    use("reasoner")
+    request = AssessRequest.model_validate(body)
+    assert request.criteria[0].uses_references() and request.criteria[0].guided_by_llm()
+    use("reasonertext")
+    message = _refusal(body)
+    assert config.REFERENCE_NEEDS_PAIR_MODEL.format(
+        where=config.REFERENCE_ESCALATES_TO.format(name="x", model="reasonertext"),
+        why="is text-only") in message
+    # Unguided, a text-only escalation model is fine (no example to carry).
+    AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"], "criteria": [
+        {"name": "x", "options": {"model": "quick", "mode": "adaptive"}},
+        {"name": "y", "options": {"model": "quick", "reference": {}}}]})
 
 
 def test_adaptive_is_accepted_and_echoed_only_when_sent(registry):
@@ -485,7 +502,7 @@ def test_adaptive_is_accepted_and_echoed_only_when_sent(registry):
         {"name": "c", "options": {"model": "quick"}},
     ]})
     a, b, c = req.criteria
-    assert a.is_adaptive() and a.reads_out() and not a.is_fast() and not a.guided_by_llm()
+    assert a.is_adaptive() and a.reads_out() and not a.is_fast() and a.guided_by_llm()
     assert a.answered_by_model()
     ra, rb, rc = (x.resolved_options() for x in (a, b, c))
     assert (ra["mode"], ra["escalate_below"]) == ("adaptive", 65)
@@ -497,8 +514,9 @@ def test_adaptive_is_accepted_and_echoed_only_when_sent(registry):
 
 def test_adaptive_skips_the_references_image_rule(registry):
     # quicktext is text-only: a GUIDED criterion on it would be refused with
-    # references on the request; an adaptive one is never guided (beside one that
-    # is — a request whose references would guide nothing is REFERENCES_UNUSED).
+    # references on the request; an adaptive one without options.reference is not
+    # guided (beside one that is — a request whose references would guide nothing
+    # is REFERENCES_UNUSED).
     AssessRequest.model_validate({"documents": [TXT], "references": ["r0123456789ab"],
                                   "criteria": [{"name": "x", "options": {
                                       "model": "quicktext", "mode": "adaptive"}},
@@ -1212,27 +1230,27 @@ def test_a_criterion_without_adaptive_has_no_tally_across_pages(registry, monkey
 
 
 # ---------------------------------------------------------------------------
-# References: never guided, never saved as a readout's answer
+# References: guided only with options.reference (test_reference_guidance.py pins how)
 # ---------------------------------------------------------------------------
 
 
-def test_the_job_guide_notes_why_an_adaptive_criterion_is_not_guided(registry):
+def test_an_adaptive_criterion_without_options_reference_gets_no_guide(registry):
     from analysis.references import JobReferences
 
     for mode in ("explicit", "auto"):
         refs = JobReferences(plan={"mode": mode, "criteria": {}})
-        guide = refs.guide(_ac(), 0)
-        assert guide is not None and not guide.applied
-        assert guide.note == config.ADAPTIVE_NOT_GUIDED_NOTE
+        assert refs.guide(_ac(), 0) is None
         assert not refs.needs_selection(_ac())
+        guided = _ac(reference={})
+        assert guided.uses_references() and refs.needs_selection(guided) is (mode == "auto")
 
 
-def test_an_adaptive_unit_in_a_request_with_references_is_unguided(registry, monkeypatch):
+def test_an_adaptive_unit_without_options_reference_in_a_request_with_references(registry,
+                                                                              monkeypatch):
     monkeypatch.setattr(llm_client, "_send", Scripted(UNSURE))
     entry = _entries(_analyze(_png(), "p.png", [_ac()],
                               references_plan={"mode": "explicit", "criteria": {}}))["has a house"]
-    reference = _detail(entry)["reference"]
-    assert reference["applied"] is False and reference["note"] == config.ADAPTIVE_NOT_GUIDED_NOTE
+    assert "reference" not in _detail(entry)
     assert _detail(entry)["escalation"]["escalated"] is True
 
 
@@ -2368,17 +2386,18 @@ def test_an_invalid_criterion_stops_the_run_before_any_model_call(
     assert message.splitlines()[1:] == [f"  {line.format(how=how)}" for line in lines]
 
 
-def test_a_criterion_only_the_fast_pass_refuses_is_named_with_its_pass(use, monkeypatch,
-                                                                       tmp_path):
-    """``options.reference`` is refused on a fast criterion with a message
-    quoting its name: named by position and pass only."""
+def test_a_criterion_only_one_pass_refuses_is_named_with_its_pass(use, monkeypatch, tmp_path):
+    """A criterion only the escalation's reasoned pass refuses (a debiased answer makes no
+    readout there — ANSWER_DEBIAS_NEEDS_READOUT; ZT-603 phase 7b took away the fast pass's own
+    refusal, ``options.reference``): named by position and pass only, never quoting it."""
     use("reasoner")
     docs = tmp_path / "docs"
     docs.mkdir()
     (docs / "a.png").write_bytes(_png())
+    debiased = {"name": SENTINEL, "options": {"answer": {"type": "label", "kind": "yesno",
+                                                         "debias": True}}}
     path = tmp_path / "criteria.json"
-    path.write_text(json.dumps([{"name": SENTINEL, "options": {"reference": {}}}]),
-                    encoding="utf-8")
+    path.write_text(json.dumps([debiased]), encoding="utf-8")
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"a.png": {SENTINEL: "PASS"}}), encoding="utf-8")
     calls = []
@@ -2387,10 +2406,9 @@ def test_a_criterion_only_the_fast_pass_refuses_is_named_with_its_pass(use, monk
         asyncio.run(cc.run(_tool_args(tmp_path, docs, path, labels)))
     assert calls == [] and SENTINEL not in str(exc.value)
     assert str(exc.value).splitlines()[1:] == [
-        "  criterion 0 of the list (as the fast readout): (criterion) value_error"]
-    # The pass is what refuses it: as the reasoned call sends it, it is valid.
-    assert cc._invalid_criteria([{"name": SENTINEL, "options": {"reference": {}}}], "x",
-                                ((None, lambda items: items),)) == []
+        "  criterion 0 of the list (as the escalation's reasoned call): options value_error"]
+    # The pass is what refuses it: as the fast readout sends it, it is valid.
+    assert cc._invalid_criteria([debiased], "x", (cc.FAST_PASSES[0],)) == []
 
 
 def test_a_redacted_log_line_keeps_no_argument_but_numbers_and_types():

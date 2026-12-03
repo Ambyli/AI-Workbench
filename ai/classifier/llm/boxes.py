@@ -140,10 +140,12 @@ records ``mode: "fast"`` and each step's own data, nothing derived from it:
 the readouts' distributions, coverage and unseen bound
 (``verify_readout``, ``verify_partial_readout``) and the marks answer's
 written tokens with their probabilities (``marks_tokens``); no
-``verify_reason`` (a readout writes none). A fast loop is never shown
-reference examples (a ``ValueError`` here, a 400 at submit), and the fast
-prompts strip the entry's ``fast.strip_markers`` from the name and the
-feedback (labels and logs keep the real name).
+``verify_reason`` (a readout writes none). A fast loop is shown reference
+examples wherever a reasoned one is (ZT-603 phase 7b, D — below: the ask and
+the grid refine the composites / crops of the reasoned prompts, the marks
+refine and both verify readouts the crops), and the fast prompts strip the
+entry's ``fast.strip_markers`` from the name, the feedback and every example
+caption (labels and logs keep the real name).
 
 **Never ``analysis``.** The marks pass's window OCR is a callable the
 service hands in (``window_lines``, ``analysis.context.DocumentContext
@@ -173,7 +175,10 @@ its knob):
 The examples are chosen and loaded by ``analysis.references`` once per unit
 and are the same on every attempt; validation, the gate, the area checks, the
 rejection wording and the labels are untouched. With every step off (or no
-examples) every prompt is byte-for-byte the unguided one. The loop never
+examples) every prompt is byte-for-byte the unguided one. Both box modes take
+them alike: in fast mode the marks refine's written answer and BOTH verify
+readouts (the visibility one and, with ``verify_partial``, the partial one)
+carry the crops, each logged as a guided call (``box_refine`` / ``box_verify``). The loop never
 imports ``analysis``: it returns what carried examples
 (``Localization.guided`` / ``guided_calls``) and ``analysis.llm_eval``
 records it.
@@ -908,7 +913,8 @@ async def locate_criterion(
                           the criterion's resolved ``options.boxes.mode``;
                           None = DEFAULT_BOX_MODE (reasoned; no env default).
                           Fast (module docstring, FAST MODE) needs ``model``
-                          with a ``fast:`` block and shows no examples.
+                          with a ``fast:`` block; it shows the examples as a
+                          reasoned loop does.
 
     Returns:
         ``(regions, localization)``. ``regions`` holds one Region per attempt
@@ -917,9 +923,8 @@ async def locate_criterion(
 
     Raises:
         ValueError: An unknown ``box_mode``; ``"fast"`` without a ``model``
-            that has a ``fast:`` block, or with examples to show (a step
-            whose ``guide_*`` flag is on and whose list is not empty) — a
-            programming error: the submit refuses both first.
+            that has a ``fast:`` block — a programming error: the submit
+            refuses it first.
     """
     if box_mode is None:
         box_mode = DEFAULT_BOX_MODE
@@ -963,8 +968,6 @@ async def locate_criterion(
     loc.guided = {
         "ask": bool(shown_ask), "refine": bool(shown_refine), "verify": bool(shown_verify),
     }
-    if fast and (shown_ask or shown_refine or shown_verify):
-        raise ValueError("box_mode 'fast' is never shown reference examples")
 
     if ask_b64 is None:
         ask_b64 = ask_image_b64(image_b64, working_image, gridlines=gridlines)
@@ -1070,7 +1073,7 @@ async def locate_criterion(
         if fast:
             await _verify_fast(
                 attempt, loc, name, number, crop_b64=crop_b64, model=model,
-                verify_partial=bool(verify_partial),
+                verify_partial=bool(verify_partial), shown=shown_verify,
             )
         else:
             loc.calls += 1
@@ -1381,6 +1384,7 @@ async def _refine_by_marks(
                     name, number, exc,
                 )
                 written = None
+            _log_guided(loc, "box_refine", number, shown, written)
             if written is not None and written.tokens is not None:
                 attempt.marks_tokens = [
                     {"token": token, "p": round(p, DETAIL_FLOAT_DECIMALS)}
@@ -1704,6 +1708,7 @@ async def _verify_fast(
     crop_b64: str,
     model: ModelSpec,
     verify_partial: bool,
+    shown: Optional[list[prompts.BoxExample]] = None,
 ) -> None:
     """The fast verify: one readout of the crop over ``FAST_DIGITS``
     (``build_verify_prompt(style="fast")``, ``client.call_readout``, label
@@ -1722,8 +1727,11 @@ async def _verify_fast(
     ``verify_error`` (the refusal's ``service_summary``: never the token the model
     wrote); it never fails the unit. With ``verify_partial`` a read verify (accepted or
     not) is followed by the partial readout of the same crop bytes
-    (:func:`_verify_partial_fast`); an unreadable one is not."""
+    (:func:`_verify_partial_fast`); an unreadable one is not. ``shown`` (the verify step's
+    region crops, when guided) open both readouts' prompts, each logged as a guided
+    ``box_verify`` call."""
     loc.calls += 1
+    shown = list(shown or [])
     label = _label("fast", "verify", name, number)
     calibration = model.fast.calibration_for(FAST_VERIFY_CALIBRATION)
     # `calibrated` is recorded only on an entry with the leaf: unset, the record is unchanged.
@@ -1732,10 +1740,12 @@ async def _verify_fast(
         readout = await client.call_readout(
             prompts.build_verify_prompt(
                 crop_b64, name, model=model, style="fast", question="visible",
+                references=shown,
             ),
             labels=FAST_DIGITS, label=label, model=model,
         )
     except client.ReadoutIncomplete as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
         if exc.readout is not None:
             attempt.verify_readout = _readout_record(exc.readout, _VERIFY_KEYS, calibrated=unrated)
         attempt.verify_error = exc.service_summary
@@ -1743,10 +1753,12 @@ async def _verify_fast(
                     name, number, exc.summary)
         return
     except client.LLMCallError as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
         attempt.verify_error = str(exc)
         logger.info("locate_criterion: '%s' attempt %d — fast verify failed: %s",
                     name, number, exc)
         return
+    _log_guided(loc, "box_verify", number, shown, readout)
     attempt.verify_readout = _readout_record(readout, _VERIFY_KEYS, calibrated=unrated)
     empty = _no_mass(readout, label, model)
     if empty is not None:
@@ -1759,7 +1771,8 @@ async def _verify_fast(
     if calibration is not None:
         attempt.verify_readout["calibrated"] = True
     if verify_partial:
-        await _verify_partial_fast(attempt, loc, name, number, crop_b64=crop_b64, model=model)
+        await _verify_partial_fast(attempt, loc, name, number, crop_b64=crop_b64, model=model,
+                                   shown=shown)
 
 
 async def _verify_partial_fast(
@@ -1770,6 +1783,7 @@ async def _verify_partial_fast(
     *,
     crop_b64: str,
     model: ModelSpec,
+    shown: Optional[list[prompts.BoxExample]] = None,
 ) -> None:
     """The fast verify's partial check: "is it cut off?" as its own readout of the same
     crop (``build_verify_prompt(style="fast", question="partial")``, label
@@ -1781,8 +1795,10 @@ async def _verify_partial_fast(
     ``verify_partial_readout`` (keyed ``yes`` / ``no``). Refused, read with no probability
     on its letters (:func:`_no_mass`) or failed: ``verify_partial`` stays None ("did not
     say" — never a "no" read off nothing), the readout recorded when there is one,
-    ``verify_partial_error`` why, in the service's words (as ``verify_error``)."""
+    ``verify_partial_error`` why, in the service's words (as ``verify_error``). ``shown``:
+    the visibility readout's examples, the same prefix again (a guided ``box_verify`` call)."""
     loc.calls += 1
+    shown = list(shown or [])
     scheme = llm_answers.readout_scheme(prompts._PARTIAL_ANSWER, model.fast)
     keys = dict(zip(scheme.symbols, YESNO_LABELS))
     label = _label("fast", "partial", name, number)
@@ -1790,10 +1806,12 @@ async def _verify_partial_fast(
         readout = await client.call_readout(
             prompts.build_verify_prompt(
                 crop_b64, name, model=model, style="fast", question="partial",
+                references=shown,
             ),
             labels=scheme.symbols, label=label, model=model,
         )
     except client.ReadoutIncomplete as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
         if exc.readout is not None:
             attempt.verify_partial_readout = _readout_record(exc.readout, keys)
         attempt.verify_partial_error = exc.service_summary
@@ -1801,10 +1819,12 @@ async def _verify_partial_fast(
                     name, number, exc.summary)
         return
     except client.LLMCallError as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
         attempt.verify_partial_error = str(exc)
         logger.info("locate_criterion: '%s' attempt %d — partial readout failed: %s",
                     name, number, exc)
         return
+    _log_guided(loc, "box_verify", number, shown, readout)
     attempt.verify_partial_readout = _readout_record(readout, keys)
     empty = _no_mass(readout, label, model)
     if empty is not None:

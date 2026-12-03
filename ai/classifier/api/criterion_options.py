@@ -33,12 +33,9 @@ the region's text), which needs ``options.boxes``
 (None) is the SERVICE DEFAULT, the env var of the
 same meaning (``CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS``, ``_REFINE_MODE``,
 ``_VERIFY_PARTIAL``, ``_VERIFY_MIN_SPAN``, ``CLASSIFIER_REFERENCE_BOX_ASK`` /
-``_REFINE`` / ``_VERIFY`` / ``_TEXT`` — the opt-in aids off by default). Set, the criterion's value wins. Under
-``boxes.mode: "fast"`` the loop is never shown examples: a
-``reference.boxes`` step (or ``text``) SENT true is a 400
-(``config.BOX_MODE_FAST_GUIDED``), and an env default resolves false
-(``ReferenceBoxes.resolve(fast=True)`` — the one place the forcing
-happens). ``resolve()`` fills the defaults in, so ``options_used.boxes`` is
+``_REFINE`` / ``_VERIFY`` / ``_TEXT`` — the opt-in aids off by default). Set, the criterion's value wins. Both
+box modes take them alike (ZT-603 phase 7b, D: ``boxes.mode: "fast"`` is shown
+examples wherever the reasoned loop is). ``resolve()`` fills the defaults in, so ``options_used.boxes`` is
 the full object the loop ran with (``mode`` included) or null, and
 ``box_loop_settings`` turns the resolved options into the keywords
 ``analysis.llm_eval`` hands the loop — the one place the service reads those
@@ -72,9 +69,9 @@ one), and adaptive needs an available escalation model. Per criterion only:
 a request-level ``mode`` and a top-level criterion ``mode`` are named 400s
 (``config.MODE_NOT_REQUEST_LEVEL`` / ``MODE_IN_OPTIONS``), and so is
 ``options.mode`` on cv / text / detector (``MODE_REFUSED_BY_TYPE``). A fast
-or adaptive criterion is never guided by references
-(``guided_by_references``; ``options.reference`` on one is
-``config.FAST_NOT_GUIDED`` / ``ADAPTIVE_NOT_GUIDED``).
+or adaptive criterion is guided by references like any other
+(``guided_by_references``: every criterion the model answers — each guided
+readout, and an adaptive criterion's escalation, is shown the examples).
 ``escalate_below`` (0-100) is the adaptive threshold — a named 400 on any
 other mode (``config.ESCALATE_BELOW_NEEDS_ADAPTIVE``); unset, the model's
 ``fast.escalate_below.<answer type>[.<label kind>]`` applies. The values, the default, the
@@ -101,8 +98,9 @@ says whether the criterion counts toward the overall. ``hint`` belongs to the
 rating alone: it defaults to unset (null) and ``resolve()`` fills ``auto`` for
 a rating only; ANY hint on an llm hits, label or value answer is a 400
 (``config.ANSWER_HINT_REFUSED``) and its ``options_used`` carries none. Only a
-rating, a label yesno or a value locates (``boxes``), and none but a rating is
-guided by references.
+rating, a label yesno or a value locates (``boxes``); every answer type is
+guided by references (``options.reference``), by examples that fit it
+(``references.model.fit``).
 ``resolve()`` ALWAYS carries the canonical form (``llm.answers.resolve`` —
 every default filled in, labels cleaned, ``pass.labels`` in label order),
 last; it is part of a criterion's identity unless it equals the type's null
@@ -111,7 +109,10 @@ resolution (``identity``).
 ``reference`` (``ReferenceOptions``: ``criterion``, ``combine``, ``boxes``)
 says how the request's ``references`` — stored worked examples, see
 ``references/`` — guide THIS criterion: which reference criterion is its
-example, how several examples' answers combine, and (``boxes``, llm only)
+example, how several examples' answers combine (``combine`` — the answer
+type's own aggregate formula; unset is ``config.REFERENCE_COMBINE_DEFAULT``, or
+the type's own default where it refuses that, and a rule the type does not
+take is ``config.REFERENCE_COMBINE_REFUSED``), and (``boxes``, llm only)
 how they guide the box loop — the place references hook into each feature.
 A reference's regions are only ever EXAMPLES the model is shown, never a
 place a candidate's box is compared with. A criterion is guided ONLY when it has
@@ -200,7 +201,6 @@ from config import (
     BOX_LOOP_PRECEDENCE,
     BOX_LOOP_SCORE,
     BOX_MAX_ATTEMPTS_FIELD_DESCRIPTION,
-    BOX_MODE_FAST_GUIDED,
     BOX_MODE_FAST_SUMMARY,
     BOX_MODE_FIELD_DESCRIPTION,
     BOX_MODE_IDENTITY_NOTE,
@@ -250,9 +250,21 @@ from config import (
     REFERENCE_BOX_VERIFY_DESCRIPTION,
     REFERENCE_BOXES_DOC,
     REFERENCE_BOXES_FIELD_DESCRIPTION,
+    REFERENCE_ANSWER_WHAT,
     REFERENCE_BOXES_NEED_BOXES,
+    REFERENCE_COMBINE_DEFAULT,
+    REFERENCE_COMBINE_DESCRIPTION,
+    REFERENCE_COMBINE_REFUSED,
+    REFERENCE_COMBINE_RULES,
+    REFERENCE_COMBINE_UNJUDGED_CHOICE,
+    REFERENCE_COMBINE_WHY,
     REFERENCE_FIELD_DESCRIPTION,
+    REFERENCE_FITS,
     REFERENCE_GUIDED_ONLY_WITH,
+    REFERENCE_UNFIT_LABELS,
+    REFERENCE_UNFIT_LABELS_SHOWN,
+    REFERENCE_UNFIT_NONE,
+    REFERENCE_UNFIT_TYPE,
     REFERENCE_MAX_PER_CRITERION,
     REFERENCE_MAX_PER_REQUEST,
     REFERENCE_OPTIONS_DOC,
@@ -286,6 +298,10 @@ Mode = Literal["reasoned", "fast", "adaptive"]
 # How the box loop's calls answer (options.boxes.mode), null = config.DEFAULT_BOX_MODE —
 # written out like Mode; a test pins typing.get_args(BoxMode) == config.BOX_MODES.
 BoxMode = Literal["reasoned", "fast"]
+# How several guided calls combine (options.reference.combine), null = the answer type's default
+# (reference_combine) — written out like Mode; a test pins typing.get_args(Combine) ==
+# config.REFERENCE_COMBINES.
+Combine = Literal["any", "all", "mean"]
 
 # Server caps a caller cannot exceed — NAME_MAX_CHARS is the config env knob
 # under its local name (api.schemas imports it here).
@@ -516,14 +532,12 @@ class ReferenceBoxes(BaseModel):
     verify: Optional[bool] = Field(default=None, description=REFERENCE_BOX_VERIFY_DESCRIPTION)
     text: Optional[bool] = Field(default=None, description=REFERENCE_BOX_TEXT_DESCRIPTION)
 
-    def resolve(self, *, fast: bool) -> dict[str, Any]:
-        """``{ask, refine, verify, text}`` — each the value sent, else its
-        knob. With ``fast`` (``options.boxes.mode: "fast"``, which is never shown
-        examples) ``ask`` / ``refine`` / ``verify`` / ``text`` resolve False: an env-default
-        step is not applied, and one sent true never got here
-        (``LLMOptions._fast_loop_unguided``). The one place that forcing happens."""
+    def resolve(self) -> dict[str, Any]:
+        """``{ask, refine, verify, text}`` — each the value sent, else its knob (read at
+        resolve time). The same in both box modes: a fast loop is shown examples wherever a
+        reasoned one is (ZT-603 phase 7b, D)."""
         def step(sent: Optional[bool], default: bool) -> bool:
-            return False if fast else (default if sent is None else sent)
+            return default if sent is None else sent
 
         return {
             "ask": step(self.ask, REFERENCE_BOX_ASK),
@@ -552,22 +566,37 @@ class ReferenceOptions(BaseModel):
                     "the matching order is criterion → key → name. Named but in no "
                     "listed reference: a 400.",
     )
-    combine: Literal["any", "all", "mean"] = Field(
-        default="any",
-        description="How several examples' answers become one score: 'any' the best "
-                    "(with its reason), 'all' the lowest, 'mean' the rounded mean.",
-    )
+    # Null (unset) here, filled by resolve() with the answer type's default (reference_combine):
+    # the check that a type takes the rule is on the VALUE (criteria are dumped and re-validated,
+    # so a default could not be told from a sent one).
+    combine: Optional[Combine] = Field(default=None, description=REFERENCE_COMBINE_DESCRIPTION)
     boxes: Optional[ReferenceBoxes] = Field(
         default=None, description=REFERENCE_BOXES_FIELD_DESCRIPTION,
     )
 
-    def resolve(self, name: str) -> dict[str, Any]:
-        """``{criterion, combine}`` — shared with cv; an llm criterion's resolve adds
-        ``boxes`` (``LLMOptions._resolved_reference``: it needs the loop's state)."""
+    def resolve(self, name: str, answer: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """``{criterion, combine}`` — shared with cv (whose answer is the rating: ``answer``
+        None); ``combine`` the value sent, else ``answer``'s default (:func:`reference_combine`).
+        An llm criterion's resolve adds ``boxes`` (``LLMOptions._resolved_reference``: it needs
+        the loop's state)."""
         return {
             "criterion": self.criterion or name,
-            "combine": self.combine,
+            "combine": self.combine or reference_combine(answer)[1],
         }
+
+
+def reference_combine(answer: Optional[dict[str, Any]]) -> tuple[tuple[str, ...], str]:
+    """``(the rules, the default)`` a RESOLVED answer (``llm.answers.resolve``; None = the
+    rating) combines its guided calls by: ``config.REFERENCE_COMBINE_RULES`` by answer type —
+    a choice without ``pass.labels`` ``REFERENCE_COMBINE_UNJUDGED_CHOICE`` (mean only: no best or
+    worst label) — and the default ``REFERENCE_COMBINE_DEFAULT``, or the type's own first rule
+    where it does not take that (ZT-603 phase 7b)."""
+    type_ = (answer or {}).get("type", "rating")
+    rules = REFERENCE_COMBINE_RULES[type_]
+    if (type_ == "label" and llm_answers.kind_of(answer) == "choice"
+            and not units.has_verdict("llm", {"answer": answer})):
+        rules = REFERENCE_COMBINE_UNJUDGED_CHOICE
+    return rules, (REFERENCE_COMBINE_DEFAULT if REFERENCE_COMBINE_DEFAULT in rules else rules[0])
 
 
 ReferenceOptions.__doc__ = f"{REFERENCE_OPTIONS_INTRO}\n\n{REFERENCE_OPTIONS_DOC}."
@@ -719,21 +748,21 @@ class LLMOptions(_Options):
         return self
 
     @model_validator(mode="after")
-    def _fast_loop_unguided(self) -> "LLMOptions":
-        """``boxes.mode: "fast"`` is never shown reference examples: a SENT
-        ``reference.boxes`` step or ``text`` that is true is refused, naming each; one sent
-        false is accepted, and an env default resolves false (``ReferenceBoxes.resolve``)
-        — a refusal never flips with a service default (B8)."""
-        if self.boxes is None or self.boxes.mode != "fast" or self.reference is None:
+    def _reference_combine_fits(self) -> "LLMOptions":
+        """A SENT ``reference.combine`` must be a rule the answer type combines its guided calls
+        by (:func:`reference_combine`: a value has no mean, a choice without ``pass.labels`` takes
+        mean only) — on the VALUE (unset is null, so a dump re-validates)."""
+        if self.reference is None or self.reference.combine is None:
             return self
-        steps = self.reference.boxes
-        sent = [] if steps is None else [
-            f"options.reference.boxes.{key}" for key in ("ask", "refine", "verify", "text")
-            if getattr(steps, key) is True
-        ]
-        if sent:
-            raise ValueError(BOX_MODE_FAST_GUIDED.format(sent=", ".join(sent)))
-        return self
+        answer = llm_answers.resolve(self.answer, criterion_type="llm")
+        rules, _ = reference_combine(answer)
+        if self.reference.combine in rules:
+            return self
+        what = REFERENCE_ANSWER_WHAT[answer["type"]].format(
+            kind=llm_answers.kind_of(answer), format=answer.get("format"))
+        raise ValueError(REFERENCE_COMBINE_REFUSED.format(
+            combine=self.reference.combine, what=what, rules=", ".join(rules),
+            why=REFERENCE_COMBINE_WHY["value" if answer["type"] == "value" else "choice"]))
 
     @model_validator(mode="after")
     def _debias_needs_a_readout(self) -> "LLMOptions":
@@ -755,18 +784,17 @@ class LLMOptions(_Options):
             raise ValueError(ESCALATE_BELOW_NEEDS_ADAPTIVE)
         return self
 
-    def _resolved_reference(self, name: str) -> Optional[dict[str, Any]]:
+    def _resolved_reference(self, name: str, answer: dict[str, Any]) -> Optional[dict[str, Any]]:
         """``options.reference`` as it runs, or None when it was not sent (the criterion is
-        not guided): ``{criterion, combine, boxes}``, ``boxes`` the full
-        ``ReferenceBoxes`` resolution (the fast forcing applied) while the loop is on and
-        None while it is off."""
+        not guided): ``{criterion, combine, boxes}`` — ``combine`` the resolved ``answer``'s
+        default when unset (:func:`reference_combine`), ``boxes`` the full ``ReferenceBoxes``
+        resolution while the loop is on (either box mode) and None while it is off."""
         if self.reference is None:
             return None
         boxes = None
         if self.boxes is not None:
-            steps = self.reference.boxes or ReferenceBoxes()
-            boxes = steps.resolve(fast=(self.boxes.mode or DEFAULT_BOX_MODE) == "fast")
-        return {**self.reference.resolve(name), "boxes": boxes}
+            boxes = (self.reference.boxes or ReferenceBoxes()).resolve()
+        return {**self.reference.resolve(name, answer), "boxes": boxes}
 
     def resolve(self, name: str) -> dict[str, Any]:
         """The options as they will run. The answer's canonical form comes first: whether it
@@ -792,7 +820,7 @@ class LLMOptions(_Options):
             "aggregate": self.resolved_aggregate(defaults),
         }
         resolved = _with_model(
-            _with_reference(resolved, self._resolved_reference(name)), self.model,
+            _with_reference(resolved, self._resolved_reference(name, answer)), self.model,
         )
         # Like `model`: present only when sent, so a criterion without them
         # resolves (and echoes options_used) exactly as it always did.
@@ -1037,7 +1065,7 @@ def box_loop_settings(resolved: dict[str, Any]) -> dict[str, Any]:
 
     The loop's own settings come from ``resolved["boxes"]``; its reference
     settings from ``resolved["reference"]["boxes"]`` when ``reference`` was sent
-    (the criterion is guided), else from ``ReferenceBoxes().resolve(fast=…)`` —
+    (the criterion is guided), else from ``ReferenceBoxes().resolve()`` —
     the service defaults, through the same ``resolve()``, so the two can never
     disagree. ``resolve()`` already put the default under every key the caller
     left unset. A resolved dict whose
@@ -1047,9 +1075,8 @@ def box_loop_settings(resolved: dict[str, Any]) -> dict[str, Any]:
     boxes = resolved.get("boxes")
     if boxes is None:
         raise ValueError("box_loop_settings: the loop is off (options.boxes is null)")
-    fast = boxes["mode"] == "fast"
     reference = resolved.get("reference")
-    steps = reference["boxes"] if reference is not None else ReferenceBoxes().resolve(fast=fast)
+    steps = reference["boxes"] if reference is not None else ReferenceBoxes().resolve()
     return {
         "box_mode": boxes["mode"],
         "max_attempts": boxes["max_attempts"],
@@ -1095,7 +1122,7 @@ def is_adaptive(type_: str, resolved: dict[str, Any]) -> bool:
 def reads_out(type_: str, resolved: dict[str, Any]) -> bool:
     """Whether an llm criterion starts with the one-token readout
     (``config.READOUT_MODES``: fast, adaptive) — so its model needs a
-    ``fast:`` block and references never guide it."""
+    ``fast:`` block."""
     return type_ == "llm" and resolved.get("mode") in READOUT_MODES
 
 
@@ -1108,16 +1135,101 @@ def reports_answer(type_: str, resolved: dict[str, Any]) -> bool:
 
 def guided_by_references(type_: str, name: str, resolved: dict[str, Any]) -> bool:
     """Whether references can guide the criterion: the model answers it
-    (:func:`answered_by_llm`) by its REASONED 1-10 scoring call — a fast
-    readout has no reasoning for an example to steer, and an adaptive
-    criterion starts with one (its escalation is never guided either), so
-    neither is guided (the same precedent as a cv name an OpenCV detector
-    answers); nor is a hits, label or value answer. A reference STORES every
-    criterion the model answers, any mode and answer type (ZT-603 phase 7a,
-    ``references.model.guides``); only a rating example guides, and only this
-    criterion (``references.model.rating_example``)."""
-    return (answered_by_llm(type_, name, resolved) and not reads_out(type_, resolved)
-            and not reports_answer(type_, resolved))
+    (:func:`answered_by_llm`) — every mode (reasoned, fast, adaptive's readout and its
+    escalation) and every answer type (ZT-603 phase 7b); a cv name an OpenCV detector or the
+    detector service answers, a text or a detector criterion cannot be. Which stored examples
+    fit it is ``references.model.fit`` (the same answer type and kind, a choice / levels' label
+    set, a value's format)."""
+    return answered_by_llm(type_, name, resolved)
+
+
+def answer_of(type_: str, resolved: dict[str, Any]) -> dict[str, Any]:
+    """A criterion's RESOLVED answer (``llm.answers.resolve``'s canonical form) from its resolved
+    options: llm / text carry it (``options_used.answer``); a cv / detector criterion is judged in
+    the fixed rating — its resolution (a cv name's llm fallback answers a rating too)."""
+    answer = resolved.get("answer")
+    if answer is not None:
+        return answer
+    return llm_answers.resolve(None, criterion_type="llm")
+
+
+def stored_answer(entry_input: dict[str, Any]) -> dict[str, Any]:
+    """A stored criterion's RESOLVED answer — a reference record entry's ``input`` (the criterion
+    as validated): its ``options.answer`` resolved for its criterion type, the fixed rating for a
+    cv / detector one. Resolved alone (``llm.answers.resolve``), never the whole criterion: a
+    stored ``options.model`` the registry no longer has must not hide an example's answer.
+
+    Raises:
+        ValueError: The stored answer does not validate any more (pydantic's error).
+    """
+    type_ = entry_input.get("type") or "llm"
+    raw = (entry_input.get("options") or {}).get("answer")
+    if type_ not in ANSWER_CRITERION_TYPES:
+        return llm_answers.resolve(None, criterion_type="llm")
+    return llm_answers.resolve(raw, criterion_type=type_)
+
+
+def answer_what(answer: dict[str, Any]) -> str:
+    """What a resolved answer is, in a caller's words (``config.REFERENCE_ANSWER_WHAT``): "a
+    rating", "a hits count", "a label choice", "a number value"."""
+    return REFERENCE_ANSWER_WHAT[answer["type"]].format(
+        kind=llm_answers.kind_of(answer), format=answer.get("format"))
+
+
+def example_verdict(answer: dict[str, Any], expected_answer: dict[str, Any],
+                    stored: Optional[str] = None) -> Optional[str]:
+    """An example's verdict RE-JUDGED under the pass block of the criterion it guides — the
+    RESOLVED ``answer`` it fits (:func:`answer_unfit`) — from its stored ``expected_answer``
+    (``expected.answer``), per answer type: a rating's score under ``answer.pass``
+    (``units.judge_rating``), a hits count against ``pass.min`` (``units.judge_hits_llm``), a
+    label in ``pass.labels`` by ``llm.answers.label_key`` (PASS) or not (FAIL) — None when the
+    criterion has no verdict (a choice / levels without ``pass.labels``) —, a value found (PASS)
+    or not (FAIL). A rating score that is not a number keeps ``stored`` (the stored verdict). The
+    one re-judging rule: every verdict an example SHOWS — a caption, a pairing side, the box
+    loop's selection, an ``auto`` catalogue line — is this one."""
+    type_ = answer["type"]
+    if type_ == "rating":
+        score = expected_answer.get("score")
+        if isinstance(score, bool) or not isinstance(score, (int, float)):
+            return stored
+        return units.judge_rating(score, units.rating_pass("llm", {"answer": answer}))
+    if type_ == "hits":
+        return units.judge_hits_llm(expected_answer["count"], answer["pass"])[1]
+    if type_ == "value":
+        return units.judge_value(bool(expected_answer.get("found")))[1]
+    pass_labels = llm_answers.pass_of(answer)
+    if not pass_labels:
+        return None
+    inside = {llm_answers.label_key(label) for label in pass_labels}
+    return "PASS" if llm_answers.label_key(expected_answer["label"]) in inside else "FAIL"
+
+
+def answer_unfit(ours: dict[str, Any], theirs: dict[str, Any]) -> Optional[str]:
+    """Why an example whose stored answer is ``theirs`` does NOT fit a criterion answering
+    ``ours`` (both resolved) — None when it fits (ZT-603 phase 7b, the user's rule): the same
+    answer type and kind (a rating never guides a typed criterion, nor the reverse; a yesno never
+    a choice), a choice / levels the same label SET by ``llm.answers.label_key`` (order, meanings
+    and ``pass.labels`` may differ), a value the same ``format``. The sentences are
+    ``config.REFERENCE_UNFIT_TYPE`` / ``REFERENCE_UNFIT_LABELS``."""
+    same = (ours["type"] == theirs["type"]
+            and llm_answers.kind_of(ours) == llm_answers.kind_of(theirs)
+            and ours.get("format") == theirs.get("format"))
+    if not same:
+        return REFERENCE_UNFIT_TYPE.format(theirs=answer_what(theirs), ours=answer_what(ours))
+    if llm_answers.kind_of(ours) in ("choice", "levels"):
+        keys_ours, keys_theirs = llm_answers.label_set(ours), llm_answers.label_set(theirs)
+        if keys_ours != keys_theirs:
+
+            def own(answer: dict[str, Any], other: frozenset[str]) -> str:
+                labels = [item["label"] for item in llm_answers.labels_of(answer)
+                          if llm_answers.label_key(item["label"]) not in other]
+                shown = ", ".join(repr(label) for label in labels[:REFERENCE_UNFIT_LABELS_SHOWN])
+                more = f", … ({len(labels)})" if len(labels) > REFERENCE_UNFIT_LABELS_SHOWN else ""
+                return shown + more if labels else REFERENCE_UNFIT_NONE
+
+            return REFERENCE_UNFIT_LABELS.format(theirs=own(theirs, keys_ours),
+                                                 ours=own(ours, keys_theirs))
+    return None
 
 
 OPTIONS_MODELS: dict[str, type[_Options]] = {
@@ -1236,7 +1348,7 @@ def criterion_types() -> dict[str, Any]:
             # `{}` resolved for an llm criterion with the loop on (its `boxes` the
             # service defaults; null with the loop off, absent on cv).
             "defaults": {**ReferenceOptions().resolve("<name>"),
-                         "boxes": ReferenceBoxes().resolve(fast=False)},
+                         "boxes": ReferenceBoxes().resolve()},
             "applies_to": "llm criteria, and cv criteria answered by the llm fallback",
             # Which criteria the references guide: only those with the block.
             "guided": REFERENCE_GUIDED_ONLY_WITH,
@@ -1254,7 +1366,17 @@ def criterion_types() -> dict[str, Any]:
             # Images per prompt is a property of the MODEL now: GET /models
             # max_images_per_prompt / supports.references.
             "requires_model": "a vision model with max_images_per_prompt >= 2 "
-                              "(3 pairs a PASS and a FAIL example in one call) — GET /models",
+                              "(3 pairs two examples in one call: a PASS and a FAIL, two "
+                              "different labels, a found and a not-found value) — GET /models; "
+                              "an adaptive criterion's escalation model too",
+            # Which stored examples guide which criterion, and how each answer type combines
+            # its guided calls (options.reference.combine; null = the type's default).
+            "fits": REFERENCE_FITS,
+            "combine": {
+                "rules": {t: list(rules) for t, rules in REFERENCE_COMBINE_RULES.items()},
+                "label_choice_without_pass_labels": list(REFERENCE_COMBINE_UNJUDGED_CHOICE),
+                "default": REFERENCE_COMBINE_DEFAULT,
+            },
         },
         # The bounding-box loop's per-criterion settings (llm criteria with
         # options.boxes, true or an object; its reference settings in
@@ -1271,7 +1393,7 @@ def criterion_types() -> dict[str, Any]:
                 "boxes.refine": service_refine_mode(),
                 "boxes.verify_partial": LLM_BBOX_VERIFY_PARTIAL,
                 "boxes.verify_min_span": LLM_BBOX_VERIFY_MIN_SPAN,
-                "reference.boxes": ReferenceBoxes().resolve(fast=False),
+                "reference.boxes": ReferenceBoxes().resolve(),
             },
             # options.boxes.mode: its values, default, where "fast" may run on
             # THIS container (Registry.box_fast_ids: a models.yaml `fast` block

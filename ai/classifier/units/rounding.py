@@ -3,8 +3,9 @@
 Numbers are exact (``fractions.Fraction``) end to end; one is rounded only to be stored or
 printed, and then on the same side of each of its criterion's lines: :func:`as_number` (stored —
 an int when integral, else ``DETAIL_FLOAT_DECIMALS`` places), :func:`score_text` /
-:func:`count_text` (printed in a reason) and ``_outward`` (an interval end as stored, rounded
-outward so the stored interval still holds it).
+:func:`count_text` (printed in a reason), :func:`value_text` (a value answer's value as printed)
+and ``_outward`` (an interval end as stored, rounded outward so the stored interval still holds
+it).
 
 Read by the evaluators (``analysis.text_eval``, ``references``), the aggregator, the weighting,
 ``api.references``, ``references.finalize``, ``llm.answers`` / ``llm.prompts`` — and by
@@ -15,6 +16,7 @@ Read by the evaluators (``analysis.text_eval``, ``references``), the aggregator,
 from __future__ import annotations
 
 import math
+from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Sequence
 
@@ -52,6 +54,18 @@ def score_text(x: Any, lines: Sequence[Any] = ()) -> str:
 
 
 count_text = score_text
+
+
+def value_text(value: Any) -> str:
+    """How a stored value (a value answer's ``value``: text, a JSON number, an ISO date) is
+    PRINTED — in a reference example's caption, a catalogue line, a number's written text: a
+    string as stored, a JSON number in plain decimal notation (an int's digits, a float's
+    shortest form — never an exponent)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    return format(Decimal(repr(value)), "f")
 
 
 def _outward(x: Fraction, up: bool) -> Any:

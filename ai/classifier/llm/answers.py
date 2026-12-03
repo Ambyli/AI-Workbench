@@ -100,6 +100,7 @@ from config import (
     ANSWER_ACCEPTS,
     ANSWER_ACCEPTS_KIND,
     ANSWER_ALLOWS_NO_HINT,
+    ANSWER_ALLOWS_REFERENCES,
     ANSWER_ALLOWS_SCORE_FALSE,
     ANSWER_ALLOWS_SCORE_FALSE_LIST,
     ANSWER_APPLIES_TO,
@@ -920,8 +921,6 @@ _REASONED_VALUE = (
     f'{CONFIDENCE_MIN}-{CONFIDENCE_MAX}, "reason"}} (call kind answer, no measured confidence); '
     "a value that does not parse as its format is a retry, never stored as text"
 )
-# An answer type's `allows.references` when references do not guide it.
-_NO_REFERENCES = f"no — a reference records reasoned {SCORE_LO}-{SCORE_HI} answers"
 # choice's / levels' description: the labels maximum, by its env var.
 _MAX_LABELS_NOTE = f"at most {ANSWER_MAX_LABELS_ENV} — caps.max_labels"
 # A kind's `allows.debias` when it takes options.answer.debias (config.DEBIAS_KINDS).
@@ -959,7 +958,7 @@ _DEBIAS_ALLOWED = (
     allows={
         "hint": "quality | presence | auto (llm; unset = auto) — the one answer that takes one",
         "boxes": "yes (llm) — the loop runs when the score reaches the criterion's pass.min",
-        "references": "yes (reasoned llm)",
+        "references": ANSWER_ALLOWS_REFERENCES["rating"],
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
         "debias": "no — a 1-10 score has no list to reverse (a 400)",
     },
@@ -999,7 +998,7 @@ def _resolve_rating(answer: RatingAnswer) -> dict:
     allows={
         "hint": ANSWER_ALLOWS_NO_HINT,
         "boxes": "no — a count names no single feature",
-        "references": _NO_REFERENCES,
+        "references": ANSWER_ALLOWS_REFERENCES["hits"],
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
         "debias": "no — a count has no list to reverse (a 400)",
     },
@@ -1034,7 +1033,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
         allows={
             "hint": ANSWER_ALLOWS_NO_HINT,
             "boxes": f"yes — located where the answer is {YESNO_LABELS[0]}, whatever pass says",
-            "references": _NO_REFERENCES,
+            "references": ANSWER_ALLOWS_REFERENCES["yesno"],
             "score_false": ANSWER_ALLOWS_SCORE_FALSE,
             "debias": _DEBIAS_ALLOWED,
         },
@@ -1053,7 +1052,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
         allows={
             "hint": ANSWER_ALLOWS_NO_HINT,
             "boxes": "no — a choice names no single feature",
-            "references": _NO_REFERENCES,
+            "references": ANSWER_ALLOWS_REFERENCES["choice"],
             "score_false": ANSWER_ALLOWS_SCORE_FALSE_LIST,
             "debias": _DEBIAS_ALLOWED,
         },
@@ -1074,7 +1073,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
         allows={
             "hint": ANSWER_ALLOWS_NO_HINT,
             "boxes": "no — a level names no single feature",
-            "references": _NO_REFERENCES,
+            "references": ANSWER_ALLOWS_REFERENCES["levels"],
             "score_false": ANSWER_ALLOWS_SCORE_FALSE_LIST,
             "debias": "no — levels are listed lowest first, and reversing them would change what the "
                       "order means (a 400)",
@@ -1095,7 +1094,7 @@ _LABEL_KINDS_SPECS: tuple[KindSpec, ...] = (
     allows={
         "hint": ANSWER_ALLOWS_NO_HINT,
         "boxes": f"yesno only — located where the answer is {YESNO_LABELS[0]}",
-        "references": _NO_REFERENCES,
+        "references": ANSWER_ALLOWS_REFERENCES["label"],
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
         "debias": "yesno and choice, mode fast / adaptive only — see kinds.<kind>.allows.debias",
     },
@@ -1158,7 +1157,7 @@ def _resolve_label(answer: Any) -> dict:
     allows={
         "hint": ANSWER_ALLOWS_NO_HINT,
         "boxes": "yes — the loop runs where the value was found (the final answer's found)",
-        "references": _NO_REFERENCES,
+        "references": ANSWER_ALLOWS_REFERENCES["value"],
         "score_false": ANSWER_ALLOWS_SCORE_FALSE,
         "debias": "no — a value has no list to reverse (a 400)",
     },
@@ -2003,10 +2002,15 @@ def _json_number(d: Decimal) -> Any:
 
 def _number_text(value: Any) -> str:
     """A JSON number (the model wrote one) as plain decimal text: an int's digits, a float's
-    shortest form without an exponent."""
-    if isinstance(value, int):
-        return str(value)
-    return format(Decimal(repr(value)), "f")
+    shortest form without an exponent (``units.value_text``)."""
+    return units.value_text(value)
+
+
+def label_set(resolved: Mapping[str, Any]) -> frozenset[str]:
+    """A resolved label answer's labels as a set of :func:`label_key` keys — what a reference
+    example's fit compares (``api.criterion_options.answer_unfit``: a choice / levels fits a
+    criterion with the same label SET; order, meanings and ``pass.labels`` may differ)."""
+    return frozenset(label_key(item["label"]) for item in labels_of(resolved))
 
 
 def parse_value(text: str, format: str) -> Any:

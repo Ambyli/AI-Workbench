@@ -484,7 +484,8 @@ def _guided_plan(name: str) -> dict:
         "mode": "explicit", "requested": [rid], "pool": None, "pool_truncated": False,
         "resolved": [rid], "inherited": False,
         # The plan entry's options: the criterion's resolved options.reference (no loop).
-        "criteria": {name: {"matched": name, "matched_by": "name", "examples": [example], "options": {
+        "criteria": {name: {"matched": name, "matched_by": "name", "examples": [example],
+                            "skipped": [], "options": {
             "criterion": name, "combine": "any", "boxes": None}}},
     }
 

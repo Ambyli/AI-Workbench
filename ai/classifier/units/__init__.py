@@ -30,7 +30,8 @@ by :func:`handed_up`), so a stored result keeps what a corrected formula would n
                       judge_hits_text, rate_closeness, judge_label, judge_value, rating_bands,
                       bands, verdict_of, label_confidence, normalised_score
     combining.py      a level's rule — combine, pick, pick_hits
-    rounding.py       numbers as stored and printed — as_number, score_text, count_text
+    rounding.py       numbers as stored and printed — as_number, score_text, count_text,
+                      value_text
     detail.py         detail.unit — report, report_for, handed_up, attach, UNIT_DETAIL
                       (a UnitField per key)
 
@@ -82,7 +83,7 @@ from units.judging import (
     rating_bands,
     verdict_of,
 )
-from units.rounding import as_number, count_text, score_text
+from units.rounding import as_number, count_text, score_text, value_text
 from units.unit import Unit, hits_unit, label_unit, rating_unit, value_unit
 
 __all__ = [
@@ -130,6 +131,7 @@ __all__ = [
     "as_number",
     "count_text",
     "score_text",
+    "value_text",
     # detail
     "UNIT_DETAIL",
     "UnitField",

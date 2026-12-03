@@ -1436,6 +1436,115 @@ references — unaffected):
 cannot read them), then rebuild; a `POST /references` with a fast / adaptive or
 typed criterion is a 400 again there.
 
+**References guide every answer type and every mode** (ZT-603 phase 7b —
+[§ References](#references), [§ How each answer type is
+guided](#how-each-answer-type-is-guided)). Code only: no env var, no
+`models.yaml` change, no vLLM change, no reference-record change (records stay
+schema 2 — nothing to delete or re-create), and no result `schema_version`
+bump (it stays **3**; the headline answer stays at
+`per_criterion_scores[<name>].detail.answer`). Every UNGUIDED request is
+answered byte for byte as before — every prompt, body and result pin passes
+unchanged — and so is a guided reasoned rating's prompt. Before `make build
+classifier && make up classifier` (a recreate):
+
+* **Drain the queue first.** Payloads are now `schema: 7` (a guided
+  criterion's plan entry carries `skipped`, and `options.reference.combine` is
+  null until resolved per answer type), so a `schema: 6` job left in the queue
+  fails with *this job's payload has schema 6, and this classifier runs schema
+  7; resubmit the request*. A restart also requeues every job still RUNNING
+  (`processing`, and `staging`) with its schema-6 payload, so the queue must
+  hold NO open job at all: pause the Operations Assistant, wait until `GET
+  /jobs?phase=pending`, `?phase=processing` and `?phase=staging` are all empty
+  (`classifier_job_queue_depth` 0 and no job running), then recreate and
+  unpause.
+* **Cost.** A guided fast / adaptive / typed criterion now makes one call (or
+  readout) per example group instead of being refused — up to 3 per item
+  (two per group under `debias`; a hits number path adds its continuations;
+  an adaptive escalation one call per group on the escalation model). Each
+  guided readout holds one of qwen3.8-solo's 3 slots, which chat shares
+  ([§ What the model is shown](#what-the-model-is-shown-and-what-it-costs)).
+
+Breaking changes (tell the Operations Assistant owner; route-policy sends no
+references — unaffected):
+
+* **`options.reference` is accepted on every criterion the model answers**:
+  `options.mode` `fast` / `adaptive` (was the 400 *… references guide the
+  reasoned call only*) and a hits / label / value `options.answer` (was the
+  400 *… not guided until phase 7b*). With `references` on the request, such a
+  criterion is now GUIDED — or `applied: false` with the matching note; the
+  notes *options.mode 'fast' / 'adaptive' is not guided …* and *a label answer
+  (options.answer) is not guided by references: a reference records reasoned
+  1-10 answers* are gone. Inheriting (`criteria` omitted) now adds
+  `options.reference: {}` to an inherited fast / adaptive / typed criterion
+  too, so it is guided.
+* **`options.boxes.mode: "fast"` is shown examples** wherever the reasoned
+  loop is: a SENT `options.reference.boxes` step or `text` that is `true` was
+  the 400 *options.boxes.mode 'fast' shows the box loop no reference examples
+  …* and now runs; an env-default step (`CLASSIFIER_REFERENCE_BOX_*`) now
+  resolves to its default instead of `false` (`options_used.reference.boxes`
+  shows it), and `localization.references[].note` no longer says the fast
+  loop is shown none. The fast loop's prompts WITH examples are new
+  (`FAST_BOX_GUIDED_GOLDEN`); without examples they are unchanged.
+* **An example guides only a criterion it fits** (was: a rating example
+  only, a rating criterion only): a stored hits / label / value example now
+  guides a request criterion of its type (kind, label set, format); a rating
+  is still never shown a typed one. A matched example that does not fit is
+  skipped and named: `detail.reference.note` *skipped N example(s) that do not
+  fit this criterion: <id> '<criterion>' (<why>)* and the new
+  `references.criteria[name].skipped` (`[{reference_id, criterion, why}]`,
+  also in `references.json`'s summary). An `options.reference.criterion`
+  naming an unfit criterion is a 400 in new words (*criterion 'q':
+  options.reference.criterion 'X' names reference r…'s criterion 'X', which
+  does not fit: … — an example guides only a criterion answering the same
+  type (a choice / levels: the same labels; a value: the same format)*; was
+  *… is not a usable criterion …*).
+* **`options.reference.combine`** is the answer type's own aggregate formula.
+  Unset it is `null` in `request.criteria` and resolves per type in
+  `options_used.reference.combine` and `references.criteria[*].combine` —
+  `any`, or `mean` for a choice without `pass.labels`. New 400s: `sum`
+  (pydantic's literal error), `mean` on a value, `any` / `all` on a choice
+  without `pass.labels` (*options: reference.combine … is not a rule … combines
+  its guided calls by …*). A rating's three rules are unchanged.
+* **`detail.reference`** gains `calibration` (`"unguided"` | `null`) on every
+  criterion with `options.reference` (`applied: false` included),
+  `escalation_calls` when a guided adaptive criterion escalated, and
+  `examples[].expected.answer` (the stored answer in its type's fields); a
+  hits / label / value answer's `calls[]` rows are `{call, images, score,
+  verdict, confidence, reason, answer, unit, chosen, error}`. `polarity` can be
+  `unjudged`. A fast guided rating's `calls[]` are its readouts. The result's
+  `references.calls` counts every guided call — a fast criterion's readouts
+  and a guided escalation's calls included — and `references.json`'s
+  `calls[]` gains `kind: "escalation"` and a typed call's `answer`.
+* **The `auto` pool and its catalogue**: a reference joins the pool when one
+  of its usable criteria matches AND fits a guided request criterion (was: a
+  usable rating criterion); the selection's catalogue lists every usable
+  criterion in its answer type's words (*'solar panels' counted 3 (PASS)*,
+  *'document type' was 'utility bill' (PASS)*, *'account number' was not on
+  the page*) — was rating lines only — so a pool holding typed criteria sends
+  a different selection prompt (and the plan's `catalogue[].criteria[]` adds
+  `answer`).
+* **A guided adaptive criterion** needs an escalation model that takes
+  references (vision, `max_images_per_prompt` ≥ 2), else a 400 naming it
+  (*criterion 'q' (options.mode 'adaptive') escalates to model 'X'
+  (CLASSIFIER_ESCALATION_MODEL), which …*) — muse-glimmer (3) passes.
+* **`GET /criterion-types`** `reference` gains `fits` and `combine` (`{rules,
+  label_choice_without_pass_labels, default}`), and `requires_model` names the
+  escalation model; `GET /answer-types` `allows.references` is yes for every
+  type and kind.
+* **`bin/grounding_experiment.py --box-mode fast`** takes the examples flags
+  and every `--configs` (all five by default, as reasoned; was `off` only,
+  the rest refused).
+* **Removed** (`config.py`): `FAST_NOT_GUIDED`, `ADAPTIVE_NOT_GUIDED`,
+  `FAST_NOT_GUIDED_NOTE`, `ADAPTIVE_NOT_GUIDED_NOTE`, `ANSWER_NOT_GUIDED`,
+  `ANSWER_NOT_GUIDED_NOTE`, `BOX_MODE_FAST_GUIDED`,
+  `BOX_MODE_FAST_NOT_GUIDED_NOTE`; `references.model.rating_example` (now
+  `references.model.fit`).
+
+**Rolling BACK** needs the queue empty too (the older runner refuses
+`schema: 7` as stale); there `options.reference` on a fast / adaptive / typed
+criterion, and a SENT `reference.boxes` step under `boxes.mode: "fast"`, are
+400s again.
+
 ---
 
 ## Documents
@@ -2131,9 +2240,7 @@ nothing is queued:
 * `options.boxes.mode: "fast"` on an effective model with no `fast` block
   (*criterion 'X' has options.boxes.mode 'fast', and its model 'muse-glimmer'
   (the registry default) has no `fast` block in models.yaml — the fast box
-  loop turns its reasoning off; fast-capable vision models: ['qwen3.8-solo'] …*),
-  or with a SENT `options.reference.boxes` step or `text` that is `true`
-  (*options.boxes.mode 'fast' shows the box loop no reference examples …*) —
+  loop turns its reasoning off; fast-capable vision models: ['qwen3.8-solo'] …*) —
   [§ The LLM enforcement loop](#the-llm-enforcement-loop);
 * an unusable text pattern (empty, over 500 characters, an invalid regex),
   compiled through the matcher's own path;
@@ -2172,8 +2279,7 @@ nothing is queued:
   model 'muse-glimmer' (the registry default) has no `fast` block in
   models.yaml — its reasoning cannot be turned off; fast-capable models:
   ['qwen3.5-4b', 'qwen3.8-solo'] …*; for adaptive it adds *(adaptive starts
-  with the fast readout)*); `options.reference` on a fast or adaptive
-  criterion (references guide the reasoned call only) —
+  with the fast readout)*) —
   [§ Fast mode](#fast-mode--a-one-token-readout);
 * the adaptive rules ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)):
   `options.escalate_below` (an integer 0–100) on a criterion whose mode is not
@@ -2681,40 +2787,41 @@ a `cv` name answered by its llm fallback) with an expected answer are examples
 `POST /references` takes every criterion `/assess` takes — a rating, a hits
 count, a label yesno / choice / levels, a value, in mode reasoned, fast or
 adaptive, any box mode — and its creation job runs each AS SENT; `from_job`
-copies a job's answer whatever answered it. **Guidance is still the reasoned
-rating's alone** (phase 7b extends it): a stored example guides a criterion
-only when the example's answer is a rating (`expected.answer.type: "rating"`)
-and the request criterion is a reasoned rating — a hits / label / value
-example never reaches a rating's prompt, its `auto` pool or its catalogue
-line, so it is no example for it (scored unguided, *no listed reference has
-a usable criterion named …*; an explicit `options.reference.criterion`
-naming it is a 400). A rating example recorded by a fast readout has no
-reason (its `expected.reason` is null), so its caption has no "why".
+copies a job's answer whatever answered it.
 
-**References guide the REASONED scoring call only.** A fast criterion
-(`options.mode: "fast"`, [§ Fast mode](#fast-mode--a-one-token-readout)) is
-answered by the model but never guided — a one-token readout has no
-reasoning for an example to steer — and neither is an adaptive one
-(`options.mode: "adaptive"`, [§ Adaptive mode](#adaptive-mode--escalate-when-unsure)),
-which starts with that readout; its escalation is never guided either.
-Explicit and `auto` references skip both (no plan entry, never an `auto`
-target; their `detail.reference` is `applied: false` with a note saying
-why), and `options.reference` on one is a 400.
+**And every answer type, in every mode, is guided** (ZT-603 phase 7b): a
+rating, a hits count, a label yesno / choice / levels and a value
+([§ Answers](#answers--optionsanswer)), with `options.mode` reasoned, fast
+([§ Fast mode](#fast-mode--a-one-token-readout)) or adaptive
+([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)), and the box loop
+in either `options.boxes.mode`. Each type is shown its examples in ITS OWN
+prompt and combines its guided calls by its own aggregate formula —
+[§ How each answer type is guided](#how-each-answer-type-is-guided).
 
-**References never guide a hits, label or value answer** (`options.answer` hits /
-label / value, [§ Answers](#answers--optionsanswer)), in any mode, until
-phase 7b. Explicit and `auto` references skip such a criterion
-(`detail.reference.applied: false`, note *a label answer (options.answer) is
-not guided by references: a reference records reasoned 1-10 answers* — the
-note's wording is unchanged until 7b replaces it, though a reference now
-stores every answer type), and `options.reference` on one is a 400. **A
-rating with its own pass block is guided**: every stored verdict
-the model or the loop sees — an example's caption, its PASS / FAIL side
-(`polarity`, which `box_selection` follows) and the `auto` selection
-prompt's `'name' was VERDICT (score)` line — is re-judged from its stored
-score under the pass block of the request criterion it guides (matched by
-key, else name; a reference criterion no request criterion matches keeps its
-stored verdict).
+**An example guides only a criterion it fits** — the same answer type (and
+label kind); a choice / levels the same label SET (compared case- and
+space-insensitively — the order, the meanings and `pass.labels` may differ);
+a value the same format. So a rating example never reaches a yes / no's
+prompt, nor the reverse. A matched example that does not fit is skipped and
+named — in `detail.reference.note` (*skipped 1 example(s) that do not fit
+this criterion: r1a2b3c4d5e6f 'has a meter' (it records a label yesno, and
+this criterion answers a rating)*) and in the result's
+`references.criteria[name].skipped` — and an explicit
+`options.reference.criterion` naming one is a 400. Which answer a stored
+example records is its stored criterion's (`input`), resolved alone, so a
+stored `options.model` the registry no longer has never hides it. A readout's
+service sentence is never an example's reason (its `expected.reason` is
+null), so its caption has no "why".
+
+**Every verdict the model or the loop sees is the REQUEST criterion's**: it
+is re-judged from the example's stored answer (`expected.answer`) under the
+pass block of the criterion it guides — a rating's score under its bands, a
+count against its `pass.min`, a label against its `pass.labels` (none
+without them: a choice / levels without `pass.labels` has no verdict, and
+its examples are `unjudged`), a value by found or not. That verdict is the
+example's caption, its side in the contrastive pairing and in the box loop's
+selection (`polarity`), and its `auto` catalogue line (a reference criterion
+no request criterion matches and fits keeps its stored verdict there).
 
 ### Creating one — `POST /references`
 
@@ -2781,7 +2888,7 @@ hits / label / value answer, an errored unit — and the expected answer from it
 (`source: "pipeline"`; a readout's service-written reason stays in `observed`
 and the expected `reason` is null), plus its ACCEPTED regions there — a
 `boxes.mode: "fast"` loop's exactly as a reasoned loop's (it then guides later
-REASONED loops — a fast loop is never shown examples). The caller's own
+loops of either box mode). The caller's own
 `regions` win over the job's. A criterion whose job answer AND regions are
 both there is not run again, so a reviewed, located job costs no model call
 at all; one with no answer (an errored unit) or no regions is run by the
@@ -2950,14 +3057,18 @@ selected reference is the example). For each criterion with
 * **A key-less criterion matches by name** — a reference criterion that HAS
   a key included: a key adds a way to be found and takes none away.
 * **Only `usable` reference criteria are examples** — answered by the vision
-  model, with an expected answer (`usable: true` on the reference) — and,
-  until phase 7b, only those whose expected answer is a rating
-  (`expected.answer.type: "rating"`): a stored hits, label or value example is
-  never a rating's.
+  model, with an expected answer (`usable: true` on the reference) — and only
+  for a criterion they FIT (the same answer type and kind, label set or value
+  format — [§ References](#references)): a matched one that does not fit is
+  skipped, named in the note and in `references.criteria[name].skipped`.
 * **Finding nothing is a 400 under rule 1 only.** An
   `options.reference.criterion` that no listed reference has is a 400 — the
-  caller named it. An unmatched key or name is not an error: that criterion
-  scores unguided, with the note.
+  caller named it — and so is one naming a criterion that does not fit
+  (*criterion 'q': options.reference.criterion 'has a meter' names reference
+  r1a2b3c4d5e6f's criterion 'has a meter', which does not fit: it records a
+  label yesno, and this criterion answers a rating — …*). An unmatched (or
+  unfit) key or name is not an error: that criterion scores unguided, with
+  the note.
 * **Keys may repeat on `/assess`** — several criteria guided by one example,
   below — but are **unique within one reference** (case-insensitive): a 400
   on `POST /references` (a `from_job`'s inherited criteria too) and on
@@ -3015,33 +3126,39 @@ criteria are the request's — merged by name in list order. The same name with
 a different type, options, weight, `score`, `depends_on` or `key` in two
 references is a 400 naming both; the merged list goes back through every
 request rule. A stored reference criterion never holds `options.reference`
-(its own criteria are never guided), so each inherited criterion references
-can guide gets `options.reference: {}` — the inherited request is guided with
-the defaults; the others (hits / label / value answers, fast / adaptive
-criteria — inherited as stored, so a fast one runs fast) stay unguided, and if none can
-be guided the rebuilt request is refused (references with no guided
-criterion), inside the "the criteria inherited from the references are not a
-valid request" 400.
+(its own criteria are never guided), so each inherited criterion the model
+answers gets `options.reference: {}` — every answer type and mode, inherited
+as stored (a fast one runs fast, guided as fast) — and the inherited request
+is guided with the defaults; the others (`text`, `detector`, an
+OpenCV-answered `cv`) stay unguided, and if none can be guided the rebuilt
+request is refused (references with no guided criterion), inside the "the
+criteria inherited from the references are not a valid request" 400.
 An omitted multipart `criteria` field is therefore not filled in by the form
 parser: with explicit references it means "inherit", without references the
 four default quality criteria apply.
 
 **`auto`.** Needs `criteria` (an omitted list is a 400 — there is nothing to
 match on). The **pool** is fixed at submit: ready references with a usable
-rating criterion that one of the request's criteria with `options.reference`
-matches (by the
+criterion that one of the request's criteria with `options.reference`
+matches and FITS (by the
 same [matching order](#how-a-criterion-finds-its-examples--the-matching-order)
 — a keyed criterion admits references by key only), filtered by tags, newest
 first, capped at `CLASSIFIER_REFERENCE_AUTO_POOL_MAX` (20; `pool_truncated`
 says when it cut).
 In the worker, each **item** makes ONE selection call — the candidate page as
 the one image, plus a text catalogue of the pool (id, title, description,
-tags, each usable rating criterion with its expected verdict and score) — answered
+tags, and every usable criterion as one line in its answer type's words —
+*'has a house' was PASS (9)*, *'solar panels' counted 3 (PASS)*, *'document
+type' was 'utility bill' (PASS)* (*was 'permit'* without a verdict),
+*'account number' was '0042-1777-3'* or *'account number' was not on the
+page* — its verdict re-judged under the request criterion it matches and
+fits) — answered
 with a ranked `{"matches": [{"id", "confidence", "reason"}]}`; ids outside
 the pool are dropped and confidences clamped 0–100. It is memoised per item
 and shared by every criterion on it, and it runs before a unit takes its slot.
 Each criterion with `options.reference` (only those are selected for) then
-keeps the matches that HAVE a criterion it matches (the same order) with confidence ≥ `CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE`
+keeps the matches that HAVE a criterion it matches (the same order) and that
+criterion fits it (a selected one that does not is named in the note) with confidence ≥ `CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE`
 (60), best first, at most
 `CLASSIFIER_REFERENCE_MAX_PER_CRITERION`. No call is made when the pool is
 empty or the item has no page image. **A failed selection is not fatal**: the
@@ -3059,8 +3176,8 @@ loop (`boxes`):
 | Field | Default | Meaning |
 |---|---|---|
 | `criterion` | unset — then the `key`, else the name, decides (`options_used` shows the name) | Which reference criterion is the example, by NAME (case-insensitive); it **wins over `key`** — rule 1 of the [matching order](#how-a-criterion-finds-its-examples--the-matching-order). Named but in no listed reference: a 400 |
-| `combine` | `any` | How several examples' answers become one: `any` the best (with its reason), `all` the lowest, `mean` the rounded mean (verdict from it; Python rounding, so 6.5 → 6) |
-| `boxes` | unset: each key its service default (below) | The [box loop](#the-llm-enforcement-loop)'s reference settings, an object of the four keys below, each optional. Needs `options.boxes` (true or an object; a 400 otherwise — *options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); refused on `cv` (its llm fallback never locates). Under `options.boxes.mode: "fast"` the loop is never shown examples: a step or `text` SENT `true` is a 400, and an env-default step resolves `false` |
+| `combine` | `null` — the answer type's default: `any`, or `mean` for a choice without `pass.labels` (`options_used` shows the resolved rule) | How several example groups' calls become one answer — the answer type's OWN aggregate formula ([§ How each answer type is guided](#how-each-answer-type-is-guided)): a rating `any` the best (with its reason) / `all` the lowest / `mean` the unrounded mean; hits `any` / `all` / `mean` (never `sum`); a label `any` / `all` / `mean` (a choice without `pass.labels` `mean` only); a value `any` / `all` (never `mean`). Another rule is a 400 |
+| `boxes` | unset: each key its service default (below) | The [box loop](#the-llm-enforcement-loop)'s reference settings, an object of the four keys below, each optional. Needs `options.boxes` (true or an object; a 400 otherwise — *options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); refused on `cv` (its llm fallback never locates). The same in both box modes (`options.boxes.mode` reasoned or fast) |
 
 **`options.reference.boxes`** — `{ask, refine, verify, text}`:
 
@@ -3072,34 +3189,174 @@ loop (`boxes`):
 `options_used.reference` appears exactly when the criterion is guided:
 `{criterion, combine, boxes}`, its `boxes` the full resolved four-key object
 with the loop on — the criterion's values, else the service defaults, so the
-env-default steps that ran are visible on every guided criterion (`false`
-under `boxes.mode: "fast"`) — and `null` with the loop off.
+env-default steps that ran are visible on every guided criterion, in either
+box mode — and `null` with the loop off; its `combine` the rule resolved for
+the answer type.
+
+### How each answer type is guided
+
+Every answer the model gives is guided the same way (ZT-603 phase 7b): ONE
+call per **example group** (below) in place of the unit's one call, each
+showing the examples FIRST — each example's caption, then its composite —,
+then the guard (*"The image(s) above are reference examples with known
+answers, shown so you know what this criterion means here. Do not reward
+resemblance the criterion does not ask about, and do not score the
+examples."*) and the `CANDIDATE — score only this image:` heading, then that
+type's UNGUIDED prompt unchanged — the candidate page, the text block, the
+type's own question and answer format —, with *"Reference examples with known
+answers come first; score ONLY the image marked CANDIDATE."* after the system
+prompt. A reasoned call keeps its reasoning and JSON scaffold, a fast readout
+its one-token (or written) answer. The guided reasoned rating prompt is byte
+for byte the one before 7b.
+
+| Answer | An example fits when it records | Its caption — *"REFERENCE EXAMPLE — in this reference 'X' …"* | Three images pair | `combine` (the default first) |
+|---|---|---|---|---|
+| rating | a rating | *… was PASS (8): two storeys; the coloured box outlines it.* — MARGINAL adds *— a borderline case*, FAIL *— an example of what does NOT satisfy the criterion*. A **fast** prompt prints the stored score − 1, on the readout's 0-9 scale (8 → *PASS (7)*, 7.5 → *6.5*) | a PASS-side (PASS, then MARGINAL) and a FAIL example | `any` the highest score, kept whole · `all` the lowest · `mean` the unrounded mean of the scores (reasoned: its measured distribution the calls' mixture; fast: the readouts' mixture) |
+| hits | a hits count | *… counted 3 (PASS): three panels; …* (*9 or more* for a stored lower bound) | a PASS-side and a FAIL count (against the request's `pass.min`) | `any` the highest count · `all` the lowest · `mean` the mean count, its confidence the calls' lowest. Never `sum`: a sum of guided calls counts one page several times |
+| label | a label of the same kind; a choice / levels the same label set | *… was 'utility bill' (PASS): …*; without a verdict (a choice / levels without `pass.labels`) *… was 'permit'; …* | two DIFFERENT labels, in list order — one label's examples always go in separate calls (a yes / no pairs a yes with a no) | `any` the first passing call · `all` the first failing · `mean` the calls' label distributions mixed. A choice without `pass.labels`: `mean` only (no best or worst label). Levels without it: `any` the highest level · `all` the lowest · `mean` |
+| value | a value of the same format | *… was '0042-1777-3'; …*, or *… was not on the page; …* | a found and a not-found example | `any` the first call that found it · `all` the first that did not. Never `mean` |
+
+Each caption ends *"; the coloured box outlines it."* or *"; the whole image
+is the example."*, with *": <reason>"* before it when the example has one; a
+fast prompt strips the model's `fast.strip_markers` from it. The wording is
+`config.REFERENCE_CAPTIONS`.
+
+**`combine` is the type's own aggregate formula** — exactly what an
+aggregate level does over the same units
+([§ How each type aggregates](#how-each-type-aggregates)): each call's unit
+combined under the rule (`all` reads as `worst`), `detail.answer` rebuilt as
+a level rebuilds it, a `mean` judged once from its result (score 10 / 1; a
+label without a verdict: none) with its reason the nearest call's. The unit's
+`detail.unit` is the combined unit, its `rule` the combine. Unset
+(`null`) resolves to the type's default; another rule is a 400 — *options:
+reference.combine 'mean' is not a rule a text value combines its guided calls
+by (any, all): a value has no mean — any keeps the first call that found it,
+all the first that did not*; *… 'any' is not a rule a label choice combines
+its guided calls by (mean): a choice without pass.labels has no best or worst
+label — mean mixes the calls' answers*; `sum` is pydantic's literal error.
+
+**Fast** (`options.mode: "fast"`): one readout per example group — a
+debiased label answer its two orders, each shown the SAME examples in the
+same order (`fast/<name>/ref<k>`, `fast_reversed/<name>/ref<k>`); a hits
+count's number path its continuation readouts (`resolve/<name>/ref<k>#j`),
+each carrying the same prefix, examples included; a value its one written
+answer. **Every readout is calibrated exactly as an unguided one** — the
+entry's `fast.calibration.<answer type>` leaf, applied to each guided readout
+before they combine — and **`detail.reference.calibration`** says so:
+`"unguided"` when the answer's confidence came through a calibration fitted
+on UNGUIDED answers (a readout's leaf, or a reasoned answer's
+`confidence.calibration` headline, as muse-glimmer's), else `null`. Those
+curves are not yet re-measured on guided answers. One refused readout among
+several is left out and noted; when every guided readout is refused the unit
+fails with the first refusal's message (*… — use mode 'reasoned' for this
+criterion*), as an unguided fast criterion does.
+
+**Adaptive** (`options.mode: "adaptive"`): the guided readouts as in fast,
+and their COMBINED confidence is the signal read against `escalate_below`
+(every readout refused: it escalates, as a refused readout does). When it
+escalates, the escalation's reasoned call is **guided by the same examples**,
+planned for the ESCALATION model's `max_images_per_prompt` (labels
+`escalate/<name>/ref<k>`, `escalate_answer/<name>/ref<k>`) and combined by the
+same rule; its rows are `detail.reference.escalation_calls` (each with
+`examples`, the indexes into `detail.reference.examples` it carried) and
+`references.json` lists them with `kind: "escalation"`. A guided adaptive
+criterion therefore needs an escalation model that takes references (vision,
+`max_images_per_prompt` ≥ 2) — a 400 at submit otherwise (*criterion 'q'
+(options.mode 'adaptive') escalates to model 'X' (CLASSIFIER_ESCALATION_MODEL),
+which …, so a reference example cannot be shown beside the candidate …*);
+muse-glimmer (3) takes them.
+
+**`detail.reference`** — on every criterion with `options.reference` in a
+request with references (`applied: false`, empty lists and a note when no
+example applied):
+
+```json
+{"applied": true, "mode": "explicit", "combine": "any",
+ "examples": [{"reference_id": "r1a2b3c4d5e6f", "criterion": "has a meter",
+               "expected": {"answer": {"type": "label", "kind": "yesno", "label": "yes"},
+                            "score": 10, "verdict": "PASS"},
+               "polarity": "pass", "region": "pipeline", "call": 0},
+              {"reference_id": "r2b3c4d5e6f7a", "criterion": "has a meter",
+               "expected": {"answer": {"type": "label", "kind": "yesno", "label": "no"},
+                            "score": 1, "verdict": "FAIL"},
+               "polarity": "fail", "region": "whole_page", "call": 0}],
+ "calls": [{"call": 0, "images": 3, "score": 10, "verdict": "PASS", "confidence": 93,
+            "reason": "…", "answer": {"type": "label", "kind": "yesno", "label": "yes", "…": "…"},
+            "unit": {"type": "label", "…": "…"}, "chosen": true, "error": null}],
+ "note": null, "calibration": "unguided"}
+```
+
+A rating's call rows are `{call, images, score, verdict, confidence,
+verdict_probability, reason, chosen, error}`; a hits, label or value answer's
+carry the call's own `answer` (its `detail.answer`) and `unit` (its
+`detail.unit`) in place of `verdict_probability`. `chosen` is the call `any` /
+`all` kept — every answered call under `mean`. `polarity` is `pass`,
+`marginal`, `fail` or `unjudged` (a label example under a criterion without a
+verdict). `escalation_calls` appears only when a guided adaptive criterion
+escalated. The result's `references.criteria[name]` lists the examples and the
+`skipped` ones; `references.calls` counts every guided call (readouts,
+reasoned calls and escalation calls); `references.json` records each call's
+examples, score, error and — a typed answer — `answer`.
+
+**Prompts, for one example pair** (a PASS and a FAIL example; `qwen3.8-solo`,
+the text block elided as `…`):
+
+* a **fast rating** — the captions *"… was PASS (7): two storeys; …"* and *"…
+  was FAIL (1) — an example of what does NOT satisfy the criterion; …"*, then
+  the fast rating prompt (*"Rate this one criterion on the 0-9 scale above
+  … Answer with one digit."*);
+* **hits** — *"… counted 3 (PASS): three panels; …"* and *"… counted 0 (FAIL);
+  the whole image is the example."*, then *"Answer with a count: how many there
+  are, 0 when there are none."* and the reasoned JSON scaffold (`count`,
+  `confidence`, `reason`) — or, fast, *"Answer with the number, digits only,
+  nothing else."*;
+* a **yes / no** — *"… was 'yes' (PASS): a meter; …"* and *"… was 'no' (FAIL);
+  …"*, then the label list (*"Answer yes or no:"*, reasoned `- "yes"` /
+  `- "no"` and the `answer` scaffold; fast `A = yes` / `B = no` and *"Answer
+  with the one letter of your answer."* — the reversed order `A = no` /
+  `B = yes` after the SAME captions);
+* a **choice** — *"… was 'utility bill' (PASS): PG&E statement; …"* and *"…
+  was 'permit' (FAIL); …"* (without `pass.labels`: *"… was 'permit'; …"* and
+  *"… was 'other'; …"*), then *"Choose exactly one of these answers:"*;
+* a **value** — *"… was '0042-1777-3'; …"* and *"… was not on the page; …"*,
+  then *"Answer with the value the criterion names, read off the page."* and
+  the reasoned `value` scaffold — or, fast, *"Write only the value. When it is
+  not on the page, write nothing: end your answer at once."*.
+
+Each is pinned by hash (`unit-tests/classifier/test_reference_guidance.py`
+`GUIDED_GOLDEN`, beside `GUIDED_RATING_PINS` — the reasoned rating's).
 
 ### What the model is shown, and what it costs
 
-A guided criterion's ONE scoring call per item becomes one call per **example
-group**, all in flight together (each takes its own slot of the model's
-`max_concurrent`), planned for that criterion's model:
+A guided criterion's ONE scoring call (or readout) per item becomes one per
+**example group**, all in flight together (each takes its own slot of the
+model's `max_concurrent`), planned for that criterion's model:
 
-* With `max_images_per_prompt` ≥ 3 (muse-glimmer), call *i* pairs the
-  *i*-th PASS-side example (PASS, then MARGINAL, in list or rank order) with
-  the *i*-th FAIL example — **one contrastive call, three images**: the
-  example, the counter-example, the candidate. One polarity only: two images.
-  So one PASS + one FAIL reference is ONE call; two PASS references are two.
+* With `max_images_per_prompt` ≥ 3 (muse-glimmer, qwen3.8-solo), call *i*
+  pairs the *i*-th PASS-side example (PASS, then MARGINAL, in list or rank
+  order) with the *i*-th FAIL example — **one contrastive call, three
+  images**: the example, the counter-example, the candidate. One polarity
+  only: two images. So one PASS + one FAIL reference is ONE call; two PASS
+  references are two. A hits count pairs by its re-judged verdict, a value a
+  found with a not-found example, and a label two DIFFERENT labels
+  ([§ How each answer type is guided](#how-each-answer-type-is-guided)).
 * With `max_images_per_prompt` = 2, every example is its own
   two-image call. With 1, or a text-only model, `references` is a 400 at
-  submit for a criterion that uses them.
+  submit for a criterion that uses them (and for a guided adaptive
+  criterion's escalation model).
 
 Each example is shown as its caption then its composite — *"REFERENCE EXAMPLE
 — in this reference 'has a house' was PASS (10): a two-storey brick house; the
 coloured box outlines it"* (or *"the whole image is the example"*), *"… was
-FAIL (2) — an example of what does NOT satisfy the criterion …"* — then *"Do
-not reward resemblance the criterion does not ask about"*, the `CANDIDATE —
-score only this image` heading, the candidate page, and the usual text block.
-Only the candidate's text layer is sent. A call that fails is left out of the
-combination (noted in `detail.reference.note`); when every call fails the unit
-fails exactly as a plain scoring call's failure does. A reference **deleted
-after submit** fails the units it guided (`status: "error"`), nothing else.
+FAIL (2) — an example of what does NOT satisfy the criterion …"*; each type's
+caption in [§ How each answer type is guided](#how-each-answer-type-is-guided)
+— then *"Do not reward resemblance the criterion does not ask about"*, the
+`CANDIDATE — score only this image` heading, the candidate page, and the
+usual text block. Only the candidate's text layer is sent. A call that fails
+is left out of the combination (noted in `detail.reference.note`); when every
+call fails the unit fails exactly as a plain scoring call's failure does (an
+adaptive criterion's refused readouts escalate). A reference **deleted after
+submit** fails the units it guided (`status: "error"`), nothing else.
 
 **The box loop** then runs on the combined score, gated exactly as before.
 With every step off (the default) it sends one image per call, exactly as it
@@ -3119,6 +3376,11 @@ step on shows its calls the criterion's examples
 What the loop may be shown is chosen once per unit, after the gate passed:
 
 * **Only examples with regions.** A whole-page example teaches no location.
+* **A yes / no is shown its "yes" examples only, a value its found ones** —
+  each as a PASS-side example (the loop locates a yes / a found value, whatever
+  `pass.labels` says, so it is never shown the other side). A rating's
+  examples by their re-judged side, as below. (A hits, choice or levels
+  criterion takes no loop.)
 * **A FAIL example only when its reference criterion's hint is `presence`.**
   The reference's hint counts, not the candidate's: a `key` match can pair
   different hints. Under `presence`, FAIL means "not there", so whatever is
@@ -3186,10 +3448,44 @@ depend on the brand. Now:
 The composite captions, the ask guard and every unguided prompt are
 unchanged.
 
-**Cost per guided criterion, per item:** `max(#PASS-side, #FAIL)` scoring
-calls instead of 1 (at three images), plus, under `auto`, one selection call
-per item shared by every criterion. The box loop with a knob on makes **the
-same number of calls**, but each guided call carries 1 + examples images:
+**In both box modes.** Under `options.boxes.mode: "fast"` the same steps show
+the same examples (ZT-603 phase 7b): the guided ask and grid refine are the
+reasoned loop's guided messages with reasoning off; the marks refine shows the
+region crops first, then a guard (*"… The examples carry no marks: answer only
+with the CANDIDATE image's mark numbers. If no marked line on the CANDIDATE is
+the feature, 0 is still the answer."*) and the CANDIDATE heading; the verify
+readouts show the crops first, then the *CANDIDATE — judge only this crop:*
+heading, and open with *"Is this visible in the CANDIDATE crop: …?"* and the
+other-documents note above (the `verify_partial` readout with the crop note,
+then its question about the CANDIDATE crop). Each readout is rated and
+calibrated exactly as an unguided one. Pinned by hash
+(`test_reference_guidance.py` `FAST_BOX_GUIDED_GOLDEN`).
+
+**Cost per guided criterion, per item:** one call per example group
+(`max(#PASS-side, #FAIL)` at three images — at most
+`CLASSIFIER_REFERENCE_MAX_PER_CRITERION`, 3) instead of 1, plus, under `auto`,
+one selection call per item shared by every criterion. Per mode:
+
+* **reasoned** — one scoring call per group;
+* **fast** — one readout per group; a debiased label two (both orders); a
+  hits number path adds its continuations (at most `fast.prefill.max_calls`
+  per group); a value one written answer;
+* **adaptive** — the fast readouts, plus, when it escalates, one escalation
+  call per group planned for the escalation model.
+
+**Prefix caching.** The examples come first, so a guided call shares no
+prefix with the page's other criteria (an unguided readout's system prompt
+and page are one prefix every criterion on the page reuses). Within one
+criterion the prefix up to the question IS shared: a debiased pair's second
+order differs only from its label list on, and a hits path's continuations
+repeat the first readout's messages whole, so the server's prefix cache
+serves the examples and the candidate once per group. Each guided call
+carries 1 + its examples' images and holds its `max_concurrent` slot longer —
+on qwen3.8-solo, whose 3 slots chat shares, a guided fast criterion with
+three example groups holds all three for its readouts.
+
+The box loop with a knob on makes **the same number of calls**, but each
+guided call carries 1 + examples images:
 
 * Every criterion re-processes the candidate. Without examples, the ask's
   system prompt and gridded page are one prefix shared by every criterion on
@@ -3217,7 +3513,7 @@ the first attempt saves the retries (the hard amount-due pages fell from
 
 | Status | Rule |
 |---|---|
-| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion, on a fast or adaptive one (`options.mode: "fast"` / `"adaptive"` — references guide the reasoned call only), or on a hits, label or value answer (`options.answer` — not guided until phase 7b, though a reference stores them); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion; a SENT `reference.boxes` step or `text` that is `true` under `options.boxes.mode: "fast"` — [§ The box loop's options](#the-box-loops-options--per-criterion) |
+| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion; an `options.reference.combine` the answer type does not take (`sum` anywhere; `mean` on a value; `any` / `all` on a choice without `pass.labels` — [§ How each answer type is guided](#how-each-answer-type-is-guided)); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only — for a guided adaptive criterion, its escalation model too; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has, or naming a criterion that does not fit (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion — [§ The box loop's options](#the-box-loops-options--per-criterion) |
 | 409 | A listed reference is not `ready` (`pending` or `failed`) |
 
 ### Retention
@@ -3761,9 +4057,10 @@ it is not ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)).
 * A text-only model (`qwen3.5-4b`) reads the page's text layer; its fast
   prompt says a criterion about how the page LOOKS cannot be judged from the
   text and is answered 4 (uncertain — score 5).
-* It is never guided by references ([§ References](#references)):
-  `options.reference` on it is a 400, and with `references` on the request
-  it scores unguided, `detail.reference.applied: false` with a note.
+* It is guided by references like a reasoned criterion — one readout per
+  example group, each calibrated as an unguided readout, combined by
+  `options.reference.combine`
+  ([§ How each answer type is guided](#how-each-answer-type-is-guided)).
 
 **What the model is asked** (a presence criterion on a PDF page,
 `qwen3.8-solo`; the body is `ModelSpec.fast_body`, [§ Models](#models)) —
@@ -3875,10 +4172,7 @@ saved as a reference's expected answer ([§ References](#references)).
 At submit, each a 400 naming the field and nothing queued: a request-level
 `mode`; `mode` at a criterion's top level; `options.mode` on `text` /
 `detector` / `cv`; a value other than `reasoned` / `fast` / `adaptive`;
-`fast` on a model with no `fast` block; `options.reference` on a fast criterion
-([§ Request — Validation](#criterioninput)); a fast criterion in `POST
-/references` `criteria`
-([§ Creating one](#creating-one--post-references)); a label answer the
+`fast` on a model with no `fast` block; a label answer the
 model's readout cannot name — a label that is a readout letter beside 11 or
 more labels, a digit label under digits, a number the codes could take, more
 than 900 labels; and a hits answer that needs more than one digit (no
@@ -3958,9 +4252,10 @@ on the box. route-policy never sends adaptive criteria.
   9, "marginal_min": 4} — send options.escalate_below (0-100) for it*) —
   under a block with no MARGINAL band the signal is never under 50.
 * Everything else combines as for `fast`: `boxes`, `score: false`,
-  `depends_on`, `aggregate`, `ocr`, `weight`. It is never guided by
-  references (`options.reference` on it is a 400; with `references` on the
-  request it scores unguided, `detail.reference.applied: false` with a note).
+  `depends_on`, `aggregate`, `ocr`, `weight`. It is guided by references:
+  the combined guided readouts' confidence is the signal, and an escalation
+  is guided by the same examples on the escalation model
+  ([§ How each answer type is guided](#how-each-answer-type-is-guided)).
 * Neither `mode` nor `escalate_below` is part of the criterion's identity,
   and `options_used` echoes each only when sent.
 
@@ -3981,8 +4276,9 @@ on the box. route-policy never sends adaptive criteria.
    the same hint and rubric, the same text layer and `options.ocr` — on the
    escalation model, with ITS settings: its reasoning and token budgets, the
    text cut to its `text_char_budget`, the page image only if it has
-   `vision`, and its `confidence` request and headline. It is never guided by
-   references. Label `escalate/<name>`, call kind `escalate` — one
+   `vision`, and its `confidence` request and headline — guided by the
+   criterion's examples when it has `options.reference` (one call per example
+   group, `escalate/<name>/ref<k>`). Label `escalate/<name>`, call kind `escalate` — one
    `llm_calls` row per request, retried on a parse failure like any scoring
    call, holding a slot of the escalation model's `max_concurrent`. A hits,
    label or value answer escalates to its own reasoned call instead (the
@@ -4881,10 +5177,11 @@ its page.
 was found (`found` true — under adaptive the escalation's when it escalated),
 never on a not-found page. `score: false` — leaves the overall only.
 `hint` — a 400 (it picks a rating's 1-10 rubric). `debias` — a 400 (no list
-to reverse). References — refused until phase 7, exactly as hits / labels:
-`options.reference` is a 400, `POST /references` refuses an explicit value
-criterion, `from_job` refuses a job with one, and in a request with references
-it is answered unguided (`detail.reference.applied: false`).
+to reverse). References — guided by value examples of the same format
+(a found example and a not-found one per call), combined `any` (the first
+call that found it) or `all` (the first that did not) —
+[§ How each answer type is guided](#how-each-answer-type-is-guided); a
+reference stores a value criterion as sent.
 
 **`detail.answer`** of a value — reasoned, each format:
 
@@ -5097,17 +5394,17 @@ without one keeps its first member's whole detail).
   `null` (`auto` on a rating, filled by `resolve()`); ANY `hint` — `auto`
   included — with a hits, label or value answer is a 400, and their
   `options_used` carries none.
-* **References never guide a hits, label or value answer** — until phase 7b.
-  `options.reference` on one is a 400; with `references` on the request it is
-  answered unguided (`detail.reference.applied: false`, note *a label answer
-  (options.answer) is not guided by references …*). A reference STORES them
-  (ZT-603 phase 7a): `POST /references` runs a hits / label / value criterion as
-  sent and `from_job` copies its answer whole — `expected.answer` in the type's
-  own fields ([§ The record](#the-record)) — but such an example never guides a
-  rating. A **rating with a pass block** is guided: each example's verdict — its
-  caption, its PASS / FAIL side (`polarity`, which `box_selection` follows)
-  and the `auto` selection prompt's `'name' was VERDICT (score)` line — is
-  re-judged from its stored score under the guided criterion's block.
+* **References guide every answer type** (ZT-603 phase 7b): a hits, label
+  or value answer is shown the examples of its own type (a label of its kind
+  and label set, a value of its format) in its own prompt, and its guided
+  calls combine by its own aggregate formula
+  ([§ How each answer type is guided](#how-each-answer-type-is-guided)). A
+  reference STORES them (ZT-603 phase 7a): `POST /references` runs a hits /
+  label / value criterion as sent and `from_job` copies its answer whole —
+  `expected.answer` in the type's own fields ([§ The record](#the-record)).
+  Each example's verdict — its caption, its pairing side (`polarity`, which
+  the box loop's selection follows too) and its `auto` catalogue line — is
+  re-judged from its stored answer under the guided criterion's pass block.
 
 ### Refusals
 
@@ -5124,7 +5421,7 @@ the type's accepted schema — nothing queued:
 | A label | not a string or `{"label", "means"}`; blank; over 100 characters; a control or invisible format character; a meaning over 500 characters; fewer than 2 labels; over 12 000 characters together; a repeated label (by its key); `pass.labels` naming an unknown label, one twice, or every label; more than `CLASSIFIER_ANSWER_MAX_LABELS` |
 | Rules | `options: aggregate 'sum' is not a rating rule (scores do not add): a rating answer is …` (and label: *labels do not add*); on cv / detector with their fixed-rating sentence; `options.aggregate: criterion 'X': a choice without pass.labels has no verdict, so no best or worst label to pick; aggregate it by mean (the default), or name the labels that PASS — levels can take any / worst on their order` |
 | A value | `answer.pass is not a value field: a value's verdict is whether it was found (PASS, score 10) or not (FAIL, score 1), so it takes no pass block`; `answer.format must be one of text, number or date, or null; got 'csv'`; `answer.debias is not a value field: … (a value read off the page has no list to reverse)`; `options: aggregate 'mean' is not a value rule (values do not average or add): …` (and `sum`) |
-| Combinations | any `hint` (`auto` included: `options: hint 'auto' picks a rating's 1-10 rubric, and a hits answer (options.answer) has none; drop hint`) on hits, label or value; `boxes` on hits, choice or levels; `options.reference` on hits, label or value; `criterion 'X': mode 'adaptive' escalates when the readout's confidence is under a threshold, and every fitted escalate_below.rating (GET /models) is fitted on the default bands (PASS 7, MARGINAL 4); this criterion's pass block is {"min": 9, "marginal_min": 4} — send options.escalate_below (0-100) for it` (an adaptive rating with a non-default block) |
+| Combinations | any `hint` (`auto` included: `options: hint 'auto' picks a rating's 1-10 rubric, and a hits answer (options.answer) has none; drop hint`) on hits, label or value; `boxes` on hits, choice or levels; an `options.reference.combine` the answer does not take (`mean` on a value, `any` / `all` on a choice without `pass.labels` — [§ How each answer type is guided](#how-each-answer-type-is-guided)); `criterion 'X': mode 'adaptive' escalates when the readout's confidence is under a threshold, and every fitted escalate_below.rating (GET /models) is fitted on the default bands (PASS 7, MARGINAL 4); this criterion's pass block is {"min": 9, "marginal_min": 4} — send options.escalate_below (0-100) for it` (an adaptive rating with a non-default block) |
 | The readout (fast / adaptive) | A label the readout could misread (a readout letter beside 11 or more labels, a digit label under digits, a number the codes could take, blank or alike without the model's `fast.strip_markers`), more than 900 labels; a hits count with no `up_to` (or one over 9) on a model without `fast.prefill`: `criterion 'X': its fast readout needs every count exactly (no up_to), more than one digit, so the model writes the number and the readout resolves the digits it did not write, which needs a model with fast.prefill (GET /models: [...]); model 'qwen3.5-4b' has none — send an up_to of 9 or less (counts below it exact, 9 or more one bucket), mode 'reasoned', or one of those models` |
 
 At run time, on that unit alone (`status: "error"`; in adaptive the
@@ -5832,7 +6129,8 @@ same calls, more images:
 
 every ◄ is per criterion: the criterion's value, else the service default
 (the env var named); all off by default; options.boxes.mode has no env
-default (unset = reasoned), and a fast loop is never shown examples
+default (unset = reasoned), and a fast loop is shown examples as a reasoned
+one is
 ```
 
 The verify call is what makes a box mean something: the page is deliberately
@@ -6082,11 +6380,11 @@ says fast, and a reasoned score by a fast loop when it does.
   feedback line that quotes it, would turn thinking back on: every fast
   prompt strips them (`fast.strip_markers`). Labels and logs keep the real
   name.
-* **Never shown reference examples.** A SENT `options.reference.boxes` step or
-  `text` that is `true` is a 400 (*options.boxes.mode 'fast' shows the box
-  loop no reference examples …*); an env-default step resolves `false`
-  (`options_used.reference.boxes` shows it, and `localization.references[]
-  .note` says why). The scoring call may still be guided (mode reasoned).
+* **Shown reference examples as the reasoned loop is** (ZT-603 phase 7b):
+  the same `options.reference.boxes` steps and defaults, the same examples —
+  the guided ask and grid refine with reasoning off, the marks and verify
+  readouts with the examples first ([§ What the model is
+  shown](#what-the-model-is-shown-and-what-it-costs), "In both box modes").
   A reference may hold fast-located regions (`POST /references`, `from_job`);
   they then guide later REASONED loops.
 * **A readout never fails the unit.** A verify readout that cannot be read
@@ -6539,8 +6837,8 @@ docker exec classifier uv run --no-sync python bin/reference_box_assess.py \
 recommended. `grounding_experiment.py --box-mode reasoned|fast` (default
 reasoned) runs the loop in that mode; `fast` needs a `--model` with a
 `fast` block (else the run exits naming the fast-capable entries) and takes
-no examples — `--configs` defaults to `off`, and another config or an
-examples flag is refused, quoting the 400. Every record carries `box_mode`
+the examples flags and every `--configs` as reasoned does (all five by
+default) — its guided calls are the fast loop's guided prompts. Every record carries `box_mode`
 (and `summary.config.box_mode`), each call row its `finish`, and `answers`
 reads the fast kinds (a fast marks answer's written `text`, a fast verify's
 `token`). End to end, `reference_box_assess.py` records carry `box_mode` and
@@ -6697,7 +6995,7 @@ an unknown key on `text` / `detector` / `cv` criteria.
 
 | Key | Values | Unset = | What it does | What it costs | Refused (400) when |
 |---|---|---|---|---|---|
-| `mode` | `"reasoned"` \| `"fast"` | `"reasoned"` — no env default, on every container | How the loop's calls answer. `fast`: reasoning off on the criterion's own model — the ask and the grid refine write the JSON box, the marks refine writes the number(s), the verify (and `verify_partial`) are readouts ([§ The LLM enforcement loop](#the-llm-enforcement-loop)). Never follows `options.mode`; never shown reference examples. **Not recommended until measured** (the gate) | No reasoning tokens: about 2.5–4 s per attempt on qwen3.8-solo (probed) against ~29 s on muse-glimmer's reasoned loop; at most 5 calls per attempt with `verify_partial`; each call holds one of qwen3.8-solo's 3 slots, which chat shares | any other value; `fast` on an effective model with no `fast` block (*… fast-capable vision models: ['qwen3.8-solo'] (GET /criterion-types box_loop.mode.fast_models) — set options.model to one, or use boxes.mode 'reasoned'*); `fast` with a SENT `options.reference.boxes` step or `text` that is `true` |
+| `mode` | `"reasoned"` \| `"fast"` | `"reasoned"` — no env default, on every container | How the loop's calls answer. `fast`: reasoning off on the criterion's own model — the ask and the grid refine write the JSON box, the marks refine writes the number(s), the verify (and `verify_partial`) are readouts ([§ The LLM enforcement loop](#the-llm-enforcement-loop)). Never follows `options.mode`; shown reference examples as the reasoned loop is. **Not recommended until measured** (the gate) | No reasoning tokens: about 2.5–4 s per attempt on qwen3.8-solo (probed) against ~29 s on muse-glimmer's reasoned loop; at most 5 calls per attempt with `verify_partial`; each call holds one of qwen3.8-solo's 3 slots, which chat shares | any other value; `fast` on an effective model with no `fast` block (*… fast-capable vision models: ['qwen3.8-solo'] (GET /criterion-types box_loop.mode.fast_models) — set options.model to one, or use boxes.mode 'reasoned'*) |
 | `max_attempts` | integer ≥ 1 | `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS` (3) — also the cap | Loop rounds: each rejection is the next ask's feedback | Each round at most 4 calls (5 under `fast` with `verify_partial`) | over the cap (*max_attempts 9 exceeds this server's cap (CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS=3) …*) |
 | `refine` | `"grid"` \| `"marks"` | `CLASSIFIER_LLM_BBOX_REFINE_MODE` (`grid`) | How the refine pass asks. `grid`: the zoomed crop with its own grid, a box on it. `marks`: every text line in the zoomed window outlined and numbered, *"which mark(s)?"*, the refined box the union of the chosen lines — so it fits the text exactly. The lines are a digital PDF's own (exact, no OCR), else the OCR lines of the criterion's own text layer (`options.ocr`), else an OCR pass of the window alone (not under `ocr: "never"`) — recorded as `marks_lines`; falls back to the grid when no tier has a line in the window, the tier it reached holds more than `CLASSIFIER_LLM_BBOX_MARKS_MAX` (40, service-wide) there, or the answer is unusable | No extra call and no extra image: the refine call shows the marked crop instead of the gridded one. A marks answer that falls back to the grid adds that call (at most 4 calls per attempt). No extra OCR pass of the page; an OCR pass of the refine window only when neither the PDF's lines nor the layer's reach it | any other value (`"Marks"` too) |
 | `verify_partial` | `true` \| `false` | `CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL` (`false`) | The verify also answers `"partial"`: the crop shows the feature but cuts some of it off. Never moves the score or `CLASSIFIER_LLM_BBOX_VERIFY_PASS`; a REJECTED attempt that was partial is retried with *"box the same place again, larger"* instead of *"look elsewhere"*. Recorded as `verify_partial` on the attempt | Reasoned: nothing — one more field in the verify's answer. Under `mode: "fast"`: one yes / no readout per read verify (the same crop, a cached prompt prefix; ~0.17 s probed) | not a boolean |
@@ -6709,12 +7007,11 @@ an unknown key on `text` / `detector` / `cv` criteria.
 
 | Key | Values | Unset = service default | What it does | What it costs | Refused (400) when |
 |---|---|---|---|---|---|
-| `ask` / `refine` / `verify` | `true` \| `false` each | each step its knob: `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the criterion's examples, before the candidate: the ask the composites, refine and verify the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`; at most one PASS-side and one FAIL. The fix for IDENTIFICATION — the loop boxing a look-alike | No extra calls: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL — the model's `max_images_per_prompt`), holds its `max_concurrent` slot longer, and a guided ask loses the prefix cache the page's other criteria share | `options.boxes` off (*options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); no `references` on the request; a non-boolean; SENT `true` under `boxes.mode: "fast"`; on `cv` (its llm fallback never locates) |
+| `ask` / `refine` / `verify` | `true` \| `false` each | each step its knob: `CLASSIFIER_REFERENCE_BOX_ASK` / `_REFINE` / `_VERIFY` (all `false`) | Which of the loop's calls are shown the criterion's examples, before the candidate: the ask the composites, refine and verify the region crops. Only examples with a region; a FAIL only when its reference criterion's hint is `presence`; at most one PASS-side and one FAIL. The fix for IDENTIFICATION — the loop boxing a look-alike | No extra calls: each guided call carries 1 + examples images (2 with a PASS, 3 with a PASS and a FAIL — the model's `max_images_per_prompt`), holds its `max_concurrent` slot longer, and a guided ask loses the prefix cache the page's other criteria share | `options.boxes` off (*options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); no `references` on the request; a non-boolean; on `cv` (its llm fallback never locates) |
 | `text` | `true` \| `false` | `CLASSIFIER_REFERENCE_BOX_TEXT` (`false`) | Each box-loop example's caption also quotes the text inside its region — *"The outlined area reads: "Amount due $193.33"."* — so the model knows the wording to look for. Only matters when a step is on; a region with no legible text (a logo) gets no sentence | No model call: one OCR pass per example per job (under `CLASSIFIER_OCR_WORKERS`), a sentence in each caption | as the steps |
 
-Under `boxes.mode: "fast"` the steps and `text` resolve `false` whatever
-their service defaults say (a fast loop is never shown examples), and
-`options_used.reference.boxes` shows them `false`.
+The steps and `text` resolve the same under `boxes.mode: "fast"` as under
+reasoned: a fast loop is shown examples wherever a reasoned one is.
 
 **Outside the objects.** A loop setting anywhere but `options.boxes` (the
 loop's own) or `options.reference.boxes` (its reference settings) is
@@ -6738,15 +7035,12 @@ resolved object `{mode, max_attempts, refine, verify_partial,
 verify_min_span}` whenever the loop is on (`mode` `"reasoned"` when unset),
 and `null` when it is off. `options_used.reference` — exactly when the
 criterion is guided — carries `boxes`, the full resolved `{ask, refine,
-verify, text}` with the loop on (the steps and `text` `false` under `mode:
-"fast"`), `null` with it off. `request.criteria` keeps
+verify, text}` with the loop on (in either box mode), `null` with it off. `request.criteria` keeps
 what was SENT, as validated (`boxes: true` comes back as the object, its
 unset keys `null`). What the loop was shown is `localization.references`
 (`ask` / `refine` / `verify`; with every step off, `applied: false` and a
 note — *"options.reference.boxes turns every step off for this criterion"*
-when a service default was on, *"options.boxes.mode 'fast' shows the box
-loop no reference examples — use boxes.mode 'reasoned' for a guided loop"*
-under fast). `GET /criterion-types` lists the keys (`box_loop.options`,
+when a service default was on — the same in both box modes). `GET /criterion-types` lists the keys (`box_loop.options`,
 `box_loop.options_schema`, `reference.options_schema`) and this container's
 defaults (`box_loop.service_defaults`, `box_loop.mode`, `reference.defaults`).
 **None of them ever changes a score or a verdict** — the loop runs after
@@ -6760,8 +7054,9 @@ differently, so inheriting both is a conflict (400, send `criteria`), and a
 job's located regions answer only a criterion that asks for the same loop
 (`from_job`).
 
-**Compatibility: none kept.** Payloads are `schema: 6` (a queued payload of
-an older schema fails as stale — drain the queue before deploying), the stored
+**Compatibility: none kept.** Payloads went to `schema: 6` (`7` since ZT-603
+phase 7b; a queued payload of an older schema fails as stale — drain the
+queue before deploying), the stored
 references holding the old keys cannot be inherited, and an older classifier
 answers 400 to an object `boxes` —
 [§ Deploying this version](#deploying-this-version).
@@ -7181,6 +7476,10 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
                              "boxes": {"ask": false, "refine": false, "verify": false,
                                        "text": false}},
                 "guided": "only a criterion with options.reference (true or {} for the defaults, an object for settings); absent or false = not guided — a request listing references with no such criterion is a 400",
+                "fits": "a usable reference criterion is an example for a criterion that answers the same type: …",
+                "combine": {"rules": {"rating": ["any", "all", "mean"], "hits": ["any", "all", "mean"],
+                                      "label": ["any", "all", "mean"], "value": ["any", "all"]},
+                            "label_choice_without_pass_labels": ["mean"], "default": "any"},
                 "…": "…"},
   "box_loop": {
     "applies_to": "llm criteria with options.boxes (true, or an object of these settings); refused with hint quality, and on cv, whose llm fallback never locates",
@@ -7236,7 +7535,10 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
 ```
 
 Images per prompt is per model (`GET /models`), and
-`reference.requires_model` says so.
+`reference.requires_model` says so (a guided adaptive criterion's escalation
+model too). `reference.fits` is the fit rule, and `reference.combine` the
+rules each answer type's guided calls combine by
+([§ How each answer type is guided](#how-each-answer-type-is-guided)).
 `options.model`, `options.mode` and `options.escalate_below` never appear in
 a type's `defaults` (each is echoed only when sent); `options.answer` does,
 resolved, on `llm` and `text` (it is always echoed there).
@@ -7466,7 +7768,7 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
               "readout": {"fast": "the value written out, greedy, posted once (at most 64 tokens), or an empty answer (the end token alone) when it is not on the page …",
                           "reasoned": "…", "paths": {"written": "…"}},
               "allows": {"hint": "no — hint picks a rating's 1-10 rubric, …", "boxes": "yes — the loop runs where the value was found …",
-                         "references": "no — a reference records reasoned 1-10 answers", "score_false": "…",
+                         "references": "yes, every mode: examples of a value of the same format, captioned with the value read or 'not on the page'; …", "score_false": "…",
                          "debias": "no — a value has no list to reverse (a 400)"},
               "signal_floor": "none — the signal is the probability of the whole written answer, …",
               "result": "detail.answer and detail.unit"}
@@ -7674,7 +7976,7 @@ still works — it is a one-item `documents` list.
 **With references:** `"references": ["r1a2b3c4d5e6f"]` (or `-F
 'references=["r1a2b3c4d5e6f"]'`) — each criterion they should guide needs
 `options.reference` (`true` or `{}`); with none it is a 400; omit `criteria` to
-inherit the references' own (each guidable one gets `options.reference: {}`);
+inherit the references' own (each one the model answers gets `options.reference: {}`);
 `"references": {"auto": true, "tags": ["houses"]}` lets the service pick
 per page. See [§ References](#references).
 
@@ -8138,7 +8440,7 @@ or `cancelled` from any of the first three (see § Async job pattern and
 no `result` and no `error`). A model outage does **not** fail the job — it fails
 the criterion and the job completes with `complete: false`. `failed` means the
 job itself could not run: a thumbnail-sized page image, an undecodable file,
-a job type this container does not run, or a stale payload (not `schema: 5`
+a job type this container does not run, or a stale payload (not `schema: 7`
 — resubmit it), each with a message saying so.
 
 ---

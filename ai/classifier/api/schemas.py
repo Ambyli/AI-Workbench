@@ -28,8 +28,8 @@ criterion, are each a named 400, and ``options.mode: "fast"`` /
 ``"adaptive"`` on a model without a ``fast:`` block (and adaptive with an
 unavailable escalation model) is ``check_model_rules``'. So is
 ``options.answer`` on a cv / detector criterion (``config.ANSWER_FIXED_RATING``,
-their fixed rating). An answer's rules that need the criterion (an llm
-hits, label or value answer never guided, the labels maximum, a choice / levels
+their fixed rating). An answer's rules that need the criterion (the labels
+maximum, a choice / levels
 without ``pass.labels`` — no verdict — only with ``score: false``, an ``up_to``
 at or above ``pass.min`` and never with a ``mean`` level, a choice without a
 verdict by ``mean`` only, adaptive on a non-default rating pass block only with
@@ -44,8 +44,8 @@ unknown-key 400. Seven questions are kept apart:
 ``detail.answer``), ``has_verdict()`` (it has its OWN verdict — a property of
 its resolved answer, never of ``score``: a rating, a hits count, a yesno and a
 value always, a choice / levels only with ``pass.labels``), ``guided_by_llm()``
-(references CAN guide it — a fast or adaptive criterion, or a hits / label /
-value answer, cannot), and ``uses_references()`` (they DO, in this request: it can be
+(references CAN guide it — every criterion the model answers, every mode and
+answer type), and ``uses_references()`` (they DO, in this request: it can be
 guided and has ``options.reference`` — a criterion is guided only on request);
 ``answer_type()`` is the unit it is judged in. The optional
 ``key`` is a caller's label used ONLY to match reference examples
@@ -87,6 +87,7 @@ from api.criterion_options import (
     NOT_GUIDED,
     OPTIONS_MODELS,
     TextOptions,
+    answer_of,
     answered_by_llm,
     check_model_id,
     guided_by_references,
@@ -97,14 +98,12 @@ from api.criterion_options import (
 )
 from config import (
     ADAPTIVE_ESCALATION_UNAVAILABLE,
-    ADAPTIVE_NOT_GUIDED,
     ADAPTIVE_RATING_PASS_THRESHOLD,
     # The labels maximum, a module-level name read at CALL time
     # (CriterionInput._typed_options) so a test can patch it here.
     ANSWER_MAX_LABELS,
     ANSWER_CRITERION_TYPES,
     ANSWER_FIXED_RATING,
-    ANSWER_NOT_GUIDED,
     ANSWER_PASS_EMPTY,
     ANSWER_PASS_REQUIRED,
     ANSWER_TOO_MANY_LABELS,
@@ -116,7 +115,6 @@ from config import (
     DEPENDS_ON_FIELD_DESCRIPTION,
     DEPENDS_ON_NO_VERDICT,
     ESCALATE_BELOW_NOT_LLM,
-    FAST_NOT_GUIDED,
     HITS_UP_TO_BELOW_PASS,
     HITS_UP_TO_MEAN,
     MODE_IN_OPTIONS,
@@ -128,6 +126,7 @@ from config import (
     READOUT_NONE_CAPABLE,
     REFERENCE_MAX_PER_REQUEST,
     REFERENCE_MAX_TAGS,
+    REFERENCE_ESCALATES_TO,
     REFERENCE_NEEDS_PAIR_MODEL,
     REFERENCE_TAG_MAX_CHARS,
     REFERENCES_FIELD_DESCRIPTION,
@@ -298,11 +297,6 @@ class CriterionInput(BaseModel):
             self.options = model.model_validate(raw)
         except ValidationError as exc:
             raise ValueError(_format_errors(exc, "options.")) from None
-        if self.type == "llm" and self.options.reference is not None:
-            if self.options.mode == "fast":
-                raise ValueError(f"options.reference: {FAST_NOT_GUIDED} ('{self.name}')")
-            if self.options.mode == "adaptive":
-                raise ValueError(f"options.reference: {ADAPTIVE_NOT_GUIDED} ('{self.name}')")
         if self.type in ANSWER_CRITERION_TYPES:
             self._check_answer()
         if self.type == "text":
@@ -326,8 +320,7 @@ class CriterionInput(BaseModel):
     def _check_answer(self) -> None:
         """An ``options.answer``'s rules that need the CRITERION — its name, ``score`` and the
         other options — on the VALUE (criteria are dumped and validated again). In
-        order: a hits or label answer is never guided by references (a rating with a pass block
-        is); a label lists at most ``ANSWER_MAX_LABELS`` labels; a choice / levels without
+        order: a label lists at most ``ANSWER_MAX_LABELS`` labels; a choice / levels without
         ``pass.labels`` (``pass`` missing, null or ``{}``) has no verdict, so it cannot count
         toward the overall — only with ``score: false`` (``score`` is read here for that alone:
         the overall's question); an EMPTY ``pass.labels`` is refused; an llm hits ``up_to``
@@ -345,10 +338,6 @@ class CriterionInput(BaseModel):
             return
         type_, kind = answer.type, llm_answers.kind_of(answer)
         accepted = llm_answers.accepts(type_, kind)
-        reports = llm_answers.reports_answer(self.type, answer)
-        if reports and getattr(self.options, "reference", None) is not None:
-            raise ValueError("options.reference: " + ANSWER_NOT_GUIDED.format(
-                type=type_, name=self.name, accepts=accepted))
         if kind is not None:
             n = len(llm_answers.labels_of(llm_answers.resolve(answer, criterion_type=self.type)))
             if n > ANSWER_MAX_LABELS:
@@ -406,12 +395,12 @@ class CriterionInput(BaseModel):
 
     def reads_out(self) -> bool:
         """Whether it starts with the one-token readout (fast or adaptive):
-        its model needs a ``fast:`` block, and references never guide it."""
+        its model needs a ``fast:`` block."""
         return reads_out(self.type, self.resolved_options())
 
     def reports_answer(self) -> bool:
         """Whether a model answers a hits count, a label or a value (an llm ``options.answer``
-        hits / label / value — ``detail.answer``); never guided by references."""
+        hits / label / value — ``detail.answer``)."""
         return reports_answer(self.type, self.resolved_options())
 
     def has_verdict(self) -> bool:
@@ -429,15 +418,18 @@ class CriterionInput(BaseModel):
         (``units.answer_type_of``)."""
         return units.answer_type_of(self.type, self.resolved_options().get("answer"))
 
+    def resolved_answer(self) -> dict[str, Any]:
+        """Its RESOLVED answer (``llm.answers.resolve``'s canonical form): ``options_used.answer``
+        on llm / text, the fixed rating's on cv / detector (``api.criterion_options.answer_of``)
+        — what a reference example must fit (``references.model.fit``)."""
+        return answer_of(self.type, self.resolved_options())
+
     def guided_by_llm(self) -> bool:
         """Whether references CAN guide it: the model answers it
-        (:meth:`answered_by_model`) by its REASONED 1-10 scoring call. A fast
-        or adaptive criterion, or a hits, label or value answer, cannot —
-        explicit and ``auto`` references skip it with a note, and
-        ``options.reference`` on it is a 400. It may still BE a reference's
-        stored example (``references.model.guides`` — every criterion the model
-        answers); only a rating example guides (``references.model.rating_example``).
-        Whether it IS guided in this request is :meth:`uses_references`."""
+        (:meth:`answered_by_model`) — every mode (reasoned, fast, adaptive's readout and
+        escalation) and every answer type (ZT-603 phase 7b), by the stored examples that fit
+        it (``references.model.fit``). Whether it IS guided in this request is
+        :meth:`uses_references`."""
         return guided_by_references(self.type, self.name, self.resolved_options())
 
     def uses_references(self) -> bool:
@@ -762,7 +754,9 @@ def check_model_rules(
       * with ``references`` on the request, a model that cannot carry an
         example beside the candidate (not vision, or ``max_images_per_prompt``
         < 2) on a criterion that uses them (``uses_references``: it has
-        ``options.reference``) — ``config.REFERENCE_NEEDS_PAIR_MODEL``;
+        ``options.reference``) — ``config.REFERENCE_NEEDS_PAIR_MODEL``; an
+        adaptive one's escalation model too (its reasoned call is guided by
+        the same examples — ``config.REFERENCE_ESCALATES_TO`` names it);
       * ``references: "auto"`` with a text-only JOB model — its per-item
         selection call sends the page image;
       * ``require_vision`` (POST /references): any text-only model at all —
@@ -789,12 +783,11 @@ def check_model_rules(
         unavailable — ``config.ADAPTIVE_ESCALATION_UNAVAILABLE``. Its other
         capability rule — a text-only escalation model and a photo with no
         OCR — needs the documents (``api.assess._check_documents``); the
-        box loop stays on the criterion's own model and references never
-        guide an adaptive criterion, so no other rule applies to it.
+        box loop stays on the criterion's own model, and a guided adaptive
+        criterion's escalation model must carry an example (above).
 
-    A fast or adaptive criterion, or a hits or label answer, is never guided, and a
-    criterion without ``options.reference`` is not guided, so the references rule
-    skips both.
+    A criterion without ``options.reference`` is not guided, so the references rule
+    skips it.
 
     The one rule that needs the uploaded documents (a text-only model on an
     image-only document with no OCR) is ``api.assess._check_documents``'s.
@@ -874,12 +867,21 @@ def check_model_rules(
                     f"{where}, which is text-only, so it cannot locate (options.boxes "
                     "sends page crops); drop boxes or pick a vision model"
                 )
-        if references and c.uses_references() and not spec.supports_references:
-            why = (
-                "is text-only" if not spec.vision
-                else f"takes {spec.max_images_per_prompt} image per prompt"
-            )
-            raise ValueError(REFERENCE_NEEDS_PAIR_MODEL.format(where=where, why=why))
+        if references and c.uses_references():
+            # Every model that answers a guided criterion carries its examples: its own, and
+            # an adaptive one's escalation model (its reasoned call is guided too).
+            models = [(spec, where)]
+            if c.is_adaptive():
+                escalation = registry.escalation
+                models.append((escalation, REFERENCE_ESCALATES_TO.format(
+                    name=c.name, model=escalation.id)))
+            for model, at in models:
+                if not model.supports_references:
+                    why = (
+                        "is text-only" if not model.vision
+                        else f"takes {model.max_images_per_prompt} image per prompt"
+                    )
+                    raise ValueError(REFERENCE_NEEDS_PAIR_MODEL.format(where=at, why=why))
 
 
 def _check_pattern(name: str, options: TextOptions) -> None:

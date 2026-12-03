@@ -52,10 +52,11 @@ Pinned here:
     reasoned choice (kind ``answer``), number codes and their cap, the box
     gate (a yesno answered yes, never a score), adaptive (stands, escalates
     to ``escalate_answer/``, keeps a verdict-less signal, a failed escalation,
-    the per-type threshold), references (never guided; ZT-603 phase 7a: POST
-    /references accepts typed criteria and ``from_job`` copies a typed answer whole —
-    a reasoned choice, a fast yes / no, its readout's sentence never the expected
-    reason).
+    the per-type threshold), references (guided only with ``options.reference`` —
+    ZT-603 phase 7b, ``test_reference_guidance.py`` pins how; a verdict-less choice
+    combines by mean only; ZT-603 phase 7a: POST /references accepts typed criteria
+    and ``from_job`` copies a typed answer whole — a reasoned choice, a fast yes / no,
+    its readout's sentence never the expected reason).
   * **Aggregation** — judged any / worst = max / min by score (a stored 0.5
     fails), a mean mixes and is never MARGINAL (vote shares for stated
     members), verdict-less levels order, a verdict-less choice's mean, the
@@ -1180,9 +1181,13 @@ def test_the_typed_prompt_refusals(checked_in):
     from llm.prompts import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
-    example = ReferenceExample("x", "PASS", 9, "", "ZmFrZQ==")
-    with pytest.raises(ValueError, match="never reference-guided"):
-        build_llm_prompt(*IMG, model=spec, answer=_resolved(P_YESNO), references=[example])
+    # A typed answer takes references (ZT-603 phase 7b): the examples open the prompt
+    # (test_reference_guidance.py pins the bytes).
+    example = ReferenceExample("x", "PASS", None, "", "ZmFrZQ==",
+                               answer={"type": "label", "kind": "yesno", "label": "yes"})
+    guided = build_llm_prompt(*IMG, model=spec, answer=_resolved(P_YESNO), references=[example])
+    assert guided["messages"][1]["content"][0]["text"].startswith(
+        "REFERENCE EXAMPLE — in this reference 'x' was 'yes' (PASS);")
     with pytest.raises(ValueError, match="needs its readout scheme"):
         build_llm_prompt(*IMG, model=spec, style="fast", answer=_resolved(P_YESNO))
     with pytest.raises(ValueError, match="no fast block"):
@@ -1319,10 +1324,13 @@ REQUEST_400 = [
      "options.answer: " + config.ANSWER_FIXED_RATING["detector"]),
     ({"name": "sharpness", "type": "cv", "options": {"answer": _YESNO}},
      "options.answer: " + config.ANSWER_FIXED_RATING["cv"]),
-    (_c(reference={}, answer=_YESNO),
-     "options.reference: " + config.ANSWER_NOT_GUIDED.format(type="label", name="q", accepts=_ACC_KIND["yesno"])),
-    (_c(reference={}, answer={"type": "hits"}),
-     "options.reference: " + config.ANSWER_NOT_GUIDED.format(type="hits", name="q", accepts=_ACC["hits"])),
+    # ZT-603 phase 7b: a choice without pass.labels combines its guided calls by mean only.
+    (_c(score=False, reference={"combine": "any"}, answer=_choice_answer(_LABELS)),
+     "options: " + config.REFERENCE_COMBINE_REFUSED.format(
+         combine="any", what="a label choice", rules="mean", why=config.REFERENCE_COMBINE_WHY["choice"])),
+    (_c(score=False, reference={"combine": "all"}, answer=_choice_answer(_LABELS)),
+     "options: " + config.REFERENCE_COMBINE_REFUSED.format(
+         combine="all", what="a label choice", rules="mean", why=config.REFERENCE_COMBINE_WHY["choice"])),
     (_c(answer=_choice_answer(_LABELS)),
      A + config.ANSWER_PASS_REQUIRED.format(name="q", kind="choice", accepts=_ACC_KIND["choice"])),
     (_c(answer={**_choice_answer(_LABELS), "pass": None}),
@@ -1399,7 +1407,8 @@ def test_what_the_request_accepts(checked_in):
         _c("hits up_to at min", aggregate="worst", answer={"type": "hits", "pass": {"min": 4}, "up_to": 4}),
     ]})
     assert [c.reports_answer() for c in ok.criteria] == [True] * 14
-    assert not any(c.guided_by_llm() for c in ok.criteria)
+    # ZT-603 phase 7b: every criterion the model answers can be guided, every answer type.
+    assert all(c.guided_by_llm() for c in ok.criteria)
     # hint belongs to the rating alone: a typed answer's echo shows it null (unset) and its
     # options_used carries none.
     for c in ok.criteria:
@@ -1958,18 +1967,25 @@ def test_the_threshold_is_the_answer_types(e2e, monkeypatch):
 # ── references ─────────────────────────────────────────────────────────────
 
 
-def test_a_typed_answer_in_a_request_with_references_is_unguided(e2e, monkeypatch):
+def test_a_typed_answer_is_guided_only_with_options_reference(e2e, monkeypatch):
     from analysis.references import JobReferences
 
     c = CriterionInput.model_validate(_c(answer=_choice_answer(UTILITY_LABELS, ["permit"])))
-    guide = JobReferences(plan={"mode": "explicit", "criteria": {}}).guide(c, 0)
-    assert guide is not None and not guide.applied
-    assert guide.note == config.ANSWER_NOT_GUIDED_NOTE.format(type="label")
+    refs = JobReferences(plan={"mode": "explicit", "criteria": {}})
+    assert c.guided_by_llm() and not c.uses_references() and refs.guide(c, 0) is None
+    guided = CriterionInput.model_validate(
+        _c(reference={}, answer=_choice_answer(UTILITY_LABELS, ["permit"])))
+    guide = refs.guide(guided, 0)
+    assert guide is not None and not guide.applied and guide.note == config.REFERENCE_NOT_IN_PLAN_NOTE
+    assert guided.resolved_options()["reference"]["combine"] == "any"
+    unjudged = CriterionInput.model_validate(
+        _c(score=False, reference={}, answer=_choice_answer(UTILITY_LABELS)))
+    # A verdict-less choice's combine defaults to its type's own: mean.
+    assert unjudged.resolved_options()["reference"]["combine"] == "mean"
     monkeypatch.setattr(llm_client, "_send", Typed())
     entry = _run([_c(answer=_choice_answer(UTILITY_LABELS, ["permit"]))],
                  references_plan={"mode": "explicit", "criteria": {}})["q"]
-    reference = entry["detail"]["reference"]
-    assert reference["applied"] is False and reference["note"] == guide.note
+    assert "reference" not in entry["detail"]
 
 
 def test_post_references_accepts_explicit_typed_criteria(checked_in):

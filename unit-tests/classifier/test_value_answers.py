@@ -289,7 +289,7 @@ def test_resolve_fills_the_format_and_it_is_part_of_the_identity():
     assert _resolved({"type": "value", "format": None}) == {"type": "value", "format": "text"}
     text, number = _value(V_TEXT), _value(V_NUMBER)
     assert text.answer_type() == "value" and text.reports_answer() and text.has_verdict()
-    assert not text.guided_by_llm()
+    assert text.guided_by_llm()                     # ZT-603 phase 7b: every answer type
     assert identity(text.resolved_options(), "llm") != identity(number.resolved_options(), "llm")
     # An explicit default format = unset.
     assert (identity(_value({"type": "value", "format": "text"}).resolved_options(), "llm")
@@ -352,9 +352,11 @@ def test_hint_belongs_to_the_rating_alone():
     ({"name": "q", "type": "detector", "options": {"answer": V_TEXT}},
      A + config.ANSWER_FIXED_RATING["detector"]),
     ({"name": "sharpness", "type": "cv", "options": {"answer": V_TEXT}}, A + config.ANSWER_FIXED_RATING["cv"]),
-    # Never guided by references.
-    (_c(reference={}, answer=V_TEXT),
-     "options.reference: " + config.ANSWER_NOT_GUIDED.format(type="value", name="q", accepts=_ACC)),
+    # Guided (ZT-603 phase 7b), but a value has no mean: its guided calls combine by any / all.
+    (_c(reference={"combine": "mean"}, answer=V_TEXT),
+     "options: " + config.REFERENCE_COMBINE_REFUSED.format(
+         combine="mean", what="a text value", rules="any, all",
+         why=config.REFERENCE_COMBINE_WHY["value"])),
 ])
 def test_every_value_400_reads_as_its_config_sentence(checked_in, criterion, fragment):
     message = _request_error(criterion)
@@ -406,13 +408,18 @@ def test_post_references_accepts_an_explicit_value(checked_in):
     assert request.criteria[0].answer_type() == "value"
 
 
-def test_a_value_is_never_guided():
-    """detail.reference.note on a value criterion in a request with references."""
+def test_a_value_is_guided_only_with_options_reference():
+    """ZT-603 phase 7b: a value criterion is guided like any other — only with
+    options.reference; its combine defaults to any."""
     from analysis.references import JobReferences
 
-    guide = JobReferences(plan={"mode": "explicit", "criteria": {}}).guide(_value(), 0)
+    refs = JobReferences(plan={"mode": "explicit", "criteria": {}})
+    assert refs.guide(_value(), 0) is None
+    guided = _value(reference={})
+    guide = refs.guide(guided, 0)
     assert guide is not None and guide.applied is False
-    assert guide.note == config.ANSWER_NOT_GUIDED_NOTE.format(type="value")
+    assert guide.note == config.REFERENCE_NOT_IN_PLAN_NOTE
+    assert guided.resolved_options()["reference"]["combine"] == "any"
 
 
 # ===========================================================================
@@ -751,9 +758,13 @@ def test_the_value_prompt_refusals(checked_in):
     from llm.prompts import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
-    example = ReferenceExample("x", "PASS", 9, "", "ZmFrZQ==")
-    with pytest.raises(ValueError, match="never reference-guided"):
-        build_llm_prompt(*IMG, model=spec, answer=_resolved(V_TEXT), references=[example])
+    # A value answer takes references (ZT-603 phase 7b; test_reference_guidance.py pins them).
+    example = ReferenceExample("x", "FAIL", None, "", "ZmFrZQ==",
+                               answer={"type": "value", "format": "text", "value": None,
+                                       "found": False})
+    guided = build_llm_prompt(*IMG, model=spec, answer=_resolved(V_TEXT), references=[example])
+    assert guided["messages"][1]["content"][0]["text"].startswith(
+        "REFERENCE EXAMPLE — in this reference 'x' was not on the page;")
     with pytest.raises(ValueError, match="read reversed"):
         build_llm_prompt(*IMG, model=spec, style="fast", answer=_resolved(V_TEXT), reverse=True)
 

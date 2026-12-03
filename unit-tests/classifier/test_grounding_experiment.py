@@ -30,10 +30,11 @@ records only, no model, no real page):
     reasoned and fast label of ``llm.boxes._LABELS``; ``_answer`` on the fast
     kinds (the marks' written text, the verify's token — never "not
     parsed" for not being JSON); ``call_log`` rows' ``finish``;
-  * ``--box-mode fast``: every examples flag and any ``--configs`` but
-    ``off`` refused quoting ``BOX_MODE_FAST_GUIDED``, a model without a
-    fast block refused in the tool's own sentence, and a scripted fast run
-    whose records and ``summary.config`` say ``box_mode: "fast"``;
+  * ``--box-mode fast``: shown the examples as reasoned is (ZT-603 phase 7b,
+    D) — every ``--configs`` by default, a guided fast ask carrying the
+    example beside the candidate; a model without a fast block refused in
+    the tool's own sentence, and a scripted fast run whose records and
+    ``summary.config`` say ``box_mode: "fast"``;
   * ``--gate``: pairing per tool (an end-to-end cell is (criterion,
     ``refine``) whatever the ``--label``; a loop-only one (criterion,
     ``refine_mode``)); a pair on one side only dropped and counted; every
@@ -437,37 +438,51 @@ def test_a_call_log_row_keeps_its_finish_reason():
 
 
 # ---------------------------------------------------------------------------
-# --box-mode fast: the refusals and a scripted fast run
+# --box-mode fast: guided like reasoned, and a scripted fast run
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("argv, sent", [
-    (["--configs", "off,ask,all"], "--configs ask,all"),
-    (["--reference-image", "r.png"], "--reference-image"),
-    (["--references", "r0123456789ab"], "--references"),
-    (["--references-from-truth"], "--references-from-truth"),
-    (["--references-from-truth", "--fail-from-decoys", "d=c", "--configs", "verify"],
-     "--configs verify and --references-from-truth and --fail-from-decoys"),
-])
-def test_box_mode_fast_refuses_every_examples_flag(argv, sent, capsys):
-    from config import BOX_MODE_FAST_GUIDED
+def test_box_mode_fast_is_shown_the_examples_by_every_configuration(tmp_path, monkeypatch):
+    """ZT-603 phase 7b, D: --box-mode fast takes the examples flags and every --configs (all
+    five by default, as reasoned), and a guided fast ask carries the example beside the
+    candidate — reasoning still off."""
+    from llm import boxes as llm_boxes
+    from llm import client as llm_client
+    from llm import usage as llm_usage
 
-    with pytest.raises(SystemExit) as exc:
-        ge.main(["--box-mode", "fast", *argv])
-    assert exc.value.code == 2                                   # argparse's usage error
-    assert BOX_MODE_FAST_GUIDED.format(sent=sent) in capsys.readouterr().err
+    (tmp_path / "images").mkdir()
+    for name in ("a.png", "b.png"):
+        _png(tmp_path / "images" / name)
+    truth_path = _write(tmp_path, {name: {"criteria": {AMOUNT: [100, 90, 320, 260]}}
+                                   for name in ("a.png", "b.png")})
+    prompts: list[dict] = []
 
+    async def send(prompt):
+        prompts.append(prompt)
+        if prompt.get("logprobs"):                               # the fast verify readout
+            return _readout_body({"9": 0.95, "8": 0.05})
+        body = {"bbox": [375, 333, 750, 833], "confidence": 90, "reason": "scripted"}
+        return {"choices": [{"message": {"content": json.dumps(body)}, "finish_reason": "stop"}]}
 
-def test_box_mode_fast_defaults_to_the_off_configuration():
-    args = argparse.Namespace(box_mode="fast", configs=None, reference_image=None,
-                              references=None, references_from_truth=False,
-                              fail_from_decoys=None)
-    assert ge._box_mode_refusal(args) is None
-    assert ge._box_mode_refusal(argparse.Namespace(**{**vars(args), "configs": "off"})) is None
-    # Reasoned takes every flag, as before.
-    reasoned = argparse.Namespace(**{**vars(args), "box_mode": "reasoned", "configs": "all",
-                                     "references_from_truth": True})
-    assert ge._box_mode_refusal(reasoned) is None
+    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
+    monkeypatch.setattr(llm_usage, "record_call", llm_usage.record_call)
+    summary = __import__("asyncio").run(ge.run(_args(
+        tmp_path, truth_path, model="qwen3.8-solo", box_mode="fast", configs=None, repeats=1,
+        references_from_truth=True)))
+    assert summary["config"]["box_mode"] == "fast" and list(summary["configs"]) == list(ge.CONFIGS)
+
+    def images(prompt):
+        return sum(1 for part in prompt["messages"][1]["content"] if part["type"] == "image_url")
+
+    asks = [p for p in prompts if not p.get("logprobs")]
+    verifies = [p for p in prompts if p.get("logprobs")]
+    # Guided asks (configs ask / all) carry the other page's composite beside the candidate.
+    assert {images(p) for p in asks} == {1, 2} and {images(p) for p in verifies} == {1, 2}
+    guided = next(p for p in asks if images(p) == 2)
+    from llm.models import get_registry
+    solo = get_registry().get("qwen3.8-solo")
+    assert guided["chat_template_kwargs"] == dict(solo.fast.chat_template_kwargs)
 
 
 def test_box_mode_fast_needs_a_model_with_a_fast_block():
@@ -510,7 +525,7 @@ def test_a_fast_run_records_its_box_mode_kinds_and_answers(tmp_path, monkeypatch
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_usage, "record_call", llm_usage.record_call)
     summary = __import__("asyncio").run(ge.run(_args(
-        tmp_path, truth_path, model="qwen3.8-solo", box_mode="fast", configs=None, repeats=1)))
+        tmp_path, truth_path, model="qwen3.8-solo", box_mode="fast", configs="off", repeats=1)))
 
     assert summary["config"]["box_mode"] == "fast" and list(summary["configs"]) == ["off"]
     (record,) = json.loads((tmp_path / "out.json").read_text(encoding="utf-8"))["records"]

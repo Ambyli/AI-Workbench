@@ -451,6 +451,55 @@ REFERENCE_SYSTEM_SENTENCE: str = (
     "CANDIDATE."
 )
 
+# The caption shown before each example image of a guided scoring call (ReferenceExample
+# .caption, llm/prompts.py), by the answer type of the example (= the request criterion's — an
+# example guides only a criterion it fits, references.model.fit) and, for a rating, its verdict.
+# Every reasoned and fast builder takes the same examples, the same guard (REFERENCE_GUARD), the
+# same CANDIDATE heading and the same system sentence (REFERENCE_SYSTEM_SENTENCE). Placeholders:
+# {criterion} the reference criterion's name, {why} REFERENCE_CAPTION_WHY or "" (no reason — a
+# readout's service sentence is never quoted: expected.reason is null for it), {where}
+# REFERENCE_CAPTION_WHERE; a rating's {score} (units.score_text — a FAST prompt prints the
+# score − FAST_SCORE_OFFSET, its 0-9 digit scale: stored 8 → "PASS (7)"); a hits {count}
+# (REFERENCE_CAPTION_CENSORED when it is a lower bound) and {verdict}; a label's {label} and,
+# judged (the REQUEST criterion has pass.labels), {verdict}; a value's {value}. Every verdict a
+# caption shows is re-judged under the REQUEST criterion's pass block
+# (analysis/references.rejudged). The rating captions are what they always were (GOLDEN /
+# test_reference_prompts.py); every other is pinned per type and mode
+# (test_reference_guidance.py GUIDED_GOLDEN).
+REFERENCE_CAPTION_WHERE: dict[bool, str] = {
+    False: "the coloured box outlines it",
+    True: "the whole image is the example",
+}
+REFERENCE_CAPTION_WHY: str = ": {reason}"
+REFERENCE_CAPTIONS: dict[str, dict[str, str]] = {
+    "rating": {
+        "PASS": "REFERENCE EXAMPLE — in this reference '{criterion}' was PASS ({score}){why}; "
+                "{where}.",
+        "MARGINAL": "REFERENCE EXAMPLE — in this reference '{criterion}' was MARGINAL ({score}) — "
+                    "a borderline case{why}; {where}.",
+        "FAIL": "REFERENCE EXAMPLE — in this reference '{criterion}' was FAIL ({score}) — an "
+                "example of what does NOT satisfy the criterion{why}; {where}.",
+    },
+    "hits": {
+        "judged": "REFERENCE EXAMPLE — in this reference '{criterion}' counted {count} "
+                  "({verdict}){why}; {where}.",
+    },
+    "label": {
+        "judged": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{label}' "
+                  "({verdict}){why}; {where}.",
+        "unjudged": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{label}'{why}; "
+                    "{where}.",
+    },
+    "value": {
+        "found": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{value}'{why}; "
+                 "{where}.",
+        "not_found": "REFERENCE EXAMPLE — in this reference '{criterion}' was not on the "
+                     "page{why}; {where}.",
+    },
+}
+# A hits example's count that is a lower bound ("9 or more" — expected.answer.censored).
+REFERENCE_CAPTION_CENSORED: str = "{count} or more"
+
 # ── The box loop's examples (BoxExample; build_bbox_prompt / build_verify_prompt)
 # All the wording the loop's guided prompts add, in one place so it is tuned
 # here. With no examples none of it is sent.
@@ -527,6 +576,16 @@ VERIFY_REFERENCE_NOTE: str = (
     "CANDIDATE's own document, not to the reference's. Do not score lower because the "
     "CANDIDATE looks different from a reference: score whether the CANDIDATE crop shows "
     "{name}. A reference captioned FAIL shows something that does NOT count."
+)
+# The guided verify's question and crop note — VERIFY_QUESTION / VERIFY_CROP_NOTE naming the
+# CANDIDATE crop. Its opening is VERIFY_GUIDED_QUESTION, VERIFY_REFERENCE_NOTE (then a blank
+# line) and VERIFY_GUIDED_CROP_NOTE, in both box modes (llm/prompts.py); the fast partial
+# readout opens with VERIFY_GUIDED_CROP_NOTE. {name} is the criterion. Pinned by hash
+# (REASONED_BOX_PINS, FAST_BOX_GUIDED_GOLDEN).
+VERIFY_GUIDED_QUESTION: str = "Is this visible in the CANDIDATE crop: {name}?\n\n"
+VERIFY_GUIDED_CROP_NOTE: str = (
+    "The CANDIDATE crop is a close crop of a larger photo or document. Judge only what you can "
+    "see in it.\n\n"
 )
 
 # ── An example's text (REFERENCE_BOX_TEXT; BoxExample.caption) ────────────
@@ -690,10 +749,26 @@ MARKS_NO_ANSWER: str = "the model did not return a usable answer for the marks p
 # FAST_VERIFY_PARTIAL_QUESTION as a yes / no label answer (LABEL_HEADINGS
 # ["yesno"], one FAST_LABEL_LINE per label with its readout letter,
 # FAST_LABEL_INSTRUCTION — llm.answers.readout_scheme names the letters). Both
-# verify prompts' system prompt is VERIFY_SYSTEM_ROLE + FAST_SYSTEM_LINE. A
-# fast prompt is never shown reference examples, and the entry's
-# fast.strip_markers are removed from the name and every feedback line.
-# Pinned by hash (test_box_mode.py FAST_BOX_GOLDEN): change on purpose.
+# verify prompts' system prompt is VERIFY_SYSTEM_ROLE + FAST_SYSTEM_LINE. The
+# entry's fast.strip_markers are removed from the name, every feedback line
+# and every example caption. Pinned by hash (test_box_mode.py FAST_BOX_GOLDEN):
+# change on purpose.
+#
+# With reference examples (options.reference.boxes — ZT-603 phase 7b, D: the
+# fast loop is guided wherever the reasoned one is) every fast step opens
+# with them as its reasoned twin does: the ask and the grid refine are the
+# reasoned guided prompts byte for byte (composites / crops, BOX_REFERENCE_GUARD,
+# BOX_CANDIDATE_HEADING, BOX_SYSTEM_SENTENCE) with reasoning off; the marks
+# refine shows the crops, FAST_MARKS_REFERENCE_GUARD (its "0 is still the
+# answer"), BOX_CANDIDATE_HEADING, the FAST_MARKS_PROMPT naming the CANDIDATE
+# image, and MARKS_SYSTEM_ROLE + BOX_SYSTEM_SENTENCE; both verify readouts
+# show the crops, VERIFY_CANDIDATE_HEADING and the candidate crop, then the
+# visibility readout asks VERIFY_GUIDED_QUESTION + VERIFY_REFERENCE_NOTE +
+# VERIFY_GUIDED_CROP_NOTE (the reasoned guided verify's opening), the scale on
+# digits and FAST_VERIFY_ANSWER, the partial readout VERIFY_GUIDED_CROP_NOTE +
+# FAST_VERIFY_PARTIAL_QUESTION_GUIDED and the yes / no list; their system
+# prompt VERIFY_SYSTEM_ROLE + FAST_SYSTEM_LINE + VERIFY_SYSTEM_SENTENCE. Pinned
+# by hash (test_reference_guidance.py FAST_BOX_GUIDED_GOLDEN).
 FAST_MARKS_PROMPT: str = MARKS_PROMPT_HEAD + (
     "  - If the feature is not one of the marked lines (a logo or a picture with no text, "
     "or it is not in {this_image}), answer 0.\n\n"
@@ -710,6 +785,22 @@ FAST_VERIFY_PARTIAL_QUESTION: str = (
     "Does the image show {name}, or part of it, but cut some of it off at an edge — part of its "
     "label, a digit or its outline outside the image? Yes when some of it is cut off; no when all "
     "of it is inside, and no when it is not in the image at all."
+)
+# The guided fast marks refine's guard, after its example crops: MARKS_REFERENCE_GUARD with
+# the fast answer for "none of the lines" (0, as FAST_MARKS_PROMPT asks) in place of "marks":
+# null.
+FAST_MARKS_REFERENCE_GUARD: str = (
+    "The image(s) above are reference examples, shown so you know WHAT to pick. On the "
+    "CANDIDATE it may be in a different place, so find it among the CANDIDATE image's own "
+    "numbered marks. The examples carry no marks: answer only with the CANDIDATE image's "
+    "mark numbers. If no marked line on the CANDIDATE is the feature, 0 is still the answer."
+)
+# The guided fast partial readout's question: FAST_VERIFY_PARTIAL_QUESTION naming the CANDIDATE
+# crop (the examples are images too). {name} is the criterion.
+FAST_VERIFY_PARTIAL_QUESTION_GUIDED: str = (
+    "Does the CANDIDATE crop show {name}, or part of it, but cut some of it off at an edge — part "
+    "of its label, a digit or its outline outside the crop? Yes when some of it is cut off; no "
+    "when all of it is inside, and no when it is not in the crop at all."
 )
 
 # ── The fast readout (an llm criterion's options.mode "fast";
@@ -1003,8 +1094,9 @@ CONFIDENCE_SAMPLING_DEFAULT_VIA: str = "n_param"
 MODES: tuple[str, ...] = ("reasoned", "fast", "adaptive")
 DEFAULT_MODE: str = "reasoned"  # what options.mode null means
 # The modes that start with the readout: they need a `fast:` block on the
-# criterion's model and are never guided by references
-# (api/criterion_options.py reads_out, guided_by_references).
+# criterion's model (api/criterion_options.py reads_out). References guide
+# them like any criterion the model answers (ZT-603 phase 7b): each guided
+# readout, and an adaptive criterion's escalation, is shown the examples.
 READOUT_MODES: tuple[str, ...] = ("fast", "adaptive")
 # The prompts build_llm_prompt writes (llm/prompts.py `style`; llm/ never
 # imports api/). Adaptive has none of its own: its readout is the fast prompt
@@ -1235,30 +1327,6 @@ ESCALATE_BELOW_NOT_LLM: str = (
     "only an llm criterion with options.mode 'adaptive' has an escalation threshold; drop "
     "escalate_below"
 )
-# 400: options.reference on a fast / adaptive criterion (api/schemas.py
-# CriterionInput).
-FAST_NOT_GUIDED: str = (
-    "references guide the reasoned scoring call, and options.mode 'fast' is a one-token "
-    "readout with no reasoning for an example to steer; drop options.reference or use "
-    "mode 'reasoned'"
-)
-ADAPTIVE_NOT_GUIDED: str = (
-    "references guide the reasoned scoring call, and options.mode 'adaptive' starts with a "
-    "one-token readout (its escalation is never guided either); drop options.reference or "
-    "use mode 'reasoned'"
-)
-# detail.reference.note on a fast / adaptive criterion in a request with
-# references (analysis/references.py JobReferences.guide): answered, never
-# guided.
-FAST_NOT_GUIDED_NOTE: str = (
-    "options.mode 'fast' is not guided by references: a one-token readout has no "
-    "reasoning for an example to steer — use mode 'reasoned' for a guided criterion"
-)
-ADAPTIVE_NOT_GUIDED_NOTE: str = (
-    "options.mode 'adaptive' is not guided by references: it starts with a one-token "
-    "readout, and its escalation is never guided either — use mode 'reasoned' for a "
-    "guided criterion"
-)
 # 400: options.mode 'fast' / 'adaptive' (both start with the readout) on an
 # effective model with no `fast:` block (api/schemas.py check_model_rules).
 # {name}, {mode}, {model}, {source} (READOUT_MODEL_SOURCE: where the model
@@ -1378,12 +1446,14 @@ LLM_MODE_FIELD_DESCRIPTION: str = (
     "number written out, a value answer the value written out), ~0.2-0.6 s "
     "instead of seconds, no "
     "model-written reason; only on a model with a models.yaml `fast` block "
-    "(GET /models supports.fast — a 400 otherwise), never guided by "
-    "references. 'adaptive': the fast readout first; when its confidence is "
+    "(GET /models supports.fast — a 400 otherwise); with options.reference "
+    "each readout is shown the reference examples. 'adaptive': the fast "
+    "readout first; when its confidence is "
     "under escalate_below, or it could not be read, the reasoned call on the "
     "escalation model (GET /models escalation — it may be an external host) "
     "answers instead; needs the fast block too and an available escalation "
-    "model, never guided by references. Per criterion only: there is no "
+    "model; with options.reference the readout and the escalation are shown "
+    "the same reference examples. Per criterion only: there is no "
     "request-level mode. The box loop runs per options.boxes.mode (default "
     "reasoned), on the criterion's own model."
 )
@@ -1538,12 +1608,6 @@ ANSWER_DEBIAS_NEEDS_READOUT: str = (
 )
 # 400s at CriterionInput (api/schemas.py; the raise site adds the location). options.answer on a
 # criterion type that takes none (cv, detector) is ANSWER_FIXED_RATING, below.
-# "options.reference: …" on a hits, label or value criterion.
-ANSWER_NOT_GUIDED: str = (
-    "references guide the 1-10 scoring call, and options.answer {type!r} reports an answer "
-    "(a reference records reasoned 1-10 answers); drop options.reference or the answer "
-    "('{name}'); {accepts}"
-)
 ANSWER_TOO_MANY_LABELS: str = (
     "criterion {name!r} has {n} labels; this server allows at most {max} ("
     + ANSWER_MAX_LABELS_ENV + ") — merge rare labels into 'other' or raise it"
@@ -1706,12 +1770,6 @@ VALUE_UNPARSED: dict[str, str] = {
 # any / worst reuse the rating line.
 LABEL_AGGREGATE_MEAN_REASON: str = (
     "mean of {n} {noun} answer(s){tail}: '{label}' {p:.{decimals}f}."
-)
-# detail.reference.note on a hits, label or value criterion in a request with
-# references (analysis/references.py JobReferences.guide).
-ANSWER_NOT_GUIDED_NOTE: str = (
-    "a {type} answer (options.answer) is not guided by references: a reference records "
-    "reasoned 1-10 answers"
 )
 # GET /criterion-types `answer` block and GET /answer-types (llm/answers.py
 # answer_types_payload): where options.answer applies, the catalogue, how it
@@ -2903,10 +2961,10 @@ REFERENCE_BOXES_FIELD_DESCRIPTION: str = (
     "examples, each a boolean, each unset = its CLASSIFIER_REFERENCE_BOX_* "
     "service default (off) — plus \"text\". Same "
     "calls, more images: each guided call carries 1 + examples images. Examples "
-    "with regions only; a FAIL only when its reference criterion's hint is "
-    "presence. Never applied under options.boxes.mode 'fast' (a step sent true "
-    "is a 400; a default resolves false). Needs options.boxes (true or an "
-    "object); refused on cv."
+    "with regions only: a rating's PASS / MARGINAL ones (a FAIL only when its "
+    "reference criterion's hint is presence), a label yesno's 'yes' ones, a "
+    "value's found ones. The same in both box modes (options.boxes.mode). Needs "
+    "options.boxes (true or an object); refused on cv."
 )
 REFERENCE_BOX_TEXT_DESCRIPTION: str = (
     "Each box-loop example's caption also quotes the text inside its region "
@@ -2975,8 +3033,9 @@ BOX_MODE_FIELD_DESCRIPTION: str = (
     "CLASSIFIER_LLM_BBOX_VERIFY_PASS or above hold more probability than those below), and "
     "verify_partial adds a yes / no readout — at most 5 calls per attempt with verify_partial; "
     "needs a vision model with a models.yaml `fast` block (GET /criterion-types "
-    "box_loop.mode.fast_models — a 400 otherwise); never shown reference examples. Never follows "
-    "options.mode."
+    "box_loop.mode.fast_models — a 400 otherwise); shown reference examples exactly where a "
+    "reasoned loop is (options.reference.boxes: the ask and the grid refine the composites, the "
+    "marks refine and the verify readouts the region crops). Never follows options.mode."
 )
 BOX_MODE_FAST_SUMMARY: str = (
     "reasoning off on the criterion's own model: the ask and the grid refine write the reasoned "
@@ -2985,7 +3044,8 @@ BOX_MODE_FAST_SUMMARY: str = (
     "the scores at CLASSIFIER_LLM_BBOX_VERIFY_PASS or above hold more probability than those "
     "below (after the model's fast.calibration.verify temperature when one is fitted — GET "
     "/models fast.calibrated.verify); verify_partial adds a yes / no readout; at most 5 calls "
-    "per attempt; never shown reference examples; needs a model in fast_models"
+    "per attempt; shown reference examples where a reasoned loop is (options.reference.boxes); "
+    "needs a model in fast_models"
 )
 BOX_MODE_IDENTITY_NOTE: str = (
     "part of a criterion's identity, like every box-loop setting (resolved: unset = "
@@ -3011,13 +3071,6 @@ REFERENCE_BOXES_NEED_BOXES: str = (
     "options.reference.boxes guides the bounding-box loop, which runs only with options.boxes "
     "(true, or an object of loop settings); set options.boxes or drop options.reference.boxes"
 )
-# 400 (LLMOptions): boxes.mode 'fast' with a SENT options.reference.boxes step
-# (or text) that is true — {sent} names them.
-BOX_MODE_FAST_GUIDED: str = (
-    "options.boxes.mode 'fast' shows the box loop no reference examples (reasoning off: its "
-    "ask unguided, its marks a greedy answer, its verify a one-token readout); drop {sent} or "
-    "use boxes.mode 'reasoned'"
-)
 # 400 (api/schemas.py check_model_rules): boxes.mode 'fast' on an effective
 # model with no `fast:` block. {name}, {model}, {source}
 # (READOUT_MODEL_SOURCE) and {capable} (Registry.box_fast_ids(), else
@@ -3027,12 +3080,6 @@ BOX_MODE_NO_FAST_BLOCK: str = (
     "no `fast` block in models.yaml — the fast box loop turns its reasoning off; fast-capable "
     "vision models: {capable} (GET /criterion-types box_loop.mode.fast_models) — set "
     "options.model to one, or use boxes.mode 'reasoned'"
-)
-# localization.references[].note under boxes.mode 'fast' (analysis/llm_eval.py
-# _box_reference_entry).
-BOX_MODE_FAST_NOT_GUIDED_NOTE: str = (
-    "options.boxes.mode 'fast' shows the box loop no reference examples — use boxes.mode "
-    "'reasoned' for a guided loop"
 )
 # A fast marks answer's grid fallback (llm/boxes.py read_fast_marks;
 # attempt.marks_fallback). Each describes the answer's SHAPE, never its text:
@@ -3134,6 +3181,162 @@ REFERENCE_MAX_TAGS: int = 20
 REFERENCE_TAG_MAX_CHARS: int = 40
 REFERENCE_REASON_MAX_CHARS: int = 1000
 REFERENCE_JPEG_QUALITY: int = 90
+
+# ── How a reference guides a criterion (ZT-603 phase 7b: references/model.py fit,
+#    references/resolve.py, analysis/references.py, analysis/llm_eval.py) ───────
+# Every criterion the model answers can be guided — every answer type, every mode (reasoned;
+# fast; adaptive's readout AND its escalation). An example FITS a criterion when its expected
+# answer is the same answer type and kind — a choice / levels the same label SET (compared by
+# llm.answers.label_key; order, meanings and pass.labels may differ), a value the same format;
+# a rating never fits a typed criterion, nor the reverse. An example that does not fit is
+# skipped and named in detail.reference.note (REFERENCE_UNFIT_NOTE, each REFERENCE_UNFIT_ITEM),
+# or is a 400 when options.reference.criterion names it (REFERENCE_CRITERION_UNFIT).
+# REFERENCE_ANSWER_WHAT says what an answer is ({kind}: a label's; {format}: a value's).
+# GET /criterion-types reference.fits — the rule, as a caller reads it.
+REFERENCE_FITS: str = (
+    "a usable reference criterion is an example for a criterion that answers the same type: a "
+    "rating for a rating, a hits count for hits, a label of the same kind (a choice / levels: "
+    "the same labels, compared case- and space-insensitively — order, meanings and pass.labels "
+    "may differ), a value of the same format; one that does not fit is skipped with a note "
+    "(detail.reference.note), a 400 when options.reference.criterion names it"
+)
+REFERENCE_ANSWER_WHAT: dict[str, str] = {
+    "rating": "a rating",
+    "hits": "a hits count",
+    "label": "a label {kind}",
+    "value": "a {format} value",
+}
+REFERENCE_UNFIT_TYPE: str = "it records {theirs}, and this criterion answers {ours}"
+# A choice / levels whose label sets differ: up to REFERENCE_UNFIT_LABELS_SHOWN labels of each
+# side's own (REFERENCE_UNFIT_NONE when a side has none of its own).
+REFERENCE_UNFIT_LABELS: str = (
+    "its labels are not this criterion's (only in the example: {theirs}; only here: {ours})"
+)
+REFERENCE_UNFIT_LABELS_SHOWN: int = 5
+REFERENCE_UNFIT_NONE: str = "none"
+# A stored answer that no longer resolves (a registry or label rule changed since it was stored).
+REFERENCE_UNFIT_UNREADABLE: str = "its stored answer no longer validates ({error})"
+REFERENCE_UNFIT_ITEM: str = "{reference_id} '{criterion}' ({why})"
+REFERENCE_UNFIT_NOTE: str = "skipped {n} example(s) that do not fit this criterion: {items}"
+REFERENCE_CRITERION_UNFIT: str = (
+    "criterion {name!r}: options.reference.criterion {value!r} names reference {reference_id}'s "
+    "criterion {criterion!r}, which does not fit: {why} — an example guides only a criterion "
+    "answering the same type (a choice / levels: the same labels; a value: the same format)"
+)
+# detail.reference.note when the plan holds no example for a criterion (analysis/references.py
+# JobReferences.guide): {rule} REFERENCE_MATCHED_BY_KEY / REFERENCE_MATCHED_BY_NAME.
+REFERENCE_NOT_IN_PLAN_NOTE: str = "this criterion was not in the submitted plan"
+REFERENCE_NO_EXAMPLE_NOTE: str = "no listed reference has a usable criterion {rule}"
+REFERENCE_MATCHED_BY_KEY: str = "with key {value!r}"
+REFERENCE_MATCHED_BY_NAME: str = "named {value!r}"
+# A guided unit some of whose calls failed (analysis/llm_eval.py): the answer combines the rest.
+REFERENCE_CALLS_FAILED_NOTE: str = (
+    "{failed} of {calls} reference-guided calls failed; the answer combines the rest"
+)
+# The same for a guided adaptive criterion's escalation (detail.reference.escalation_calls).
+REFERENCE_ESCALATION_CALLS_FAILED_NOTE: str = (
+    "{failed} of {calls} reference-guided escalation calls failed"
+)
+# detail.reference.calibration (analysis/llm_eval.py; A): the confidence of a guided answer was
+# calibrated by a curve fitted on UNGUIDED answers — a readout's fast.calibration leaf (applied to
+# every guided readout before they combine), or a reasoned answer's confidence.calibration
+# headline. Null when nothing calibrated it. Measured later.
+REFERENCE_CALIBRATION_UNGUIDED: str = "unguided"
+
+# options.reference.combine — how several guided calls' answers become one: each answer type's
+# own aggregate formula (units.combine / pick and llm.answers.combine, exactly what an aggregate
+# level does over the same units; a rating's is today's: any the best, all the lowest, mean the
+# unrounded mean and its calls' mixture). REFERENCE_COMBINES is the field's values (a Literal in
+# api/criterion_options.py — a test pins them equal); REFERENCE_COMBINE_RULES what each answer
+# type takes: hits no `sum` (a sum of guided calls counts one page several times), a value no
+# `mean`, a choice without pass.labels mean only (no best or worst label — REFERENCE_COMBINE_
+# UNJUDGED_CHOICE). Unset = REFERENCE_COMBINE_DEFAULT, or the type's own default where it refuses
+# that (a verdict-less choice: mean). Another is a 400 (REFERENCE_COMBINE_REFUSED: {combine},
+# {what} REFERENCE_ANSWER_WHAT's, {rules} and {why} REFERENCE_COMBINE_WHY's).
+REFERENCE_COMBINES: tuple[str, ...] = ("any", "all", "mean")
+REFERENCE_COMBINE_RULES: dict[str, tuple[str, ...]] = {
+    "rating": ("any", "all", "mean"),
+    "hits": ("any", "all", "mean"),
+    "label": ("any", "all", "mean"),
+    "value": ("any", "all"),
+}
+REFERENCE_COMBINE_UNJUDGED_CHOICE: tuple[str, ...] = ("mean",)
+REFERENCE_COMBINE_DEFAULT: str = "any"
+REFERENCE_COMBINE_REFUSED: str = (
+    "reference.combine {combine!r} is not a rule {what} combines its guided calls by ({rules}): "
+    "{why}"
+)
+REFERENCE_COMBINE_WHY: dict[str, str] = {
+    "value": "a value has no mean — any keeps the first call that found it, all the first that "
+             "did not",
+    "choice": "a choice without pass.labels has no best or worst label — mean mixes the calls' "
+              "answers",
+}
+REFERENCE_COMBINE_DESCRIPTION: str = (
+    "How several examples' calls become one answer — the answer type's own aggregate formula: "
+    "'any' the best (a rating's highest score with its reason, a hits count's highest, a label's "
+    "first passing answer, a value's first found), 'all' the worst, 'mean' the mean (a rating's "
+    "unrounded mean, a count's mean, a label's calls mixed). A value takes any / all, a choice "
+    "without pass.labels mean only; unset = 'any', or 'mean' for that choice."
+)
+
+# The `auto` selection's catalogue (references/render.py catalogue_text): one line per usable
+# criterion of a pool reference, in its answer type's words, its verdict re-judged under the
+# request criterion it matches and fits (else as stored). {name} the reference criterion; a
+# rating's {score} as stored, a count's {count} (REFERENCE_CAPTION_CENSORED when a lower bound).
+CATALOGUE_LINES: dict[str, str] = {
+    "rating": "'{name}' was {verdict} ({score})",
+    "hits": "'{name}' counted {count} ({verdict})",
+    "label": "'{name}' was '{label}' ({verdict})",
+    "label_unjudged": "'{name}' was '{label}'",
+    "value": "'{name}' was '{value}'",
+    "value_not_found": "'{name}' was not on the page",
+}
+
+# GET /answer-types `allows.references` — each answer type's (and label kind's): what a guided
+# call is shown and how its calls combine (§ How a reference guides above).
+ANSWER_ALLOWS_REFERENCES: dict[str, str] = {
+    "rating": (
+        "yes, every mode (reasoned, fast, adaptive's readout and escalation): rating examples, "
+        "captioned with their verdict and score re-judged under this criterion's pass block (a "
+        "fast prompt prints the score - 1, its 0-9 digit scale); a three-image call pairs a "
+        "PASS / MARGINAL example with a FAIL one; combine any (the best) / all (the lowest) / "
+        "mean"
+    ),
+    "hits": (
+        "yes, every mode: hits-count examples, captioned with the count and its verdict under "
+        "this criterion's pass.min; a three-image call pairs a PASS example with a FAIL one; "
+        "combine any / all / mean (the hits formulas — never sum)"
+    ),
+    "label": (
+        "yes, every mode and kind: examples of the same kind (a choice / levels: the same labels "
+        "— order, meanings and pass.labels may differ), captioned with their label (and its "
+        "verdict under this criterion's pass.labels); a three-image call pairs two DIFFERENT "
+        "labels; combine any / all / mean (a choice without pass.labels: mean only)"
+    ),
+    "yesno": (
+        "yes, every mode: yes / no examples, captioned with their answer and its verdict under "
+        "this criterion's pass.labels; a three-image call pairs a yes with a no; combine any / "
+        "all / mean; the box loop is shown the 'yes' examples only"
+    ),
+    "choice": (
+        "yes, every mode: choice examples with the same labels (order, meanings and pass.labels "
+        "may differ), captioned with their label (and its verdict when this criterion has "
+        "pass.labels); a three-image call pairs two different labels; combine any / all / mean "
+        "with pass.labels, mean only without"
+    ),
+    "levels": (
+        "yes, every mode: levels examples with the same levels, captioned with their level (and "
+        "its verdict when this criterion has pass.labels); a three-image call pairs two different "
+        "levels; combine any / all / mean"
+    ),
+    "value": (
+        "yes, every mode: examples of a value of the same format, captioned with the value read "
+        "or 'not on the page'; a three-image call pairs a found example with a not-found one; "
+        "combine any (the first found) / all (the first not found) — mean is a 400; the box "
+        "loop is shown the found examples only"
+    ),
+}
 
 # ── The reference record and its edits (references/finalize.py,
 #    api/reference_schemas.py, api/references.py) ───────────────────────────
@@ -3291,6 +3494,12 @@ REFERENCE_NEEDS_PAIR_MODEL: str = (
     "{where}, which {why}, so a reference example cannot be shown beside the candidate; "
     "pick a model with max_images_per_prompt >= 2, drop options.reference, or drop "
     "`references`"
+)
+# REFERENCE_NEEDS_PAIR_MODEL's {where} for a guided adaptive criterion's escalation model (its
+# reasoned call is shown the same examples — CLASSIFIER_ESCALATION_MODEL).
+REFERENCE_ESCALATES_TO: str = (
+    "criterion {name!r} (options.mode 'adaptive') escalates to model {model!r} "
+    "(CLASSIFIER_ESCALATION_MODEL)"
 )
 
 # ── Text aggregation (analysis/aggregate.py) ────────────────────────────────

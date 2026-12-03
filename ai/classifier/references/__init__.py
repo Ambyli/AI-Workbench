@@ -13,8 +13,9 @@ and each criterion's key, expected answer and regions
 
     model.py     the Reference row, the record's shape, the id grammar, the
                  file-name grammar, which criteria the model answers
-                 (``guides``) and which entries can guide a rating
-                 (``rating_example``).
+                 (``guides``) and which entries are examples for a
+                 criterion (``fit`` — the same answer type and kind, a
+                 choice / levels' label set, a value's format).
     store.py     ``ReferenceRegistry`` (the ``reference_examples`` table in
                  the classifier-db Postgres) and the reference file store — a
                  ``common.vision.ArtifactStore`` rooted at

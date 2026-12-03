@@ -634,7 +634,9 @@ Response `200` (`application/json`):
         "requires",
         "match",
         "caps",
-        "requires_model"
+        "requires_model",
+        "fits",
+        "combine"
       ],
       "properties": {
         "options_schema": {
@@ -679,7 +681,52 @@ Response `200` (`application/json`):
             "max_per_criterion": {"type": "integer"}
           }
         },
-        "requires_model": {"type": "string"}
+        "requires_model": {"type": "string"},
+        "fits": {
+          "type": "string",
+          "description": "Which stored examples guide which criterion (the fit rule)"
+        },
+        "combine": {
+          "type": "object",
+          "description": "How each answer type combines its guided calls (options.reference.combine; null = the type's default)",
+          "additionalProperties": false,
+          "required": ["rules", "label_choice_without_pass_labels", "default"],
+          "properties": {
+            "rules": {
+              "type": "object",
+              "description": "The rules each answer type takes, by type",
+              "additionalProperties": false,
+              "required": ["rating", "hits", "label", "value"],
+              "properties": {
+                "rating": {
+                  "type": "array",
+                  "items": {"enum": ["any", "all", "mean"]}
+                },
+                "hits": {
+                  "type": "array",
+                  "items": {"enum": ["any", "all", "mean"]}
+                },
+                "label": {
+                  "type": "array",
+                  "items": {"enum": ["any", "all", "mean"]}
+                },
+                "value": {
+                  "type": "array",
+                  "items": {"enum": ["any", "all", "mean"]}
+                }
+              }
+            },
+            "label_choice_without_pass_labels": {
+              "type": "array",
+              "items": {"enum": ["any", "all", "mean"]},
+              "description": "The only rule of a choice without pass.labels (no verdict); its default too"
+            },
+            "default": {
+              "enum": ["any", "all", "mean"],
+              "description": "Every other answer's default"
+            }
+          }
+        }
       }
     },
     "box_loop": {
@@ -6026,7 +6073,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "reference": {
       "type": "object",
-      "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected, polarity, region, call}], calls: [{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}], note}` (present only when the request listed `references` (applied: false when no example matched))",
+      "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected: {answer, score, verdict}, polarity, region, call}], calls, note, calibration}` plus `escalation_calls` when an adaptive criterion's escalation ran guided. Each example's expected answer is in its type's own fields (`answer`), its verdict re-judged under this criterion's pass block (`polarity` pass | marginal | fail | unjudged). `calls` — one row per guided call (a fast criterion's readouts, or the reasoned calls): a rating's `{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}`; a hits, label or value answer's `{call, images, score, verdict, confidence, reason, answer, unit, chosen, error}` (`answer` / `unit` the call's own detail.answer / detail.unit); `escalation_calls` the same rows on the escalation model plus `examples` (indexes into `examples`). `combine` the rule the calls combined by (the answer type's own aggregate formula); `note` why nothing applied, the examples skipped because they do not fit, failed calls; `calibration` 'unguided' when the answer's confidence came through a calibration fitted on unguided answers (a readout's fast.calibration leaf, a reasoned answer's confidence.calibration headline), else null (present only when the criterion has options.reference in a request listing `references` (applied: false when no example matched))",
       "additionalProperties": true
     },
     "unit": {
@@ -8727,11 +8774,14 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["matched", "matched_by", "combine", "examples"],
+        "required": ["matched", "matched_by", "combine", "examples", "skipped"],
         "properties": {
           "matched": {"type": ["string", "null"]},
           "matched_by": {"enum": ["criterion", "key", "name"]},
-          "combine": {"type": "string"},
+          "combine": {
+            "enum": ["any", "all", "mean"],
+            "description": "The rule the criterion's guided calls combine by (options.reference.combine resolved: null = the answer type's default)"
+          },
           "examples": {
             "type": "array",
             "items": {
@@ -8741,11 +8791,28 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
               "properties": {
                 "reference_id": {"$ref": "#/$defs/reference_id"},
                 "criterion": {"type": "string"},
-                "polarity": {"type": "string"},
+                "polarity": {
+                  "enum": ["pass", "marginal", "fail", "unjudged"],
+                  "description": "The example's side, re-judged under the guided criterion's pass block (unjudged: a label when the criterion has no verdict)"
+                },
                 "expected": {
                   "$ref": "#/$defs/reference_expected",
                   "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)"
                 }
+              }
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "description": "The matched examples that do not fit the criterion (another answer type or kind, another label set, another value format), each with why",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reference_id", "criterion", "why"],
+              "properties": {
+                "reference_id": {"$ref": "#/$defs/reference_id"},
+                "criterion": {"type": "string"},
+                "why": {"type": "string"}
               }
             }
           }
@@ -8760,7 +8827,11 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         "description": "One item's auto selection: {item, status: ok | failed | skipped, matches: [{id, confidence, reason}], dropped, error, reason}"
       }
     },
-    "calls": {"type": "integer", "minimum": 0, "description": "Guided scoring calls"},
+    "calls": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Guided calls: every scoring call (a fast criterion's readouts, the reasoned calls) and every guided adaptive escalation call"
+    },
     "selection_calls": {"type": "integer", "minimum": 0}
   }
 }

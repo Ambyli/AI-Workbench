@@ -35,9 +35,10 @@ What is pinned (so far — phase 4 grows this file step by step):
     feedback line (fast only); the two verify readouts share the system prompt and the
     image; the partial readout's letters are ``readout_scheme(_PARTIAL_ANSWER, fast)``'s
     (another ``fast.alphabet`` writes its own); the fast scale is
-    ``VERIFY_SCALE_ANCHORS`` on digits; the refusals (fast + references, fast without a
-    fast block, fast + ``partial=True``, reasoned ``question="partial"``, an unknown
-    style or question).
+    ``VERIFY_SCALE_ANCHORS`` on digits; the refusals (fast without a fast block, fast +
+    ``partial=True``, reasoned ``question="partial"``, an unknown style or question); a
+    fast prompt takes examples (ZT-603 phase 7b, D — ``test_reference_guidance.py``'s
+    ``FAST_BOX_GUIDED_GOLDEN`` pins them).
   * **llm/models.py** — ``ModelSpec.body(reasoning=False)``'s refusals and its
     kwargs merge order; ``Registry.box_fast_ids()`` (available, fast AND vision).
   * **llm/client.py** — the loop's labels (``llm.boxes._LABELS``) → their call kinds
@@ -59,14 +60,15 @@ What is pinned (so far — phase 4 grows this file step by step):
     raise or a "no"); a run-on marks number (past a float's range) falls back, never
     raises; the partial readout (after a read verify only, the yesno rule at its boundary,
     refused → unset); at most 5 calls per attempt;
-    the refusals (examples, no fast block, an unknown mode);
+    each step shown its examples as a reasoned loop is (ZT-603 phase 7b, D — every guided
+    call logged); the refusals (no fast block, an unknown mode);
     ``llm_bbox_attempts{outcome, mode}`` per mode; a reasoned loop's records and labels
     unchanged.
   * **The request** (``options.boxes.mode``; the object itself is ``test_box_loop_options.py``'s)
-    — the ``BoxMode`` pin; ``options_used.boxes.mode`` (``"reasoned"`` when unset); fast with a
-    SENT ``reference.boxes`` step or ``text`` true is ``BOX_MODE_FAST_GUIDED`` naming each, sent
-    false is accepted, an env-default step resolves false (with and
-    without ``options.reference``); ``BOX_MODE_NO_FAST_BLOCK`` from each model source with the
+    — the ``BoxMode`` pin; ``options_used.boxes.mode`` (``"reasoned"`` when unset); fast takes
+    every ``reference.boxes`` step and ``text`` as a reasoned loop does — sent true or false, an
+    env-default step resolving to the default (ZT-603 phase 7b, D: ``ReferenceBoxes.resolve``
+    forces nothing); ``BOX_MODE_NO_FAST_BLOCK`` from each model source with the
     fast-capable vision ids (none: ``READOUT_NONE_CAPABLE``) and its order against the text-only
     refusal; fast beside every scoring mode, refine, verify_partial, a label yesno, ``score:
     false``; the box mode is identity (``_same`` conflicts, ``_same_question`` keeps a fast job's
@@ -76,8 +78,8 @@ What is pinned (so far — phase 4 grows this file step by step):
   * **Wiring** (``analysis/llm_eval.py``) — the pipeline hands the loop ``box_mode`` and
     ``max_attempts`` from ``box_loop_settings`` after a reasoned, fast or adaptive score; the gate
     is unchanged; a fast loop whose model lost its fast block at run time is skipped with a
-    WARNING; ``localization.references``' note under fast (``BOX_MODE_FAST_NOT_GUIDED_NOTE``, after
-    the guide's own).
+    WARNING; ``localization.references``' note (the guide's own, then every step off) — the same
+    in both box modes.
 
 If a reasoned prompt changes ON PURPOSE, regenerate the hashes from the code and
 say so in the change.
@@ -612,8 +614,9 @@ def test_the_fast_box_prompts_refuse(checked_in, solo):
         (build_verify_prompt, {}),
     ]
     for builder, kwargs in calls:
-        with pytest.raises(ValueError, match="never shown reference examples"):
-            builder("ZmFrZQ==", "x", **kwargs, model=solo, style="fast", references=example)
+        # ZT-603 phase 7b, D: a fast step takes examples (FAST_BOX_GUIDED_GOLDEN pins them).
+        guided = builder("ZmFrZQ==", "x", **kwargs, model=solo, style="fast", references=example)
+        assert guided["messages"][1]["content"][0]["text"] == example[0].caption()
         with pytest.raises(ValueError, match="no fast block"):
             builder("ZmFrZQ==", "x", **kwargs, model=muse, style="fast")
         with pytest.raises(ValueError, match="no fast block"):
@@ -1394,25 +1397,43 @@ def test_at_most_five_calls_per_attempt_and_five_on_the_worst_path(solo, monkeyp
         "fast_ask", "fast_refine", "fast_refine", "fast_verify", "fast_verify"]
 
 
-@pytest.mark.parametrize("kwargs", [
-    {"ask_examples": "EX", "guide_ask": True},
-    {"crop_examples": "EX", "guide_refine": True},
-    {"crop_examples": "EX", "guide_verify": True},
-    {"verify_examples": "EX", "guide_verify": True},
-])
-def test_a_fast_loop_shown_examples_is_a_value_error(solo, monkeypatch, kwargs):
-    example = [BoxExample(criterion="the amount due", verdict="PASS", image_b64="UEFTUw==",
-                          crop=True)]
-    kwargs = {k: (example if v == "EX" else v) for k, v in kwargs.items()}
-    model = BoxModel()
-    with pytest.raises(ValueError, match="never shown reference examples"):
-        _run(monkeypatch, model, solo, **kwargs)
-    assert model.prompts == []
-    # The same examples with every guide flag off show nothing: the loop runs.
-    off = {k: (False if k.startswith("guide_") else v) for k, v in kwargs.items()}
+def _images(prompt: dict) -> list[str]:
+    return [part["image_url"]["url"].rsplit(",", 1)[-1]
+            for part in prompt["messages"][1]["content"] if part["type"] == "image_url"]
+
+
+def test_a_fast_loop_shows_each_step_its_examples(solo, monkeypatch):
+    """ZT-603 phase 7b, D: the fast loop is guided wherever the reasoned one is — the ask the
+    composites, the grid refine, the marks refine and BOTH verify readouts the crops — each
+    guided call logged (``guided_calls``: box_ask / box_refine / box_verify)."""
+    composite = [BoxExample(criterion="the amount due", verdict="PASS", image_b64="Q09NUA==")]
+    crop = [BoxExample(criterion="the amount due", verdict="PASS", image_b64="Q1JPUA==",
+                       crop=True)]
+    model = BoxModel(
+        asks=[{"bbox": GOOD_BOX, "confidence": 90, "reason": "x"},
+              {"bbox": GOOD_BOX, "confidence": 90, "reason": "x"}],
+        marks=[("1", "stop", [("1", 0.9), ("<|im_end|>", 0.99)])],
+        visible=[CONFIDENT], partial=[{"A": 0.1, "B": 0.9}],
+    )
+    loc, rows = _run(monkeypatch, model, solo, refine=True, refine_mode="marks", text_lines=LINES,
+                     verify_partial=True, ask_examples=composite, crop_examples=crop,
+                     guide_ask=True, guide_refine=True, guide_verify=True)
+    assert loc.accepted_attempt == 1 and loc.guided == {"ask": True, "refine": True, "verify": True}
+    by_what = {what: prompt for what, prompt in model.prompts}
+    assert _images(by_what["asks"])[0] == "Q09NUA=="
+    assert _images(by_what["marks"])[0] == "Q1JPUA=="
+    assert _images(by_what["visible"])[0] == _images(by_what["partial"])[0] == "Q1JPUA=="
+    assert [c["kind"] for c in loc.guided_calls] == [
+        "box_ask", "box_refine", "box_verify", "box_verify"]
+    assert all(c["ok"] and c["images"] == 2 for c in loc.guided_calls)
+    # The labels never change: a guided fast call is the fast kind it always was.
+    assert [r["kind"] for r in rows] == ["fast_ask", "fast_refine", "fast_verify", "fast_verify"]
+    # The same examples with every guide flag off show nothing.
     model = BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[CONFIDENT])
-    loc, _ = _run(monkeypatch, model, solo, **off)
-    assert loc.accepted_attempt == 1 and not any(loc.guided.values())
+    loc, _ = _run(monkeypatch, model, solo, ask_examples=composite, crop_examples=crop,
+                  guide_ask=False, guide_refine=False, guide_verify=False)
+    assert loc.accepted_attempt == 1 and not any(loc.guided.values()) and not loc.guided_calls
+    assert all(len(_images(p)) == 1 for _, p in model.prompts)
 
 
 def test_the_box_mode_refusals(checked_in, solo, monkeypatch):
@@ -1528,13 +1549,17 @@ def test_options_used_boxes_carries_the_mode_sent_or_reasoned():
 
 @pytest.mark.parametrize("sent", [["ask"], ["refine"], ["verify"], ["text"],
                                   ["ask", "refine", "verify", "text"]])
-def test_fast_refuses_each_reference_step_sent_true(sent):
-    message = _assess_error(_box_criterion(
+def test_fast_takes_each_reference_step_sent_true(sent):
+    """ZT-603 phase 7b, D: a fast loop is guided wherever a reasoned one is."""
+    request = _assess_request(_box_criterion(
         {"mode": "fast"}, model=SOLO,
         reference={"boxes": {k: True for k in sent}}),
         references=[REF])
-    assert message == "criteria.0: options: " + config.BOX_MODE_FAST_GUIDED.format(
-        sent=", ".join(f"options.reference.boxes.{k}" for k in sent))
+    loop = box_loop_settings(request.criteria[0].resolved_options())
+    on = {"ask": loop["guide_ask"], "refine": loop["guide_refine"],
+          "verify": loop["guide_verify"], "text": loop["reference_text"]}
+    assert loop["box_mode"] == "fast"
+    assert on == {k: k in sent for k in on}
 
 
 def test_fast_accepts_reference_steps_sent_false():
@@ -1555,26 +1580,24 @@ _STEP_DEFAULTS = ("REFERENCE_BOX_ASK", "REFERENCE_BOX_REFINE", "REFERENCE_BOX_VE
                   "REFERENCE_BOX_TEXT")
 
 
-def test_fast_resolves_an_env_default_step_false(monkeypatch):
-    """B8: a refusal never flips with a service default — an env-default step that is on is
-    accepted under fast and resolves false (options_used shows it), with and without
-    options.reference; the reasoned loop takes the same defaults on."""
+def test_fast_resolves_an_env_default_step_as_reasoned_does(monkeypatch):
+    """ZT-603 phase 7b, D: an env-default step that is on resolves on under fast too
+    (options_used shows it), with and without options.reference — the same as the reasoned
+    loop: ReferenceBoxes.resolve forces nothing any more."""
     for name in _STEP_DEFAULTS:
         monkeypatch.setattr(criterion_options, name, True)
     guided = _assess_request(_box_criterion({"mode": "fast"}, model=SOLO, reference={}),
                              references=[REF]).criteria[0].resolved_options()
     assert guided["reference"]["boxes"] == {
-        "ask": False, "refine": False, "verify": False, "text": False}
+        "ask": True, "refine": True, "verify": True, "text": True}
     unguided = CriterionInput.model_validate(
         _box_criterion({"mode": "fast"}, model=SOLO)).resolved_options()
     assert "reference" not in unguided
-    for resolved in (guided, unguided):
+    reasoned = CriterionInput.model_validate(_box_criterion({})).resolved_options()
+    for resolved in (guided, unguided, reasoned):
         loop = box_loop_settings(resolved)
         assert (loop["guide_ask"], loop["guide_refine"], loop["guide_verify"],
-                loop["reference_text"]) == (False, False, False, False)
-    reasoned = box_loop_settings(CriterionInput.model_validate(_box_criterion({})).resolved_options())
-    assert (reasoned["guide_ask"], reasoned["guide_refine"], reasoned["guide_verify"],
-            reasoned["reference_text"]) == (True, True, True, True)
+                loop["reference_text"]) == (True, True, True, True)
 
 
 @pytest.mark.parametrize("body, options, source", [
@@ -1649,8 +1672,7 @@ def test_fast_is_accepted_beside_every_other_setting(boxes, options, top):
 
 
 def test_fast_with_the_scoring_guided():
-    """A fast loop is shown no examples, and options.reference's scoring half still guides a
-    reasoned score."""
+    """A fast loop and the scoring are both guided by options.reference (ZT-603 phase 7b)."""
     request = _assess_request(_box_criterion(
         {"mode": "fast"}, model=SOLO, reference={"combine": "mean", "boxes": {}}),
         references=[REF])
@@ -1846,27 +1868,24 @@ class _GuideStub:
         self.applied, self.note = applied, note
 
 
-def _reference_entry(*, applied=True, note=None, knobs_on=False, box_mode="reasoned"):
+def _reference_entry(*, applied=True, note=None, knobs_on=False):
     from analysis import llm_eval
 
     loc = llm_boxes.Localization()
     ctx = SimpleNamespace(item=0, references=None)
     return llm_eval._box_reference_entry(NAME, ctx, _GuideStub(applied, note), None, loc,
-                                         knobs_on, box_mode)
+                                         knobs_on)
 
 
-def test_the_box_loops_reference_note_under_fast(monkeypatch):
-    """The note, in order: the guide's own when it did not apply; the fast loop's
-    (never shown examples); else today's every-step-off notes."""
-    entry = _reference_entry(box_mode="fast")
-    assert entry["applied"] is False and entry["note"] == config.BOX_MODE_FAST_NOT_GUIDED_NOTE
+def test_the_box_loops_reference_note_is_the_same_in_both_box_modes(monkeypatch):
+    """The note, in order: the guide's own when it did not apply; else the every-step-off
+    notes — no box-mode case (ZT-603 phase 7b, D: a fast loop is guided like a reasoned one)."""
+    entry = _reference_entry()
+    assert entry["applied"] is False and entry["note"] == "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
     assert (entry["ask"], entry["refine"], entry["verify"], entry["examples"]) == (
         False, False, False, [])
-    assert _reference_entry(applied=False, note="no listed reference matched",
-                            box_mode="fast")["note"] == "no listed reference matched"
-    assert _reference_entry()["note"] == "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
+    assert _reference_entry(applied=False, note="no listed reference matched")["note"] == (
+        "no listed reference matched")
     monkeypatch.setattr(criterion_options, "REFERENCE_BOX_ASK", True)
     assert _reference_entry()["note"] == (
         "options.reference.boxes turns every step off for this criterion")
-    # Under fast a default that is on changes nothing: the fast note.
-    assert _reference_entry(box_mode="fast")["note"] == config.BOX_MODE_FAST_NOT_GUIDED_NOTE

@@ -15,9 +15,11 @@
                          name with no OpenCV detector whose fallback resolves
                          to the llm): the criteria a reference keeps an
                          example image for.
-    rating_example()     whether a record entry can guide a RATING today — the
-                         one fit rule phase 7a applies (only a rating example
-                         ever reaches a rating prompt).
+    fit()                whether a usable record entry is an example for a
+                         criterion answering a given (resolved) answer, and
+                         why not — THE fit rule (ZT-603 phase 7b): the same
+                         answer type and kind, a choice / levels' label set,
+                         a value's format.
 
 Statuses: ``pending`` (its creation job has not finished), ``ready`` (the
 record is written and usable), ``failed`` (``error`` says why). A pending
@@ -80,7 +82,9 @@ from typing import Any, Optional
 
 from common.vision import slugify_criterion
 
+from api.criterion_options import answer_unfit, stored_answer
 from api.schemas import CriterionInput
+from config import REFERENCE_UNFIT_UNREADABLE
 
 RECORD_SCHEMA = 2
 
@@ -130,22 +134,27 @@ def guides(c: CriterionInput) -> bool:
     like any other); ``cv`` only when no OpenCV detector matches the name and the resolved
     fallback is the llm (the fallback's answer has the llm shape). ``text`` / ``detector`` /
     an OpenCV-answered ``cv`` never — the model is not what answers them, so an example
-    cannot steer them. Whether a request criterion CAN be guided today is
-    ``CriterionInput.guided_by_llm`` (a reasoned rating); which stored examples fit it is
-    :func:`rating_example`.
+    cannot steer them. Whether a request criterion CAN be guided is
+    ``CriterionInput.guided_by_llm`` (every criterion the model answers); which stored
+    examples fit it is :func:`fit`.
     """
     return c.answered_by_model()
 
 
-def rating_example(entry: dict[str, Any]) -> bool:
-    """Whether a record ``entry`` can guide a RATING: usable, and its expected answer a
-    rating (``expected.answer.type``). Phase 7a's one fit rule — the only guidance there is
-    guides a reasoned rating, and a hits / label / value example (stored since 7a) never
-    reaches its prompt, its ``auto`` catalogue line or its pool."""
-    if not entry.get("usable"):
-        return False
-    answer = (entry.get("expected") or {}).get("answer") or {}
-    return answer.get("type") == "rating"
+def fit(entry: dict[str, Any], answer: dict[str, Any]) -> Optional[str]:
+    """Why a USABLE record ``entry`` is not an example for a criterion whose RESOLVED answer is
+    ``answer`` (``CriterionInput.resolved_answer``) — None when it fits (ZT-603 phase 7b, the
+    user's rule; ``api.criterion_options.answer_unfit``): the same answer type and kind, a
+    choice / levels the same label set (by ``llm.answers.label_key`` — order, meanings and
+    ``pass.labels`` may differ), a value the same format; a rating never fits a typed criterion,
+    nor the reverse. The entry's answer is its stored ``input``'s, resolved alone
+    (``api.criterion_options.stored_answer``) — one that no longer validates does not fit. An
+    entry that is not ``usable`` is no example at all (the caller skips it without a word)."""
+    try:
+        theirs = stored_answer(entry.get("input") or {})
+    except ValueError as exc:
+        return REFERENCE_UNFIT_UNREADABLE.format(error=str(exc).splitlines()[0])
+    return answer_unfit(answer, theirs)
 
 
 @dataclass

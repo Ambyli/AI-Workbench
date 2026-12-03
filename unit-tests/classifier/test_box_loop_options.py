@@ -331,23 +331,25 @@ def test_reference_boxes_without_references_are_refused():
         f"options.reference on ['{NAME}'] but the request lists no `references`")
 
 
-@pytest.mark.parametrize("options, fragment", [
-    ({"mode": "fast", "model": "qwen3.8-solo"}, "options.mode 'fast' is a one-token readout"),
-    ({"mode": "adaptive", "model": "qwen3.8-solo"},
-     "options.mode 'adaptive' starts with a one-token"),
+@pytest.mark.parametrize("options", [
+    {"mode": "fast", "model": "qwen3.8-solo"},
+    {"mode": "adaptive", "model": "qwen3.8-solo"},
     # A label yesno and a value locate; a hits answer takes no loop at all (ANSWER_BOXES_REFUSED).
     # (hint null — unset: hint belongs to the rating alone.)
-    ({"hint": None, "answer": {"type": "label", "kind": "yesno"}},
-     "options.reference: references guide the 1-10 scoring call, and options.answer 'label'"),
-    ({"hint": None, "answer": {"type": "value"}},
-     "options.reference: references guide the 1-10 scoring call, and options.answer 'value'"),
+    {"hint": None, "answer": {"type": "label", "kind": "yesno"}},
+    {"hint": None, "answer": {"type": "value"}},
 ])
-def test_options_references_refusals_cover_reference_boxes(options, fragment):
-    """No new reference refusals: options.reference's existing ones (fast / adaptive scoring,
-    typed answers) refuse it with only the loop's reference settings in it too."""
+def test_options_reference_with_reference_boxes_on_every_mode_and_answer(options):
+    """ZT-603 phase 7b: every mode and answer type the model answers is guided — options.reference
+    with only the loop's reference settings in it included; they resolve as on a reasoned
+    rating."""
     criterion = _criterion(boxes=True, reference={"boxes": {"text": False}})
     criterion["options"].update(options)
-    assert fragment in _error(criterion, references=[REF])
+    request = AssessRequest.model_validate({"document": DOC, "criteria": [criterion],
+                                            "references": [REF]})
+    resolved = request.criteria[0].resolved_options()["reference"]
+    assert request.criteria[0].uses_references()
+    assert resolved["boxes"]["text"] is False and resolved["combine"] == "any"
 
 
 def test_a_reference_criterion_takes_no_reference_boxes():
@@ -681,7 +683,7 @@ def test_a_criterions_verify_partial_reaches_the_verify_prompt(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Payloads: schema 6, and the round trip
+# Payloads: schema 7, and the round trip
 # ---------------------------------------------------------------------------
 
 
@@ -710,15 +712,16 @@ def _payload(*criteria) -> dict:
 
 
 def test_a_schema_5_payload_is_stale(monkeypatch):
-    """The object shape without the position check is PAYLOAD_SCHEMA 6: a payload with any
-    other schema (5 here, whose guided criteria carry reference.boxes.position / min_iou) is
-    stale — "resubmit" — never run."""
+    """The object shape without the position check was PAYLOAD_SCHEMA 6; ZT-603 phase 7b's plan
+    (``skipped``, ``reference.combine``) is 7: a payload with any other schema (5 here, whose
+    guided criteria carry reference.boxes.position / min_iou) is stale — "resubmit" — never
+    run."""
     from jobs.runners import StalePayloadError
 
     new = _payload(_criterion(boxes=True))
-    assert new["schema"] == 6
+    assert new["schema"] == 7
     old = {**new, "schema": 5}
-    with pytest.raises(StalePayloadError, match="has schema 5, and this classifier runs schema 6"):
+    with pytest.raises(StalePayloadError, match="has schema 5, and this classifier runs schema 7"):
         _run_payload(monkeypatch, old)
 
 

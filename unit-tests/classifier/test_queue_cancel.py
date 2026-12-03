@@ -66,8 +66,11 @@ async def _make_queue():
     # The session database, as the container uses it: the registry borrows
     # db.database (here, on pytest-asyncio's loop, one-off connections — see
     # db.py). Every test enqueues its own fresh ids, so sharing the table
-    # with the rest of the session never makes a count here ambiguous.
-    registry = PostgresRegistry(pool=database)
+    # with the rest of the session never makes a count here ambiguous. Its
+    # result column is JSON, as jobs.queue's registry makes it: the first
+    # registry to init creates the session's table, and a JSONB one would sort
+    # every later test's result keys (per_criterion_scores' order included).
+    registry = PostgresRegistry(pool=database, result_type="json")
     await registry.init()
     q = queue_module.ClassifierQueue(registry)
     await q.progress.init()  # handle_job runs every job under a progress gauge
@@ -101,7 +104,7 @@ def _payload(job_id=None) -> dict:
 
 def test_the_payload_shape():
     payload = _payload("abc")
-    assert payload["schema"] == PAYLOAD_SCHEMA == 6
+    assert payload["schema"] == PAYLOAD_SCHEMA == 7
     assert set(payload) == {"schema", "documents", "criteria", "job_id"}
     (doc,) = payload["documents"]
     assert set(doc) == {"file_b64", "filename", "content_type", "kind", "pages"}
@@ -140,7 +143,7 @@ async def test_cancelled_job_keeps_its_payload(monkeypatch):
     result = await q.handle_job(job)
     # handle_job adds the job's model-usage totals (none here: no model call).
     assert result.pop("usage")["calls"] == 0
-    assert result == {"ok": True, "schema": 6}           # PAYLOAD_SCHEMA (no position check)
+    assert result == {"ok": True, "schema": 7}           # PAYLOAD_SCHEMA (ZT-603 phase 7b)
     assert await q.payloads.read(job_id) is None  # consumed on completion
 
 

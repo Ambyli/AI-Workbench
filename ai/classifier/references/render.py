@@ -28,10 +28,11 @@ job uses). A job already queued reads a composite when it runs, so it may be
 shown the new one.
 
 The CATALOGUE is the other rendering of a reference: one text entry per
-reference (id, title, description, tags, and its criteria that can guide a
-rating — ``references.model.rating_example`` — with their expected verdict and
-score) — what the per-item selection call of ``references: "auto"`` reads
-beside the candidate page.
+reference (id, title, description, tags, and each usable criterion's expected
+answer in its type's words — ``config.CATALOGUE_LINES``: a rating's verdict and
+score, a count, a label, a value or "not on the page", each shown verdict
+re-judged under the request criterion it matches and fits) — what the per-item
+selection call of ``references: "auto"`` reads beside the candidate page.
 
     catalogue_entry()  one reference → its entry (plain data; the submit puts
                        the pool's entries in the job's plan).
@@ -51,8 +52,13 @@ from typing import Any
 
 from common.vision import PageGeometry, Region, annotate_to_jpeg, to_working
 
-from config import REFERENCE_DESCRIPTION_MAX_CHARS, REFERENCE_JPEG_QUALITY
-from references.model import PAGE_FILE, WORKING_FILE, Reference, rating_example
+from config import (
+    CATALOGUE_LINES,
+    REFERENCE_CAPTION_CENSORED,
+    REFERENCE_DESCRIPTION_MAX_CHARS,
+    REFERENCE_JPEG_QUALITY,
+)
+from references.model import PAGE_FILE, WORKING_FILE, Reference
 import units
 
 
@@ -158,27 +164,24 @@ def regions_document(
 # ---------------------------------------------------------------------------
 
 
-def catalogue_entry(ref: Reference, block_for: Any = None) -> dict[str, Any]:
-    """One reference's catalogue entry: who it is and what it can show — its criteria that
-    can guide a rating (``rating_example``: the only guidance there is; a hits, label or
-    value example is never listed). ``block_for(name, entry)`` (``references.resolve``)
-    gives the rating pass block of the request criterion a reference criterion matches: its
-    stored score is judged again under it; a criterion no request criterion matches keeps
-    its stored verdict."""
+def catalogue_entry(ref: Reference, verdict_for: Any = None) -> dict[str, Any]:
+    """One reference's catalogue entry: who it is and what it can show — each USABLE criterion
+    (every answer type: an example is offered for whatever it fits) with its expected answer
+    (``expected.answer``), verdict and score. ``verdict_for(name, entry)``
+    (``references.resolve``) gives the verdict to show: re-judged under the request criterion
+    the reference criterion matches and fits, else the stored one (also without it)."""
     criteria = []
     for name, entry in ((ref.record or {}).get("criteria") or {}).items():
-        if not rating_example(entry):
+        if not entry.get("usable"):
             continue
         expected = entry.get("expected") or {}
-        score = expected.get("score")
-        verdict = expected.get("verdict")
-        block = block_for(name, entry) if block_for is not None else None
-        if block is not None and isinstance(score, (int, float)) and not isinstance(score, bool):
-            verdict = units.judge_rating(score, block)
+        verdict = (verdict_for(name, entry) if verdict_for is not None
+                   else expected.get("verdict"))
         criteria.append({
             "name": name,
+            "answer": expected.get("answer"),
             "verdict": verdict,
-            "score": score,
+            "score": expected.get("score"),
         })
     return {
         "reference_id": ref.id,
@@ -201,9 +204,31 @@ def catalogue_text(entries: list[dict[str, Any]]) -> str:
             lines.append(f"  description: {e['description']}")
         if e.get("tags"):
             lines.append(f"  tags: {', '.join(e['tags'])}")
-        shown = "; ".join(
-            f"'{c['name']}' was {c['verdict']} ({c['score']})" for c in e.get("criteria") or []
-        )
+        shown = "; ".join(catalogue_line(c) for c in e.get("criteria") or [])
         lines.append(f"  criteria: {shown or '(none)'}")
         blocks.append("\n".join(lines))
     return "\n".join(blocks)
+
+
+def catalogue_line(criterion: dict[str, Any]) -> str:
+    """One catalogue criterion (``catalogue_entry``'s) as the selection prompt shows it, in its
+    answer type's words (``config.CATALOGUE_LINES``): a rating's verdict and score as stored —
+    "'x' was PASS (8)" —, a count with its verdict ("counted 3 (PASS)", "9 or more" when a
+    lower bound), a label with its verdict when it has one, a value or "not on the page"."""
+    answer = criterion.get("answer") or {}
+    name, verdict = criterion["name"], criterion.get("verdict")
+    type_ = answer.get("type", "rating")
+    if type_ == "hits":
+        count = units.count_text(answer["count"])
+        if answer.get("censored"):
+            count = REFERENCE_CAPTION_CENSORED.format(count=count)
+        return CATALOGUE_LINES["hits"].format(name=name, count=count, verdict=verdict)
+    if type_ == "label":
+        line = "label" if verdict is not None else "label_unjudged"
+        return CATALOGUE_LINES[line].format(name=name, label=answer["label"], verdict=verdict)
+    if type_ == "value":
+        if not answer.get("found"):
+            return CATALOGUE_LINES["value_not_found"].format(name=name)
+        return CATALOGUE_LINES["value"].format(name=name, value=units.value_text(answer["value"]))
+    return CATALOGUE_LINES["rating"].format(name=name, verdict=verdict,
+                                            score=criterion.get("score"))

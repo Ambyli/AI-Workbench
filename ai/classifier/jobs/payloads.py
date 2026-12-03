@@ -7,7 +7,7 @@ survive a container restart — and what makes the ``job_id`` ride INSIDE the
 payload: the row is registered before the payload is written, so the id is
 already known here, and the runner needs it to name the artifact directory.
 
-    PAYLOAD_SCHEMA         — 6: a LIST of documents, each with its kind and
+    PAYLOAD_SCHEMA         — 7: a LIST of documents, each with its kind and
                              page count as counted at submit, and criteria
                              in the box-loop object shape (ZT-603 phase 4:
                              an llm criterion's options.boxes is an object
@@ -17,7 +17,13 @@ already known here, and the runner needs it to name the artifact directory.
                              boxes: ask, refine, verify, text; 6 dropped
                              the position check's position / min_iou,
                              which a schema-5 dump of every
-                             options.reference.boxes object carries). A
+                             options.reference.boxes object carries; 7 —
+                             ZT-603 phase 7b — guides every answer type and
+                             mode: options.reference.combine is null when
+                             unset (the answer type's default), and the
+                             references plan carries each criterion's
+                             ``skipped`` examples — those that do not fit
+                             it — and examples of every answer type). A
                              payload with any other schema is
                              stale: the runner raises StalePayloadError
                              (resubmit) rather than half-running it. Drain
@@ -63,7 +69,7 @@ from typing import Any, Optional
 
 from api.schemas import AssessRequest, CriterionInput
 
-PAYLOAD_SCHEMA = 6
+PAYLOAD_SCHEMA = 7
 
 
 @dataclass

@@ -132,7 +132,8 @@ def test_reference_guides_the_llm_criterion(monkeypatch, tmp_path, capsys, resto
     assert detail["applied"] is True and detail["mode"] == "explicit"
     [example] = detail["examples"]
     assert example["reference_id"] == ref["reference_id"]
-    assert example["expected"] == {"score": 10, "verdict": "PASS"}
+    assert example["expected"] == {"answer": {"type": "rating", "score": 10}, "score": 10,
+                                   "verdict": "PASS"}
     # The record holds the PATCHed answer key over the creation job's own answer (7).
     record = json.loads((out / "reference" / "record.json").read_text(encoding="utf-8"))
     entry = record["criteria"][name]

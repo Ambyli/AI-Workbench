@@ -112,6 +112,7 @@ from config import (
 )
 from llm.models import ConfidenceConfig
 import units
+from utils import exact
 
 # The scoring field, as the prompt asks for it (llm.prompts) and
 # llm.validate.clamp_answer clamps it to config's SCORE_LO..SCORE_HI.
@@ -408,7 +409,9 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
         ``readout``, ``stated`` null, ``headline`` ``readout`` (or
         ``calibrated``, with ``calibrated`` = the headline), the readout's
         raw ``coverage``, plus ``unseen_bound`` (``READOUT_BLOCK_KEYS``);
-      * ``unit`` — the score and the score distribution (``units.Unit``).
+      * ``unit`` — the score and the score distribution (``units.Unit``);
+      * ``DIST_KEY`` — the score distribution itself (private: a guided criterion's
+        ``combine: mean`` mixes its readouts' — :func:`mean_readouts`).
     """
     if calibration is not None:
         scaled = softmax_temperature(readout.logprobs, float(calibration.temperature))
@@ -446,6 +449,40 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
         # The unit (ZT-603 phase 3b): the score and the readout's score distribution (after
         # calibration).
         "unit": units.rating_unit(score, units.from_probs(by_score)),
+        DIST_KEY: dist,
+    }
+
+
+def mean_readouts(rated: Sequence[dict[str, Any]], rating_pass: Mapping[str, Any]) -> dict[str, Any]:
+    """Several rated readouts (:func:`rate_readout` — a guided fast rating's calls) under
+    ``combine: mean``: the rating's own rule (``analysis.references.combine``, today's), on
+    readouts — the EXACT mean of their scores (stored on its verdict's side of each line,
+    ``units.as_number``; the unit's point unrounded), its verdict under ``rating_pass``, the
+    confidence the readouts' mean, the reason the readout's closest to the mean (the first on a
+    tie), and the block over the :func:`mixture` of their score distributions — ``headline``
+    ``calibrated`` (and ``calibrated`` the mean confidence) when every readout was calibrated
+    (the entry's ``fast.calibration.rating``, fitted on unguided readouts), ``unseen_bound`` the
+    highest. Returns :func:`rate_readout`'s keys."""
+    scores = [exact(r["score"]) for r in rated]
+    mean = sum(scores, exact(0)) / len(scores)
+    nearest = min(rated, key=lambda r: abs(exact(r["score"]) - mean))
+    confidence = int(round(sum(r["confidence"] for r in rated) / len(rated)))
+    verdict = units.judge_rating(mean, rating_pass)
+    dist = mixture([r[DIST_KEY] for r in rated])
+    block = signals(dist, verdict, None, False, rating_pass=rating_pass, method="readout",
+                    source="readout")
+    calibrated = all(r["block"]["headline"] == "calibrated" for r in rated)
+    block["headline"] = "calibrated" if calibrated else "readout"
+    block["calibrated"] = confidence if calibrated else None
+    block["unseen_bound"] = max(r["block"]["unseen_bound"] for r in rated)
+    return {
+        "score": units.as_number(mean, units.rating_lines(rating_pass)),
+        "verdict": verdict,
+        "confidence": confidence,
+        "reason": nearest["reason"],
+        "block": block,
+        "unit": units.rating_unit(mean, as_dist(dist)),
+        DIST_KEY: dist,
     }
 
 

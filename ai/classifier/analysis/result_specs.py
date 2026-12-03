@@ -223,22 +223,36 @@ UNIT_FIELD = FieldSpec(
 )
 
 # `detail.reference` — what the request's references did for one llm-answered
-# unit. Declared once here and listed in the llm type's spec only: a cv
-# criterion answered by the llm fallback returns the llm shape anyway, and no
-# other type is guided. NOT stable (each member has its own examples and
-# calls), so under `mean` it is kept only in `items[]`.
+# unit (every answer type, every mode — ZT-603 phase 7b). Declared once here and
+# listed in the llm type's spec only: a cv criterion answered by the llm fallback
+# returns the llm shape anyway, and no other type is guided. NOT stable (each
+# member has its own examples and calls), so under `mean` it is kept only in
+# `items[]`.
 REFERENCE_FIELD = FieldSpec(
     "What the request's references did for this unit: `{applied, mode, combine, "
-    "examples: [{reference_id, criterion, expected, polarity, region, call}], "
-    "calls: [{call, images, score, verdict, confidence, verdict_probability, reason, "
-    "chosen, error}], note}`",
+    "examples: [{reference_id, criterion, expected: {answer, score, verdict}, polarity, "
+    "region, call}], calls, note, calibration}` plus `escalation_calls` when an adaptive "
+    "criterion's escalation ran guided. Each example's expected answer is in its type's own "
+    "fields (`answer`), its verdict re-judged under this criterion's pass block (`polarity` "
+    "pass | marginal | fail | unjudged). `calls` — one row per guided call (a fast criterion's "
+    "readouts, or the reasoned calls): a rating's `{call, images, score, verdict, confidence, "
+    "verdict_probability, reason, chosen, error}`; a hits, label or value answer's `{call, "
+    "images, score, verdict, confidence, reason, answer, unit, chosen, error}` (`answer` / "
+    "`unit` the call's own detail.answer / detail.unit); `escalation_calls` the same rows on the "
+    "escalation model plus `examples` (indexes into `examples`). `combine` the rule the calls "
+    "combined by (the answer type's own aggregate formula); `note` why nothing applied, the "
+    "examples skipped because they do not fit, failed calls; `calibration` 'unguided' when the "
+    "answer's confidence came through a calibration fitted on unguided answers (a readout's "
+    "fast.calibration leaf, a reasoned answer's confidence.calibration headline), else null",
     "object",
-    when="the request listed `references` (applied: false when no example matched)",
+    when="the criterion has options.reference in a request listing `references` (applied: "
+         "false when no example matched)",
 )
 
-# The keys `detail.reference` always carries, for the tests and for callers.
+# The keys `detail.reference` always carries, for the tests and for callers (an adaptive
+# criterion whose escalation ran guided adds `escalation_calls`).
 REFERENCE_DETAIL_KEYS: tuple[str, ...] = (
-    "applied", "mode", "combine", "examples", "calls", "note",
+    "applied", "mode", "combine", "examples", "calls", "note", "calibration",
 )
 
 AGGREGATE_BLOCK: dict[str, str] = {

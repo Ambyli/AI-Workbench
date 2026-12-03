@@ -787,8 +787,8 @@ def _ref(rid="r0123456789ab", **record_criteria):
         "has a house": {"usable": True, "expected": {
             "answer": {"type": "rating", "score": 10}, "verdict": "PASS", "score": 10}},
         "Net 30": {"usable": False, "expected": None},
-        # Usable, but a yes / no example: it never guides a rating (ZT-603 phase 7a), so the
-        # catalogue never lists it.
+        # A yes / no example: since ZT-603 phase 7b every usable criterion guides (the
+        # criterion it fits), so the catalogue lists it in its own words.
         "has a meter": {"usable": True, "expected": {
             "answer": {"type": "label", "kind": "yesno", "label": "yes"}, "verdict": "PASS",
             "score": 10}},
@@ -800,14 +800,21 @@ def _ref(rid="r0123456789ab", **record_criteria):
     )
 
 
-def test_the_catalogue_lists_usable_rating_criteria_only():
+def test_the_catalogue_lists_every_usable_criterion():
+    """§ 7: every usable criterion, its stored answer beside its verdict and score; each line in
+    its type's words (``config.CATALOGUE_LINES``)."""
     from references.render import catalogue_entry, catalogue_text
 
     entry = catalogue_entry(_ref())
     assert entry == {
         "reference_id": "r0123456789ab", "title": "Brick house",
         "description": "A two-storey brick house.", "tags": ["houses", "brick"],
-        "criteria": [{"name": "has a house", "verdict": "PASS", "score": 10}],
+        "criteria": [
+            {"name": "has a house", "answer": {"type": "rating", "score": 10}, "verdict": "PASS",
+             "score": 10},
+            {"name": "has a meter", "answer": {"type": "label", "kind": "yesno", "label": "yes"},
+             "verdict": "PASS", "score": 10},
+        ],
     }
     text = catalogue_text([entry, {**entry, "reference_id": "rfedcba987654", "title": None,
                                    "description": None, "tags": [], "criteria": []}])
@@ -816,7 +823,7 @@ def test_the_catalogue_lists_usable_rating_criteria_only():
         "  title: Brick house",
         "  description: A two-storey brick house.",
         "  tags: houses, brick",
-        "  criteria: 'has a house' was PASS (10)",
+        "  criteria: 'has a house' was PASS (10); 'has a meter' was 'yes' (PASS)",
         "- id: rfedcba987654",
         "  criteria: (none)",
     ]

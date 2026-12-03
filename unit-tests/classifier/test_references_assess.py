@@ -402,8 +402,10 @@ def test_omitted_criteria_are_inherited_from_the_references(client, model, refs)
     assert "reference" not in _entry(job, "Net 30")["detail"]
     # Inheriting gave the guidable criterion options.reference: {} (a stored reference
     # criterion never holds one); the text criterion, which references cannot guide, none.
+    # request.criteria keeps it as validated — combine null (resolved per answer type, ZT-603
+    # phase 7b) — and options_used the resolved rule.
     roof, net = job["result"]["request"]["criteria"]
-    assert roof["options"]["reference"] == {"criterion": None, "combine": "any", "boxes": None}
+    assert roof["options"]["reference"] == {"criterion": None, "combine": None, "boxes": None}
     assert "reference" not in net["options"]
     assert _entry(job, "a roof")["options_used"]["reference"] == {
         "criterion": "a roof", "combine": "any", "boxes": None}
@@ -605,8 +607,9 @@ def test_one_example_is_a_two_image_call(client, model, refs):
     assert ref["applied"] is True and ref["mode"] == "explicit" and ref["combine"] == "any"
     assert ref["examples"] == [{
         "reference_id": refs["pass"], "criterion": HOUSE,
-        "expected": {"score": 10, "verdict": "PASS"}, "polarity": "pass",
-        "region": "caller", "call": 0,
+        # The stored answer in its type's own fields beside the score (ZT-603 phase 7b).
+        "expected": {"answer": {"type": "rating", "score": 10}, "score": 10, "verdict": "PASS"},
+        "polarity": "pass", "region": "caller", "call": 0,
     }]
     assert ref["calls"][0]["images"] == 2 and ref["calls"][0]["chosen"] is True
     assert ref["note"] is None
@@ -1401,7 +1404,7 @@ def test_references_that_would_guide_nothing_are_refused(references):
     criteria = [
         _house(),
         {"name": "a barn", "options": {"hint": "presence", "reference": False}},
-        {"name": "a count", "options": {"answer": {"type": "hits"}}},     # cannot be guided
+        {"name": "a count", "options": {"answer": {"type": "hits"}}},     # no block: unguided
         {"name": "a quick one", "options": {"model": "qwen3.8-solo", "mode": "fast"}},
         {"name": "Net 30", "type": "text"},
     ]
@@ -1463,29 +1466,38 @@ def test_inheriting_only_unguidable_criteria_is_refused(client, model):
 
 
 # ---------------------------------------------------------------------------
-# ZT-603 phase 7a: a reference stores every answer type; a rating is guided by
-# rating examples only
+# ZT-603 phase 7a: a reference stores every answer type; 7b: an example guides
+# only a criterion it fits — a rating is guided by rating examples only
 # ---------------------------------------------------------------------------
 
 
 def test_a_stored_typed_example_never_guides_a_rating(client, model):
     """A reference may hold a yes / no example (stored, usable) under a rating criterion's
-    name: the rating is scored unguided — no example, one image, the no-example note — and an
-    explicit ``options.reference.criterion`` naming it is a 400."""
+    name: it does not fit the rating, so the rating is scored unguided — no example, one
+    image, the no-example note naming the skipped example (``references.criteria[name]
+    .skipped`` lists it) — and an explicit ``options.reference.criterion`` naming it is a 400
+    saying why it does not fit."""
+    from config import REFERENCE_CRITERION_UNFIT, REFERENCE_UNFIT_TYPE
     rid = _reference(client, criteria=[{"name": HOUSE, "type": "llm", "options": {
         "answer": {"type": "label", "kind": "yesno"}}}], regions=[])
     entry = client.get(f"/references/{rid}").json()["record"]["criteria"][HOUSE]
     assert entry["usable"] is True
     assert entry["expected"]["answer"] == {"type": "label", "kind": "yesno", "label": "yes"}
 
+    why = REFERENCE_UNFIT_TYPE.format(theirs="a label yesno", ours="a rating")
     job = _assess(client, {"criteria": [_guided()], "references": [rid]})
     reference = _entry(job)["detail"]["reference"]
     assert reference["applied"] is False
-    assert reference["note"] == f"no listed reference has a usable criterion named {HOUSE!r}"
+    assert reference["note"] == (
+        f"no listed reference has a usable criterion named {HOUSE!r}; skipped 1 example(s) that "
+        f"do not fit this criterion: {rid} {HOUSE!r} ({why})")
     assert [FakeModel.images(p) for p in model.scoring()] == [1]
     assert job["result"]["references"]["criteria"][HOUSE]["examples"] == []
+    assert job["result"]["references"]["criteria"][HOUSE]["skipped"] == [
+        {"reference_id": rid, "criterion": HOUSE, "why": why}]
 
     detail = _refuse(client, {"criteria": [_house(reference={"criterion": HOUSE})],
                               "references": [rid]})
-    assert "is not a usable criterion" in detail
+    assert detail == REFERENCE_CRITERION_UNFIT.format(
+        name=HOUSE, value=HOUSE, reference_id=rid, criterion=HOUSE, why=why)
     assert client.delete(f"/references/{rid}").status_code == 204

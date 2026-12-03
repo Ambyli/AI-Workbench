@@ -507,7 +507,6 @@ from llm import confidence as llm_confidence  # noqa: E402
 from llm import usage as llm_usage  # noqa: E402
 from config import (  # noqa: E402
     BOX_ASK_NO_ANSWER,
-    BOX_MODE_FAST_GUIDED,
     BOX_MODES,
     BOX_REFINE_NO_ANSWER,
     CALIBRATION_TEMPERATURE_GRID,
@@ -590,27 +589,6 @@ def _model(model_id: str | None, box_mode: str = DEFAULT_BOX_MODE) -> ModelSpec:
         )
     return spec
 
-
-def _box_mode_refusal(args) -> str | None:
-    """``--box-mode fast`` shows the loop no examples (BOX_MODE_FAST_GUIDED):
-    every examples flag given and any ``--configs`` value but ``off`` is
-    refused, the flags named. None when nothing is refused."""
-    if getattr(args, "box_mode", DEFAULT_BOX_MODE) != "fast":
-        return None
-    sent: list[str] = []
-    configs = [c.strip() for c in (args.configs or "off").split(",") if c.strip()]
-    guided = [c for c in configs if c != "off"]
-    if guided:
-        sent.append(f"--configs {','.join(guided)}")
-    for flag, value in (("--reference-image", args.reference_image),
-                        ("--references", args.references),
-                        ("--references-from-truth", args.references_from_truth),
-                        ("--fail-from-decoys", args.fail_from_decoys)):
-        if value:
-            sent.append(flag)
-    if not sent:
-        return None
-    return "--box-mode fast: " + BOX_MODE_FAST_GUIDED.format(sent=" and ".join(sent))
 
 # The image suffixes scanned for and the per-fixture default criteria live in
 # config.py § Grounding experiment, next to every other classifier constant.
@@ -1377,12 +1355,9 @@ async def run(args) -> dict:
     box_mode = args.box_mode
     if box_mode not in BOX_MODES:
         raise SystemExit(f"--box-mode: {box_mode!r}; choose from {', '.join(BOX_MODES)}")
-    refused = _box_mode_refusal(args)
-    if refused:
-        raise SystemExit(refused)
     spec = _model(args.model, box_mode)
     if args.configs is None:
-        args.configs = "off" if box_mode == "fast" else ",".join(CONFIGS)
+        args.configs = ",".join(CONFIGS)
     configs = [c.strip() for c in args.configs.split(",") if c.strip()]
     unknown = [c for c in configs if c not in CONFIGS]
     if unknown or not configs:
@@ -2898,13 +2873,13 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--configs", default=None,
         help="which calls see the examples, comma-separated: "
-             f"{', '.join(CONFIGS)} (default: all five; off under --box-mode fast)",
+             f"{', '.join(CONFIGS)} (default: all five, in either --box-mode)",
     )
     parser.add_argument(
         "--box-mode", choices=BOX_MODES, default=DEFAULT_BOX_MODE,
         help="the loop's own mode (options.boxes.mode): reasoned (default), or fast — "
-             "reasoning off on --model, which needs a fast block in models.yaml; fast shows "
-             "the loop no examples (only --configs off)",
+             "reasoning off on --model, which needs a fast block in models.yaml; either is "
+             "shown the examples per --configs",
     )
     parser.add_argument(
         "--gate", nargs=2, default=None, metavar=("REASONED", "FAST"),
@@ -3005,9 +2980,6 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--max-rate-loss is a rate difference, 0 to under 1")
         raise SystemExit(run_gate(args.gate[0], args.gate[1], max_rate_loss=delta,
                                   context=args.context))
-    refused = _box_mode_refusal(args)
-    if refused:
-        parser.error(refused)
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     if not 0.0 <= args.verify_min_span <= 1.0:

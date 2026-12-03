@@ -30,14 +30,16 @@ is refused on the POST:
     ReferenceResolutionError  carries the HTTP status (400 / 409) and the
                           message; ``api.assess`` turns it into the response.
 
-The store-checked rules (the static ones are on ``api.schemas.AssessRequest``):
+The store-checked rules (the static ones are on ``api.schemas.CriteriaRequest``, the base of
+both request models):
 
   * an unknown id — 400, naming every unknown id at once;
   * a reference that is not ``ready`` — 409;
   * ``criteria`` omitted: the references' criteria are inherited, merged by
     name in list order; one name with a different type / options / weight /
     score / depends_on / key in two references is a 400 naming both, and the
-    merged list goes back through ``AssessRequest`` (every request rule
+    merged list goes back through the request's own model — ``AssessRequest``,
+    or ``AssessValidateRequest`` on POST /assess/validate (every request rule
     re-runs);
   * ``auto`` with ``criteria`` omitted — 400 (there is nothing to match on);
   * an explicit ``options.reference.criterion`` that no listed reference has —
@@ -82,19 +84,21 @@ inherited as it was sent — a fast or adaptive one, or a typed answer, runs so,
 guided by the references' examples that fit it.
 
 Process flow position: called by ``api.assess`` between validating the
-request and checking its documents. Imports the store and the request
-models; never ``analysis`` or ``llm``.
+request and checking its documents — and by its dry run, POST /assess/validate,
+on the same request without documents (``api.schemas.CriteriaRequest``, the
+base of both request models). Imports the store and the request models; never
+``analysis`` or ``llm``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Generic, Optional
 
 from pydantic import ValidationError
 
 from api.criterion_options import example_verdict, identity
-from api.schemas import AssessRequest, CriterionInput, validation_message
+from api.schemas import CriteriaRequest, CriterionInput, RequestT, validation_message
 from config import (
     REFERENCE_AUTO_POOL_MAX,
     REFERENCE_CRITERION_UNFIT,
@@ -115,10 +119,11 @@ class ReferenceResolutionError(Exception):
 
 
 @dataclass
-class Resolved:
-    """What the submit decided: the request to run, and the worker's plan."""
+class Resolved(Generic[RequestT]):
+    """What the submit decided: the request to run (the caller's own model — an /assess
+    request, or the dry run's), and the worker's plan."""
 
-    request: AssessRequest
+    request: RequestT
     plan: Optional[dict[str, Any]]
     reference_ids: list[str]
 
@@ -137,7 +142,7 @@ def polarity_of(verdict: Any) -> str:
     return {"PASS": "pass", "FAIL": "fail"}.get(verdict, "marginal")
 
 
-def _targets(request: AssessRequest) -> list[tuple[CriterionInput, str, str, dict[str, Any]]]:
+def _targets(request: CriteriaRequest) -> list[tuple[CriterionInput, str, str, dict[str, Any]]]:
     """``(criterion, matched_by, value, its resolved answer)`` for every request criterion that
     uses references — what a reference criterion is matched (``match_target``) and fitted
     (``references.model.fit``) against."""
@@ -145,7 +150,7 @@ def _targets(request: AssessRequest) -> list[tuple[CriterionInput, str, str, dic
             for c in request.criteria if c.uses_references()]
 
 
-def _verdict_for(request: AssessRequest):
+def _verdict_for(request: CriteriaRequest):
     """``(reference criterion name, its record entry) -> the verdict its catalogue line shows``:
     re-judged under the first request criterion that matches it (``match_target`` /
     ``_matches``: by key, else name) AND that it fits (``api.criterion_options.example_verdict``)
@@ -217,13 +222,15 @@ def _same(a: CriterionInput, b: CriterionInput) -> bool:
     )
 
 
-def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
+def _inherit(request: RequestT, refs: list[Reference]) -> RequestT:
     """The request with the references' criteria, merged by name — each one
     references can guide (``guided_by_llm``) with ``options.reference: {}`` added,
     since a criterion is guided only with the block and a stored reference
     criterion never holds one — every mode and answer type the model answers. The
     rest (text, detector, an OpenCV-answered cv) stay unguided; when none can be
-    guided the rebuilt request fails as ``config.REFERENCES_UNUSED``."""
+    guided the rebuilt request fails as ``config.REFERENCES_UNUSED``. The rebuilt request is
+    the caller's own model (``type(request)``) and keeps what that model says a rebuild keeps
+    (``inherited_fields``: an /assess request its documents, the dry run nothing)."""
     merged: dict[str, tuple[CriterionInput, str]] = {}
     for ref in refs:
         for name, entry in ((ref.record or {}).get("criteria") or {}).items():
@@ -245,17 +252,14 @@ def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
         if c.guided_by_llm() and dump["options"].get("reference") is None:
             dump["options"]["reference"] = {}
         criteria.append(dump)
-    body = {
-        "documents": [d.model_dump() for d in request.documents or []],
-        "criteria": criteria,
-        "references": request.reference_ids(),
-    }
+    body: dict[str, Any] = request.inherited_fields()
+    body.update(criteria=criteria, references=request.reference_ids())
     # The job's model rides through the rebuild (only when sent, so an
     # inherited request without one stays "default").
     if request.model is not None:
         body["model"] = request.model
     try:
-        return AssessRequest.model_validate(body)
+        return type(request).model_validate(body)
     except ValidationError as exc:
         raise ReferenceResolutionError(
             400, f"the criteria inherited from the references are not a valid request: "
@@ -314,7 +318,7 @@ def _examples_for(
 
 
 async def auto_pool(
-    request: AssessRequest, registry: ReferenceRegistry
+    request: CriteriaRequest, registry: ReferenceRegistry
 ) -> tuple[list[Reference], bool]:
     """The ``auto`` pool, fixed at submit: ``(references, truncated)``. A
     reference joins when one of its usable criteria is what some criterion that
@@ -343,8 +347,8 @@ async def auto_pool(
 
 
 async def resolve_references(
-    request: AssessRequest, registry: ReferenceRegistry
-) -> Resolved:
+    request: RequestT, registry: ReferenceRegistry
+) -> Resolved[RequestT]:
     """Validate ``request.references`` against the store and build the plan.
 
     Raises:

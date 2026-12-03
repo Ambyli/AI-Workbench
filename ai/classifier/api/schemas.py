@@ -17,6 +17,16 @@ caller and a multipart caller can never be treated differently:
                 same JSON array. ``api.assess`` turns each upload into a
                 base64 DocumentInput and validates the SAME AssessRequest.
 
+  POST /assess/validate — the dry run: /assess's JSON body without its documents
+    AssessValidateRequest
+      └── criteria, references, model — the same three fields
+
+    Every rule on the criteria, the references and the model lives ONCE, on
+    ``CriteriaRequest``, the base both request models share (its fields are
+    declared once each, as ``RequestCriteria`` / ``RequestReferences`` /
+    ``RequestModel``); AssessRequest adds the documents and their one rule
+    (``_documents_rule``), which runs first, where it always ran.
+
 A criterion's top level is only what every type shares — ``name``, ``type``,
 ``weight``, ``depends_on``, ``score`` (whether it counts toward the overall
 weighted score and verdict — nothing else; ``analysis.weighting`` is its one
@@ -69,7 +79,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, TypeVar, Union
 
 from pydantic import (
     BaseModel,
@@ -520,49 +530,47 @@ class AutoReferences(BaseModel):
         return out
 
 
-class AssessRequest(BaseModel):
-    """The whole /assess request — JSON and multipart both land here.
+# The three fields /assess and its dry run (POST /assess/validate) share, each declared ONCE —
+# an Annotated type (a default stays outside it: pydantic's rule), so the two request models
+# cannot describe or bound them differently.
+RequestCriteria = Annotated[list[CriterionInput], Field(
+    default_factory=lambda: [CriterionInput.model_validate(c) for c in DEFAULT_CRITERIA],
+    min_length=1,
+    description=(
+        "What to evaluate. Omitted: the criteria of the listed `references`, "
+        "merged by name — or, without references, the four default quality criteria."
+    ),
+)]
+RequestReferences = Annotated[
+    Optional[Union[list[str], Literal["auto"], AutoReferences]],
+    Field(description=REFERENCES_FIELD_DESCRIPTION),
+]
+RequestModel = Annotated[Optional[str], Field(
+    min_length=1,
+    max_length=64,
+    description=(
+        "The job's model — a registry id from GET /models. Used by every llm "
+        "criterion (and cv llm fallback) without its own options.model, and by "
+        "the references \"auto\" selection call. Omitted: the registry default."
+    ),
+)]
 
-    After validation ``documents`` is ALWAYS the list and ``document`` is
-    None: the single-document shorthand is normalised into a one-item list,
-    so nothing downstream has two shapes to handle.
-    """
+
+class CriteriaRequest(BaseModel):
+    """Every rule on a request's ``criteria``, ``references`` and ``model`` — the base of
+    ``AssessRequest`` (POST /assess) and ``AssessValidateRequest`` (POST /assess/validate, its
+    dry run), which declare the fields (``RequestCriteria`` / ``RequestReferences`` /
+    ``RequestModel``) and so can never accept different criteria.
+
+    It holds no field of its own (a base's fields would come first, and the order a request's
+    errors are listed in is its fields'), only the validators, in the order they always ran:
+    a request-level ``mode`` (before), the ``model`` id and the ``references`` shape (field),
+    then — after — the subclass's ``_documents_rule`` (AssessRequest's documents; nothing on the
+    dry run), the cross-criterion rules, the static reference rules and the model rules. An
+    after-validator stops at its first refusal, so each request gets ONE message, the same one
+    on both routes."""
 
     model_config = ConfigDict(extra="forbid")
-
-    documents: Optional[list[DocumentInput]] = Field(
-        default=None,
-        min_length=1,
-        description=(
-            "The documents, in order. Every page of every document is one item; "
-            "the total is capped at CLASSIFIER_MAX_ITEMS."
-        ),
-    )
-    document: Optional[DocumentInput] = Field(
-        default=None,
-        description="Shorthand for a one-item 'documents' list. Not with 'documents'.",
-    )
-    criteria: list[CriterionInput] = Field(
-        default_factory=lambda: [CriterionInput.model_validate(c) for c in DEFAULT_CRITERIA],
-        min_length=1,
-        description=(
-            "What to evaluate. Omitted: the criteria of the listed `references`, "
-            "merged by name — or, without references, the four default quality criteria."
-        ),
-    )
-    references: Optional[Union[list[str], Literal["auto"], AutoReferences]] = Field(
-        default=None, description=REFERENCES_FIELD_DESCRIPTION,
-    )
-    model: Optional[str] = Field(
-        default=None,
-        min_length=1,
-        max_length=64,
-        description=(
-            "The job's model — a registry id from GET /models. Used by every llm "
-            "criterion (and cv llm fallback) without its own options.model, and by "
-            "the references \"auto\" selection call. Omitted: the registry default."
-        ),
-    )
 
     @model_validator(mode="before")
     @classmethod
@@ -572,7 +580,7 @@ class AssessRequest(BaseModel):
             raise ValueError(MODE_NOT_REQUEST_LEVEL)
         return data
 
-    @field_validator("model")
+    @field_validator("model", check_fields=False)
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
         return check_model_id(value)
@@ -589,7 +597,7 @@ class AssessRequest(BaseModel):
     def auto_references(self) -> Optional[AutoReferences]:
         return self.references if isinstance(self.references, AutoReferences) else None
 
-    @field_validator("references", mode="after")
+    @field_validator("references", mode="after", check_fields=False)
     @classmethod
     def _reference_shape(cls, value: Any) -> Any:
         if value is None:
@@ -613,27 +621,29 @@ class AssessRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _one_document_list(self) -> "AssessRequest":
-        if self.document is not None and self.documents is not None:
-            raise ValueError(
-                "send either 'document' (one) or 'documents' (a list), not both"
-            )
-        if self.document is None and self.documents is None:
-            raise ValueError(
-                "no document: send 'documents' (a list of {type, data}) or 'document'"
-            )
-        if self.document is not None:
-            self.documents = [self.document]
-            self.document = None
+    def _documents(self) -> "CriteriaRequest":
+        self._documents_rule()
         return self
 
+    def _documents_rule(self) -> None:
+        """The request's documents — none on the dry run (AssessValidateRequest has no
+        ``documents`` field: one sent is pydantic's unknown-key 400); AssessRequest's override
+        normalises them. Called by the FIRST after-validator, where it always ran."""
+
+    def inherited_fields(self) -> dict[str, Any]:
+        """What a rebuild of this request keeps beside ``criteria``, ``references`` and
+        ``model`` when its criteria are inherited from the listed references
+        (``references.resolve._inherit``): nothing on the dry run; AssessRequest's override,
+        its documents."""
+        return {}
+
     @model_validator(mode="after")
-    def _cross_criterion_rules(self) -> "AssessRequest":
+    def _cross_criterion_rules(self) -> "CriteriaRequest":
         check_criteria_rules(self.criteria)
         return self
 
     @model_validator(mode="after")
-    def _reference_rules(self) -> "AssessRequest":
+    def _reference_rules(self) -> "CriteriaRequest":
         """The reference rules that need no store lookup (``references.resolve``
         does the rest, at submit): ``options.reference`` needs ``references``, and
         ``references`` with ``criteria`` needs a criterion that uses them
@@ -653,7 +663,7 @@ class AssessRequest(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _model_rules(self) -> "AssessRequest":
+    def _model_rules(self) -> "CriteriaRequest":
         check_model_rules(
             self.criteria,
             self.model,
@@ -661,6 +671,64 @@ class AssessRequest(BaseModel):
             auto=self.auto_references() is not None,
         )
         return self
+
+
+# Either request model, kept by what takes one and gives it back (references.resolve._inherit,
+# resolve_references' Resolved, api.assess._resolve): an AssessRequest in, an AssessRequest out.
+RequestT = TypeVar("RequestT", bound=CriteriaRequest)
+
+
+class AssessRequest(CriteriaRequest):
+    """The whole /assess request — JSON and multipart both land here.
+
+    After validation ``documents`` is ALWAYS the list and ``document`` is
+    None: the single-document shorthand is normalised into a one-item list,
+    so nothing downstream has two shapes to handle.
+    """
+
+    documents: Optional[list[DocumentInput]] = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "The documents, in order. Every page of every document is one item; "
+            "the total is capped at CLASSIFIER_MAX_ITEMS."
+        ),
+    )
+    document: Optional[DocumentInput] = Field(
+        default=None,
+        description="Shorthand for a one-item 'documents' list. Not with 'documents'.",
+    )
+    criteria: RequestCriteria
+    references: RequestReferences = None
+    model: RequestModel = None
+
+    def _documents_rule(self) -> None:
+        if self.document is not None and self.documents is not None:
+            raise ValueError(
+                "send either 'document' (one) or 'documents' (a list), not both"
+            )
+        if self.document is None and self.documents is None:
+            raise ValueError(
+                "no document: send 'documents' (a list of {type, data}) or 'document'"
+            )
+        if self.document is not None:
+            self.documents = [self.document]
+            self.document = None
+
+    def inherited_fields(self) -> dict[str, Any]:
+        return {"documents": [d.model_dump() for d in self.documents or []]}
+
+
+class AssessValidateRequest(CriteriaRequest):
+    """POST /assess/validate — /assess's JSON body without its documents: ``criteria``,
+    ``references`` and ``model``, each exactly as /assess takes it (``documents`` or
+    ``document`` is an unknown key). Every rule /assess applies to them is checked —
+    ``criteria`` omitted means the default criteria, or with explicit ``references`` theirs —
+    and nothing is queued and no model is called."""
+
+    criteria: RequestCriteria
+    references: RequestReferences = None
+    model: RequestModel = None
 
 
 def check_criteria_rules(criteria: list[CriterionInput]) -> None:

@@ -177,6 +177,26 @@ HITS_CAP_ENV: str = "CLASSIFIER_HITS_CAP"
 HITS_CAP: int = max(1, int(os.environ.get(HITS_CAP_ENV, "1000")))
 
 # ---------------------------------------------------------------------------
+# POST /assess/validate — /assess's dry run (api/assess.py)
+# ---------------------------------------------------------------------------
+# The same submit checks /assess runs on its criteria, references and model, through the same
+# code (api/assess.py), with no document, no job, no queue slot and no model call. Its 400s
+# and 409s are /assess's own, word for word; these two are the dry run's own, about its body
+# (it takes /assess's JSON body without the documents, and JSON only).
+#
+# 415: a Content-Type that is not JSON (an empty one is read as JSON, as on /assess);
+# {content_type} filled in.
+VALIDATE_JSON_ONLY: str = (
+    "Unsupported Content-Type {content_type!r}: POST /assess/validate takes application/json "
+    "only — /assess's JSON body without its documents"
+)
+# 400: a body that is JSON but not an object (/assess's own sentence names its documents).
+VALIDATE_BODY_NOT_OBJECT: str = (
+    "Request body must be a JSON object with 'criteria' (and, as on /assess, optionally "
+    "'references' and 'model') — /assess's JSON body without its documents"
+)
+
+# ---------------------------------------------------------------------------
 # Document loading + OCR
 # ---------------------------------------------------------------------------
 # The classifier accepts JPEG/PNG/HEIC/HEIF/AVIF photos, PDF, SVG, plain text,
@@ -3461,8 +3481,9 @@ REFERENCE_FIELD_DESCRIPTION: str = (
     "object for settings; absent or false = not guided. Only with `references` on the "
     "request — see GET /criterion-types `reference`."
 )
-# The request's `references` field (api/schemas.py AssessRequest.references; the generated
-# POST /assess request schema).
+# The request's `references` field (api/schemas.py RequestReferences, on AssessRequest and the
+# dry run's AssessValidateRequest; the generated POST /assess and /assess/validate request
+# schemas).
 REFERENCES_FIELD_DESCRIPTION: str = (
     "Stored worked examples (POST /references) to show the vision model beside each "
     "criterion that has options.reference (a criterion is guided only with it): a list of "
@@ -3480,7 +3501,7 @@ REFERENCE_GUIDED_ONLY_WITH: str = (
     "settings); absent or false = not guided — a request listing references with no such "
     "criterion is a 400"
 )
-# 400 (api/schemas.py AssessRequest._reference_rules): references listed, and
+# 400 (api/schemas.py CriteriaRequest._reference_rules): references listed, and
 # no criterion of the request has options.reference.
 REFERENCES_UNUSED: str = (
     "the request lists references, and no criterion has options.reference, so they would "

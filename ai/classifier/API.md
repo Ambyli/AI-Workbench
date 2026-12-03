@@ -358,12 +358,15 @@ ai/classifier/
     detail.py          detail.unit and aggregate.units: report, report_for, handed_up —
                        UNIT_DETAIL; attach (the one writer of detail.unit)
   api/                 the HTTP layer
-    schemas.py         AssessRequest (a documents list), DocumentInput, CriterionInput + the cross-criterion rules
+    schemas.py         AssessRequest (a documents list) and AssessValidateRequest (the dry run's, no
+                       documents) on their shared base CriteriaRequest (every rule on the criteria,
+                       references and model), DocumentInput, CriterionInput + the cross-criterion rules
     criterion_options.py  LLMOptions / TextOptions / CVOptions / DetectorOptions: defaults, caps,
                        options.aggregate and its defaults table; ReferenceOptions (options.reference);
                        the box loop's per-criterion settings resolved against the service
                        defaults (box_loop_settings — the one place the service reads those env vars)
-    assess.py          POST /assess — JSON or multipart, one model, the submit-time checks and the item cap
+    assess.py          POST /assess — JSON or multipart, one model, the submit-time checks and the item cap;
+                       POST /assess/validate, its dry run — the same checks but the documents', no job
     introspection.py   GET /models, /criterion-types, /hints, /answer-types, /cv-detectors,
                        /document-kinds, /health
     artifacts.py       the four /jobs/{id}/artifacts routes and the lazy layer renderer
@@ -1545,6 +1548,29 @@ references — unaffected):
 criterion, and a SENT `reference.boxes` step under `boxes.mode: "fast"`, are
 400s again.
 
+**`POST /assess/validate` — the dry run** (ships with ZT-603 phase 7b, in the
+same build — [§ `POST /assess/validate`](#post-assessvalidate)). Code only: no
+env var, no `models.yaml` change, no payload-schema change (it queues nothing;
+7b's drain above covers this deploy), no LiteLLM change (the `/v1/classifier`
+pass-through already forwards the subpath — `include_subpath: true`, `POST`,
+`auth: true`) and no edge change. Every other route answers byte for byte as
+before (`AssessRequest`'s rules moved onto the shared base `CriteriaRequest`,
+in their order; its JSON schema and the OpenAPI page are unchanged). Confirm
+after `make up classifier`:
+
+```bash
+curl -s http://localhost:4001/v1/classifier/assess/validate \
+  -H "Authorization: Bearer sk-1234" -H "Content-Type: application/json" \
+  -d '{"criteria": [{"name": "x", "options": {"model": "qwen3.8-solo", "mode": "fast",
+       "answer": {"type": "label", "kind": "yesno"}}}]}'
+# → {"model": "muse-glimmer", "criteria": [{"name": "x", "model": "qwen3.8-solo", …,
+#    "readout": {"kind": "letters", "symbols": ["A", "B"]}}], "references": null}
+```
+
+For callers it is a new route only: an older build answers it 404, so the
+Operations Assistant calls it once this build is live. **Rolling BACK** with
+7b removes it (404 again); nothing is stored.
+
 ---
 
 ## Documents
@@ -2116,6 +2142,12 @@ come from the **aggregated** criterion results (`analysis/weighting.py`):
 One request, accepted two ways, parsed into ONE pydantic model
 (`api.schemas.AssessRequest`) — so a JSON caller and a multipart caller can
 never be treated differently.
+
+To check a request WITHOUT submitting it — its criteria, references and model,
+every rule below, with no document, no job and no model call — send the same
+JSON body without its documents to
+[`POST /assess/validate`](#post-assessvalidate): a 200 says what `/assess`
+would run, a refusal is `/assess`'s own 400 / 409, byte for byte.
 
 **JSON** (`Content-Type: application/json`):
 
@@ -7985,6 +8017,10 @@ per page. See [§ References](#references).
 off — per criterion, on a model with `supports.fast`. See
 [§ Fast mode](#fast-mode--a-one-token-readout).
 
+**Check first:** [`POST /assess/validate`](#post-assessvalidate) runs every
+check below that needs no document — the same code, the same 400s — without
+a job.
+
 **Errors** — all at submit, nothing queued: **400** for every rule in
 [§ Validation](#criterioninput), an empty file or `text` field, invalid
 base64, a blocked URL, a body that is not a JSON object, both or neither of
@@ -8008,6 +8044,166 @@ upscales small pages itself, the vision model takes any size, and the
 working-image step only shrinks. It was a hard-coded 100 × 100, which refused a
 crop of one text line submitted as its own document (what `regions_report.py
 --pipeline utility-bill` does in stage 3).
+
+---
+
+### `POST /assess/validate`
+
+Check a request exactly as `POST /assess` checks it at submit — without its
+documents and without a job. It is the dry run a caller makes when it SAVES its
+criteria (the Operations Assistant's criteria editor): the classifier's own
+verdict on them, so the caller never copies a rule (the fast / adaptive label
+readout's letter, digit and code collisions, a hits answer's prefill need, a
+reference's fit rule, what each model can do …). It analyses nothing.
+**Returns** `200` with what `/assess` would run.
+
+**Request** — `POST /assess`'s JSON body without its documents
+(`api.schemas.AssessValidateRequest`): `criteria`, `references`, `model`, each
+exactly as [§ Request](#request) describes it — `criteria` omitted means the
+four default quality criteria, or with explicit `references` the references'
+own ([inherited](#inheritance-auto-and-optionsreference)), as on `/assess`. A
+`documents` or `document` key is an unknown key (*Invalid request: documents:
+Extra inputs are not permitted*). JSON only: any other Content-Type is a
+**415** (*Unsupported Content-Type 'multipart/form-data; …': POST
+/assess/validate takes application/json only — /assess's JSON body without its
+documents*); none at all is read as JSON, as on `/assess`.
+
+```bash
+curl http://localhost:4001/v1/classifier/assess/validate \
+  -H "Authorization: Bearer sk-1234" -H "Content-Type: application/json" \
+  -d '{"model": "qwen3.8-solo",
+       "criteria": [
+         {"name": "This document is an electric utility bill",
+          "options": {"mode": "fast", "answer": {"type": "label", "kind": "yesno"}}},
+         {"name": "How many meters are listed?",
+          "options": {"mode": "fast", "answer": {"type": "hits", "up_to": 9}}},
+         {"name": "Net 30", "type": "text"}]}'
+```
+
+**What it checks** — every submit check that needs no document, through the
+same code as `/assess` and in the same order (`api/assess.py`: `_json_object`,
+`_validate` — whose rules are `api.schemas.CriteriaRequest`'s, the one base
+`AssessRequest` and `AssessValidateRequest` share — `_resolve`,
+`_check_detector`):
+
+* the request — a request-level `mode`, the job `model`, the `criteria` list
+  (unique names, `depends_on` targets with a verdict, no cycles), every
+  criterion's options and caps ([§ `CriterionInput`](#criterioninput),
+  [§ Answers](#answers--optionsanswer)), text patterns, and the static
+  reference rules (`options.reference` without `references`, `references`
+  that guide no criterion, the ids' shape);
+* the model rules on each criterion's EFFECTIVE model (`options.model`, else
+  `model`, else the registry default): vision for `boxes` and references, a
+  `fast` block for `fast` / `adaptive` and for `boxes.mode: "fast"`, the label
+  readout scheme and the hits path on that model (`llm.answers.readout_scheme`
+  / `hits_scheme`), an available escalation model for `adaptive` (one that
+  carries an example when the criterion is guided);
+* the references, against the store — an unknown id (400), one not ready
+  (409), inherited criteria merged and re-validated, an explicit
+  `options.reference.criterion` that no listed reference has or that names one
+  that does not fit (400), the per-criterion example cap, the `auto` pool;
+* the detector rule — a `detector` criterion, or a `cv` name falling back to
+  the detector, while `DETECTOR_URL` is unset.
+
+**What it does NOT check** — anything that needs the documents: the item cap
+(`CLASSIFIER_MAX_ITEMS`), each document's kind and page count (an unsupported
+kind), a URL fetch (the SSRF guard, a 502), SVG `<image>` links, and a
+text-only model (or an adaptive criterion's text-only escalation model) on a
+photo with no OCR. A 200 says the criteria, references and models are
+accepted; `/assess` may still refuse a given document.
+
+**Cost** — no job, no payload and no queue slot: it never asks the queue
+(`check_room` / `admit`), so a full queue does not refuse it (never a 429) and
+it never counts toward `CLASSIFIER_QUEUE_LIMIT`; no model call; no network. It
+reads the RUNNING container's registry (the deployed `models.yaml`, what
+`GET /models` reports) and the reference store (each listed id; `auto` lists
+the ready references).
+
+**Returns** `200`:
+
+```json
+{
+  "model": "qwen3.8-solo",
+  "criteria": [
+    {"name": "This document is an electric utility bill", "model": "qwen3.8-solo",
+     "options_used": {"boxes": null, "ocr": "auto", "aggregate": {"pages": "worst", "documents": "worst"},
+                      "mode": "fast",
+                      "answer": {"type": "label", "kind": "yesno", "yes_means": null, "no_means": null,
+                                 "pass": {"labels": ["yes"]}, "debias": false}},
+     "readout": {"kind": "letters", "symbols": ["A", "B"]}},
+    {"name": "How many meters are listed?", "model": "qwen3.8-solo",
+     "options_used": {"boxes": null, "ocr": "auto", "aggregate": {"pages": "sum", "documents": "sum"},
+                      "mode": "fast", "answer": {"type": "hits", "pass": {"min": 1}, "up_to": 9}},
+     "readout": {"kind": "number", "cap": 9, "need": 9}},
+    {"name": "Net 30", "model": null,
+     "options_used": {"pattern": "Net 30", "match": "contains", "case_sensitive": false,
+                      "fuzzy_threshold": 0.85, "ocr": "auto", "scope": "page",
+                      "aggregate": {"pages": "sum", "documents": "sum"},
+                      "answer": {"type": "hits", "pass": {"min": 1}, "up_to": null}},
+     "readout": null}
+  ],
+  "references": null
+}
+```
+
+* `model` — the request's effective model: its `model`, else the registry
+  default (the job result's `request.model`).
+* `criteria[]` — every criterion `/assess` would run, in order (the inherited
+  ones when `criteria` was omitted): its `name`; `model`, its effective model —
+  null when no model answers it (`text`, `detector`, a `cv` name an OpenCV
+  detector answers); `options_used`, exactly what the job's result echoes for it
+  (`per_criterion_scores[<name>].options_used`: every default filled in, the
+  answer resolved); and `readout`, how a `fast` / `adaptive` criterion reads its
+  answer on that model — the scheme the run computes with the same functions —
+  null for a reasoned criterion (a fast BOX loop included: it is not the
+  scoring's readout) and for one no model answers:
+
+| Answer | `readout` | |
+|---|---|---|
+| rating | `{"kind": "digits", "symbols": ["0", …, "9"]}` | score = digit + 1 |
+| label | `{"kind": "letters", "symbols": ["A", "B", …]}` | one symbol per label, in label order — the entry's `fast.alphabet` |
+| label, one of them a readout letter (`"A"`) | `{"kind": "digits", "symbols": ["0", "1", …]}` | at most 10 labels |
+| label, more than the entry's `label_cap` | `{"kind": "codes", "symbols": ["10", …, "69"], "code_lo": 10, "code_hi": 69}` | 2-3 digit codes |
+| hits, an entry without `fast.prefill` | `{"kind": "digit", "cap": 9, "need": 9}` | one digit, 9 = "9 or more" (`up_to` 9 or less) |
+| hits, an entry with `fast.prefill` | `{"kind": "number", "cap": 9, "need": 9}` | the number written out; `cap` / `need` = the `up_to`, null = every count exactly |
+| value | `{"kind": "written", "max_tokens": 64}` | written out, greedy (`VALUE_FAST_MAX_TOKENS`) |
+
+* `references` — null without `references`; else the plan as the job's result
+  `references` block shows it at submit (`analysis.references.JobReferences.summary`):
+  `mode` (`explicit` | `auto`), `requested`, `pool` (auto: the ready references
+  a page's selection may pick from; null for ids), `pool_truncated`,
+  `inherited`, and `criteria` — per criterion with `options.reference`:
+  `{matched, matched_by, combine, examples: [{reference_id, criterion, polarity,
+  expected}], skipped: [{reference_id, criterion, why}]}`, the examples it would
+  be shown and the matched ones that do not fit it, each with why. Under
+  `auto` every `examples` is empty: each page's selection picks them at run
+  time. What the run adds is not here: `resolved`, `selection`, `calls`,
+  `selection_calls`.
+
+**Errors** — byte for byte what `POST /assess` answers for the same criteria,
+references and model (`unit-tests/classifier/test_assess_validate.py` holds
+the two routes to it over every 400 the tests list): **400**
+`{"detail": "Invalid request: …"}` — ONE message, the first rule refused — for
+every request rule, and the reference store's 400s (*unknown reference id(s):
+[…]*, *criterion 'q': options.reference.criterion …*, an inheritance
+conflict, the per-criterion cap, *references "auto" … needs `criteria`*);
+**409** a listed reference not ready (*reference(s) not ready: r… is pending —
+poll GET /references/{id} until ready*); and its own: **400** for a body that
+is not JSON (*Request body is not valid JSON: …*, `/assess`'s sentence) or not
+a JSON object, **415** for a Content-Type that is not JSON. Never a 429, a 502
+or a 500.
+
+**At save time** (the Operations Assistant): send the criteria with the
+`model` and `references` the saved request will use, and save them only on a
+200; show a 400's `detail` as it is (it names the criterion, the rule and the
+fix); a 409 means a listed reference is still being built (poll
+`GET /references/{id}`). `readout` and `options_used` are what will run: a fast
+criterion's `readout` says which symbols its labels get on that model — a label
+set the readout cannot name is the 400 here, never a unit error later. Check
+again when `models.yaml`, `CLASSIFIER_ESCALATION_MODEL` or a listed reference
+changes: the answer is the running container's. Called through LiteLLM's
+`/v1/classifier` pass-through (`auth: true`), like every route; the classifier
+checks no token.
 
 ---
 

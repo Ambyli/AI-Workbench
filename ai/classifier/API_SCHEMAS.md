@@ -3005,6 +3005,399 @@ Response `202` (`application/json`) — Queued: poll GET /jobs/:jobId:
 }
 ```
 
+## `POST /v1/classifier/assess/validate`
+
+The dry run of POST /assess: /assess's JSON body without its documents (`criteria`, `references`, `model`; a `documents` or `document` key is an unknown key, a 400), checked by the same code, in the same order — every request rule (§ Request, § CriterionInput), the model rules (fast / adaptive, readout and hits schemes, the escalation model), the references against the store (unknown ids, not ready, inheritance, the fit rule, the per-criterion cap, the auto pool) and the detector rule. Not run: the documents' checks (the item cap, kinds and pages, URL and SVG fetches, a text-only model on a photo without OCR). No job, no queue slot (never a 429, never counted against CLASSIFIER_QUEUE_LIMIT), no model call. Every error is the generic `{"detail": "<message>"}`, byte for byte /assess's for the same criteria: 400 every request and reference rule, 409 a listed reference not ready; 415 a Content-Type that is not JSON.
+
+Request body (`application/json`):
+
+```json
+{
+  "$comment": "generated from api.schemas.AssessValidateRequest — do not edit",
+  "additionalProperties": false,
+  "description": "POST /assess/validate — /assess's JSON body without its documents: ``criteria``,\n``references`` and ``model``, each exactly as /assess takes it (``documents`` or\n``document`` is an unknown key). Every rule /assess applies to them is checked —\n``criteria`` omitted means the default criteria, or with explicit ``references`` theirs —\nand nothing is queued and no model is called.",
+  "properties": {
+    "criteria": {
+      "description": "What to evaluate. Omitted: the criteria of the listed `references`, merged by name — or, without references, the four default quality criteria.",
+      "items": {
+        "additionalProperties": false,
+        "description": "One criterion: shared fields at the top, type-specific ones in options.\n\n``options`` arrives as a plain object and is replaced, during validation,\nby the options model for ``type`` — so every consumer reads\n``c.options.hint`` on an ``llm`` criterion and never a dict.",
+        "properties": {
+          "name": {
+            "description": "The criterion to evaluate; unique within the request.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "key": {
+            "anyOf": [
+              {"maxLength": 200, "minLength": 1, "type": "string"},
+              {"type": "null"}
+            ],
+            "default": null,
+            "description": "Optional label used ONLY to find reference examples: the criterion is guided by the reference criteria with the same key (case-insensitive), whatever either is named, and never falls back to its name. options.reference.criterion wins over it. Never shown to the model; results, depends_on and prompts stay on `name`. May repeat in a request; unique within one reference."
+          },
+          "type": {
+            "default": "llm",
+            "description": "'llm': the vision model scores it (one call per criterion). 'text': deterministic search of the text layer. 'cv': a registered OpenCV detector by name (GET /cv-detectors), with options.fallback when none matches. 'detector': the open-vocabulary detector service, using the name as its text prompt.",
+            "enum": ["llm", "text", "cv", "detector"],
+            "type": "string"
+          },
+          "weight": {
+            "default": 1.0,
+            "description": "Relative weight in the overall score. Default 1.",
+            "exclusiveMinimum": 0.0,
+            "type": "number"
+          },
+          "depends_on": {
+            "anyOf": [
+              {"type": "string"},
+              {"type": "null"}
+            ],
+            "default": null,
+            "description": "Name of another criterion that must PASS first — one with its own verdict (score: false is fine; a choice / levels without pass.labels has none). Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate."
+          },
+          "score": {
+            "default": true,
+            "description": "Whether the criterion counts toward the overall weighted score and verdict (default true). false leaves it out of the overall and changes nothing else: it is evaluated, judged and reported exactly as with true — its score, verdict, confidence, detail.unit, any detail.answer and regions. Required (false) by a label choice / levels without pass.labels, which has no verdict to count.",
+            "type": "boolean"
+          },
+          "options": {
+            "default": null,
+            "description": "Type-specific options; see GET /criterion-types."
+          }
+        },
+        "required": ["name"],
+        "type": "object"
+      },
+      "minItems": 1,
+      "type": "array"
+    },
+    "references": {
+      "anyOf": [
+        {
+          "items": {"type": "string"},
+          "type": "array"
+        },
+        {"const": "auto", "type": "string"},
+        {
+          "additionalProperties": false,
+          "description": "``references: {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}``\n— let the service pick examples from the stored references. ``\"auto\"``\nalone is this with no tag filter.",
+          "properties": {
+            "auto": {"const": true, "type": "boolean"},
+            "tags": {
+              "description": "Only references carrying these tags (lowercased).",
+              "items": {"type": "string"},
+              "type": "array"
+            },
+            "tags_match": {
+              "default": "any",
+              "description": "A reference needs all of the tags, or any one.",
+              "enum": ["all", "any"],
+              "type": "string"
+            }
+          },
+          "required": ["auto"],
+          "type": "object"
+        },
+        {"type": "null"}
+      ],
+      "default": null,
+      "description": "Stored worked examples (POST /references) to show the vision model beside each criterion that has options.reference (a criterion is guided only with it): a list of reference ids, \"auto\", or {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}."
+    },
+    "model": {
+      "anyOf": [
+        {"maxLength": 64, "minLength": 1, "type": "string"},
+        {"type": "null"}
+      ],
+      "default": null,
+      "description": "The job's model — a registry id from GET /models. Used by every llm criterion (and cv llm fallback) without its own options.model, and by the references \"auto\" selection call. Omitted: the registry default."
+    }
+  },
+  "type": "object"
+}
+```
+
+Response `200` (`application/json`) — Valid: what POST /assess would run — the effective models, each criterion's options_used and readout, the references plan:
+
+```json
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["model", "criteria", "references"],
+  "properties": {
+    "model": {
+      "type": "string",
+      "description": "The request's effective model: its `model`, else the registry default (the job result's `request.model`)"
+    },
+    "criteria": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "description": "One criterion as POST /assess would run it, in request order (inherited ones included)",
+        "additionalProperties": false,
+        "required": ["name", "model", "options_used", "readout"],
+        "properties": {
+          "name": {"type": "string"},
+          "model": {
+            "type": ["string", "null"],
+            "description": "Its effective model — options.model, else the request's `model`, else the registry default; null when no model answers it (text, detector, a cv name an OpenCV detector answers)"
+          },
+          "options_used": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Exactly what the job's result echoes as its `options_used`"
+          },
+          "readout": {
+            "description": "How a criterion that starts with the readout (options.mode fast / adaptive) reads its answer on its effective model — the scheme the run computes with the same functions; null for a reasoned criterion and one no model answers",
+            "oneOf": [
+              {"type": "null"},
+              {
+                "type": "object",
+                "description": "One token: a rating's digits (0-9, score = digit + 1), or a label answer's letters (the entry's fast.alphabet) — digits when a label is itself a readout letter; one symbol per label, in label order",
+                "additionalProperties": false,
+                "required": ["kind", "symbols"],
+                "properties": {
+                  "kind": {"enum": ["letters", "digits"]},
+                  "symbols": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string", "minLength": 1}
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "description": "A label answer with more labels than the entry's label_cap: 2-3 digit number codes code_lo..code_hi, one per label, in label order",
+                "additionalProperties": false,
+                "required": ["kind", "symbols", "code_lo", "code_hi"],
+                "properties": {
+                  "kind": {"const": "codes"},
+                  "symbols": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {"type": "string", "pattern": "^[1-9][0-9]+$"}
+                  },
+                  "code_lo": {"type": "integer", "minimum": 10},
+                  "code_hi": {"type": "integer", "minimum": 10}
+                }
+              },
+              {
+                "type": "object",
+                "description": "A hits count: `digit` — one digit, 9 = '9 or more' (an entry without fast.prefill, up_to 9 or less); `number` — the number written out, its unwritten digits resolved by prefilled continuations (an entry with fast.prefill). `cap`: the count whose bucket is 'cap or more' (null = the readout's ceiling); `need`: the answer's up_to (null = every count exactly)",
+                "additionalProperties": false,
+                "required": ["kind", "cap", "need"],
+                "properties": {
+                  "kind": {"enum": ["digit", "number"]},
+                  "cap": {"type": ["integer", "null"], "minimum": 1},
+                  "need": {"type": ["integer", "null"], "minimum": 1}
+                }
+              },
+              {
+                "type": "object",
+                "description": "A value: written out, greedy, at most `max_tokens` tokens (VALUE_FAST_MAX_TOKENS)",
+                "additionalProperties": false,
+                "required": ["kind", "max_tokens"],
+                "properties": {
+                  "kind": {"const": "written"},
+                  "max_tokens": {"type": "integer", "minimum": 1}
+                }
+              }
+            ]
+          }
+        }
+      }
+    },
+    "references": {
+      "anyOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "description": "The references as POST /assess's submit resolves them: the job result's `references` block (`references_summary`) without what the run adds — `resolved` (under auto, what each page's selection kept), `selection`, `calls` and `selection_calls`",
+          "additionalProperties": false,
+          "required": ["mode", "requested", "pool", "pool_truncated", "inherited", "criteria"],
+          "properties": {
+            "mode": {"enum": ["explicit", "auto"]},
+            "requested": {"description": "The ids (or the auto request) as sent"},
+            "pool": {
+              "anyOf": [
+                {"type": "null"},
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^r[0-9a-f]{12}$",
+                    "description": "A reference's id: `r` and 12 hex characters"
+                  }
+                }
+              ],
+              "description": "auto: the ready references a page's selection may pick from (newest first, at most CLASSIFIER_REFERENCE_AUTO_POOL_MAX); null for explicit ids"
+            },
+            "pool_truncated": {"type": "boolean"},
+            "inherited": {
+              "type": "boolean",
+              "description": "The criteria were inherited from the references (`criteria` omitted)"
+            },
+            "criteria": {
+              "type": "object",
+              "description": "Per criterion that uses references (it has options.reference), by name: how it found its examples, the rule its guided calls combine by, the examples planned at submit (under `auto` none — each page's selection picks them) and the matched ones that do not fit it",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["matched", "matched_by", "combine", "examples", "skipped"],
+                "properties": {
+                  "matched": {"type": ["string", "null"]},
+                  "matched_by": {"enum": ["criterion", "key", "name"]},
+                  "combine": {
+                    "enum": ["any", "all", "mean"],
+                    "description": "The rule the criterion's guided calls combine by (options.reference.combine resolved: null = the answer type's default)"
+                  },
+                  "examples": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["reference_id", "criterion", "polarity", "expected"],
+                      "properties": {
+                        "reference_id": {
+                          "type": "string",
+                          "pattern": "^r[0-9a-f]{12}$",
+                          "description": "A reference's id: `r` and 12 hex characters"
+                        },
+                        "criterion": {"type": "string"},
+                        "polarity": {
+                          "enum": ["pass", "marginal", "fail", "unjudged"],
+                          "description": "The example's side, re-judged under the guided criterion's pass block (unjudged: a label when the criterion has no verdict)"
+                        },
+                        "expected": {
+                          "type": "object",
+                          "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)",
+                          "additionalProperties": false,
+                          "required": [
+                            "answer",
+                            "verdict",
+                            "score",
+                            "reason",
+                            "reason_source",
+                            "source"
+                          ],
+                          "properties": {
+                            "answer": {
+                              "description": "The expected answer in its type's own fields — `detail.answer`'s vocabulary (API.md § The record)",
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["type", "score"],
+                                  "properties": {
+                                    "type": {"const": "rating"},
+                                    "score": {
+                                      "type": "number",
+                                      "minimum": 1,
+                                      "maximum": 10,
+                                      "description": "The 1-10 score, as stored (a decimal on its verdict's side of each line)"
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["type", "count", "censored"],
+                                  "properties": {
+                                    "type": {"const": "hits"},
+                                    "count": {"type": "integer", "minimum": 0},
+                                    "censored": {
+                                      "type": "boolean",
+                                      "description": "The count is a lower bound ('9 or more'); a caller's (PATCH) never"
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["type", "kind", "label"],
+                                  "properties": {
+                                    "type": {"const": "label"},
+                                    "kind": {"enum": ["yesno", "choice", "levels"]},
+                                    "label": {
+                                      "type": "string",
+                                      "description": "One of the criterion's labels, in its own spelling"
+                                    }
+                                  }
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "required": ["type", "format", "value", "found"],
+                                  "properties": {
+                                    "type": {"const": "value"},
+                                    "format": {"enum": ["text", "number", "date"]},
+                                    "value": {
+                                      "type": ["string", "number", "null"],
+                                      "description": "As its format stores it (text: a string; number: a JSON number; date: YYYY-MM-DD); null when not on the page"
+                                    },
+                                    "found": {"type": "boolean"}
+                                  }
+                                }
+                              ]
+                            },
+                            "verdict": {
+                              "anyOf": [
+                                {"type": "null"},
+                                {
+                                  "enum": ["PASS", "MARGINAL", "FAIL"],
+                                  "description": "From the score: PASS, MARGINAL or FAIL (§ Verdict thresholds)"
+                                }
+                              ],
+                              "description": "Under the reference criterion's own pass block; null for a choice / levels without pass.labels"
+                            },
+                            "score": {"type": ["number", "null"], "minimum": 1, "maximum": 10},
+                            "reason": {
+                              "type": ["string", "null"],
+                              "minLength": 1,
+                              "description": "The caption's why — the model's or the caller's; null for a readout's service sentence, a text / cv / detector reason, or none"
+                            },
+                            "reason_source": {"enum": ["model", "caller", null]},
+                            "source": {
+                              "enum": ["pipeline", "caller"],
+                              "description": "pipeline: written from the observed answer; caller: PATCH answers"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "skipped": {
+                    "type": "array",
+                    "description": "The matched examples that do not fit the criterion (another answer type or kind, another label set, another value format), each with why",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": ["reference_id", "criterion", "why"],
+                      "properties": {
+                        "reference_id": {
+                          "type": "string",
+                          "pattern": "^r[0-9a-f]{12}$",
+                          "description": "A reference's id: `r` and 12 hex characters"
+                        },
+                        "criterion": {"type": "string"},
+                        "why": {"type": "string"}
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "description": "null without `references`"
+    }
+  }
+}
+```
+
 ## `GET /v1/classifier/jobs`
 
 Response `200` (`application/json`):
@@ -3013,7 +3406,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_jobs"}
 ```
 
-Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`reference_expected`](#def-reference_expected), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`reference_expected_answer`](#def-reference_expected_answer), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_jobs`](#def-classifier_jobs), [`jobs_list_response`](#def-jobs_list_response), [`classifier_job`](#def-classifier_job), [`JobBase`](#def-JobBase), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`reference_expected`](#def-reference_expected), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`options_used`](#def-options_used), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`reference_plan_criteria`](#def-reference_plan_criteria), [`usage_totals_fields`](#def-usage_totals_fields), [`reference_expected_answer`](#def-reference_expected_answer), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId`
 
@@ -3025,7 +3418,7 @@ Response `200` (`application/json`):
 {"$ref": "#/$defs/classifier_job"}
 ```
 
-Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`reference_expected`](#def-reference_expected), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`usage_totals_fields`](#def-usage_totals_fields), [`reference_expected_answer`](#def-reference_expected_answer), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
+Uses: [`classifier_job`](#def-classifier_job), [`job_base`](#def-job_base), [`job_id`](#def-job_id), [`job_metadata`](#def-job_metadata), [`assess_result`](#def-assess_result), [`reference_result`](#def-reference_result), [`reference_id`](#def-reference_id), [`progress`](#def-progress), [`document_entry`](#def-document_entry), [`item_row`](#def-item_row), [`breakdown`](#def-breakdown), [`criterion_entry`](#def-criterion_entry), [`job_artifacts`](#def-job_artifacts), [`references_summary`](#def-references_summary), [`criterion_input`](#def-criterion_input), [`job_usage_block`](#def-job_usage_block), [`reference_expected`](#def-reference_expected), [`progress_stage`](#def-progress_stage), [`ocr_layer`](#def-ocr_layer), [`document_layer`](#def-document_layer), [`region`](#def-region), [`criterion_artifacts`](#def-criterion_artifacts), [`localization`](#def-localization), [`options_used`](#def-options_used), [`unit_entry`](#def-unit_entry), [`llm_detail`](#def-llm_detail), [`llm_whole_detail`](#def-llm_whole_detail), [`whole_detail_entry`](#def-whole_detail_entry), [`llm_answer_entry`](#def-llm_answer_entry), [`text_detail`](#def-text_detail), [`text_whole_detail`](#def-text_whole_detail), [`text_unit_entry`](#def-text_unit_entry), [`detector_detail`](#def-detector_detail), [`detector_whole_detail`](#def-detector_whole_detail), [`no_sum_entry`](#def-no_sum_entry), [`cv_detail`](#def-cv_detail), [`cv_whole_detail`](#def-cv_whole_detail), [`judged_mean_entry`](#def-judged_mean_entry), [`unit_type_entry`](#def-unit_type_entry), [`no_verdict_entry`](#def-no_verdict_entry), [`file_label`](#def-file_label), [`layer_links`](#def-layer_links), [`reference_plan_criteria`](#def-reference_plan_criteria), [`usage_totals_fields`](#def-usage_totals_fields), [`reference_expected_answer`](#def-reference_expected_answer), [`verdict`](#def-verdict), [`text_link`](#def-text_link), [`box_attempt`](#def-box_attempt), [`detail_llm_mean`](#def-detail_llm_mean), [`llm_mean_detail_aggregate`](#def-llm_mean_detail_aggregate), [`detail_llm`](#def-detail_llm), [`whole_detail_aggregate`](#def-whole_detail_aggregate), [`answer_llm_detail_keys`](#def-answer_llm_detail_keys), [`rating_llm_detail_keys`](#def-rating_llm_detail_keys), [`detail_text_mean`](#def-detail_text_mean), [`mean_detail_aggregate`](#def-mean_detail_aggregate), [`detail_text`](#def-detail_text), [`text_whole_detail_aggregate`](#def-text_whole_detail_aggregate), [`hits_detail_aggregate`](#def-hits_detail_aggregate), [`detail_detector_mean`](#def-detail_detector_mean), [`detail_detector`](#def-detail_detector), [`detail_cv_mean`](#def-detail_cv_mean), [`cv_measurements`](#def-cv_measurements), [`detail_cv`](#def-detail_cv), [`unit_detail`](#def-unit_detail), [`unit_detail_values`](#def-unit_detail_values), [`answer_detail`](#def-answer_detail), [`aggregate_block`](#def-aggregate_block), [`answer_detail_values`](#def-answer_detail_values), [`measurements_check_blur`](#def-measurements_check_blur), [`measurements_check_exposure`](#def-measurements_check_exposure), [`measurements_detect_faces`](#def-measurements_detect_faces), [`measurements_detect_sky`](#def-measurements_detect_sky), [`measurements_detect_text`](#def-measurements_detect_text), [`measurements_detect_vegetation`](#def-measurements_detect_vegetation), [`measurements_detect_water`](#def-measurements_detect_water), [`rating_unit_detail`](#def-rating_unit_detail), [`hits_unit_detail`](#def-hits_unit_detail), [`label_unit_detail`](#def-label_unit_detail), [`value_unit_detail`](#def-value_unit_detail), [`hits_answer_detail`](#def-hits_answer_detail), [`label_answer_detail`](#def-label_answer_detail), [`value_answer_detail`](#def-value_answer_detail) — too large to show inlined (over 64 KiB), so its `$ref`s are kept; each definition is shown once under [Definitions](#definitions).
 
 ## `GET /v1/classifier/jobs/:jobId/progress`
 
@@ -5375,11 +5768,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         {"$ref": "#/$defs/localization"}
       ]
     },
-    "options_used": {
-      "type": "object",
-      "additionalProperties": true,
-      "description": "Options after defaults and caps, `aggregate` resolved — the keys of the type's options (GET /criterion-types `types.<type>.defaults`); on llm and text always with the resolved `answer`, its pass block filled in"
-    },
+    "options_used": {"$ref": "#/$defs/options_used"},
     "error": {"type": ["string", "null"]},
     "complete": {"type": "boolean", "description": "false when any of its units errored"},
     "aggregate_used": {
@@ -7985,6 +8374,16 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-options_used"></a>`options_used`
+
+```json
+{
+  "type": "object",
+  "additionalProperties": true,
+  "description": "Options after defaults and caps, `aggregate` resolved — the keys of the type's options (GET /criterion-types `types.<type>.defaults`); on llm and text always with the resolved `answer`, its pass block filled in"
+}
+```
+
 ### <a id="def-progress"></a>`progress`
 
 ```json
@@ -8466,6 +8865,62 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 }
 ```
 
+### <a id="def-reference_plan_criteria"></a>`reference_plan_criteria`
+
+```json
+{
+  "type": "object",
+  "description": "Per criterion that uses references (it has options.reference), by name: how it found its examples, the rule its guided calls combine by, the examples planned at submit (under `auto` none — each page's selection picks them) and the matched ones that do not fit it",
+  "additionalProperties": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["matched", "matched_by", "combine", "examples", "skipped"],
+    "properties": {
+      "matched": {"type": ["string", "null"]},
+      "matched_by": {"enum": ["criterion", "key", "name"]},
+      "combine": {
+        "enum": ["any", "all", "mean"],
+        "description": "The rule the criterion's guided calls combine by (options.reference.combine resolved: null = the answer type's default)"
+      },
+      "examples": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference_id", "criterion", "polarity", "expected"],
+          "properties": {
+            "reference_id": {"$ref": "#/$defs/reference_id"},
+            "criterion": {"type": "string"},
+            "polarity": {
+              "enum": ["pass", "marginal", "fail", "unjudged"],
+              "description": "The example's side, re-judged under the guided criterion's pass block (unjudged: a label when the criterion has no verdict)"
+            },
+            "expected": {
+              "$ref": "#/$defs/reference_expected",
+              "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)"
+            }
+          }
+        }
+      },
+      "skipped": {
+        "type": "array",
+        "description": "The matched examples that do not fit the criterion (another answer type or kind, another label set, another value format), each with why",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["reference_id", "criterion", "why"],
+          "properties": {
+            "reference_id": {"$ref": "#/$defs/reference_id"},
+            "criterion": {"type": "string"},
+            "why": {"type": "string"}
+          }
+        }
+      }
+    }
+  }
+}
+```
+
 ### <a id="def-reference_record"></a>`reference_record`
 
 ```json
@@ -8769,56 +9224,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
       "type": "boolean",
       "description": "The criteria were inherited from the references"
     },
-    "criteria": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["matched", "matched_by", "combine", "examples", "skipped"],
-        "properties": {
-          "matched": {"type": ["string", "null"]},
-          "matched_by": {"enum": ["criterion", "key", "name"]},
-          "combine": {
-            "enum": ["any", "all", "mean"],
-            "description": "The rule the criterion's guided calls combine by (options.reference.combine resolved: null = the answer type's default)"
-          },
-          "examples": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["reference_id", "criterion", "polarity", "expected"],
-              "properties": {
-                "reference_id": {"$ref": "#/$defs/reference_id"},
-                "criterion": {"type": "string"},
-                "polarity": {
-                  "enum": ["pass", "marginal", "fail", "unjudged"],
-                  "description": "The example's side, re-judged under the guided criterion's pass block (unjudged: a label when the criterion has no verdict)"
-                },
-                "expected": {
-                  "$ref": "#/$defs/reference_expected",
-                  "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)"
-                }
-              }
-            }
-          },
-          "skipped": {
-            "type": "array",
-            "description": "The matched examples that do not fit the criterion (another answer type or kind, another label set, another value format), each with why",
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["reference_id", "criterion", "why"],
-              "properties": {
-                "reference_id": {"$ref": "#/$defs/reference_id"},
-                "criterion": {"type": "string"},
-                "why": {"type": "string"}
-              }
-            }
-          }
-        }
-      }
-    },
+    "criteria": {"$ref": "#/$defs/reference_plan_criteria"},
     "selection": {
       "type": "array",
       "items": {

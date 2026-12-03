@@ -15,7 +15,9 @@ This module does four things and nothing else:
 Every endpoint handler lives in ``api/``:
 
     api.assess         POST /assess — the one analysis endpoint (JSON or
-                       multipart, parsed into one AssessRequest)
+                       multipart, parsed into one AssessRequest) — and POST
+                       /assess/validate, its dry run: the same checks
+                       without documents, no job, no queue slot
     api.introspection  GET /models, /criterion-types, /hints, /answer-types,
                        /cv-detectors, /document-kinds, /health
     api.artifacts      the four /jobs/{job_id}/artifacts routes

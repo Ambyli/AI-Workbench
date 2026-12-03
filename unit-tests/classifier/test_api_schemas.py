@@ -3,8 +3,9 @@ collections; the file-wide checks -- coverage, valid schemas, every
 collection body, the rendered copies -- are ``unit-tests/apidocs``).
 
 (a) **The generated schemas are current**: the JSON request models
-    (``api.schemas.AssessRequest``, ``api.reference_schemas.ReferenceRequest``
-    / ``ReferencePatch``), ``CriterionInput`` (the result's
+    (``api.schemas.AssessRequest`` and its dry run's ``AssessValidateRequest``,
+    ``api.reference_schemas.ReferenceRequest`` / ``ReferencePatch``),
+    ``CriterionInput`` (the result's
     ``request.criteria``), the jobs models (``common.jobs.model``), each
     criterion type's ``detail`` from its ``ResultSpec`` -- the full shape, the
     stable-keys shape a ``mean`` aggregate keeps, and the selector between
@@ -45,7 +46,10 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
       the wrong entry), each of which must fail;
     * the four artifact routes (``api.artifacts.build_artifacts_router`` over
       a registry stub that returns the job): the manifest, scoped and not,
-      every file kind, the zip, the DELETE and its 404 / 410 afterwards.
+      every file kind, the zip, the DELETE and its 404 / 410 afterwards;
+    * POST /assess/validate (``main.app``, no lifespan; the references over a
+      store stub): every readout shape, the references plan (explicit, auto,
+      inherited), every Postman item's body, a 400 and a 415.
 
     A status with no entry must be the generic ``{"detail": "<str>"}``. The
     routes behind Postgres (``/assess``, ``/jobs``, ``/references``,
@@ -87,7 +91,7 @@ GENERIC_ERROR = {"type": "object", "additionalProperties": False, "required": ["
 
 SEEN: set = set()
 RAN: set = set()
-PRODUCERS = {"introspection", "results", "artifacts"}
+PRODUCERS = {"introspection", "results", "artifacts", "validate"}
 # Declared but only answerable with the database behind them (checked by
 # unit-tests/apidocs against the collection, not by a real response here).
 NEEDS_POSTGRES = {
@@ -182,7 +186,7 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
 def generated_schemas() -> Dict[tuple, Any]:
     from analysis.result_specs import AGGREGATE_FIELD, specs
     from api.reference_schemas import ReferencePatch, ReferenceRequest
-    from api.schemas import AssessRequest, CriterionInput
+    from api.schemas import AssessRequest, AssessValidateRequest, CriterionInput
     from common.jobs.model import JobBase, JobsListResponse
     from cv import REGISTRY
     from cv.result import spec_of
@@ -194,6 +198,9 @@ def generated_schemas() -> Dict[tuple, Any]:
         ("$defs", "reference_request"): generate.from_pydantic(ReferenceRequest),
         ("endpoints", f"PATCH {PREFIX}/references/:referenceId", "request", "schema"):
             generate.from_pydantic(ReferencePatch),
+        # POST /assess/validate: /assess's JSON body without its documents (JSON only).
+        ("endpoints", f"POST {PREFIX}/assess/validate", "request", "schema"):
+            generate.from_pydantic(AssessValidateRequest),
         ("$defs", "criterion_input"): generate.from_pydantic(CriterionInput, mode="serialization"),
         ("$defs", "job_base"): generate.from_pydantic(JobBase, mode="serialization"),
         ("$defs", "jobs_list_response"): generate.from_pydantic(JobsListResponse, mode="serialization"),
@@ -1548,8 +1555,9 @@ _STAND_INS = {"jobId": "0123456789ab", "referenceId": "r0123456789ab",
 
 
 def _postman_requests():
-    """``(name, method, path, body)`` for every POST /assess, POST /references and
-    PATCH /references/:referenceId item, the body as the service builds it: a raw JSON body
+    """``(name, method, path, body)`` for every POST /assess, POST /assess/validate, POST
+    /references and PATCH /references/:referenceId item, the body as the service builds it: a
+    raw JSON body
     parsed, a multipart form turned into the request the endpoint makes of it (a file part a
     base64 document, ``criteria`` / ``references`` / … parsed) — collection variables filled
     in."""
@@ -1574,7 +1582,7 @@ def _postman_requests():
         path = (request["url"]["raw"] if isinstance(request["url"], dict) else request["url"])
         path = path.split("}}", 1)[-1]
         method, body = request["method"], request.get("body") or {}
-        if not ((method == "POST" and path.endswith(("/assess", "/references")))
+        if not ((method == "POST" and path.endswith(("/assess", "/assess/validate", "/references")))
                 or (method == "PATCH" and "/references/" in path)):
             continue
         if body.get("mode") == "raw":
@@ -1612,20 +1620,22 @@ def _postman_requests():
 
 
 def test_every_postman_body_is_a_request_this_build_accepts():
-    """Every ``/assess`` and ``/references`` item body validates through the request model
-    the endpoint validates it with (``AssessRequest``, ``ReferenceRequest``,
-    ``ReferencePatch``) — its options, the model rules included. ``unit-tests/apidocs``
+    """Every ``/assess``, ``/assess/validate`` and ``/references`` item body validates through
+    the request model the endpoint validates it with (``AssessRequest``,
+    ``AssessValidateRequest``, ``ReferenceRequest``, ``ReferencePatch``) — its options, the model
+    rules included. ``unit-tests/apidocs``
     checks the bodies against the JSON schemas, which leave a criterion's ``options`` open,
     so a key at its old place (``options.refine`` → ``options.boxes.refine``) is caught only
     here."""
     from pydantic import ValidationError
 
     from api.reference_schemas import ReferencePatch, ReferenceRequest
-    from api.schemas import AssessRequest, validation_message
+    from api.schemas import AssessRequest, AssessValidateRequest, validation_message
 
     options = []
     for name, method, path, body in _postman_requests():
         model = (AssessRequest if path.endswith("/assess") else
+                 AssessValidateRequest if path.endswith("/assess/validate") else
                  ReferenceRequest if method == "POST" else ReferencePatch)
         try:
             model.model_validate(body)
@@ -1716,6 +1726,110 @@ def test_artifact_routes(schema_file, model):
         assert response.status_code in (404, 410), (path, response.status_code)
         check(schema_file, method, path, response)
     RAN.add("artifacts")
+
+
+# -- (b) POST /assess/validate ------------------------------------------------------------------
+
+
+class _ReferenceStore:
+    """``api.assess``'s reference store, stubbed: ``get`` by id, ``list`` for the auto pool."""
+
+    def __init__(self, refs):
+        self.refs = {r.id: r for r in refs}
+
+    async def get(self, ref_id):
+        return self.refs.get(ref_id)
+
+    async def list(self, **_):
+        return list(self.refs.values()), len(self.refs)
+
+
+def _stored_reference(rid: str, **entries):
+    """A ready reference whose usable criteria are ``entries`` (name → its stored answer and
+    the options it was recorded under)."""
+    from references.model import Reference
+
+    criteria = {}
+    for name, (answer, options) in entries.items():
+        criteria[name] = {
+            "usable": True, "guides": True, "region_source": "whole_page", "regions": [],
+            "composite": "c.x.jpg",
+            "expected": {"answer": answer, "verdict": "PASS", "score": 9, "reason": None,
+                         "reason_source": None, "source": "pipeline"},
+            "input": {"name": name, "type": "llm", "options": dict(options)},
+        }
+    return Reference(id=rid, status="ready", source_kind="document", created_at="", updated_at="",
+                     title="t", record={"page": {}, "criteria": criteria})
+
+
+def test_the_dry_run(schema_file, app_client, monkeypatch):
+    """Real POST /assess/validate answers against the endpoint's schemas: every readout shape
+    (a rating's digits, letters, digits, codes, a hits count's digit and number, a value
+    written, a reasoned null), a criterion no model answers, the references plan — explicit
+    ids with an example and a skipped one, inherited criteria, auto's pool — every Postman
+    item's body, a 400 and a 415 (the generic error)."""
+    from api import assess as assess_api
+    from llm import models as llm_models
+
+    previous = llm_models.use_registry(llm_models.load_registry())
+    try:
+        rid = _STAND_INS["referenceId"]
+        yesno = {"type": "label", "kind": "yesno"}
+        monkeypatch.setattr(assess_api, "reference_registry", _ReferenceStore([_stored_reference(
+            rid, **{"has a house": ({"type": "rating", "score": 9}, {"hint": "presence"}),
+                    "has a meter": ({"type": "label", "kind": "yesno", "label": "yes"},
+                                    {"answer": yesno})})]))
+        path = "/assess/validate"
+        fast = {"model": "qwen3.8-solo", "mode": "fast"}
+        body = {"criteria": [
+            {"name": "rating", "options": fast},
+            {"name": "yesno", "options": {**fast, "answer": yesno}},
+            {"name": "letters as digits", "score": False, "options": {**fast, "answer": {
+                "type": "label", "kind": "choice", "labels": ["A", "B", "C"]}}},
+            {"name": "codes", "options": {**fast, "answer": {
+                "type": "label", "kind": "choice", "labels": [f"u{i}" for i in range(60)],
+                "pass": {"labels": ["u0"]}}}},
+            {"name": "count", "options": {**fast, "mode": "adaptive",
+                                          "answer": {"type": "hits", "up_to": 5}}},
+            {"name": "count digit", "options": {"model": "qwen3.5-4b", "mode": "fast",
+                                                "answer": {"type": "hits", "up_to": 9}}},
+            {"name": "value", "options": {**fast, "answer": {"type": "value", "format": "date"}}},
+            {"name": "reasoned", "options": {"hint": "presence", "boxes": True}},
+            {"name": "Net 30", "type": "text"},
+        ]}
+        out = check(schema_file, "POST", path, app_client.post(path, json=body))
+        kinds = {c["name"]: (c["readout"] or {}).get("kind") for c in out["criteria"]}
+        assert kinds == {"rating": "digits", "yesno": "letters", "letters as digits": "digits",
+                         "codes": "codes", "count": "number", "count digit": "digit",
+                         "value": "written", "reasoned": None, "Net 30": None}
+        assert out["references"] is None
+        guided = {"criteria": [
+            {"name": "has a house", "options": {"reference": {}}},
+            {"name": "has a meter", "options": {"reference": {}}},
+        ], "references": [rid]}
+        out = check(schema_file, "POST", path, app_client.post(path, json=guided))
+        plan = out["references"]["criteria"]
+        assert [e["criterion"] for e in plan["has a house"]["examples"]] == ["has a house"]
+        assert plan["has a meter"]["examples"] == [] and len(plan["has a meter"]["skipped"]) == 1
+        inherited = check(schema_file, "POST", path, app_client.post(path, json={"references": [rid]}))
+        assert inherited["references"]["inherited"] is True
+        auto = {**guided, "references": {"auto": True}}
+        out = check(schema_file, "POST", path, app_client.post(path, json=auto))
+        assert out["references"]["pool"] == [rid]
+        items = [item_body for _, _, item_path, item_body in _postman_requests()
+                 if item_path.endswith(path)]
+        assert len(items) >= 2
+        for item_body in items:
+            check(schema_file, "POST", path, app_client.post(path, json=item_body))
+        refused = app_client.post(path, json={"documents": [], **body})
+        assert refused.status_code == 400
+        check(schema_file, "POST", path, refused)
+        wrong_type = app_client.post(path, content=b"x", headers={"content-type": "text/plain"})
+        assert wrong_type.status_code == 415
+        check(schema_file, "POST", path, wrong_type)
+    finally:
+        llm_models.use_registry(previous)
+    RAN.add("validate")
 
 
 # -- last: everything declared that can be produced here was ------------------------------------

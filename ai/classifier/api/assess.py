@@ -1,4 +1,5 @@
-"""POST /assess — the one analysis endpoint. Submit, don't wait.
+"""POST /assess — the one analysis endpoint. Submit, don't wait. And POST
+/assess/validate, its dry run, which analyses nothing.
 
 One route, two encodings, ONE model. The handler branches on Content-Type
 only to get the request into ``api.schemas.AssessRequest``; from there on a
@@ -69,6 +70,27 @@ request rather than a job that fails in a worker a minute later:
 A criterion left out of the overall verdict is ``score: false`` here (it is
 still evaluated, judged and reported in full).
 
+POST /assess/validate — the dry run (``validate``): /assess's JSON body
+without its documents (``api.schemas.AssessValidateRequest``: ``criteria``,
+``references``, ``model``; a ``documents`` key is an unknown key, a 400 like
+any other), JSON only (else 415, ``config.VALIDATE_JSON_ONLY``). It runs every
+step above that needs no document, through the SAME functions, in the same
+order — ``_json_object``, ``_validate`` (step 1: the request model's rules are
+``api.schemas.CriteriaRequest``'s, the base both request models share),
+``_resolve`` (step 1b, against the reference store) and ``_check_detector``
+(step 3's one rule that reads no document) — so a request it accepts passes
+those steps on /assess, and one it refuses gets /assess's own 400 / 409, byte
+for byte. Not run: step 0 (it takes no queue slot: no ``check_room``, no
+``admit``, nothing counts against CLASSIFIER_QUEUE_LIMIT), steps 2-3b (the
+documents: URL fetches, kinds, page counts, the item cap, a text-only model on
+a photo without OCR, SVG images) and step 4 (no job, no payload). No model is
+called. A 200 says what /assess would run (``_dry_run``): the effective model
+of the request and of each criterion, each criterion's ``options_used`` (what
+the job's result echoes) and its readout scheme (``_readout`` — the scheme
+functions the run itself calls), and the references plan's submit-time part
+(``analysis.references.JobReferences.summary``, the job result's
+``references`` block).
+
 Process flow position: the top of the stack. Mounted by ``main``; hands work
 to ``jobs.queue``.
 """
@@ -89,22 +111,42 @@ from starlette.datastructures import UploadFile
 from common.documents import UnsupportedDocumentError, detect_kind, pdf_page_count
 
 from analysis import load_input_bytes, resolve_svg_images, validate_content_type
-from api.schemas import AssessRequest, ClassifierMetadata, DocumentInput, validation_message
+from analysis.references import JobReferences
+from api.schemas import (
+    AssessRequest,
+    AssessValidateRequest,
+    ClassifierMetadata,
+    CriteriaRequest,
+    CriterionInput,
+    DocumentInput,
+    RequestT,
+    validation_message,
+)
 # A module, not names: SVG_FETCH_IMAGES is read at call time, so a test (or a
 # future live-reload) can flip it without re-importing this module.
 import config
-from config import MAX_ITEMS, MODE_NOT_REQUEST_LEVEL, TEXT_ONLY_MODEL_ROLES
+from config import (
+    FAST_DIGITS,
+    MAX_ITEMS,
+    MODE_NOT_REQUEST_LEVEL,
+    TEXT_ONLY_MODEL_ROLES,
+    VALIDATE_BODY_NOT_OBJECT,
+    VALIDATE_JSON_ONLY,
+    VALUE_FAST_MAX_TOKENS,
+)
 from cv import get_detector
 # A module, not names: is_configured() reads DETECTOR_URL at call time.
 from detector import client as detector_client
 from jobs.payloads import SubmittedDocument, build_assess_payload
 from jobs.queue import queue
+from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
+from llm.models import ModelSpec
 from logger import logger
 from metrics import jobs_total
 from middleware import request_id_var
-from references.resolve import ReferenceResolutionError, resolve_references
+from references.resolve import ReferenceResolutionError, Resolved, resolve_references
 from references.store import reference_registry
 
 router = APIRouter(tags=["assess"])
@@ -146,6 +188,18 @@ _OPENAPI = {
         },
     }
 }
+# The dry run's: JSON only — /assess's JSON body without its documents.
+_VALIDATE_OPENAPI = {
+    "requestBody": {
+        "required": True,
+        "content": {"application/json": {"schema": AssessValidateRequest.model_json_schema()}},
+    }
+}
+
+# The job result's `references` keys the submit decides (JobReferences.summary), which the dry
+# run reports; the run adds the rest — `resolved` (under auto, what each page's selection
+# kept), `selection`, `calls`, `selection_calls`.
+_PLAN_KEYS = ("mode", "requested", "pool", "pool_truncated", "inherited", "criteria")
 
 
 @dataclass
@@ -161,9 +215,24 @@ def _bad(detail: str) -> HTTPException:
     return HTTPException(status_code=400, detail=detail)
 
 
-def _validate(body: Any) -> AssessRequest:
+async def _json_object(request: Request, not_object: str) -> dict:
+    """A JSON body that must be an object — /assess's and its dry run's (``not_object``: each
+    route's own 400 for valid JSON that is not one)."""
     try:
-        return AssessRequest.model_validate(body)
+        body = await request.json()
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        raise _bad(f"Request body is not valid JSON: {exc}")
+    if not isinstance(body, dict):
+        raise _bad(not_object)
+    return body
+
+
+def _validate(body: Any, model: type[CriteriaRequest] = AssessRequest) -> CriteriaRequest:
+    """Step 1: ``body`` as ``model`` — /assess's ``AssessRequest``, or its dry run's
+    ``AssessValidateRequest``; every rule but the documents' is their shared base's
+    (``api.schemas.CriteriaRequest``), and a refusal is ONE 400 either way."""
+    try:
+        return model.model_validate(body)
     except ValidationError as exc:
         raise _bad(f"Invalid request: {validation_message(exc)}")
 
@@ -181,12 +250,8 @@ def _json_filename(doc: DocumentInput) -> str:
 
 async def _from_json(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     """JSON body → (model, one upload per document, in order)."""
-    try:
-        body = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise _bad(f"Request body is not valid JSON: {exc}")
-    if not isinstance(body, dict):
-        raise _bad("Request body must be a JSON object with 'documents' and 'criteria'")
+    body = await _json_object(
+        request, "Request body must be a JSON object with 'documents' and 'criteria'")
     model = _validate(body)
     uploads = []
     for doc in model.documents:
@@ -280,8 +345,8 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     return model, uploads
 
 
-async def _resolve(model: AssessRequest):
-    """The store-checked reference rules; the (maybe inherited) request and
+async def _resolve(model: RequestT) -> Resolved[RequestT]:
+    """Step 1b: the store-checked reference rules; the (maybe inherited) request and
     the worker's plan."""
     try:
         resolved = await resolve_references(model, reference_registry)
@@ -292,6 +357,26 @@ async def _resolve(model: AssessRequest):
 
 def _label(index: int, filename: str) -> str:
     return f"#{index} {filename}"
+
+
+def _check_detector(model: CriteriaRequest) -> None:
+    """Step 3's one rule that reads no document: a criterion the open-vocabulary detector
+    answers (``detector``, or a ``cv`` name no OpenCV detector has, with ``fallback:
+    "detector"``) needs DETECTOR_URL. Called by ``_check_documents`` where it always ran
+    (after the item cap) and by the dry run."""
+    if not detector_client.is_configured():
+        needs = [
+            c.name
+            for c in model.criteria
+            if c.type == "detector"
+            or (c.type == "cv" and c.options.fallback == "detector" and get_detector(c.name) is None)
+        ]
+        if needs:
+            raise _bad(
+                f"criteria {needs} need the open-vocabulary detector, and this container "
+                "has none configured (DETECTOR_URL is empty). Use type 'llm', or omit "
+                "options.fallback so a cv criterion falls back to the llm."
+            )
 
 
 def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[SubmittedDocument]:
@@ -328,19 +413,7 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
             "document is one item; split the request."
         )
 
-    if not detector_client.is_configured():
-        needs = [
-            c.name
-            for c in model.criteria
-            if c.type == "detector"
-            or (c.type == "cv" and c.options.fallback == "detector" and get_detector(c.name) is None)
-        ]
-        if needs:
-            raise _bad(
-                f"criteria {needs} need the open-vocabulary detector, and this container "
-                "has none configured (DETECTOR_URL is empty). Use type 'llm', or omit "
-                "options.fallback so a cv criterion falls back to the llm."
-            )
+    _check_detector(model)
 
     # A text-only model reads a page's text layer and nothing else. A photo
     # (kind "image") has no native text, so with no OCR — the engine is off,
@@ -472,3 +545,92 @@ async def assess(request: Request):
     jobs_total.labels(type="assess", status="pending").inc()
     logger.info("assess: queued job_id=%s queue_depth=%d", job_id, depth)
     return JSONResponse(status_code=202, content={"job_id": job_id, "phase": "pending"})
+
+
+# ---------------------------------------------------------------------------
+# POST /assess/validate — the dry run
+# ---------------------------------------------------------------------------
+
+
+def _readout(c: CriterionInput, spec: Optional[ModelSpec]) -> Optional[dict[str, Any]]:
+    """How a criterion that starts with the readout (fast / adaptive: ``reads_out``) reads its
+    answer on ``spec``, from the functions the run calls on the same entry
+    (``analysis.llm_eval``'s ``_readout`` / ``_answer_readout``) — None for a reasoned
+    criterion and for one no model answers:
+
+      * a rating — one digit, ``config.FAST_DIGITS`` (score = digit + FAST_SCORE_OFFSET);
+      * a label — ``llm.answers.readout_scheme``: letters, digits when a label is itself a
+        readout letter, number codes (``code_lo`` / ``code_hi``) above the entry's label_cap;
+      * a hits count — ``llm.answers.hits_scheme``: one digit, or the number written out;
+      * a value — written out, at most ``config.VALUE_FAST_MAX_TOKENS`` tokens (no scheme).
+
+    The submit check (``check_model_rules``) already refused every scheme that cannot be
+    read, so none raises here."""
+    if spec is None or not c.reads_out():
+        return None
+    answer = c.resolved_options()["answer"]
+    if llm_answers.is_value(answer):
+        return {"kind": "written", "max_tokens": VALUE_FAST_MAX_TOKENS}
+    if llm_answers.is_hits(answer):
+        hits = llm_answers.hits_scheme(answer, spec.fast)
+        return {"kind": hits.kind, "cap": hits.cap, "need": hits.need}
+    if llm_answers.is_label(answer):
+        scheme = llm_answers.readout_scheme(answer, spec.fast)
+        out: dict[str, Any] = {"kind": scheme.kind, "symbols": list(scheme.symbols)}
+        if scheme.code_lo is not None:
+            out.update(code_lo=scheme.code_lo, code_hi=scheme.code_hi)
+        return out
+    return {"kind": "digits", "symbols": list(FAST_DIGITS)}
+
+
+def _dry_run(resolved: Resolved) -> dict[str, Any]:
+    """The dry run's 200: what /assess would run for ``resolved`` (the request after its
+    references were resolved — inherited criteria included): the request's effective model,
+    then per criterion its effective model (None when no model answers it), its
+    ``options_used`` (``CriterionInput.resolved_options``, what the job's result echoes) and
+    its readout (``_readout``); and the references plan's submit-time part (``_PLAN_KEYS`` of
+    ``JobReferences.summary``, the job result's ``references`` block), None without
+    references."""
+    registry = llm_models.get_registry()
+    request = resolved.request
+    criteria = []
+    for c in request.criteria:
+        spec = registry.resolve(c.model_id(request.model)) if c.answered_by_model() else None
+        criteria.append({
+            "name": c.name,
+            "model": None if spec is None else spec.id,
+            "options_used": c.resolved_options(),
+            "readout": _readout(c, spec),
+        })
+    references = None
+    if resolved.plan is not None:
+        summary = JobReferences(plan=resolved.plan).summary()
+        references = {key: summary[key] for key in _PLAN_KEYS}
+    return {
+        "model": registry.resolve(request.model).id,
+        "criteria": criteria,
+        "references": references,
+    }
+
+
+@router.post("/assess/validate", status_code=200, openapi_extra=_VALIDATE_OPENAPI)
+async def validate(request: Request):
+    """Check a request as POST /assess would, without documents: 200 with what it would run
+    (``_dry_run``), or /assess's own 400 / 409 (module docstring).
+
+    No job, no queue slot (``queue.check_room`` / ``admit`` are never called, so a full queue
+    does not refuse it and it never counts toward CLASSIFIER_QUEUE_LIMIT), no model call, no
+    network: it reads the running process's registry and the reference store."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    if content_type and not content_type.startswith("application/json"):
+        raise HTTPException(
+            status_code=415, detail=VALIDATE_JSON_ONLY.format(content_type=content_type))
+    model = _validate(await _json_object(request, VALIDATE_BODY_NOT_OBJECT), AssessValidateRequest)
+    resolved = await _resolve(model)
+    _check_detector(resolved.request)
+    logger.info(
+        "assess/validate: valid — criteria=%s references=%s",
+        [f"{c.name}({c.type})" for c in resolved.request.criteria],
+        resolved.reference_ids or None,
+    )
+    return JSONResponse(status_code=200, content=_dry_run(resolved))

@@ -1,9 +1,12 @@
 """The HTTP layer: request shapes, endpoint handlers, and nothing else.
 
     schemas.py           the Pydantic models every endpoint validates against
-                         (AssessRequest, CriterionInput, DocumentInput).
+                         (AssessRequest and the dry run's AssessValidateRequest
+                         on their shared base CriteriaRequest, CriterionInput,
+                         DocumentInput).
     criterion_options.py the per-type options models, their defaults and caps.
-    assess.py            POST /assess — JSON or multipart, one model.
+    assess.py            POST /assess — JSON or multipart, one model; POST
+                         /assess/validate, its dry run (no document, no job).
     introspection.py     GET /models, /criterion-types, /hints, /answer-types,
                          /cv-detectors, /document-kinds, /health.
     artifacts.py         the four /jobs/{id}/artifacts routes, and the lazy

@@ -292,7 +292,9 @@ def _entry(job, name=HOUSE) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("body, needle", [
+# Every static refusal (the request model's, before the store is read) — a table, so POST
+# /assess/validate's parity test (test_assess_validate.py) runs the same bodies.
+STATIC_REFUSALS = [
     ({"criteria": [_house(reference={})]}, "the request lists no `references`"),
     ({"criteria": [{"name": "Net 30", "type": "text", "options": {"reference": {}}}],
       "references": ["r000000000000"]}, "references guide the vision model"),
@@ -323,7 +325,10 @@ def _entry(job, name=HOUSE) -> dict:
     ({"criteria": [_house(boxes=True, reference={"boxes": {"text": True}})]},
      "the request lists no `references`"),
     ({"criteria": [_house(boxes={"verify_min_span": 2})]}, "options.boxes.verify_min_span"),
-])
+]
+
+
+@pytest.mark.parametrize("body, needle", STATIC_REFUSALS)
 def test_static_refusals(client, model, body, needle):
     assert needle in _refuse(client, body)
     assert model.calls == []

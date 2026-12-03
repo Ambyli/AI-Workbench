@@ -1,5 +1,5 @@
 {
-  "$comment": "Request/response JSON Schemas (draft 2020-12) for classifier.postman_collection.json, rendered into its items' descriptions and API_SCHEMAS.md (linked from API.md). Edit here, then: uv run --no-sync python scripts/api_schemas.py render. A schema whose $comment says `generated from …` is rewritten by unit-tests/classifier/test_api_schemas.py (API_SCHEMAS_UPDATE=1): never edit one — the JSON request models (AssessRequest, ReferenceRequest, ReferencePatch), CriterionInput, the jobs models, each criterion type's `detail` (its ResultSpec, and the stable-keys variant a `mean` aggregate keeps) and each OpenCV detector's `measurements` (its DetectorSpec). The rest is hand-written from main.py, api/*.py, analysis/pipeline.py, regions/artifacts.py, llm/usage.py and common.jobs; that test validates real output against it (analysis.analyze_document with a scripted model, the artifact routes, the introspection routes). Every error is the generic `{\"detail\": \"<message>\"}`.",
+  "$comment": "Request/response JSON Schemas (draft 2020-12) for classifier.postman_collection.json, rendered into its items' descriptions and API_SCHEMAS.md (linked from API.md). Edit here, then: uv run --no-sync python scripts/api_schemas.py render. A schema whose $comment says `generated from …` is rewritten by unit-tests/classifier/test_api_schemas.py (API_SCHEMAS_UPDATE=1): never edit one — the JSON request models (AssessRequest, the dry run's AssessValidateRequest, ReferenceRequest, ReferencePatch), CriterionInput, the jobs models, each criterion type's `detail` (its ResultSpec, and the stable-keys variant a `mean` aggregate keeps) and each OpenCV detector's `measurements` (its DetectorSpec). The rest is hand-written from main.py, api/*.py, analysis/pipeline.py, regions/artifacts.py, llm/usage.py and common.jobs; that test validates real output against it (analysis.analyze_document with a scripted model, the artifact routes, the introspection routes). Every error is the generic `{\"detail\": \"<message>\"}`.",
   "service": "classifier",
   "doc": "API.md",
   "$defs": {
@@ -1968,9 +1968,7 @@
           ]
         },
         "options_used": {
-          "type": "object",
-          "additionalProperties": true,
-          "description": "Options after defaults and caps, `aggregate` resolved — the keys of the type's options (GET /criterion-types `types.<type>.defaults`); on llm and text always with the resolved `answer`, its pass block filled in"
+          "$ref": "#/$defs/options_used"
         },
         "error": {
           "type": [
@@ -2340,6 +2338,11 @@
         }
       ]
     },
+    "options_used": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "Options after defaults and caps, `aggregate` resolved — the keys of the type's options (GET /criterion-types `types.<type>.defaults`); on llm and text always with the resolved `answer`, its pass block filled in"
+    },
     "file_label": {
       "type": "object",
       "description": "One file of the artifact directory, labelled (`regions.artifacts.FileLabeler`); `format` only for a layer or a text file",
@@ -2466,6 +2469,102 @@
         }
       }
     },
+    "reference_plan_criteria": {
+      "type": "object",
+      "description": "Per criterion that uses references (it has options.reference), by name: how it found its examples, the rule its guided calls combine by, the examples planned at submit (under `auto` none — each page's selection picks them) and the matched ones that do not fit it",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "matched",
+          "matched_by",
+          "combine",
+          "examples",
+          "skipped"
+        ],
+        "properties": {
+          "matched": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "matched_by": {
+            "enum": [
+              "criterion",
+              "key",
+              "name"
+            ]
+          },
+          "combine": {
+            "enum": [
+              "any",
+              "all",
+              "mean"
+            ],
+            "description": "The rule the criterion's guided calls combine by (options.reference.combine resolved: null = the answer type's default)"
+          },
+          "examples": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reference_id",
+                "criterion",
+                "polarity",
+                "expected"
+              ],
+              "properties": {
+                "reference_id": {
+                  "$ref": "#/$defs/reference_id"
+                },
+                "criterion": {
+                  "type": "string"
+                },
+                "polarity": {
+                  "enum": [
+                    "pass",
+                    "marginal",
+                    "fail",
+                    "unjudged"
+                  ],
+                  "description": "The example's side, re-judged under the guided criterion's pass block (unjudged: a label when the criterion has no verdict)"
+                },
+                "expected": {
+                  "$ref": "#/$defs/reference_expected",
+                  "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)"
+                }
+              }
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "description": "The matched examples that do not fit the criterion (another answer type or kind, another label set, another value format), each with why",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "reference_id",
+                "criterion",
+                "why"
+              ],
+              "properties": {
+                "reference_id": {
+                  "$ref": "#/$defs/reference_id"
+                },
+                "criterion": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "references_summary": {
       "type": "object",
       "description": "What the request's references did (§ Result shape, `references`)",
@@ -2520,99 +2619,7 @@
           "description": "The criteria were inherited from the references"
         },
         "criteria": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "matched",
-              "matched_by",
-              "combine",
-              "examples",
-              "skipped"
-            ],
-            "properties": {
-              "matched": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "matched_by": {
-                "enum": [
-                  "criterion",
-                  "key",
-                  "name"
-                ]
-              },
-              "combine": {
-                "enum": [
-                  "any",
-                  "all",
-                  "mean"
-                ],
-                "description": "The rule the criterion's guided calls combine by (options.reference.combine resolved: null = the answer type's default)"
-              },
-              "examples": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "reference_id",
-                    "criterion",
-                    "polarity",
-                    "expected"
-                  ],
-                  "properties": {
-                    "reference_id": {
-                      "$ref": "#/$defs/reference_id"
-                    },
-                    "criterion": {
-                      "type": "string"
-                    },
-                    "polarity": {
-                      "enum": [
-                        "pass",
-                        "marginal",
-                        "fail",
-                        "unjudged"
-                      ],
-                      "description": "The example's side, re-judged under the guided criterion's pass block (unjudged: a label when the criterion has no verdict)"
-                    },
-                    "expected": {
-                      "$ref": "#/$defs/reference_expected",
-                      "description": "The example's stored expected answer (its verdict re-judged under the guided criterion's pass block)"
-                    }
-                  }
-                }
-              },
-              "skipped": {
-                "type": "array",
-                "description": "The matched examples that do not fit the criterion (another answer type or kind, another label set, another value format), each with why",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "required": [
-                    "reference_id",
-                    "criterion",
-                    "why"
-                  ],
-                  "properties": {
-                    "reference_id": {
-                      "$ref": "#/$defs/reference_id"
-                    },
-                    "criterion": {
-                      "type": "string"
-                    },
-                    "why": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
-          }
+          "$ref": "#/$defs/reference_plan_criteria"
         },
         "selection": {
           "type": "array",
@@ -2630,6 +2637,54 @@
         "selection_calls": {
           "type": "integer",
           "minimum": 0
+        }
+      }
+    },
+    "references_plan": {
+      "type": "object",
+      "description": "The references as POST /assess's submit resolves them: the job result's `references` block (`references_summary`) without what the run adds — `resolved` (under auto, what each page's selection kept), `selection`, `calls` and `selection_calls`",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "requested",
+        "pool",
+        "pool_truncated",
+        "inherited",
+        "criteria"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "explicit",
+            "auto"
+          ]
+        },
+        "requested": {
+          "description": "The ids (or the auto request) as sent"
+        },
+        "pool": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/reference_id"
+              }
+            }
+          ],
+          "description": "auto: the ready references a page's selection may pick from (newest first, at most CLASSIFIER_REFERENCE_AUTO_POOL_MAX); null for explicit ids"
+        },
+        "pool_truncated": {
+          "type": "boolean"
+        },
+        "inherited": {
+          "type": "boolean",
+          "description": "The criteria were inherited from the references (`criteria` omitted)"
+        },
+        "criteria": {
+          "$ref": "#/$defs/reference_plan_criteria"
         }
       }
     },
@@ -5422,6 +5477,151 @@
       },
       "title": "AssessRequest",
       "type": "object"
+    },
+    "validate_criterion": {
+      "type": "object",
+      "description": "One criterion as POST /assess would run it, in request order (inherited ones included)",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "model",
+        "options_used",
+        "readout"
+      ],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Its effective model — options.model, else the request's `model`, else the registry default; null when no model answers it (text, detector, a cv name an OpenCV detector answers)"
+        },
+        "options_used": {
+          "$ref": "#/$defs/options_used",
+          "description": "Exactly what the job's result echoes as its `options_used`"
+        },
+        "readout": {
+          "$ref": "#/$defs/validate_readout"
+        }
+      }
+    },
+    "validate_readout": {
+      "description": "How a criterion that starts with the readout (options.mode fast / adaptive) reads its answer on its effective model — the scheme the run computes with the same functions; null for a reasoned criterion and one no model answers",
+      "oneOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "description": "One token: a rating's digits (0-9, score = digit + 1), or a label answer's letters (the entry's fast.alphabet) — digits when a label is itself a readout letter; one symbol per label, in label order",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "symbols"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "letters",
+                "digits"
+              ]
+            },
+            "symbols": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "description": "A label answer with more labels than the entry's label_cap: 2-3 digit number codes code_lo..code_hi, one per label, in label order",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "symbols",
+            "code_lo",
+            "code_hi"
+          ],
+          "properties": {
+            "kind": {
+              "const": "codes"
+            },
+            "symbols": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]+$"
+              }
+            },
+            "code_lo": {
+              "type": "integer",
+              "minimum": 10
+            },
+            "code_hi": {
+              "type": "integer",
+              "minimum": 10
+            }
+          }
+        },
+        {
+          "type": "object",
+          "description": "A hits count: `digit` — one digit, 9 = '9 or more' (an entry without fast.prefill, up_to 9 or less); `number` — the number written out, its unwritten digits resolved by prefilled continuations (an entry with fast.prefill). `cap`: the count whose bucket is 'cap or more' (null = the readout's ceiling); `need`: the answer's up_to (null = every count exactly)",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "cap",
+            "need"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "digit",
+                "number"
+              ]
+            },
+            "cap": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "need": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "type": "object",
+          "description": "A value: written out, greedy, at most `max_tokens` tokens (VALUE_FAST_MAX_TOKENS)",
+          "additionalProperties": false,
+          "required": [
+            "kind",
+            "max_tokens"
+          ],
+          "properties": {
+            "kind": {
+              "const": "written"
+            },
+            "max_tokens": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
     },
     "reference_request": {
       "$comment": "generated from api.reference_schemas.ReferenceRequest — do not edit",
@@ -12610,6 +12810,219 @@
             }
           },
           "description": "Queued: poll GET /jobs/:jobId"
+        }
+      }
+    },
+    "POST /v1/classifier/assess/validate": {
+      "description": "The dry run of POST /assess: /assess's JSON body without its documents (`criteria`, `references`, `model`; a `documents` or `document` key is an unknown key, a 400), checked by the same code, in the same order — every request rule (§ Request, § CriterionInput), the model rules (fast / adaptive, readout and hits schemes, the escalation model), the references against the store (unknown ids, not ready, inheritance, the fit rule, the per-criterion cap, the auto pool) and the detector rule. Not run: the documents' checks (the item cap, kinds and pages, URL and SVG fetches, a text-only model on a photo without OCR). No job, no queue slot (never a 429, never counted against CLASSIFIER_QUEUE_LIMIT), no model call. Every error is the generic `{\"detail\": \"<message>\"}`, byte for byte /assess's for the same criteria: 400 every request and reference rule, 409 a listed reference not ready; 415 a Content-Type that is not JSON.",
+      "request": {
+        "content_type": "application/json",
+        "schema": {
+          "$comment": "generated from api.schemas.AssessValidateRequest — do not edit",
+          "$defs": {
+            "AutoReferences": {
+              "additionalProperties": false,
+              "description": "``references: {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}``\n— let the service pick examples from the stored references. ``\"auto\"``\nalone is this with no tag filter.",
+              "properties": {
+                "auto": {
+                  "const": true,
+                  "title": "Auto",
+                  "type": "boolean"
+                },
+                "tags": {
+                  "description": "Only references carrying these tags (lowercased).",
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Tags",
+                  "type": "array"
+                },
+                "tags_match": {
+                  "default": "any",
+                  "description": "A reference needs all of the tags, or any one.",
+                  "enum": [
+                    "all",
+                    "any"
+                  ],
+                  "title": "Tags Match",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "auto"
+              ],
+              "title": "AutoReferences",
+              "type": "object"
+            },
+            "CriterionInput": {
+              "additionalProperties": false,
+              "description": "One criterion: shared fields at the top, type-specific ones in options.\n\n``options`` arrives as a plain object and is replaced, during validation,\nby the options model for ``type`` — so every consumer reads\n``c.options.hint`` on an ``llm`` criterion and never a dict.",
+              "properties": {
+                "name": {
+                  "description": "The criterion to evaluate; unique within the request.",
+                  "maxLength": 200,
+                  "minLength": 1,
+                  "title": "Name",
+                  "type": "string"
+                },
+                "key": {
+                  "anyOf": [
+                    {
+                      "maxLength": 200,
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Optional label used ONLY to find reference examples: the criterion is guided by the reference criteria with the same key (case-insensitive), whatever either is named, and never falls back to its name. options.reference.criterion wins over it. Never shown to the model; results, depends_on and prompts stay on `name`. May repeat in a request; unique within one reference.",
+                  "title": "Key"
+                },
+                "type": {
+                  "default": "llm",
+                  "description": "'llm': the vision model scores it (one call per criterion). 'text': deterministic search of the text layer. 'cv': a registered OpenCV detector by name (GET /cv-detectors), with options.fallback when none matches. 'detector': the open-vocabulary detector service, using the name as its text prompt.",
+                  "enum": [
+                    "llm",
+                    "text",
+                    "cv",
+                    "detector"
+                  ],
+                  "title": "Type",
+                  "type": "string"
+                },
+                "weight": {
+                  "default": 1.0,
+                  "description": "Relative weight in the overall score. Default 1.",
+                  "exclusiveMinimum": 0.0,
+                  "title": "Weight",
+                  "type": "number"
+                },
+                "depends_on": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "default": null,
+                  "description": "Name of another criterion that must PASS first — one with its own verdict (score: false is fine; a choice / levels without pass.labels has none). Until it does, this criterion is not evaluated at all; if it does not, this one is SKIPPED (no model call spent). Chains propagate.",
+                  "title": "Depends On"
+                },
+                "score": {
+                  "default": true,
+                  "description": "Whether the criterion counts toward the overall weighted score and verdict (default true). false leaves it out of the overall and changes nothing else: it is evaluated, judged and reported exactly as with true — its score, verdict, confidence, detail.unit, any detail.answer and regions. Required (false) by a label choice / levels without pass.labels, which has no verdict to count.",
+                  "title": "Score",
+                  "type": "boolean"
+                },
+                "options": {
+                  "default": null,
+                  "description": "Type-specific options; see GET /criterion-types.",
+                  "title": "Options"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "title": "CriterionInput",
+              "type": "object"
+            }
+          },
+          "additionalProperties": false,
+          "description": "POST /assess/validate — /assess's JSON body without its documents: ``criteria``,\n``references`` and ``model``, each exactly as /assess takes it (``documents`` or\n``document`` is an unknown key). Every rule /assess applies to them is checked —\n``criteria`` omitted means the default criteria, or with explicit ``references`` theirs —\nand nothing is queued and no model is called.",
+          "properties": {
+            "criteria": {
+              "description": "What to evaluate. Omitted: the criteria of the listed `references`, merged by name — or, without references, the four default quality criteria.",
+              "items": {
+                "$ref": "#/$defs/CriterionInput"
+              },
+              "minItems": 1,
+              "title": "Criteria",
+              "type": "array"
+            },
+            "references": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "const": "auto",
+                  "type": "string"
+                },
+                {
+                  "$ref": "#/$defs/AutoReferences"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Stored worked examples (POST /references) to show the vision model beside each criterion that has options.reference (a criterion is guided only with it): a list of reference ids, \"auto\", or {\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}.",
+              "title": "References"
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "The job's model — a registry id from GET /models. Used by every llm criterion (and cv llm fallback) without its own options.model, and by the references \"auto\" selection call. Omitted: the registry default.",
+              "title": "Model"
+            }
+          },
+          "title": "AssessValidateRequest",
+          "type": "object"
+        }
+      },
+      "responses": {
+        "200": {
+          "content_type": "application/json",
+          "schema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model",
+              "criteria",
+              "references"
+            ],
+            "properties": {
+              "model": {
+                "type": "string",
+                "description": "The request's effective model: its `model`, else the registry default (the job result's `request.model`)"
+              },
+              "criteria": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/$defs/validate_criterion"
+                }
+              },
+              "references": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/$defs/references_plan"
+                  }
+                ],
+                "description": "null without `references`"
+              }
+            }
+          },
+          "description": "Valid: what POST /assess would run — the effective models, each criterion's options_used and readout, the references plan"
         }
       }
     },

@@ -966,8 +966,8 @@ def _labels(rows) -> list[tuple[str, str]]:
     return [(r["kind"], r["label"]) for r in rows]
 
 
-FAST_KEYS = {"mode", "verify_readout", "verify_partial_readout", "verify_error",
-             "verify_partial_error", "marks_tokens"}
+FAST_KEYS = {"mode", "verify_readout", "verify_calibration", "verify_partial_readout",
+             "verify_error", "verify_partial_error", "marks_tokens"}
 
 
 def test_a_fast_loop_calls_labels_and_records(solo, monkeypatch):

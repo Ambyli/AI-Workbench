@@ -40,15 +40,17 @@ class UnitField:
 
 
 _A_UNIT = "a unit (an aggregate level reports its rule's result only)"
-# A guided hits answer's unit is its calls combined, so it too reports the rule's result only.
-_A_HITS_UNIT = ("a unit (an aggregate level — and a guided hits answer's combined calls — "
-                "reports its rule's result only)")
+# A guided hits answer combined by any / all keeps a call tagged with the rule, so it too reports
+# the rule's result only; a guided mean POOLS its calls into one answer (rule C) — a unit.
+_A_HITS_UNIT = ("a unit — a guided mean's pool included (an aggregate level, and a guided hits "
+                "answer combined by any / all, reports its rule's result only)")
 _A_LEVEL = "an aggregate level"
-# A guided hits, label or value answer's unit is its calls combined by options.reference.combine —
-# the type's own aggregate formula — so it carries the rule as a level's unit does, on an item too
-# (a guided rating's unit is never tagged: its own distribution and bands).
+# A guided hits, label or value answer combined by options.reference.combine any / all keeps the
+# picked call — the type's own aggregate formula — so it carries the rule as a level's unit does,
+# on an item too. A guided MEAN pools its calls into one answer judged as one is (the user's rule
+# C, units.pool_readouts / pool_stated): a unit, untagged — as a guided rating's unit always is.
 _A_LEVEL_OR_GUIDED = ("an aggregate level, or a guided hits / label / value answer (detail.reference "
-                      "applied) — its calls combined by options.reference.combine, an item's unit "
+                      "applied) combined by options.reference.combine any / all, an item's unit "
                       "included")
 _HANDED_UP = "a level handed up to the next one (an entry of detail.aggregate.units)"
 _A_TEXT = "a text criterion's unit or level"
@@ -58,9 +60,11 @@ _BANDS = ("P(each verdict) under the criterion's pass block, read from the unit'
           "'unsettled' is the mass of buckets that straddle a line, never guessed.")
 _RULE = ("The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, "
          "whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them.")
-_GUIDED_RULE = (" A guided answer's rule is options.reference.combine's (all reads as worst; never "
-                "sum): its calls' own units are in detail.reference.calls[].unit (an adaptive "
-                "escalation's in detail.reference.escalation_calls[].unit).")
+_GUIDED_RULE = (" A guided answer's rule is options.reference.combine's any / worst (all reads "
+                "as worst): its calls' own units are in detail.reference.calls[].unit (an "
+                "adaptive escalation's in detail.reference.escalation_calls[].unit). A guided "
+                "mean pools its calls into ONE answer judged as one is (units.pool_readouts / "
+                "pool_stated): its unit carries no rule.")
 _UNITS = ("This level's members' units, by member label, each as its level handed it up (nested the "
           "same way) — every member's own data, for a formula to be computed again.")
 

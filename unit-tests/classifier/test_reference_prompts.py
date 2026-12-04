@@ -560,21 +560,14 @@ def _answer(score, reason="r", confidence=50):
 
 def test_combine_rules():
     answers = [(0, _answer(4, "low", 40)), (1, _answer(9, "high", 90)), (2, _answer(9, "tie"))]
-    best, chosen = combine(answers, "any", DEFAULT_RATING_PASS)
+    best, chosen = combine(answers, "any")
     assert (best["score"], best["reason"], chosen) == (9, "high", 1)
-    worst, chosen = combine(answers, "all", DEFAULT_RATING_PASS)
+    worst, chosen = combine(answers, "all")
     assert (worst["score"], worst["reason"], chosen) == (4, "low", 0)
-    mean, _ = combine(answers[:2], "mean", DEFAULT_RATING_PASS)
-    # The exact mean, unrounded and judged unrounded.
-    assert mean["score"] == 6.5 and mean["verdict"] == "MARGINAL"
-    assert mean["confidence"] == 65
-    # 6.67 MARGINAL — a mean of (6, 7, 7).
-    three = [(0, _answer(6, "a")), (1, _answer(7, "b")), (2, _answer(7, "c"))]
-    mean, _ = combine(three, "mean", DEFAULT_RATING_PASS)
-    assert (mean["score"], mean["verdict"]) == (6.6667, "MARGINAL")
-    # Judged under the criterion's pass block: PASS from 6.5 under min 6.5.
-    mean, _ = combine(answers[:2], "mean", {"min": 6.5, "marginal_min": 4})
-    assert (mean["score"], mean["verdict"]) == (6.5, "PASS")
+    # A mean is no pick: it POOLS the calls into one answer (the user's rule C,
+    # llm.confidence.mean_stated — test_guided_pool.py pins it).
+    with pytest.raises(ValueError):
+        combine(answers, "mean")
 
 
 # ── box_selection / box_examples — what the box loop is shown ──────────────

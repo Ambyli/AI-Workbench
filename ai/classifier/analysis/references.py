@@ -71,11 +71,14 @@ reference up by id.
                      call, three images; with room for two, each example is
                      its own call. At most CLASSIFIER_REFERENCE_MAX_PER_CRITERION
                      calls.
-    combine()        several guided RATING answers → one: ``any`` the best
-                     (with its reason), ``all`` the lowest, ``mean`` the
-                     unrounded mean (a hits, label or value answer combines
-                     by ``units.combine`` / ``llm.answers.combine`` —
-                     ``analysis.llm_eval``).
+    combine()        several guided RATING answers → one, ``any`` the best
+                     (with its reason), ``all`` the lowest — a ``mean`` POOLS
+                     the calls and judges them as one answer instead (the
+                     user's rule C: ``llm.confidence.mean_stated`` /
+                     ``mean_readouts``); a hits, label or value answer
+                     combines by ``units.combine`` / ``llm.answers.combine``,
+                     its mean by ``llm.answers.guided_mean`` —
+                     ``analysis.llm_eval``.
     rejudged()       an example's verdict and polarity re-judged under the
                      guided criterion's pass block, per answer type
                      (``api.criterion_options.example_verdict``).
@@ -178,12 +181,10 @@ from llm.prompts import (
 from llm.validate import description_validator, selection_validator
 from logger import logger
 from metrics import reference_calls_total
-from llm.confidence import EXACT_SCORE_KEY
 from references.model import PAGE_FILE
 from references.render import catalogue_text
 from references.resolve import polarity_of
 from references.store import reference_files
-from utils import exact
 
 
 # ---------------------------------------------------------------------------
@@ -253,30 +254,22 @@ def _label_pairs(examples: list[dict[str, Any]]) -> list[list[int]]:
     return calls
 
 
-def combine(answers: list[tuple[int, dict]], rule: str, rating_pass: dict) -> tuple[dict, int]:
+def combine(answers: list[tuple[int, dict]], rule: str) -> tuple[dict, int]:
     """``[(call, answer), ...]`` (the survivors) → ``(answer, chosen call)``.
 
-    ``any`` keeps the highest score's answer whole (the first, on a tie);
-    ``all`` the lowest's; ``mean`` is the EXACT mean of the calls' scores, unrounded —
-    stored on its verdict's side of each line (``units.as_number``), the exact value under
-    ``llm.confidence.EXACT_SCORE_KEY`` for the unit — its verdict under the criterion's rating
-    pass block, the confidence averaged, the reason the call's closest to the mean.
+    ``any`` keeps the highest score's answer whole (the first, on a tie); ``all`` the
+    lowest's. A ``mean`` is no pick: it POOLS the calls into one answer judged as one is (the
+    user's rule C — ``llm.confidence.mean_stated`` for reasoned calls, ``mean_readouts`` for
+    readouts), so it never reaches here.
+
+    Raises:
+        ValueError: A rule other than any / all.
     """
     if rule == "all":
         call, answer = min(answers, key=lambda pair: pair[1]["score"])
         return dict(answer), call
-    if rule == "mean":
-        scores = [exact(a["score"]) for _, a in answers]
-        mean = sum(scores, exact(0)) / len(scores)
-        call, nearest = min(answers, key=lambda pair: abs(exact(pair[1]["score"]) - mean))
-        confidence = int(round(sum(a["confidence"] for _, a in answers) / len(answers)))
-        return {
-            "score": units.as_number(mean, units.rating_lines(rating_pass)),
-            "verdict": units.judge_rating(mean, rating_pass),
-            "confidence": confidence,
-            "reason": nearest["reason"],
-            EXACT_SCORE_KEY: mean,
-        }, call
+    if rule != "any":
+        raise ValueError(f"a guided rating's {rule!r} is not a pick (any / all): a mean pools")
     best = max(a["score"] for _, a in answers)
     call, answer = next(pair for pair in answers if pair[1]["score"] == best)
     return dict(answer), call

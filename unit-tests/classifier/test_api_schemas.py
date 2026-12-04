@@ -663,7 +663,8 @@ def test_every_fast_attempt_key_and_its_near_misses(schema_file):
         valid=True, accepted=False, verify_score=None, mode="fast",
         reject="the crop of your previous box did not show it (verify score unreadable); "
                "look elsewhere",
-        verify_readout=readout, verify_error="the readout covered too little",
+        verify_readout=readout, verify_calibration="unguided",
+        verify_error="the readout covered too little",
         verify_partial_readout={"distribution": {"yes": 0.55, "no": 0.45}, "coverage": 1.0,
                                 "unseen_bound": 0.0},
         verify_partial_error="the server refused top_logprobs 64",
@@ -674,8 +675,8 @@ def test_every_fast_attempt_key_and_its_near_misses(schema_file):
         marks_tokens=[{"token": "Amount", "p": 0.41}, {"token": " 12", "p": 0.9},
                       {"token": "<|im_end|>", "p": 0.99}],
     ).as_dict()
-    fast_keys = {"mode", "verify_readout", "verify_error", "verify_partial_readout",
-                 "verify_partial_error", "marks_tokens"}
+    fast_keys = {"mode", "verify_readout", "verify_calibration", "verify_error",
+                 "verify_partial_readout", "verify_partial_error", "marks_tokens"}
     assert fast_keys <= set(attempt)
     box_attempt = schemas.standalone({"$ref": "#/$defs/box_attempt"}, schema_file.defs)
     assert schemas.validate(box_attempt, attempt) == []
@@ -686,6 +687,7 @@ def test_every_fast_attempt_key_and_its_near_misses(schema_file):
         return schemas.validate(box_attempt, wrong)
 
     assert near(lambda a: a.update(mode="reasoned"))
+    assert near(lambda a: a.update(verify_calibration="guided"))
     assert near(lambda a: a["verify_readout"]["distribution"].pop("10"))
     assert near(lambda a: a["verify_partial_readout"]["distribution"].pop("no"))
     assert near(lambda a: a["verify_readout"]["distribution"].update({"11": 0.0}))
@@ -777,11 +779,13 @@ def _typed_plan(name: str, options: dict, examples: list) -> dict:
 
 
 def test_guided_typed_answers(schema_file, monkeypatch):
-    """A guided hits, label or value answer's unit is its calls combined by
-    options.reference.combine, tagged with the rule — on each item's ``detail.unit`` too
-    (``$defs.unit_type_entry``, ``units.UNIT_DETAIL``): reasoned hits under ``mean`` (one page,
-    and two documents under an aggregate), a reasoned yes / no under ``all``, a fast yes / no,
-    a value under ``any`` and an adaptive value that escalates to guided reasoned calls."""
+    """A guided hits, label or value answer combined by options.reference.combine any / all keeps a
+    call, tagged with the rule — on each item's ``detail.unit`` too (``$defs.unit_type_entry``,
+    ``units.UNIT_DETAIL``); under ``mean`` its calls POOL into one answer (the user's rule C), a
+    unit with no rule, its distribution and bands: reasoned hits under ``mean`` (one page, and two
+    documents under an aggregate), a fast yes / no under ``mean``, a reasoned yes / no under
+    ``all``, a fast yes / no, a value under ``any`` and an adaptive value that escalates to
+    guided reasoned calls."""
     from api.schemas import CriterionInput as C
     from llm import client as llm_client
     from test_fast_mode import readout_response
@@ -821,10 +825,20 @@ def test_guided_typed_answers(schema_file, monkeypatch):
     examples = [("rfeed00000001", hits, "PASS"), ("rfeed00000002", {**hits, "count": 0}, "FAIL"),
                 ("rfeed00000003", {**hits, "count": 5}, "PASS")]
     entry = run([_doc(_png(), "p.png")], criterion, examples)
-    assert entry["items"][0]["detail"]["unit"]["rule"] == "mean"
+    pooled = entry["items"][0]["detail"]["unit"]
+    assert "rule" not in pooled and pooled["distribution"] and pooled["bands"]
     assert len(entry["detail"]["reference"]["calls"]) == 2
     entry = run([_doc(_png(), "a.png"), _doc(_png(90), "b.png")], criterion, examples[:2])
-    assert {item["detail"]["unit"]["rule"] for item in entry["items"]} == {"mean"}
+    assert not any("rule" in item["detail"]["unit"] for item in entry["items"])
+    # A fast yes / no under mean: the readouts' pool, one answer's unit (its distribution).
+    entry = run([_doc(_png(), "p.png")], {"name": "has a fence", "type": "llm", "options": {
+        "model": solo, "mode": "fast", "answer": {"type": "label", "kind": "yesno"},
+        "reference": {"combine": "mean"}}},
+        [("rfeed0000000b", yes, "PASS"), ("rfeed0000000c", no, "FAIL"),
+         ("rfeed0000000d", yes, "PASS")])
+    pooled = entry["items"][0]["detail"]["unit"]
+    assert "rule" not in pooled and set(pooled["distribution"]) == {"yes", "no"}
+    assert len(entry["detail"]["reference"]["calls"]) == 2
     # A reasoned yes / no under all: one yes + no call; a value under any.
     said = iter([{"answer": "no", "confidence": 70, "reason": "none"}])
     entry = run([_doc(_png(), "p.png")], {"name": "has a meter", "type": "llm", "options": {

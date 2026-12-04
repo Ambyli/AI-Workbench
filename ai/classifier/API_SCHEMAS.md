@@ -3309,7 +3309,7 @@ Response `200` (`application/json`) — Valid: what POST /assess would run — t
                                     "count": {
                                       "type": "number",
                                       "minimum": 0,
-                                      "description": "The count as observed: a whole count, or the MEAN a guided hits `combine: mean` answered (may be fractional, e.g. 2.5); a caller's (PATCH `answers`) is a whole count"
+                                      "description": "The count as observed: a whole count, or a decimal when a guided hits `combine: mean` of reasoned calls answered it — its winning side's mean count (rule C; may be fractional, e.g. 2.5); a caller's (PATCH `answers`) is a whole count"
                                     },
                                     "censored": {
                                       "type": "boolean",
@@ -3967,7 +3967,7 @@ Response `200` (`application/json`):
                             "count": {
                               "type": "number",
                               "minimum": 0,
-                              "description": "The count as observed: a whole count, or the MEAN a guided hits `combine: mean` answered (may be fractional, e.g. 2.5); a caller's (PATCH `answers`) is a whole count"
+                              "description": "The count as observed: a whole count, or a decimal when a guided hits `combine: mean` of reasoned calls answered it — its winning side's mean count (rule C; may be fractional, e.g. 2.5); a caller's (PATCH `answers`) is a whole count"
                             },
                             "censored": {
                               "type": "boolean",
@@ -4015,7 +4015,7 @@ Response `200` (`application/json`):
                 },
                 "score": {
                   "type": ["number", "null"],
-                  "description": "The expected score as stored (a decimal for a guided mean or a text rating)"
+                  "description": "The expected score as stored (a decimal for a guided mean of reasoned calls or a text rating)"
                 },
                 "region_source": {"type": ["string", "null"]}
               }
@@ -5399,7 +5399,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "type": "object",
-  "description": "One box-loop attempt (`llm.boxes.BoxAttempt.as_dict`): keys that never applied are left out; mode, the readouts, their errors and marks_tokens only on an options.boxes.mode 'fast' attempt (which has no verify_reason)",
+  "description": "One box-loop attempt (`llm.boxes.BoxAttempt.as_dict`): keys that never applied are left out; mode, the readouts, their errors, verify_calibration and marks_tokens only on an options.boxes.mode 'fast' attempt (which has no verify_reason)",
   "additionalProperties": false,
   "required": ["attempt", "bbox_grid", "bbox_px", "valid", "accepted"],
   "properties": {
@@ -5469,6 +5469,10 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           "description": "Only on an entry with models.yaml fast.calibration.verify: whether that temperature rated this readout before the band rule (false when the readout was refused or held no mass); the distribution is always the RAW one"
         }
       }
+    },
+    "verify_calibration": {
+      "const": "unguided",
+      "description": "Only under options.boxes.mode 'fast', when the verify readout was GUIDED (shown reference crops — options.reference.boxes.verify) AND the entry's models.yaml fast.calibration.verify, fitted on UNGUIDED readouts, rated it (`llm.boxes._verify_fast`; decision A's mark, as detail.reference.calibration): config.REFERENCE_CALIBRATION_UNGUIDED. Absent for an unguided readout, on an entry without the leaf, and for a refused or massless readout; the partial readout is never calibrated"
     },
     "verify_error": {
       "type": "string",
@@ -6289,7 +6293,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6342,7 +6346,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6373,7 +6377,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "min_score": {"type": "number", "description": "The confidence floor used"},
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6402,7 +6406,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "min_score": {"type": "number", "description": "The confidence floor used"},
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6452,7 +6456,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits, label or value)"
+      "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence. A reference-guided mean (detail.reference) pools its calls as ONE answer judged as one is: readouts their averaged distribution, reasoned calls each one's confidence as support for its own side (present only when options.answer is hits, label or value)"
     },
     "mode": {
       "type": "string",
@@ -6470,12 +6474,12 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "reference": {
       "type": "object",
-      "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected: {answer, score, verdict}, polarity, region, call}], calls, note, calibration}` plus `escalation_calls` when an adaptive criterion's escalation ran guided. Each example's expected answer is in its type's own fields (`answer`), its verdict re-judged under this criterion's pass block (`polarity` pass | marginal | fail | unjudged — a label without a verdict, or a censored count below pass.min, which rides in a call of its own; a hits, label or value example's `score` follows that verdict — 10 PASS, 1 FAIL, null without one —, a rating's is its stored score). `calls` — one row per example group's call (a reasoned call, or a fast criterion's readout — a debiased label's two orders and a hits number path's continuations are one row; every model call is in GET /jobs/{id}/usage): a rating's `{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}`; a hits, label or value answer's `{call, images, score, verdict, confidence, reason, answer, unit, chosen, error}` (`answer` / `unit` the call's own detail.answer / detail.unit); `escalation_calls` the same rows on the escalation model plus `examples` (indexes into `examples`). `combine` the rule the calls combined by (the answer type's own aggregate formula; a `mean` of fast / adaptive READOUTS reads the answer's confidence and reason off the mixture of their distributions); `note` why nothing applied, the examples skipped because they do not fit, failed calls; `calibration` 'unguided' when the answer's confidence came through a calibration fitted on unguided answers (a readout's fast.calibration leaf, a reasoned answer's confidence.calibration headline), else null (present only when the criterion has options.reference in a request listing `references` (applied: false when no example matched))",
+      "description": "What the request's references did for this unit: `{applied, mode, combine, examples: [{reference_id, criterion, expected: {answer, score, verdict}, polarity, region, call}], calls, note, calibration}` plus `escalation_calls` when an adaptive criterion's escalation ran guided. Each example's expected answer is in its type's own fields (`answer`), its verdict re-judged under this criterion's pass block (`polarity` pass | marginal | fail | unjudged — a label without a verdict, or a censored count below pass.min, which rides in a call of its own; a hits, label or value example's `score` follows that verdict — 10 PASS, 1 FAIL, null without one —, a rating's is its stored score). `calls` — one row per example group's call (a reasoned call, or a fast criterion's readout — a debiased label's two orders and a hits number path's continuations are one row; every model call is in GET /jobs/{id}/usage): a rating's `{call, images, score, verdict, confidence, verdict_probability, reason, chosen, error}`; a hits, label or value answer's `{call, images, score, verdict, confidence, reason, answer, unit, chosen, error}` (`answer` / `unit` the call's own detail.answer / detail.unit); `escalation_calls` the same rows on the escalation model plus `examples` (indexes into `examples`). `combine` the rule the calls combined by (any / all the answer type's own aggregate formula, the chosen call kept whole; a `mean` POOLS the calls into one answer judged as one is — readouts their averaged distribution read as one readout, reasoned calls each one's confidence as support for its own verdict band, the most supported band winning with its calls' mean score / count); `note` why nothing applied, the examples skipped because they do not fit, failed calls; `calibration` 'unguided' when the answer's confidence came through a calibration fitted on unguided answers (a readout's fast.calibration leaf, a reasoned answer's confidence.calibration headline), else null (present only when the criterion has options.reference in a request listing `references` (applied: false when no example matched))",
       "additionalProperties": true
     },
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6515,7 +6519,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "answer": {
       "$ref": "#/$defs/answer_detail",
-      "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence (present only when options.answer is hits, label or value)"
+      "description": "A hits, label or value answer (options.answer {type: hits}, {type: label, kind: yesno / choice / levels} or {type: value, format}) — what the model answered, in place of `hint` and `confidence`: hits `{type, count, censored, confidence, source, calibrated, coverage, unseen_bound, unresolved_mass, readout, calls, tokens, stated_defaulted}`, label `{type, kind, label, index, confidence, source, calibrated, coverage, unseen_bound, readout, tokens, stated_defaulted}` plus, on a debiased readout (options.answer.debias), `orders` — each of its two readouts' own data, raw —, value `{type, format, value, written, found, confidence, source, written_tokens, stated_defaulted}` (`$defs.answer_detail`, the union on `type`; GET /answer-types `result.answer`). A label's distribution and P(pass) are detail.unit's. A readout's (fast, or adaptive when it stood) or a stated answer's (reasoned, or adaptive when it escalated — `source` says which). Rebuilt at every aggregate level by its rule: any / worst / all keep the chosen member's whole (its own confidence; a value's the first member that found it / that did not); a hits mean / sum takes the level's count and the members' lowest confidence, a label mean the mixture's label and confidence. A reference-guided mean (detail.reference) pools its calls as ONE answer judged as one is: readouts their averaged distribution, reasoned calls each one's confidence as support for its own side (present only when options.answer is hits, label or value)"
     },
     "mode": {
       "type": "string",
@@ -6528,7 +6532,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6618,7 +6622,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6675,7 +6679,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "unit": {
       "$ref": "#/$defs/unit_detail",
-      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block. An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
+      "description": "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s pool of its calls is one answer's unit). An aggregate level: its rule and that rule's result — a rating / hits point (a label level also the distribution and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in `aggregate.units`. `score: false` changes none of it."
     },
     "aggregate": {
       "type": "object",
@@ -6864,7 +6868,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "type": {"type": "string", "description": "hits."},
     "count": {
       "type": "number",
-      "description": "The count the verdict was judged from (a readout's likeliest; a stated one as stated); under mean the average (may be fractional), under sum the total."
+      "description": "The count the verdict was judged from (a readout's likeliest; a stated one as stated); under mean the average (may be fractional), under sum the total. A reference-guided mean (detail.reference) pools its calls as ONE answer: readouts the likeliest count of their averaged distribution; reasoned calls the mean count of the calls on the winning side of pass.min (may be fractional)."
     },
     "censored": {
       "type": "boolean",
@@ -6872,7 +6876,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "confidence": {
       "type": "integer",
-      "description": "0-100. A readout: 100 × the probability on the verdict's side (may be under 50); a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean / sum the members' lowest (a text hits sum's rule). A reference-guided mean of READOUTS (fast / adaptive, detail.reference): 100 × the probability the MIXTURE of the readouts' distributions puts on the mean count's verdict side."
+      "description": "0-100. A readout: 100 × the probability on the verdict's side (may be under 50); a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean / sum the members' lowest (a text hits sum's rule). A reference-guided mean (detail.reference) pools its calls as ONE answer: readouts 100 × the averaged distribution's probability on the verdict's side; reasoned calls the winning side's support (each call's stated confidence counted for its own side of pass.min, averaged over the calls)."
     },
     "source": {
       "type": "string",
@@ -6976,16 +6980,16 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "distribution": {
       "type": "array",
-      "description": "P(count): the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else an interval holding the mass somewhere inside — the unit's own, every bucket kept; one point for a text search or a stated count. (present only when a unit (an aggregate level — and a guided hits answer's combined calls — reports its rule's result only))"
+      "description": "P(count): the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else an interval holding the mass somewhere inside — the unit's own, every bucket kept; one point for a text search or a stated count. (present only when a unit — a guided mean's pool included (an aggregate level, and a guided hits answer combined by any / all, reports its rule's result only))"
     },
     "bands": {
       "type": "object",
-      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. llm: PASS, FAIL, unsettled — P(count >= pass.min); text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict. (present only when a unit (an aggregate level — and a guided hits answer's combined calls — reports its rule's result only))",
+      "description": "P(each verdict) under the criterion's pass block, read from the unit's own distribution; 'unsettled' is the mass of buckets that straddle a line, never guessed. llm: PASS, FAIL, unsettled — P(count >= pass.min); text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict. (present only when a unit — a guided mean's pool included (an aggregate level, and a guided hits answer combined by any / all, reports its rule's result only))",
       "additionalProperties": true
     },
     "rule": {
       "type": "string",
-      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A guided answer's rule is options.reference.combine's (all reads as worst; never sum): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) — its calls combined by options.reference.combine, an item's unit included)"
+      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
     },
     "units": {
       "type": "object",
@@ -7300,7 +7304,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     "kind": {"type": "string", "description": "The label answer's kind: yesno, choice or levels."},
     "label": {
       "type": "string",
-      "description": "The answer: its label's text as resolved (options_used)."
+      "description": "The answer: its label's text as resolved (options_used). A reference-guided mean of reasoned calls: the most supported label on the verdict's side (without a verdict: the most supported), the first listed on a tie."
     },
     "index": {
       "type": "integer",
@@ -7308,7 +7312,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "confidence": {
       "type": "integer",
-      "description": "0-100. A readout: 100 × the probability on the verdict's side — without a verdict (a choice / levels without pass.labels) 100 × the label's probability; a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean the mixture's, the same way."
+      "description": "0-100. A readout: 100 × the probability on the verdict's side — without a verdict (a choice / levels without pass.labels) 100 × the label's probability; a stated answer: the stated number. At an aggregate level: any / worst / all the kept member's own; mean the mixture's, the same way. A reference-guided mean (detail.reference) pools its calls as ONE answer: readouts the averaged distribution's, the same way; reasoned calls the support of the verdict's side (each call's stated confidence counted for its own label's side, averaged over the calls; without a verdict: for its label)."
     },
     "source": {
       "type": "string",
@@ -7374,7 +7378,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "rule": {
       "type": "string",
-      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A label mean mixed the members' distributions. A guided answer's rule is options.reference.combine's (all reads as worst; never sum): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) — its calls combined by options.reference.combine, an item's unit included)"
+      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A label mean mixed the members' distributions. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
     },
     "units": {
       "type": "object",
@@ -8625,7 +8629,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
         "count": {
           "type": "number",
           "minimum": 0,
-          "description": "The count as observed: a whole count, or the MEAN a guided hits `combine: mean` answered (may be fractional, e.g. 2.5); a caller's (PATCH `answers`) is a whole count"
+          "description": "The count as observed: a whole count, or a decimal when a guided hits `combine: mean` of reasoned calls answered it — its winning side's mean count (rule C; may be fractional, e.g. 2.5); a caller's (PATCH `answers`) is a whole count"
         },
         "censored": {
           "type": "boolean",
@@ -9185,7 +9189,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
           },
           "score": {
             "type": ["number", "null"],
-            "description": "The expected score as stored (a decimal for a guided mean or a text rating)"
+            "description": "The expected score as stored (a decimal for a guided mean of reasoned calls or a text rating)"
           },
           "region_source": {"type": ["string", "null"]}
         }
@@ -9482,7 +9486,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level — and a guided hits, label or value answer, its calls combined by options.reference.combine — carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up). A value unit or level (no distribution, no bands, no point): its `format` text | number | date, its `value` (null iff not `found`; a number a JSON number, a date YYYY-MM-DD) and `found`; a level's `rule` any | worst, its members' units of the same type and format",
+  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level — and a guided hits, label or value answer combined by options.reference.combine any / all (a guided `mean` pools its calls into one answer: a unit, no rule) — carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up). A value unit or level (no distribution, no bands, no point): its `format` text | number | date, its `value` (null iff not `found`; a number a JSON number, a date YYYY-MM-DD) and `found`; a level's `rule` any | worst, its members' units of the same type and format",
   "allOf": [
     {
       "if": {
@@ -9972,7 +9976,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) a label's `kind` the option's kind and a value's `format` the option's format; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `units`; no `rule` either, unless the item is a guided hits, label or value answer — `detail.reference.applied` — whose unit is its calls combined by options.reference.combine, tagged with that rule as a level's unit is, its calls' units in `detail.reference.calls[].unit` / `escalation_calls[].unit`) — units.report / units.handed_up",
+  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) a label's `kind` the option's kind and a value's `format` the option's format; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `units`; no `rule` either, unless the item is a guided hits, label or value answer — `detail.reference.applied` — combined by options.reference.combine any / all, whose unit is the kept call's tagged with that rule (all reads as worst) as a level's unit is; a guided `mean` POOLS its calls into one answer judged as one is — the user's rule C, units.pool_readouts / pool_stated — so its unit is one answer's, untagged; the calls' units in `detail.reference.calls[].unit` / `escalation_calls[].unit`) — units.report / units.handed_up",
   "allOf": [
     {
       "properties": {
@@ -10940,7 +10944,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "rule": {
       "type": "string",
-      "description": "The level's rule (any, worst — all is its alias): it kept a member, whose unit is in detail.aggregate.units. A guided answer's rule is options.reference.combine's (all reads as worst; never sum): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) — its calls combined by options.reference.combine, an item's unit included)"
+      "description": "The level's rule (any, worst — all is its alias): it kept a member, whose unit is in detail.aggregate.units. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
     },
     "units": {
       "type": "object",

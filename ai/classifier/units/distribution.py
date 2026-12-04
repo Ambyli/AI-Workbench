@@ -8,8 +8,9 @@ from, every bucket kept, values exact — and the builders every producer makes 
 
 Read by the rest of ``units`` (``units.unit`` builds every unit's distribution here;
 ``units.judging``, ``units.combining`` and ``units.detail`` read label distributions with
-``_index_probs``, and ``units.combining`` builds a label mean's mixture with
-:func:`from_probs`), ``llm.confidence`` (a measured score distribution as buckets) and
+``_index_probs``, ``units.combining`` builds a label mean's mixture with
+:func:`from_probs`, and ``units.pooling`` averages a guided mean's calls' buckets, sorted by
+``_order``), ``llm.confidence`` (a measured score distribution as buckets) and
 ``llm.answers`` (a hits or label readout's). Imports the standard library and ``utils`` only.
 """
 

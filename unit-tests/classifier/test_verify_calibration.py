@@ -13,7 +13,10 @@ the raw readout (``test_box_mode``'s ``unset_solo``).
 Pinned here: the leaf and its accessors (load, ``calibrated()``, ``GET /models``); unset =
 byte-identical records and decisions; a temperature that flips a borderline readout either way,
 the acceptance moving with it; a refused or massless readout records ``calibrated: false``;
-``verify_partial`` unaffected; the record against the closed ``$defs/box_attempt``.
+``verify_partial`` unaffected; the record against the closed ``$defs/box_attempt``; decision A's
+mark (the review's D1): a GUIDED verify readout (shown reference crops) the leaf rated marks its
+attempt ``verify_calibration: "unguided"`` (the leaf was fitted on unguided readouts) — absent
+for an unguided readout, on an entry without the leaf, and for a refused readout.
 """
 
 from __future__ import annotations
@@ -44,6 +47,7 @@ from test_box_mode import (
     solo,  # noqa: F401
     unset_solo,  # noqa: F401
 )
+from llm.prompts import BoxExample
 from test_fast_mode import _data, _entry
 
 QUICK = {"chat_template_kwargs": {"enable_thinking": False}, "top_logprobs": 20}
@@ -213,3 +217,66 @@ def test_a_calibrated_attempt_validates_against_the_published_schema(solo, unset
     record = loc.as_dict()["attempts"][0]
     bad = {**record, "verify_readout": {**record["verify_readout"], "calibrated": "yes"}}
     assert apidocs_schemas.validate(attempt_schema, bad) != []
+
+
+# ---------------------------------------------------------------------------
+# D1 — a guided verify readout rated by the unguided leaf is marked (decision A)
+# ---------------------------------------------------------------------------
+
+CROP = [BoxExample(criterion=NAME, verdict="PASS", image_b64="Q1JPUA==", crop=True)]
+
+
+def _attempt(monkeypatch, spec, *, guided, visible=UNDER, **kwargs):
+    """One fast attempt's record: the verify readout ``visible``, shown the reference crop when
+    ``guided`` (``options.reference.boxes.verify``)."""
+    extra = {"crop_examples": CROP, "guide_verify": True} if guided else {}
+    loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[visible],
+                                        partial=[{"A": 0.1, "B": 0.9}]),
+                  spec, **extra, **kwargs)
+    return loc.as_dict()["attempts"][0]
+
+
+def test_a_guided_calibrated_verify_readout_is_marked_unguided(solo, monkeypatch):
+    record = _attempt(monkeypatch, _with_verify(solo, 0.5), guided=True)
+    assert record["verify_readout"]["calibrated"] is True
+    assert record["verify_calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED == "unguided"
+    # The checked-in qwen3.8-solo leaf (T 3.3636) marks it too; so with verify_partial on (the
+    # partial readout is never calibrated, so it adds no mark of its own).
+    assert _attempt(monkeypatch, solo, guided=True)["verify_calibration"] == "unguided"
+    record = _attempt(monkeypatch, solo, guided=True, verify_partial=True)
+    assert record["verify_calibration"] == "unguided" and "calibrated" not in record[
+        "verify_partial_readout"]
+    # Its place in the record: right after the readout it marks.
+    keys = list(record)
+    assert keys[keys.index("verify_readout") + 1] == "verify_calibration"
+
+
+def test_no_mark_without_the_leaf_unguided_or_unrated(solo, unset_solo, monkeypatch):
+    # Guided, no fitted leaf: the raw rule — nothing fitted unguided rated it.
+    record = _attempt(monkeypatch, unset_solo, guided=True)
+    assert "verify_calibration" not in record and "calibrated" not in record["verify_readout"]
+    # Unguided, calibrated: the leaf was fitted on readouts like this one — no mark, and the
+    # record is exactly what it was before the mark existed.
+    record = _attempt(monkeypatch, _with_verify(solo, 0.5), guided=False)
+    assert "verify_calibration" not in record and record["verify_readout"]["calibrated"] is True
+    # Guided and calibrated, but refused: the leaf rated nothing.
+    record = _attempt(monkeypatch, _with_verify(solo, 0.5), guided=True, visible=LOW_COVERAGE)
+    assert "verify_calibration" not in record and record["verify_readout"]["calibrated"] is False
+    # Guided on an entry without the leaf: the record is the unguided one's — the mark is the
+    # only key guidance adds to an attempt.
+    guided = _attempt(monkeypatch, unset_solo, guided=True)
+    unguided = _attempt(monkeypatch, unset_solo, guided=False)
+    assert guided == unguided
+
+
+def test_the_mark_validates_against_the_published_schema(solo, monkeypatch):
+    from common.apidocs import schemas as apidocs_schemas
+
+    root = __import__("pathlib").Path(__file__).resolve().parents[2]
+    schema_file = apidocs_schemas.load_schemas(root / "ai" / "classifier" / "classifier.schemas.json")
+    attempt_schema = apidocs_schemas.standalone({"$ref": "#/$defs/box_attempt"}, schema_file.defs)
+    record = _attempt(monkeypatch, _with_verify(solo, 0.5), guided=True, verify_partial=True)
+    assert record["verify_calibration"] == "unguided"
+    assert apidocs_schemas.validate(attempt_schema, record) == []
+    assert apidocs_schemas.validate(attempt_schema, {**record, "verify_calibration": "guided"}) != []
+    assert apidocs_schemas.validate(attempt_schema, {**record, "verify_calibration": None}) != []

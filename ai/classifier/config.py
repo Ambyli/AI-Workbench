@@ -1087,6 +1087,17 @@ CONFIDENCE_DEFAULT_METHOD: str = "stated"
 CONFIDENCE_DEFAULT_HEADLINE: str = "stated"
 # confidence.fallback: what is reported when the measurement is missing.
 CONFIDENCE_FALLBACK: str = "stated"
+# A guided `combine: mean` of reasoned rating calls (rule C) pools on ONE scale: the calls'
+# calibrated numbers when every call's headline is calibrated, else every call's STATED number —
+# never calibrated and stated numbers mixed (llm/confidence.py mean_stated). Under `headline:
+# calibrated` on a signal one call lacks (no logprobs in its response) the pool is therefore on
+# the stated numbers: its detail.confidence.calibrated is null, its headline the pooled stated
+# number, and this is the note assess adds ({signal} the calibration's signal). Unreachable with
+# today's models.yaml (muse-glimmer is calibrated on `stated`, which every call has).
+CONFIDENCE_POOLED_STATED_NOTE: str = (
+    "headline calibrated on {signal!r}, which not every reference-guided call has; the calls' "
+    "stated numbers are pooled and the pooled stated number is the headline"
+)
 # ── confidence.logprobs (LogprobsConfig: the score token's distribution) ──
 # Merged into a SCORE body; copied per entry, never shared. top_logprobs must
 # stay at or under the server's --max-logprobs (vLLM's default is 20).
@@ -1401,7 +1412,8 @@ ADAPTIVE_ESCALATION_UNAVAILABLE: str = (
 )
 # A fast result's `reason` (llm/confidence.py rate_readout): a readout writes
 # none, so the service writes the band probabilities — a reference-guided `mean` of
-# readouts the MIXTURE's (mean_readouts). A reference keeps it in its
+# readouts their POOL's, the readouts' averaged distribution (mean_readouts, rule C). A
+# reference keeps it in its
 # `observed` entry only — never as `expected.reason` (references/finalize.py
 # observed_expected), so it never becomes an example's caption.
 FAST_REASON: str = (
@@ -1746,7 +1758,7 @@ CODES_CAP_KNOBS: str = (
     "(mode 'adaptive' escalates to one)"
 )
 # A label readout's `reason` (llm/answers.rate_label; a reference-guided `mean` of readouts
-# over their mixture, readout_mean): the top labels by
+# over their pool, the averaged distribution — guided_mean, rule C): the top labels by
 # probability (FAST_LABEL_REASON_TOP_N, ties in list order) and, judged,
 # P(pass) — FAST_LABEL_REASON_UNJUDGED for a choice / levels without
 # pass.labels (no verdict). Every number is printed with {decimals} places — the raise site
@@ -2190,7 +2202,8 @@ WEIGHTED_SCORE_FORMULA: str = "sum(normalised * weight) / total_weight"
 HITS_AGGREGATE_REASON: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark} — PASS at {min} or more."
 HITS_CENSORED_MARK: str = "+"
 # A hits readout's `reason` (llm/answers.rate_hits; a reference-guided `mean` of readouts over
-# their mixture, readout_mean): the likeliest count buckets, then P(count >= pass.min).
+# their pool, the averaged distribution — guided_mean, rule C): the likeliest count buckets, then
+# P(count >= pass.min).
 FAST_HITS_REASON: str = "Fast readout (no reasoning): {top}; P(count >= {min}) {p:.{decimals}f}."
 FAST_HITS_REASON_ITEM: str = "{count}{mark} {p:.{decimals}f}"
 # A hits readout's probability cap (llm/client.py call_hits_readout): the unseen_bound at or over
@@ -3381,13 +3394,19 @@ REFERENCE_NO_ROOM_AT_RUN: str = (
 # detail.reference.calibration (analysis/llm_eval.py; A): the confidence of a guided answer was
 # calibrated by a curve fitted on UNGUIDED answers — a readout's fast.calibration leaf (applied to
 # every guided readout before they combine), or a reasoned answer's confidence.calibration
-# headline. Null when nothing calibrated it. Measured later.
+# headline. Null when nothing calibrated it. Measured later. The same mark is a fast box-loop
+# attempt's `verify_calibration` (llm/boxes.py _verify_fast): its verify readout was shown
+# reference crops AND fast.calibration.verify (fitted on unguided readouts) rated it.
 REFERENCE_CALIBRATION_UNGUIDED: str = "unguided"
 
-# options.reference.combine — how several guided calls' answers become one: each answer type's
-# own aggregate formula (units.combine / pick and llm.answers.combine, exactly what an aggregate
-# level does over the same units; a rating's is today's: any the best, all the lowest, mean the
-# unrounded mean and its calls' mixture). REFERENCE_COMBINES is the field's values (a Literal in
+# options.reference.combine — how several guided calls' answers become one: any / all each
+# answer type's own aggregate formula (units.combine / pick and llm.answers.combine, exactly what
+# an aggregate level does over the same units; a rating's: any the best, all the lowest); mean
+# POOLS the calls into ONE answer judged as one is (the user's rule C, 2026-12-04 —
+# units.pool_readouts / pool_stated: readouts' distributions averaged then the type's own
+# single-readout rule; reasoned calls' confidences as support for their own band, the most
+# supported band winning — a tie to the lower — with its calls' mean score / count), never an
+# aggregate level's mean. REFERENCE_COMBINES is the field's values (a Literal in
 # api/criterion_options.py — a test pins them equal); REFERENCE_COMBINE_RULES what each answer
 # type takes: hits no `sum` (a sum of guided calls counts one page several times — and no `mean`
 # beside an up_to, HITS_UP_TO_REFERENCE_MEAN, as a level refuses it), a value no
@@ -3411,16 +3430,23 @@ REFERENCE_COMBINE_REFUSED: str = (
 REFERENCE_COMBINE_WHY: dict[str, str] = {
     "value": "a value has no mean — any keeps the first call that found it, all the first that "
              "did not",
-    "choice": "a choice without pass.labels has no best or worst label — mean mixes the calls' "
+    "choice": "a choice without pass.labels has no best or worst label — mean pools the calls' "
               "answers",
 }
 REFERENCE_COMBINE_DESCRIPTION: str = (
-    "How several examples' calls become one answer — the answer type's own aggregate formula: "
-    "'any' the best (a rating's highest score with its reason, a hits count's highest, a label's "
-    "first passing answer, a value's first found), 'all' the worst, 'mean' the mean (a rating's "
-    "unrounded mean, a count's mean, a label's calls mixed). A value takes any / all, a choice "
-    "without pass.labels mean only, a hits count with an up_to any / all (its 'up_to or more' "
-    "bucket is no count to average); unset = 'any', or 'mean' for that choice."
+    "How several examples' calls become one answer: 'any' the best (a rating's highest score "
+    "with its reason, a hits count's highest, a label's first passing answer, a value's first "
+    "found) and 'all' the worst — the answer type's own aggregate formula, the chosen call kept "
+    "whole; 'mean' POOLS the calls into ONE answer judged as one answer of the type is — readouts "
+    "(fast, adaptive) average their distributions and read the verdict, score / count / label, "
+    "confidence and reason off that average as one readout's are; reasoned calls count each "
+    "call's confidence as support for its own verdict band (a label: its label), the band with "
+    "the most support wins (a tie to the lower band), with the mean score / count of its calls, "
+    "that support as its confidence and the reason of its call nearest that mean (a label: the "
+    "first call that stated it) — so a mean never reports a verdict no call gave. A value takes "
+    "any / all, a choice without pass.labels mean only, a hits count with an up_to any / all "
+    "(its 'up_to or more' bucket is no count to average); unset = 'any', or 'mean' for that "
+    "choice."
 )
 
 # The `auto` selection's catalogue (references/render.py catalogue_text): one line per usable
@@ -3447,19 +3473,21 @@ ANSWER_ALLOWS_REFERENCES: dict[str, str] = {
         "captioned with their verdict and score re-judged under this criterion's pass block (a "
         "fast prompt prints the score - 1, its 0-9 digit scale); a three-image call pairs a "
         "PASS / MARGINAL example with a FAIL one; combine any (the best) / all (the lowest) / "
-        "mean"
+        "mean (the calls pooled and judged as one rating)"
     ),
     "hits": (
         "yes, every mode: hits-count examples, captioned with the count and its verdict under "
         "this criterion's pass.min (a lower bound below it has none, and rides alone); a "
         "three-image call pairs a PASS example with a FAIL one; "
-        "combine any / all / mean (the hits formulas — never sum; mean never beside an up_to)"
+        "combine any / all (the hits formulas) / mean (the calls pooled and judged as one "
+        "count) — never sum; mean never beside an up_to"
     ),
     "label": (
         "yes, every mode and kind: examples of the same kind (a choice / levels: the same labels "
         "— order, meanings and pass.labels may differ), captioned with their label (and its "
         "verdict under this criterion's pass.labels); a three-image call pairs two DIFFERENT "
-        "labels; combine any / all / mean (a choice without pass.labels: mean only)"
+        "labels; combine any / all / mean (the calls pooled and judged as one label; a choice "
+        "without pass.labels: mean only)"
     ),
     "yesno": (
         "yes, every mode: yes / no examples, captioned with their answer and its verdict under "

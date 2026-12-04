@@ -1453,7 +1453,10 @@ class AnswerField:
 LABEL_DETAIL: dict[str, AnswerField] = {
     "type": AnswerField("string", "label."),
     "kind": AnswerField("string", "The label answer's kind: yesno, choice or levels."),
-    "label": AnswerField("string", "The answer: its label's text as resolved (options_used)."),
+    "label": AnswerField("string", "The answer: its label's text as resolved (options_used). A "
+                                   "reference-guided mean of reasoned calls: the most supported "
+                                   "label on the verdict's side (without a verdict: the most "
+                                   "supported), the first listed on a tie."),
     "index": AnswerField("integer", "The label's position in the labels (yesno: 0 = yes; levels: 0 = "
                                     "the lowest)."),
     "confidence": AnswerField(
@@ -1461,7 +1464,10 @@ LABEL_DETAIL: dict[str, AnswerField] = {
                    "verdict's side — without a verdict (a choice / levels without pass.labels) 100 × "
                    "the label's probability; a stated answer: the stated number. At an aggregate "
                    "level: any / worst / all the kept member's own; mean the mixture's, the same "
-                   "way."),
+                   "way. A reference-guided mean (detail.reference) pools its calls as ONE answer: "
+                   "readouts the averaged distribution's, the same way; reasoned calls the "
+                   "support of the verdict's side (each call's stated confidence counted for its "
+                   "own label's side, averaged over the calls; without a verdict: for its label)."),
     "source": AnswerField(
         "string", "readout | stated; an aggregate under mean: the members' common source, else "
                   "mixed."),
@@ -1502,7 +1508,11 @@ HITS_DETAIL: dict[str, AnswerField] = {
     "type": AnswerField("string", "hits."),
     "count": AnswerField(
         "number", "The count the verdict was judged from (a readout's likeliest; a stated one as "
-                  "stated); under mean the average (may be fractional), under sum the total."),
+                  "stated); under mean the average (may be fractional), under sum the total. A "
+                  "reference-guided mean (detail.reference) pools its calls as ONE answer: "
+                  "readouts the likeliest count of their averaged distribution; reasoned calls "
+                  "the mean count of the calls on the winning side of pass.min (may be "
+                  "fractional)."),
     "censored": AnswerField(
         "boolean", "The count is a lower bound ('9 or more'): the readout's 'C or more' bucket (up_to, "
                    "or the one-digit path's 9), at or above pass.min; under mean / sum, when any "
@@ -1511,9 +1521,11 @@ HITS_DETAIL: dict[str, AnswerField] = {
         "integer", f"{CONFIDENCE_MIN}-{CONFIDENCE_MAX}. A readout: 100 × the probability on the "
                    "verdict's side (may be under 50); a stated answer: the stated number. At an "
                    "aggregate level: any / worst / all the kept member's own; mean / sum the members' "
-                   "lowest (a text hits sum's rule). A reference-guided mean of READOUTS (fast / "
-                   "adaptive, detail.reference): 100 × the probability the MIXTURE of the readouts' "
-                   "distributions puts on the mean count's verdict side."),
+                   "lowest (a text hits sum's rule). A reference-guided mean (detail.reference) "
+                   "pools its calls as ONE answer: readouts 100 × the averaged distribution's "
+                   "probability on the verdict's side; reasoned calls the winning side's support "
+                   "(each call's stated confidence counted for its own side of pass.min, averaged "
+                   "over the calls)."),
     "source": AnswerField("string", "readout | stated; an aggregate: the members' common source, else "
                                     "mixed."),
     "calibrated": AnswerField(
@@ -1913,7 +1925,8 @@ def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
          ``fast.calibration.hits`` temperature on the one-digit path only (over its ten digits).
       2. The point: the likeliest VALUE or "C or more" bucket — never an unresolved branch,
          whose ``lo`` would read "4 or more" for a branch that may be 4 or 40-something (its
-         mass is under the cap). ``censored`` iff the point is the "C or more" bucket.
+         mass is under the cap) — ``units.readout_count``, the rule a guided mean's pool of
+         readouts reads too. ``censored`` iff the point is the "C or more" bucket.
       3. The verdict (a hits answer always has one): ``units.judge_hits_llm`` against
          ``pass.min``; ``confidence`` = 100 × the certain mass on the verdict's side of the unit's
          own distribution (``units.bands`` — P(count >= pass.min), possibly under 50).
@@ -1936,12 +1949,8 @@ def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
                 if p > 0.0]
         calibrated = True
     dist = units.from_buckets(rows)
-    cap = scheme.cap
-
-    def answerable(b: units.Bucket) -> bool:
-        return b.hi == b.lo or (b.hi is None and cap is not None and b.lo == cap)
-
-    best = units.likeliest(dist, among=answerable) or units.likeliest(dist)
+    # One readout's point rule, in units (a guided mean's pool of readouts reads it too).
+    best = units.readout_count(dist, scheme.cap)
     point = best.lo
     censored = best.hi is None
     unit = units.hits_unit(point, dist, censored=censored)
@@ -2246,40 +2255,61 @@ def _combine_hits(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Ma
     )
 
 
-def readout_mean(detail: Mapping[str, Any], result: "units.Unit",
-                 members: Sequence["units.Unit"], answer: Mapping[str, Any], *,
-                 judged: bool) -> tuple[dict, int, str]:
-    """A reference-guided READOUT ``mean`` (a fast / adaptive criterion's guided readouts —
-    ZT-603 phase 7b, the user's F7): ``(detail.answer, confidence, reason)`` read off the
-    MIXTURE of the readouts' own distributions — each count / label averaged separately
-    across the calls — as one readout's are read off its own (:func:`rate_hits` /
-    :func:`rate_label`), never one readout's; the verdict stays the type's own mean
-    (``result``, ``units.combine``). ``detail`` is :func:`combine`'s (the level formula's),
-    ``members`` the readouts' units.
+def guided_mean(members: Sequence[Mapping[str, Any]], answer: Mapping[str, Any], *,
+                judged: bool, readouts: bool, cap: Optional[int] = None) -> dict[str, Any]:
+    """A hits or label answer's reference-guided calls under ``combine: mean``, POOLED and
+    judged as ONE answer of the type (ZT-603 phase 7b, the user's rule C — ``units.pool_readouts``
+    / ``units.pool_stated``; a value takes no mean). ``members`` are the calls' rated answers
+    (``{score, verdict, confidence, reason, detail, unit}``), ``answer`` the RESOLVED answer,
+    ``judged`` whether it has a verdict, ``readouts`` whether the calls are readouts (fast /
+    adaptive — each calibrated as an unguided readout first) or reasoned (stated), ``cap`` a
+    hits readout scheme's "C or more" count.
 
-      * a hits count: the confidence is 100 × the mixture's probability on the verdict's side
-        — P(count >= ``pass.min``) for the mean count's PASS, its complement's certain mass for
-        a FAIL (``units.bands``, exact buckets) —, ``detail.answer.confidence`` with it (a level
-        mean's is the members' lowest), the reason ``config.FAST_HITS_REASON`` over the
-        mixture;
-      * a label: ``result`` IS the mixture (``units.combine``'s label mean) — its confidence
-        ``units.label_confidence`` as the level's, the reason ``FAST_LABEL_REASON`` (judged) /
-        ``FAST_LABEL_REASON_UNJUDGED`` over it.
-    """
-    if is_hits(answer):
-        k = len(members)
-        mixed = units.from_buckets([(b.lo, b.hi, b.p / k) for u in members for b in u.dist])
-        block = units.pass_block("llm", {"answer": answer})
-        _, verdict = units.judge_hits_llm(result.point, block)
-        bands = units.bands(units.hits_unit(result.point, mixed), block)
-        confidence = _pct(bands[verdict])
-        return {**detail, "confidence": confidence}, confidence, _hits_reason(mixed, block, bands)
-    labels = [item["label"] for item in labels_of(answer)]
-    p = [0.0] * len(labels)
-    for b in result.dist:
-        p[int(b.lo)] += b.p
-    p_pass = _r(result.p_pass) if judged else None
-    return dict(detail), units.label_confidence(result), _label_reason(p, labels, p_pass)
+      * readouts: their distributions averaged, then the type's own single-readout rule on it
+        (:func:`rate_hits`' point and verdict — the likeliest count, against ``pass.min``, its
+        confidence 100 × the averaged mass on that side; :func:`rate_label`'s judgement —
+        P(pass) rounded first, the likeliest label on the verdict's side); the reason the
+        readout sentence over the pool (``config.FAST_HITS_REASON`` /
+        ``FAST_LABEL_REASON`` / ``FAST_LABEL_REASON_UNJUDGED``), never one readout's;
+      * reasoned calls: each call's stated confidence is support for its own side (a count:
+        its side of ``pass.min``; a label: its label) — the most supported side wins (a tie to
+        FAIL), a count the mean of that side's calls' counts, a label the side's most supported
+        label (the first listed on a tie; without a verdict the most supported label), the
+        confidence the winning side's (label's) support, the reason the model's own from the
+        side's call nearest that count (a label: the first that stated it).
+
+    ``detail.answer`` is :func:`combine`'s ``mean`` over the calls' (coverage the lowest,
+    unseen bound the highest, ``calls`` added, ``tokens`` null, ``calibrated`` all) at the
+    pool's count / label, with the pool's confidence. Returns ``{score, verdict, confidence,
+    reason, detail, unit}`` — the unit the pool's (no rule: one answer's unit), score 10 / 1
+    (None without a verdict)."""
+    unit_list = [m["unit"] for m in members]
+    block = units.pass_block("llm", {"answer": answer})
+    indexes = units.pass_indexes(answer, block)
+    if readouts:
+        pool = units.pool_readouts(unit_list, block, judged=judged, pass_indexes=indexes, cap=cap)
+        if is_hits(answer):
+            reason = _hits_reason(pool.unit.dist, block, units.bands(pool.unit, block))
+        else:
+            labels = [item["label"] for item in labels_of(answer)]
+            p = [0.0] * len(labels)
+            for b in pool.unit.dist:
+                p[int(b.lo)] += b.p
+            reason = _label_reason(p, labels, _r(pool.unit.p_pass) if judged else None)
+    else:
+        pool = units.pool_stated(unit_list, [m["confidence"] for m in members], block,
+                                 judged=judged, pass_indexes=indexes)
+        reason = members[pool.reason_call]["reason"]
+    detail = combine([m["detail"] for m in members], rule="mean", answer=answer, judged=judged,
+                     unit=pool.unit)
+    return {
+        "score": None if pool.verdict is None else (SCORE_HI if pool.verdict == "PASS" else SCORE_LO),
+        "verdict": pool.verdict,
+        "confidence": pool.confidence,
+        "reason": reason,
+        "detail": {**detail, "confidence": pool.confidence},
+        "unit": pool.unit,
+    }
 
 
 def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[str, Any],

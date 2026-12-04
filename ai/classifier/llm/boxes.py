@@ -119,7 +119,10 @@ kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``llm.client``):
              ``fast.calibration.verify`` temperature, when fitted
              (``FastConfig.calibration_for("verify")``), scales the digits
              first — the band rule then reads the calibrated masses; never
-             the criterion's pass block (the verify judges a location). With
+             the criterion's pass block (the verify judges a location). A
+             GUIDED verify readout (shown reference crops) that leaf rated
+             marks its attempt ``verify_calibration: "unguided"`` (the leaf
+             was fitted on unguided readouts — decision A). With
              ``verify_partial`` a second readout of the SAME crop bytes
              (encoded once) asks yes / no "is it cut off?"
              (``question="partial"``; ``verify_partial_fast/``) after every
@@ -271,6 +274,7 @@ from config import (
     REFERENCE_BOX_ASK,
     REFERENCE_BOX_REFINE,
     REFERENCE_BOX_VERIFY,
+    REFERENCE_CALIBRATION_UNGUIDED,
     SCORE_HI,
     SCORE_LO,
     VERIFY_PARTIAL_REJECT,
@@ -386,6 +390,14 @@ class BoxAttempt:
                        ``fast.calibration.verify``, ``calibrated``: whether that
                        calibration rated this readout (false when it was
                        refused or held no mass).
+        verify_calibration: ``config.REFERENCE_CALIBRATION_UNGUIDED``
+                       (``"unguided"``) when the verify readout was GUIDED — it
+                       was shown reference crops — AND the entry's
+                       ``fast.calibration.verify``, fitted on UNGUIDED readouts,
+                       rated it (decision A's mark, as ``detail.reference
+                       .calibration``); None — absent — otherwise (an unguided
+                       readout, no fitted leaf, a refused or massless readout).
+                       The partial readout is never calibrated, so never marked.
         verify_partial_readout: The partial readout's, keyed ``yes`` / ``no``.
         verify_error / verify_partial_error: Why that readout could not be
                        read, in the service's words alone — the refusal's
@@ -430,6 +442,7 @@ class BoxAttempt:
     verify_partial: Optional[bool] = None
     mode: Optional[str] = None
     verify_readout: Optional[dict[str, Any]] = None
+    verify_calibration: Optional[str] = None
     verify_partial_readout: Optional[dict[str, Any]] = None
     verify_error: Optional[str] = None
     verify_partial_error: Optional[str] = None
@@ -443,7 +456,8 @@ class BoxAttempt:
         verify call was made, which is a different fact from a verify call
         that scored nothing. The marks keys and ``verify_partial`` exist only
         behind their settings, and the fast keys (``mode``, the readouts,
-        their errors, ``marks_tokens``) only on a fast attempt, so with those
+        their errors, ``marks_tokens``, ``verify_calibration`` — a guided,
+        calibrated verify readout's mark) only on a fast attempt, so with those
         off the record is exactly what it always was.
         """
         out: dict[str, Any] = {
@@ -463,6 +477,8 @@ class BoxAttempt:
             out["verify_reason"] = self.verify_reason
         if self.verify_readout is not None:
             out["verify_readout"] = self.verify_readout
+        if self.verify_calibration is not None:
+            out["verify_calibration"] = self.verify_calibration
         if self.verify_error:
             out["verify_error"] = self.verify_error
         if self.verify_partial is not None:
@@ -1718,7 +1734,9 @@ async def _verify_fast(
     the calibrated masses), else the raw readout as always — ``verify_score`` the rated
     score (1-10). The caller's acceptance line is unchanged. With the leaf set the record
     adds ``calibrated`` (true when it rated this readout; false when the readout was
-    refused or held no mass); without it the record is what it always was.
+    refused or held no mass); without it the record is what it always was. A GUIDED readout
+    (``shown`` crops) the leaf rated also marks the attempt ``verify_calibration``
+    ``"unguided"`` (decision A: the leaf was fitted on unguided readouts).
 
     A refused readout (``ReadoutIncomplete`` / ``ReadoutCapped``: its readout recorded when
     there is one), one with no probability on the digits (:func:`_no_mass`) or a failed
@@ -1770,6 +1788,9 @@ async def _verify_fast(
         llm_confidence.rate_readout(readout, _verify_fast_pass(), calibration)["score"])
     if calibration is not None:
         attempt.verify_readout["calibrated"] = True
+        if shown:
+            # A — a guided readout rated by a leaf fitted on UNGUIDED readouts, marked so.
+            attempt.verify_calibration = REFERENCE_CALIBRATION_UNGUIDED
     if verify_partial:
         await _verify_partial_fast(attempt, loc, name, number, crop_b64=crop_b64, model=model,
                                    shown=shown)

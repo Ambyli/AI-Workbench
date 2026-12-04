@@ -216,7 +216,8 @@ def combine_unit(values: list[Any], context: Optional[RebuildContext]) -> Option
 UNIT_FIELD = FieldSpec(
     "The unit the verdict was judged from — `{type, kind?, point, censored?, distribution?, "
     "bands?, rule?}` (`$defs.unit_detail`; GET /answer-types `result.unit`). A unit: its point, its "
-    "own distribution and P(each verdict) under the criterion's pass block. An aggregate level: "
+    "own distribution and P(each verdict) under the criterion's pass block (a guided `mean`'s "
+    "pool of its calls is one answer's unit). An aggregate level: "
     "its rule and that rule's result — a rating / hits point (a label level also the distribution "
     "and P(pass) its rule read: the kept member's own, or the mixture); every member's unit is in "
     "`aggregate.units`. `score: false` changes none of it.",
@@ -247,8 +248,11 @@ REFERENCE_FIELD = FieldSpec(
     "images, score, verdict, confidence, reason, answer, unit, chosen, error}` (`answer` / "
     "`unit` the call's own detail.answer / detail.unit); `escalation_calls` the same rows on the "
     "escalation model plus `examples` (indexes into `examples`). `combine` the rule the calls "
-    "combined by (the answer type's own aggregate formula; a `mean` of fast / adaptive READOUTS "
-    "reads the answer's confidence and reason off the mixture of their distributions); `note` "
+    "combined by (any / all the answer type's own aggregate formula, the chosen call kept whole; "
+    "a `mean` POOLS the calls into one answer judged as one is — readouts their averaged "
+    "distribution read as one readout, reasoned calls each one's confidence as support for its "
+    "own verdict band, the most supported band winning with its calls' mean score / count); "
+    "`note` "
     "why nothing applied, the "
     "examples skipped because they do not fit, failed calls; `calibration` 'unguided' when the "
     "answer's confidence came through a calibration fitted on unguided answers (a readout's "

@@ -6,10 +6,13 @@ Each level's rule is its type's formula (API.md § Aggregation): :func:`combine`
 mean mixes the members' distributions (phase 3). Nothing is invented on the way up: a level's
 result is its formula's only.
 
-Called by the aggregator only (``analysis.aggregate``: :func:`combine`, :func:`pick`), which
+Called by the aggregator (``analysis.aggregate``: :func:`combine`, :func:`pick`), which
 hands the level's result unit on (``RebuildContext.unit``) to ``analysis.result_specs`` (a
-rebuilt ``detail.unit``) and ``llm.answers`` (a rebuilt ``detail.answer``). Imports the standard
-library, ``config``, ``units.distribution``, ``units.unit`` and ``units.judging`` only.
+rebuilt ``detail.unit``) and ``llm.answers`` (a rebuilt ``detail.answer``); by
+``analysis.llm_eval`` for a guided answer's any / all (the same formula over its calls); and by
+``units.pooling``, whose guided label mean reads a label mean's mixture (the single-readout rule
+on it) untagged — a guided ``mean`` is no level (rule C). Imports the standard library,
+``config``, ``units.distribution``, ``units.unit`` and ``units.judging`` only.
 """
 
 from __future__ import annotations

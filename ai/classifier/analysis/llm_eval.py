@@ -70,7 +70,9 @@ scores 10 / 1 (PASS iff the count reaches ``pass.min``), a label with a
 verdict 10 / 1 (PASS iff P(pass) > 0.5) — a choice / levels without
 ``pass.labels`` has none (score and verdict null); never MARGINAL; its detail carries ``answer``,
 never ``hint`` or ``confidence``. Guided, its calls combine by its own aggregate
-formula (``_combine_typed``: ``units.combine`` / ``llm.answers.combine``); a hits
+formula under any / all (``_combine_typed``: ``units.combine`` / ``llm.answers.combine``)
+and POOL into one answer judged as one under mean (``llm.answers.guided_mean`` — the
+user's rule C); a hits
 answer never locates, a label's box gate is its final answer — a yesno
 answered yes (``llm.answers.wants_boxes``), never a score.
 ``combine_answers`` rebuilds ``detail.answer`` at every aggregate level by
@@ -95,7 +97,7 @@ never reaches it (refused at submit).
 
 **Every path sets the unit it judged from** (``Outcome.unit`` — ZT-603 phase
 3b): a rating's score and the distribution ``detail.confidence`` measured (a
-point when none; a guided ``combine: mean`` the mixture of its calls'), a
+point when none; a guided ``combine: mean`` its pool's — rule C), a
 count's distribution, a label's over its labels. **A rating is judged under
 the criterion's rating pass block** (``units.rating_pass``: its
 ``options.answer.pass``, else the default bands) at every site — the
@@ -279,7 +281,6 @@ from llm.validate import answer_validator, hits_validator, label_validator, valu
 from logger import logger
 from metrics import escalations_total, reference_calls_total
 import units
-from utils import exact
 
 
 def _budgeted(text: str, budget: int) -> tuple[str, bool]:
@@ -493,7 +494,9 @@ LLM_RESULT = ResultSpec(
             "by its rule: any / worst / all keep the chosen member's whole (its own confidence; a "
             "value's the first member that found it / that did not); a "
             "hits mean / sum takes the level's count and the members' lowest confidence, a label "
-            "mean the mixture's label and confidence",
+            "mean the mixture's label and confidence. A reference-guided mean (detail.reference) "
+            "pools its calls as ONE answer judged as one is: readouts their averaged "
+            "distribution, reasoned calls each one's confidence as support for its own side",
             "object", when="options.answer is hits, label or value",
             rebuild=combine_answers, ref="answer_detail",
         ),
@@ -774,7 +777,8 @@ async def evaluate_with(
         # the answer's own.)
         confidence_block, headline = llm_confidence.assess(answer, spec.confidence, rating_pass)
         # Its unit: the score and the distribution that block reports (a point when nothing
-        # was measured; a guided combine: mean, the mixture of its calls').
+        # was measured; a guided combine: mean, its pool's score — rule C — and the mixture of
+        # its calls' measured distributions).
         unit = llm_confidence.rating_unit(answer, spec.confidence)
     if reference_detail is not None and reference_detail["applied"]:
         # A — the answer that stood was calibrated by a curve fitted on UNGUIDED answers: a
@@ -1294,63 +1298,39 @@ async def _guided_calls(guide: CriterionGuide, ctx: DocumentContext, spec: Model
     return _GuidedCalls(plan, list(results), survivors, candidate)
 
 
-def _nearest(members: list[dict], result: Any) -> dict:
-    """The member whose reason a ``mean`` of guided calls reports — the call closest to the
-    combined answer (the rating's rule, ``analysis.references.combine``): a hits count nearest
-    the mean (the first on a tie), the first label the mixture answered (else the first)."""
-    if result.type == "label":
-        return next((m for m in members if int(m["unit"].point) == int(result.point)), members[0])
-    return min(members, key=lambda m: abs(exact(m["unit"].point) - result.point))
-
-
 def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
-                   judged: bool, *, readouts: bool = False) -> tuple[dict, Optional[int]]:
-    """A hits, label or value answer's guided calls combined by its OWN aggregate formula —
-    exactly what an aggregate level does over the same units (``analysis.aggregate.
-    _answer_level``): each call's unit ``units.combine``d under ``rule`` (``all`` → worst;
-    any / worst keep the ``units.pick``ed call whole), ``detail.answer`` rebuilt by
-    ``llm.answers.combine``; a mean judged once from the result (score 10 / 1, never
-    MARGINAL; a label without a verdict: none), its confidence the formula's (a label mean
-    the mixture's, a hits mean the calls' lowest) and its reason the nearest call's
-    (:func:`_nearest`). ``readouts`` (a fast / adaptive criterion's guided readouts): a mean's
-    confidence and reason are read off the MIXTURE of the readouts' distributions instead
-    (``llm.answers.readout_mean`` — a count's P(verdict side) of the mixed counts, a label's
-    mixture as above; the reason the readout sentence over it, never one readout's), the
-    verdict still the type's own mean. The unit is the combine's result, tagged with the rule
-    as a level's is. Returns ``(combined, the chosen call or None)`` — ``combined`` has a rated
-    readout's keys (``signal`` = the confidence; ``label`` / ``count`` / ``value`` the
-    answer's)."""
+                   judged: bool, *, readouts: bool = False,
+                   cap: Optional[int] = None) -> tuple[dict, Optional[int]]:
+    """A hits, label or value answer's guided calls combined by ``options.reference.combine``.
+    ``any`` / ``all`` are its OWN aggregate formula — exactly what an aggregate level does over
+    the same units (``analysis.aggregate._answer_level``): each call's unit ``units.combine``d
+    under the rule (``all`` → worst), the ``units.pick``ed call kept whole (its score, verdict,
+    confidence and reason), ``detail.answer`` rebuilt by ``llm.answers.combine``, the unit
+    tagged with the rule as a level's is. A ``mean`` POOLS the calls into ONE answer judged as
+    one is (the user's rule C, ``llm.answers.guided_mean`` — ``units.pool_readouts`` for
+    ``readouts``, a fast / adaptive criterion's guided readouts, ``cap`` a hits scheme's "C or
+    more" count; ``units.pool_stated`` for reasoned calls): its unit the pool's, untagged.
+    Returns ``(combined, the chosen call or None)`` — ``combined`` has a rated readout's keys
+    (``signal`` = the confidence; ``label`` / ``count`` / ``value`` the answer's)."""
     members = [r for _, r in survivors]
-    unit_list = [m["unit"] for m in members]
-    block = units.pass_block("llm", {"answer": answer})
     which = "worst" if rule == "all" else rule
-    result = units.combine(unit_list, which, judged=judged,
-                           pass_indexes=units.pass_indexes(answer, block))
-    chosen = units.pick(unit_list, which, judged=judged) if which in ("any", "worst") else None
-    detail = llm_answers.combine([m["detail"] for m in members], rule=which, answer=answer,
-                                 judged=judged, unit=result, chosen=chosen)
-    if chosen is not None:
-        kept = members[chosen]
-        out = {k: kept[k] for k in ("score", "verdict", "confidence", "reason")}
-        call: Optional[int] = survivors[chosen][0]
+    call: Optional[int] = None
+    if which == "mean":
+        out = llm_answers.guided_mean(members, answer, judged=judged, readouts=readouts, cap=cap)
     else:
-        verdict = units.verdict_of(result, block) if block is not None else None
-        if readouts:
-            detail, confidence, reason = llm_answers.readout_mean(
-                detail, result, unit_list, answer, judged=judged)
-        else:
-            confidence = (units.label_confidence(result) if result.type == "label"
-                          else min(m["confidence"] for m in members))
-            reason = _nearest(members, result)["reason"]
-        out = {
-            "score": None if verdict is None else (SCORE_HI if verdict == "PASS" else SCORE_LO),
-            "verdict": verdict,
-            "confidence": confidence,
-            "reason": reason,
-        }
-        call = None
-    out.update(detail=detail, unit=result, signal=out["confidence"], label=detail.get("label"),
-               count=detail.get("count"), value=detail.get("value"))
+        unit_list = [m["unit"] for m in members]
+        block = units.pass_block("llm", {"answer": answer})
+        result = units.combine(unit_list, which, judged=judged,
+                               pass_indexes=units.pass_indexes(answer, block))
+        chosen = units.pick(unit_list, which, judged=judged)
+        detail = llm_answers.combine([m["detail"] for m in members], rule=which, answer=answer,
+                                     judged=judged, unit=result, chosen=chosen)
+        out = {k: members[chosen][k] for k in ("score", "verdict", "confidence", "reason")}
+        out.update(detail=detail, unit=result)
+        call = survivors[chosen][0]
+    detail = out["detail"]
+    out.update(signal=out["confidence"], label=detail.get("label"), count=detail.get("count"),
+               value=detail.get("value"))
     return out, call
 
 
@@ -1451,9 +1431,12 @@ async def _guided_rating(
     """A rating's reasoned guided calls on ``spec`` (the criterion's model — label
     ``score/<name>/ref<k>`` — or adaptive's escalation model, ``escalate/…``), combined by
     ``options.reference.combine`` (``analysis.references.combine``: any the best, all the
-    lowest, mean the unrounded mean whose measured distribution is the MIXTURE of the calls'),
-    each answer judged under the criterion's ``rating_pass``. Returns ``(answer | None when
-    every call failed, the calls, detail.reference.calls rows)``."""
+    lowest; a mean POOLS them into one answer judged as one is — ``llm.confidence.mean_stated``,
+    the user's rule C: each call's headline confidence is support for its own verdict band, the
+    band with the most support wins with its calls' mean score, and its measured distribution is
+    the MIXTURE of the calls'), each answer judged under the criterion's ``rating_pass``.
+    Returns ``(answer | None when every call failed, the calls, detail.reference.calls rows)``
+    — a pooled answer carries its pooled headline for ``llm.confidence.assess``."""
 
     async def one(k: int, shown: list[ReferenceExample]) -> dict:
         return await llm_client.call_model(
@@ -1466,14 +1449,15 @@ async def _guided_rating(
     calls = await _guided_calls(guide, ctx, spec, one, candidate=1 if page_b64 and spec.vision else 0)
     rule = guide.options["combine"]
     answer, chosen = None, None
-    if calls.survivors:
-        answer, chosen = combine(calls.survivors, rule, rating_pass)
-        if rule == "mean":
-            # `combine` averages the scores, unrounded (analysis.references); the measured
-            # confidence of that averaged answer — and its unit's distribution — is the MIXTURE
-            # of the calls' distributions (any / all keep the chosen call's answer whole, its
-            # measurement with it).
-            answer = llm_confidence.combined_answer(answer, [r for _, r in calls.survivors])
+    if calls.survivors and rule == "mean":
+        # Rule C: the calls pool into one answer judged as one (llm.confidence.mean_stated) —
+        # its stated and calibrated numbers the winning band's support, its unit's distribution
+        # the MIXTURE of the calls' measured ones (any / all keep the chosen call's answer whole,
+        # its measurement with it).
+        answer = llm_confidence.mean_stated([r for _, r in calls.survivors], spec.confidence,
+                                            rating_pass)
+    elif calls.survivors:
+        answer, chosen = combine(calls.survivors, rule)
     rows = _rows(calls, rule, chosen, typed=False, opts=opts, verdict_probability=lambda r:
                  llm_confidence.assess(r, spec.confidence, rating_pass)[0]["verdict_probability"])
     logger.info(
@@ -1492,8 +1476,9 @@ async def _guided_answer(
     """A hits, label or value answer's reasoned guided calls on ``spec`` (label
     ``answer/<name>/ref<k>``, or adaptive's escalation, ``escalate_answer/…``), each stated
     answer made a unit (``_stated``) and the calls combined by the answer type's own formula
-    (:func:`_combine_typed`). Returns ``(combined | None when every call failed, the calls, the
-    rows, the resolved options the rows' units were reported under)``."""
+    (:func:`_combine_typed` — a mean POOLS them, the user's rule C: each call's stated
+    confidence is support for its own side / label). Returns ``(combined | None when every call
+    failed, the calls, the rows, the resolved options the rows' units were reported under)``."""
 
     async def one(k: int, shown: list[ReferenceExample]) -> dict:
         parsed = await llm_client.call_model(
@@ -1530,11 +1515,12 @@ async def _guided_readout(
     same examples, a hits number path's continuations their prefix), label
     ``fast/<name>/ref<k>``, each calibrated exactly as an unguided readout (the leaf fitted on
     unguided readouts — A) and then combined by ``options.reference.combine``: a rating by its
-    own rule (any the best, all the lowest — kept whole —, mean ``llm.confidence.mean_readouts``),
-    a hits, label or value answer by its type's formula (:func:`_combine_typed`). Recorded in
-    ``references.json``. A ``mean`` of readouts reads its confidence and reason off the MIXTURE
-    of the readouts' distributions (``llm.confidence.mean_readouts``; a typed answer's
-    ``llm.answers.readout_mean``), its verdict the type's own mean. Returns ``(combined rated |
+    own rule (any the best, all the lowest — kept whole), a hits, label or value answer by its
+    type's formula (:func:`_combine_typed`); a ``mean`` POOLS the readouts and judges the pool as
+    ONE readout (the user's rule C: each score / count / label's probability averaged across the
+    readouts, then the type's own single-readout rule — ``llm.confidence.mean_readouts``,
+    ``llm.answers.guided_mean`` — verdict, score / count / label, confidence and reason all read
+    off that average). Recorded in ``references.json``. Returns ``(combined rated |
     None when every readout failed, detail.reference, what failed — the first REFUSED readout
     when any was, else the first error: ``_GuidedCalls.failure``)`` — the caller decides (fast
     fails the unit, adaptive escalates on a refusal; every call a transport error errors the
@@ -1562,11 +1548,14 @@ async def _guided_readout(
     rule = guide.options["combine"]
     rated, chosen = None, None
     if calls.survivors and typed:
-        rated, chosen = _combine_typed(calls.survivors, rule, answer, judged, readouts=True)
+        # A hits readout pool reads its count by the scheme's "C or more" cap, as one readout.
+        cap = llm_answers.hits_scheme(answer, spec.fast).cap if llm_answers.is_hits(answer) else None
+        rated, chosen = _combine_typed(calls.survivors, rule, answer, judged, readouts=True,
+                                       cap=cap)
     elif calls.survivors and rule == "mean":
         rated = llm_confidence.mean_readouts([r for _, r in calls.survivors], rating_pass)
     elif calls.survivors:
-        rated, chosen = combine(calls.survivors, rule, rating_pass)
+        rated, chosen = combine(calls.survivors, rule)
     rows = _rows(calls, rule, chosen, typed=typed, opts=opts,
                  verdict_probability=lambda r: r["block"]["verdict_probability"])
     _record(ctx, name, "scoring", calls, guide, rows, typed=typed)
@@ -1715,7 +1704,8 @@ async def _adaptive(
 
     **Guided** (``guide`` applies — ZT-603 phase 7b, C): the readout is
     :func:`_guided_readout` (one readout per call group, each calibrated as an unguided one,
-    combined — a ``mean``'s confidence the MIXTURE's) and its COMBINED confidence is the signal;
+    combined — a ``mean`` the readouts POOLED and judged as one readout, rule C) and its
+    COMBINED confidence is the signal;
     when every readout failed and ANY was refused, that refusal is the refused readout (it
     escalates, whatever the call order); every one a transport error errors the unit (as
     unguided); the escalation's reasoned call is guided by the same examples,
@@ -1855,7 +1845,7 @@ async def _adaptive(
     detail["escalated"] = True
     if _guided(guide) and rated is not None:
         # The combined readout's own data: a typed answer's detail.answer.coverage, a rating's
-        # block coverage (the chosen readout's, or the mean readouts' mixture's).
+        # block coverage (the chosen readout's, or the pooled readouts' mean).
         coverage = (rated["detail"].get("coverage") if typed
                     else rated["block"]["coverage"])
     else:

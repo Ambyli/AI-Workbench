@@ -9,10 +9,12 @@ none — its point is the value and ``found`` its verdict), exact and in memory 
 the result reports it as ``detail.unit``).
 
 This package is the ONE place a verdict is read off a unit (``judging``: :func:`judge_rating`,
-:func:`judge_hits_llm`, :func:`judge_hits_text`, :func:`judge_label`, :func:`judge_value`), the
-one place a level applies its rule to its members' units (``combining``: :func:`combine`) and the
-one place a unit
-is reported (``detail``: :func:`report`, :func:`handed_up`). A level's rule is its type's
+:func:`judge_hits_llm`, :func:`judge_hits_text`, :func:`judge_label`, :func:`judge_value`; a
+readout's :func:`readout_rating` / :func:`readout_count`), the one place a level applies its rule
+to its members' units (``combining``: :func:`combine`), the one place a guided ``mean`` pools a
+unit's reference-guided calls into ONE answer judged as one is (``pooling``:
+:func:`pool_readouts`, :func:`pool_stated` — the user's rule C, never a level's formula) and the
+one place a unit is reported (``detail``: :func:`report`, :func:`handed_up`). A level's rule is its type's
 formula: any / worst / all PICK a member (:func:`pick`), mean averages the members'
 points (unrounded), sum adds them (hits), a label mean mixes the members' probabilities (phase
 3). Nothing is invented on the way up: a level reports its formula's result only — a rating /
@@ -28,8 +30,11 @@ by :func:`handed_up`), so a stored result keeps what a corrected formula would n
                       rating_pass, rating_lines, hits_need, labels_of, pass_indexes, reporting
     judging.py        a verdict read off a unit — judge_rating, judge_hits_llm,
                       judge_hits_text, rate_closeness, judge_label, judge_value, rating_bands,
-                      bands, verdict_of, label_confidence, normalised_score
+                      bands, verdict_of, label_confidence, readout_rating, readout_count,
+                      normalised_score
     combining.py      a level's rule — combine, pick, pick_hits
+    pooling.py        a guided mean judged as one answer — Pool, pool_readouts, pool_stated,
+                      pooled_support
     rounding.py       numbers as stored and printed — as_number, score_text, count_text,
                       value_text
     detail.py         detail.unit — report, report_for, handed_up, attach, UNIT_DETAIL
@@ -47,8 +52,8 @@ package has no cycle.
 Every public name is re-exported here, so a caller writes ``units.combine`` / ``from units
 import Unit`` and never has to know which submodule a name lives in: ``__all__`` is every
 submodule name without a leading underscore, whether or not a caller outside uses it yet; a
-``_`` name (``_index_probs``, ``_field``, ``_lines``, ``_outward``) is shared inside the package
-only. Re-exporting binds each name twice (its submodule, this package), and a submodule calling
+``_`` name (``_index_probs``, ``_order``, ``_field``, ``_lines``, ``_outward``, ``_pct``) is
+shared inside the package only. Re-exporting binds each name twice (its submodule, this package), and a submodule calling
 another's function holds its own binding, so a test that REPLACES a function patches it where
 the code under test looks it up: ``units.pick`` for a caller that writes ``units.pick(...)``,
 ``units.combining.pick`` for :func:`combine`'s call — patching the package attribute never
@@ -81,8 +86,11 @@ from units.judging import (
     normalised_score,
     rate_closeness,
     rating_bands,
+    readout_count,
+    readout_rating,
     verdict_of,
 )
+from units.pooling import Pool, pool_readouts, pool_stated, pooled_support
 from units.rounding import as_number, count_text, score_text, value_text
 from units.unit import Unit, hits_unit, label_unit, rating_unit, value_unit
 
@@ -122,11 +130,18 @@ __all__ = [
     "normalised_score",
     "rate_closeness",
     "rating_bands",
+    "readout_count",
+    "readout_rating",
     "verdict_of",
     # combining
     "combine",
     "pick",
     "pick_hits",
+    # pooling
+    "Pool",
+    "pool_readouts",
+    "pool_stated",
+    "pooled_support",
     # rounding
     "as_number",
     "count_text",

@@ -974,7 +974,10 @@ def test_reference_text_on_a_criterion_quotes_each_examples_region(
 @pytest.mark.parametrize("rule, score, verdict, reason", [
     ("any", 9, "PASS", "scored 9"),
     ("all", 4, "MARGINAL", "scored 4"),
-    ("mean", 6.5, "MARGINAL", None),   # the unrounded mean of 9 and 4 (ZT-603 phase 3b)
+    # Rule C (2026-12-04): a guided mean pools its calls as ONE answer — a 9 (PASS) and a 4
+    # (MARGINAL) at the same confidence support their bands equally, a tie: the LOWER band, its
+    # call's score and reason (no longer phase 3b's unrounded mean 6.5, a score no call gave).
+    ("mean", 4, "MARGINAL", "scored 4"),
 ])
 def test_combine(client, model, refs, rule, score, verdict, reason):
     model.scores = {"alpha house": 9, "beta house": 4}

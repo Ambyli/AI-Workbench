@@ -28,12 +28,14 @@ What is pinned:
   * **Pairing** (``plan_calls``) — a rating / hits / value by its re-judged side, a label by two
     DIFFERENT labels (one label's examples in separate calls); ``rejudged`` per type under the
     REQUEST criterion's pass block.
-  * **Combine = the level formula** — a typed answer's guided calls (``llm_eval._combine_typed``)
-    equal ``analysis.aggregate.aggregate_level`` over the same units (unit, ``detail.answer``,
-    score, verdict, confidence) for every rule; a fast rating's mean
-    (``llm.confidence.mean_readouts``) is the rating's own mean rule.
+  * **Combine = the level formula under any / all** — a typed answer's guided calls
+    (``llm_eval._combine_typed``) equal ``analysis.aggregate.aggregate_level`` over the same units
+    (unit, ``detail.answer``, score, verdict, confidence); a ``mean`` POOLS the calls into one
+    answer judged as one (the user's rule C — ``test_guided_pool.py`` pins it, every type and
+    form, with the worked examples; a verdict-less choice's reasoned pool here).
   * **End to end** (``analyze_document`` with a hand plan): a fast rating (one contrastive
-    readout, the calibration mark; under ``mean`` too), reasoned hits under ``mean`` (rows, unit,
+    readout, the calibration mark; under ``mean`` too), reasoned hits under ``mean`` (pooled by
+    support: rows, the untagged unit,
     the ``references.json`` records ``_record`` writes — kind, a typed ``answer``), a reasoned
     yes / no under ``all`` (a yes paired with a no), a debiased fast yes / no (both orders shown
     the same examples) and a plain one (calibrated, marked), a verdict-less fast choice (one
@@ -58,15 +60,16 @@ What is pinned:
   * **Introspection** — ``GET /answer-types`` ``allows.references`` yes for every type and kind.
   * **The review-round-2 decisions** — every guided readout failing: any refusal escalates
     (adaptive) / is the unit's error (fast) whatever the call order, transport errors alone
-    error the unit (F6); a readout ``mean``'s confidence and reason read off the MIXTURE (F7: a
-    "9" and a "2" at 0.95 mean to a MARGINAL with confidence 0, which adaptive escalates; a
-    count's P(verdict side); a label's sentence over its mixture); a typed box caption says what
+    error the unit (F6), the FIRST refusal in plan order reported / escalated on when several
+    were refused (T3); a readout ``mean`` POOLED and judged as one readout (rule C, replacing F7:
+    a "9" and a "2" at 0.95 pool to a FAIL 2 at 50, which adaptive escalates; a count's pooled
+    likeliest count and P(verdict side); a label's sentence over its pool); a typed box caption says what
     it shows, no verdict (F8); a censored count below pass.min is unjudged, alone in its call,
     captioned and catalogued without a verdict (F20); a label caption spells the label as the
     request does (F23); the ``auto`` pick re-judged, unit and end to end (R1-F12); the
     catalogue entry's score following its re-judged verdict; a guided hits mean stored as a
-    decimal count the record schema admits (F5); a cv fallback's stored reason without the
-    service's note.
+    decimal count the record schema admits (F5 — its winning side's mean count, rule C); a cv
+    fallback's stored reason without the service's note.
 """
 
 from __future__ import annotations
@@ -835,8 +838,10 @@ def _level(c: CriterionInput, rule: str, members: list[dict]) -> Outcome:
                            "item")
 
 
-@pytest.mark.parametrize("rule", ["any", "all", "mean"])
+@pytest.mark.parametrize("rule", ["any", "all"])
 def test_hits_and_labels_combine_exactly_as_an_aggregate_level(rule):
+    """any / all keep a call whole, exactly as an aggregate level picks a member (a ``mean`` is no
+    level: it pools — rule C, ``test_guided_pool.py``)."""
     hits = _c(answer=HITS)
     answer = hits.resolved_answer()
     members = [_stated(answer, {"count": n, "confidence": conf, "reason": f"{n} seen"}, True)
@@ -875,27 +880,34 @@ def test_a_value_combines_by_its_first_found_or_not_found_call(rule):
     assert combined["detail"]["value"] == ("0042" if rule == "any" else None)
 
 
-def test_a_verdictless_choice_means_exactly_as_an_aggregate_level():
+def test_a_verdictless_choice_mean_pools_its_reasoned_calls_by_support():
+    """Rule C for a verdict-less choice's reasoned calls: each call's confidence is support for its
+    own label, averaged over the calls — 'permit' 140 / 3 against 'other' 70 / 3 — so the answer is
+    'permit' at round(46.67) = 47, its unit one-hot and untagged (one answer's), its reason the
+    first 'permit' call's; the aggregate level's mixture (a confidence of 67) is NOT what a guided
+    mean reports."""
     unjudged = _c(score=False, answer=UNJUDGED)
     answer = unjudged.resolved_answer()
     labels = [item["label"] for item in llm_answers.labels_of(answer)]
-    members = [_stated(answer, {"answer": labels[i], "confidence": 70, "reason": labels[i]},
+    members = [_stated(answer, {"answer": labels[i], "confidence": 70, "reason": f"{labels[i]} {k}"},
                        False)
-               for i in (1, 2, 1)]
+               for k, i in enumerate((1, 2, 1))]
     combined, call = llm_eval._combine_typed(list(enumerate(members)), "mean", answer, False)
-    level = _level(unjudged, "mean", members)
-    assert call is None and combined["unit"] == level.unit
-    assert combined["detail"] == level.detail["answer"]
-    assert (combined["score"], combined["verdict"], combined["confidence"]) == (
-        level.score, level.verdict, level.confidence)
-    assert (combined["score"], combined["verdict"]) == (None, None)
-    assert combined["detail"]["label"] == "permit" and combined["unit"].rule == "mean"
+    assert call is None
+    assert (combined["score"], combined["verdict"], combined["confidence"]) == (None, None, 47)
+    assert combined["detail"]["label"] == "permit" and combined["detail"]["confidence"] == 47
+    assert combined["reason"] == "permit 0" and combined["signal"] == 47
+    assert combined["unit"].rule is None and combined["unit"].point == 1
+    assert units.report_for(combined["unit"], "llm", {"answer": answer})["distribution"] == {
+        "utility bill": 0.0, "permit": 1.0, "other": 0.0}
+    assert _level(unjudged, "mean", members).confidence == 67       # the level's mixture: not this
 
 
-@pytest.mark.parametrize("rule", ["any", "all", "mean"])
+@pytest.mark.parametrize("rule", ["any", "all"])
 def test_a_verdictless_levels_keeps_its_order_exactly_as_an_aggregate_level(rule):
     """Levels are ordered: without pass.labels a levels answer still takes any (the highest
-    level) / all (the lowest) / mean — the aggregate level's own formula over the same units."""
+    level) / all (the lowest) — the aggregate level's own formula over the same units (its mean
+    pools, rule C)."""
     levels = _c(score=False, answer=LEVELS)
     answer = levels.resolved_answer()
     labels = [item["label"] for item in llm_answers.labels_of(answer)]
@@ -909,47 +921,8 @@ def test_a_verdictless_levels_keeps_its_order_exactly_as_an_aggregate_level(rule
     assert (combined["score"], combined["verdict"], combined["confidence"]) == (
         level.score, level.verdict, level.confidence)
     assert (combined["score"], combined["verdict"]) == (None, None)
-    if rule != "mean":
-        assert combined["detail"]["label"] == {"any": "high", "all": "low"}[rule]
-        assert call == {"any": 1, "all": 2}[rule]
-
-
-def test_a_fast_rating_mean_is_the_ratings_mean_rule_read_off_the_mixture():
-    """F7: the VERDICT is the rating's own mean rule (the exact mean of the scores, under the
-    criterion's bands); the CONFIDENCE and the REASON are the mixture's — each score's
-    probability averaged across the readouts —, never one readout's: the confidence the
-    mixture's mass on the mean's band, the reason the readout sentence over the mixture."""
-    from test_fast_mode import _readout
-
-    block = config.DEFAULT_RATING_PASS
-    rated = [llm_confidence.rate_readout(_readout(top), block)
-             for top in ({"9": 0.9, "8": 0.1}, {"4": 0.8, "3": 0.2})]
-    mean = llm_confidence.mean_readouts(rated, block)
-    assert mean["unit"].point == (units.Unit(type="rating", point=0).point + 10 + 5) / 2
-    assert mean["score"] == 7.5 and mean["verdict"] == "PASS"
-    # The mixture: 10 0.45, 9 0.05 (PASS 0.5) and 5 0.4, 4 0.1 (MARGINAL 0.5).
-    assert mean["confidence"] == 50
-    assert mean["reason"] == config.FAST_REASON.format(PASS=0.5, MARGINAL=0.5, FAIL=0.0)
-    assert mean["block"]["verdict_probability"] == pytest.approx(0.5, abs=1e-4)
-    assert mean["block"]["headline"] == "readout" and mean["block"]["calibrated"] is None
-    assert mean["block"]["distribution"]["10"] == pytest.approx(0.45, abs=1e-4)
-
-
-def test_two_sure_readouts_that_disagree_mean_to_a_marginal_with_no_confidence():
-    """F7, the user's example: a guided fast-rating mean of a "9 at 0.95" and a "2 at 0.95"
-    readout is MARGINAL (the mean 5.5) with confidence ~0 — the mixture puts nothing in the
-    MARGINAL band —, where the readouts' own confidences (95 each) would have said sure."""
-    from test_fast_mode import _readout
-
-    block = config.DEFAULT_RATING_PASS
-    nine, two = (llm_confidence.rate_readout(_readout(top), block)
-                 for top in ({"8": 0.95, "9": 0.05}, {"1": 0.95, "0": 0.05}))
-    assert (nine["score"], nine["confidence"], two["score"], two["confidence"]) == (9, 100, 2, 100)
-    mean = llm_confidence.mean_readouts([nine, two], block)
-    assert (mean["score"], mean["verdict"], mean["confidence"]) == (5.5, "MARGINAL", 0)
-    assert mean["reason"] == config.FAST_REASON.format(PASS=0.5, MARGINAL=0.0, FAIL=0.5)
-    assert mean["reason"] not in (nine["reason"], two["reason"])
-    assert mean["block"]["verdict_probability"] == 0.0
+    assert combined["detail"]["label"] == {"any": "high", "all": "low"}[rule]
+    assert call == {"any": 1, "all": 2}[rule]
 
 
 # ===========================================================================
@@ -1118,11 +1091,15 @@ def test_guided_reasoned_hits_combine_by_mean_with_typed_rows(e2e, recorded, mon
     monkeypatch.setattr(llm_client, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "solar panels")
     assert entry["status"] == "ok", entry["error"]
-    # [PASS, FAIL] then [PASS]: two calls; the mean count 2.5 against pass.min 2 → PASS.
+    # [PASS, FAIL] then [PASS]: two calls. Rule C: a 4 at 80 supports PASS (40), a 1 at 60 FAIL
+    # (30) — PASS wins with its call's count, 4, at round(40), its reason that call's.
     assert sorted(len(_user_images(p)) for _, p in model.calls) == [2, 3]
-    assert entry["detail"]["answer"]["count"] == 2.5 and entry["verdict"] == "PASS"
-    assert entry["confidence"] == 60                         # a hits mean: the calls' lowest
-    assert entry["detail"]["unit"]["rule"] == "mean"
+    assert entry["detail"]["answer"]["count"] == 4 and entry["verdict"] == "PASS"
+    assert entry["confidence"] == 40 and entry["detail"]["answer"]["confidence"] == 40
+    assert entry["reason"] == "4 panels"
+    # One answer's unit: no rule, the pooled count as a point, its bands.
+    assert "rule" not in entry["detail"]["unit"]
+    assert entry["detail"]["unit"]["distribution"] == [{"lo": 4, "hi": 4, "p": 1.0}]
     reference = entry["detail"]["reference"]
     assert reference["combine"] == "mean" and reference["calibration"] is None
     for row in reference["calls"]:
@@ -1190,8 +1167,8 @@ def test_a_guided_verdictless_choice_mixes_its_calls(e2e, monkeypatch):
     assert sorted(len(_user_images(p)) for _, p in model.calls) == [2, 3]
     assert entry["detail"]["reference"]["combine"] == "mean"
     assert (entry["score"], entry["verdict"]) == (None, None)
-    assert entry["detail"]["unit"]["rule"] == "mean"
-    # The mixture of the two calls' (calibrated) distributions: "other" wins.
+    assert "rule" not in entry["detail"]["unit"]                # the pool is one answer's unit
+    # The pool of the two calls' (calibrated) distributions: "other" wins.
     rows = entry["detail"]["reference"]["calls"]
     mixed = sum(row["unit"]["distribution"]["other"] for row in rows) / len(rows)
     assert entry["detail"]["unit"]["distribution"]["other"] == pytest.approx(mixed, abs=1e-3)
@@ -1842,11 +1819,60 @@ def test_a_fast_unit_whose_guided_readouts_all_fail_names_the_refusal_in_either_
     assert len(errors) == 1
 
 
+@pytest.mark.parametrize("mode", ["fast", "adaptive"])
+def test_the_first_refusal_in_plan_order_is_the_one_reported(e2e, monkeypatch, mode):
+    """T3 (F6's "the FIRST refusal"): three guided readouts — a transport error, then two refusals
+    with different messages (the model wrote 'I' / 'The') — all fail. The unit reports (fast) or
+    escalates on (adaptive) the FIRST refusal in PLAN order — call 1's —, never the last nor the
+    transport error; swapping the two refusals between calls 1 and 2 swaps the message."""
+    options = {"escalate_below": 80} if mode == "adaptive" else {}
+    c = _c("has a house", model=SOLO, mode=mode, hint="presence", reference={}, **options)
+    ex = _house_examples((9, "PASS"), (8, "PASS"), (7, "PASS"))
+    plan = plan_calls([e for e, _ in ex], 3)
+    assert plan == [[0], [1], [2]]                      # three PASS-side examples: a call each
+    down = httpx.ConnectError("the readout server is down")
+    wrote_i, wrote_the = {"I": 0.6, "The": 0.4}, {"The": 0.7, "I": 0.3}
+    readouts: dict[str, object] = {}
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            got = readouts[_user_images(prompt)[0]]
+            return got if isinstance(got, BaseException) else readout_response(got)
+        return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    for second, third, said in ((wrote_i, wrote_the, "'I'"), (wrote_the, wrote_i, "'The'")):
+        readouts.update({ex[plan[0][0]][1]: down, ex[plan[1][0]][1]: second,
+                         ex[plan[2][0]][1]: third})
+        entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+        other = "'The'" if said == "'I'" else "'I'"
+        if mode == "fast":
+            assert entry["status"] == "error"
+            assert entry["error"].startswith("readout incomplete")
+            assert f"the model wrote {said}" in entry["error"]
+            assert f"the model wrote {other}" not in entry["error"]
+            assert "the readout server is down" not in entry["error"]
+            assert entry["error"].endswith(config.FAST_UNIT_ERROR_FIX)
+        else:
+            assert entry["status"] == "ok", entry["error"]
+            escalation = entry["detail"]["escalation"]
+            assert escalation["escalated"] is True and escalation["signal"] is None
+            assert escalation["why"].startswith("readout incomplete")
+            assert f"the model wrote {said}" in escalation["why"]
+            assert f"the model wrote {other}" not in escalation["why"]
+            rows = entry["detail"]["reference"]["calls"]
+            assert [row["error"] is not None for row in rows] == [True, True, True]
+            assert "the readout server is down" in rows[0]["error"]
+            assert f"the model wrote {said}" in rows[1]["error"]
+
+
 def test_a_guided_adaptive_rating_mean_of_disagreeing_readouts_escalates(e2e, monkeypatch):
-    """F7 end to end: a guided ADAPTIVE rating under ``mean`` whose two readouts are sure and
-    disagree ("9" and "2", each 0.95) is MARGINAL with confidence 0 — the mixture's mass on the
-    mean's band — so it escalates (the readouts' own confidences would have let it stand)."""
-    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence",
+    """Rule C end to end (the user's worked example): a guided ADAPTIVE rating under ``mean`` whose
+    two readouts are sure and disagree ("9" and "2", each 0.95, the rest in their own band) pools
+    to PASS 0.5 / FAIL 0.5 — a tie, so FAIL, score 2 (the likeliest FAIL score), confidence 50 —
+    which escalates under escalate_below 80 (the readouts' own confidences would have let it
+    stand)."""
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", escalate_below=80,
            reference={"combine": "mean"})
     ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
     tops = {ex[0][1]: {"8": 0.95, "9": 0.05}, ex[2][1]: {"1": 0.95, "0": 0.05}}
@@ -1860,20 +1886,21 @@ def test_a_guided_adaptive_rating_mean_of_disagreeing_readouts_escalates(e2e, mo
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     escalation = entry["detail"]["escalation"]
-    assert escalation["escalated"] is True and escalation["signal"] == 0
-    assert escalation["why"] == config.ESCALATION_WHY_CONFIDENCE.format(
-        signal=0, threshold=escalation["threshold"])
+    assert escalation["threshold"] == 80
+    assert escalation["escalated"] is True and escalation["signal"] == 50
+    assert escalation["why"] == config.ESCALATION_WHY_CONFIDENCE.format(signal=50, threshold=80)
     assert (escalation["fast"]["score"], escalation["fast"]["verdict"],
-            escalation["fast"]["confidence"]) == (5.5, "MARGINAL", 0)
+            escalation["fast"]["confidence"]) == (2, "FAIL", 50)
     assert entry["detail"]["mode"] == "reasoned" and entry["score"] == 8
 
-    # The same readouts in mode fast: the answer is that MARGINAL, its reason the mixture's.
+    # The same readouts in mode fast: the answer is that FAIL, its reason the pool's.
     c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={"combine": "mean"})
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
-    assert (entry["score"], entry["verdict"], entry["confidence"]) == (5.5, "MARGINAL", 0)
+    assert (entry["score"], entry["verdict"], entry["confidence"]) == (2, "FAIL", 50)
     assert entry["reason"] == config.FAST_REASON.format(PASS=0.5, MARGINAL=0.0, FAIL=0.5)
-    assert entry["detail"]["confidence"]["verdict_probability"] == 0.0
+    assert entry["detail"]["confidence"]["verdict_probability"] == 0.5
+    assert entry["detail"]["unit"]["point"] == 2 and "rule" not in entry["detail"]["unit"]
     rows = entry["detail"]["reference"]["calls"]
     assert sorted(row["confidence"] for row in rows) == [100, 100]
     assert entry["reason"] not in [row["reason"] for row in rows]
@@ -1888,12 +1915,13 @@ def _counts(pairs):
     return answer
 
 
-def test_a_guided_hits_mean_of_readouts_reads_the_mixture(e2e, monkeypatch):
-    """F7 for a hits count: two guided readouts ("5" and "0", each 0.95) mean to 2.5 — PASS
-    against pass.min 2, the type's own mean — but the CONFIDENCE is the mixture's P(count >= 2),
-    0.5 (not the readouts' lowest: each is sure of its own side, 100), on ``detail.answer`` too,
-    and the reason the readout sentence over the mixture. Under adaptive that confidence (50 <
-    80) escalates, where the readouts' own would have let it stand."""
+def test_a_guided_hits_mean_of_readouts_pools_them_as_one_readout(e2e, monkeypatch):
+    """Rule C for a hits count: two guided readouts ("5" and "0", each 0.95) pool to 0 0.475, 5
+    0.475, 1 0.025, 4 0.025 and are read as ONE readout (``rate_hits``' rule): the likeliest count,
+    a tie to the lower — 0, FAIL against pass.min 2 (never the 2.5 no readout said) —, its
+    confidence the pool's P(count < 2), 0.5 (not each readout's 100), on ``detail.answer`` too,
+    and the reason the readout sentence over the pool. Under adaptive that confidence (50 < 80)
+    escalates."""
     ex = [_example("r00000000000a", "q", {"type": "hits", "count": 3, "censored": False},
                    "PASS", value=80),
           _example("r00000000000b", "q", {"type": "hits", "count": 0, "censored": False},
@@ -1912,8 +1940,11 @@ def test_a_guided_hits_mean_of_readouts_reads_the_mixture(e2e, monkeypatch):
     c = _c(model=SOLO, mode="fast", answer=HITS, reference={"combine": "mean"})
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
-    assert (entry["detail"]["answer"]["count"], entry["verdict"]) == (2.5, "PASS")
+    assert (entry["detail"]["answer"]["count"], entry["verdict"]) == (0, "FAIL")
     assert entry["confidence"] == 50 and entry["detail"]["answer"]["confidence"] == 50
+    unit = entry["detail"]["unit"]
+    assert "rule" not in unit and unit["point"] == 0
+    assert unit["bands"] == {"PASS": 0.5, "FAIL": 0.5, "unsettled": 0.0}
     rows = entry["detail"]["reference"]["calls"]
     assert sorted(row["confidence"] for row in rows) == [100, 100]
     item = config.FAST_HITS_REASON_ITEM
@@ -1928,14 +1959,14 @@ def test_a_guided_hits_mean_of_readouts_reads_the_mixture(e2e, monkeypatch):
     assert entry["status"] == "ok", entry["error"]
     escalation = entry["detail"]["escalation"]
     assert escalation["escalated"] is True and escalation["signal"] == 50
-    assert escalation["fast"]["count"] == 2.5 and escalation["fast"]["confidence"] == 50
+    assert escalation["fast"]["count"] == 0 and escalation["fast"]["confidence"] == 50
     assert entry["detail"]["model"] == MUSE and entry["detail"]["answer"]["count"] == 3
 
 
-def test_a_guided_label_mean_of_readouts_reasons_over_the_mixture(e2e, monkeypatch):
-    """F7's rule for a label (consistent with a rating and a count): a guided readout mean's
-    confidence is the mixture's (as an aggregate level's), and its reason is the readout
-    sentence over the mixture too — never one readout's."""
+def test_a_guided_label_mean_of_readouts_reasons_over_the_pool(e2e, monkeypatch):
+    """Rule C for a label (as for a rating and a count): a guided readout mean pools the readouts'
+    distributions and reads them as ONE readout — its confidence the pool's, its reason the
+    readout sentence over the pool — never one readout's."""
     c = _c(model=SOLO, mode="fast", score=False, answer=UNJUDGED, reference={})
     ex = [_example("r00000000000a", "q", {"type": "label", "kind": "choice", "label": "permit"},
                    None, value=80),
@@ -2337,10 +2368,11 @@ def _record_invalid(name: str, instance) -> list[str]:
 
 
 def test_a_guided_hits_mean_is_stored_as_its_decimal_count(e2e, monkeypatch):
-    """F5: a guided hits ``combine: mean`` answers a mean count (2.5); ``from_job`` (and a
-    creation run) stores it as the expected answer as observed, which the record's closed schema
-    admits — a stored count is a number, a decimal included. PATCH ``answers`` still takes whole
-    counts only (``api.reference_schemas``' StrictInt)."""
+    """F5: a guided hits ``combine: mean`` answers its winning side's mean count (rule C: a 4 and a
+    3, both PASS, pool to 3.5); ``from_job`` (and a creation run) stores it as the expected answer
+    as observed, which the record's closed schema admits — a stored count is a number, a decimal
+    included. PATCH ``answers`` still takes whole counts only (``api.reference_schemas``'
+    StrictInt)."""
     from references.finalize import observed_expected, observed_on
 
     c = _c("solar panels", model=SOLO, answer=HITS, reference={"combine": "mean"})
@@ -2350,7 +2382,7 @@ def test_a_guided_hits_mean_is_stored_as_its_decimal_count(e2e, monkeypatch):
                                                      "censored": False}, "FAIL", value=60),
           _example("r00000000000c", "solar panels", {"type": "hits", "count": 5,
                                                      "censored": False}, "PASS", value=40)]
-    counts = {ex[0][1]: 4, ex[2][1]: 1}
+    counts = {ex[0][1]: 4, ex[2][1]: 3}
     monkeypatch.setattr(llm_client, "_send", _Model(lambda prompt, _: _json({
         "count": counts[_user_images(prompt)[0]], "confidence": 80, "reason": "panels"})))
     result = _run([c], _plan(c, [e for e, _ in ex]))
@@ -2358,9 +2390,10 @@ def test_a_guided_hits_mean_is_stored_as_its_decimal_count(e2e, monkeypatch):
     assert entry["status"] == "ok", entry["error"]
     stored = CriterionInput.model_validate({"name": "solar panels", "options": {"answer": HITS}})
     expected = observed_expected(stored, observed_on(entry, 0, "j1"))
-    assert expected["answer"] == {"type": "hits", "count": 2.5, "censored": False}
+    assert entry["detail"]["answer"]["count"] == 3.5 and entry["verdict"] == "PASS"
+    assert expected["answer"] == {"type": "hits", "count": 3.5, "censored": False}
     assert _record_invalid("reference_expected", expected) == []
-    assert _record_invalid("reference_expected_answer", {"type": "hits", "count": 2.5,
+    assert _record_invalid("reference_expected_answer", {"type": "hits", "count": 3.5,
                                                          "censored": False}) == []
     from api.reference_schemas import ReferencePatch
 

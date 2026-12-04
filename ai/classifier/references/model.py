@@ -47,7 +47,7 @@ criterion has a ``composite``.
 example)::
 
     {"answer": {"type": "rating", "score"}
-             | {"type": "hits", "count", "censored"}   # count a decimal for a guided mean
+             | {"type": "hits", "count", "censored"}   # count a decimal for a reasoned guided mean
              | {"type": "label", "kind", "label"}
              | {"type": "value", "format", "value", "found"},
      "verdict": PASS | MARGINAL | FAIL | None,   # under the criterion's own pass block

@@ -769,10 +769,11 @@ def test_the_answer_types_payload():
                                "fast_max_labels": 900, "label_chars": 100, "means_chars": 500, "list_chars": 12000}
     assert list(payload["result"]["unit"]) == ["rating", "hits", "label", "value"]
     assert list(payload["result"]["unit"]["label"]) == list(units.UNIT_DETAIL["label"])
-    # A level's rule — and, phase 7b, a guided hits / label / value answer's combine (its unit
-    # tagged as a level's is, on an item too); a guided rating's unit is never tagged.
+    # A level's rule — and, phase 7b, a guided hits / label / value answer's any / all combine
+    # (its unit tagged as a level's is, on an item too); a guided mean pools its calls into one
+    # answer (rule C: untagged), and a guided rating's unit is never tagged.
     guided_when = ("an aggregate level, or a guided hits / label / value answer (detail.reference "
-                   "applied) — its calls combined by options.reference.combine, an item's unit "
+                   "applied) combined by options.reference.combine any / all, an item's unit "
                    "included")
     for type_ in ("hits", "label", "value"):
         assert payload["result"]["unit"][type_]["rule"]["when"] == guided_when, type_
@@ -782,6 +783,7 @@ def test_the_answer_types_payload():
         assert (payload["result"]["unit"]["rating"][key]["when"]
                 == "a unit (an aggregate level reports its rule's result only)"), key
         assert "guided hits answer" in payload["result"]["unit"]["hits"][key]["when"], key
+        assert "guided mean's pool" in payload["result"]["unit"]["hits"][key]["when"], key
     assert not any("passing" in fields for fields in payload["result"]["unit"].values())
     assert list(payload["result"]["answer"]["label"]) == list(llm_answers.LABEL_DETAIL)
     assert list(payload["result"]["answer"]["hits"]) == list(llm_answers.HITS_DETAIL)

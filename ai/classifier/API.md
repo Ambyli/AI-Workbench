@@ -352,8 +352,11 @@ ai/classifier/
     answer_types.py    the answer types and pass blocks: answer_type_of, pass_block,
                        rating_pass, rating_lines, labels_of, pass_indexes, reporting, hits_need
     judging.py         the one place a verdict is read off a unit: judge_rating,
-                       judge_hits_llm, judge_hits_text, judge_label, bands, verdict_of
+                       judge_hits_llm, judge_hits_text, judge_label, bands, verdict_of,
+                       readout_rating / readout_count (one readout's rule)
     combining.py       each aggregate level's rule: combine / pick
+    pooling.py         a guided mean's calls judged as ONE answer (rule C): pool_readouts,
+                       pool_stated, pooled_support
     rounding.py        the stored numbers: as_number, score_text / count_text, value_text
     detail.py          detail.unit and aggregate.units: report, report_for, handed_up —
                        UNIT_DETAIL; attach (the one writer of detail.unit)
@@ -1103,8 +1106,8 @@ object `boxes`** — an older build answers 400. Then:
   `kind="fast_verify"`.
 * The closed `box_attempt` schema gains `mode`, `verify_readout`,
   `verify_partial_readout`, `verify_error`, `verify_partial_error` and
-  `marks_tokens` — a consumer validating with the old schema fails on fast
-  attempts only.
+  `marks_tokens` (and, with ZT-603 phase 7b, `verify_calibration`) — a
+  consumer validating with the old schema fails on fast attempts only.
 * **Do not send `boxes.mode: "fast"`** before the gate
   ([§ The LLM enforcement loop](#the-llm-enforcement-loop), "Measured —
   boxes.mode fast") recommends it.
@@ -1523,16 +1526,35 @@ references — unaffected):
   does not fit: … — an example guides only a criterion answering the same
   type (a choice / levels: the same labels; a value: the same format)*; was
   *… is not a usable criterion …*).
-* **`options.reference.combine`** is the answer type's own aggregate formula.
-  Unset it is `null` in `request.criteria` and resolves per type in
+* **`options.reference.combine`** is the answer type's own aggregate formula
+  under `any` / `all` (its `mean` pools — the bullet below). Unset it is `null` in `request.criteria` and resolves per type in
   `options_used.reference.combine` and `references.criteria[*].combine` —
   `any`, or `mean` for a choice without `pass.labels`. New 400s: `sum`
   (pydantic's literal error), `mean` on a value, `any` / `all` on a choice
   without `pass.labels` (*options: reference.combine … is not a rule … combines
   its guided calls by …*), and `mean` on a hits count with an `up_to`
   (*options.reference.combine: criterion 'q': up_to reads every count at up_to
-  or more as one bucket, …*, as a `mean` level refuses it). A rating's three
-  rules are unchanged.
+  or more as one bucket, …*, as a `mean` level refuses it). A rating's `any` /
+  `all` are unchanged; its `mean` now POOLS (next bullet).
+* **A guided `combine: mean` POOLS its calls into ONE answer judged as one
+  is** (the user's rule C, 2026-12-04 —
+  [§ How each answer type is guided](#how-each-answer-type-is-guided)), for
+  every answer type and mode — no longer an aggregate level's mean. This
+  changes the one guided mean that existed before 7b, a REASONED rating's: it
+  was the mean of every call's score (*PASS 9* and *FAIL 2* → a MARGINAL 5.5)
+  at the calls' stated confidences averaged (95); each call's headline
+  confidence (on one scale: calibrated when every call's headline is, else
+  every call's stated number) is now SUPPORT for its own verdict band, the most supported band
+  wins (a tie to the lower — FAIL < MARGINAL < PASS), its calls' mean score
+  is the score, its support the confidence (*FAIL 2* at 48) and its call's
+  reason the reason. Fast / adaptive readouts average their distributions
+  and read everything off that average as one readout's (*9* and *2* at 0.95
+  each → FAIL 2 at 50, which adaptive escalates under 80); a hits / label
+  answer likewise (a count: the pool's likeliest count, or the winning side's
+  mean stated count; a label: the pool's judgement, or the most supported
+  label on the winning side). A guided mean's `detail.unit` is one answer's —
+  no `rule`, its distribution and bands (a hits answer's guided `any` / `all`
+  keeps its tag). The adaptive signal is the pooled confidence.
 * **`detail.reference`** gains `calibration` (`"unguided"` | `null`) on every
   criterion with `options.reference` (`applied: false` included),
   `escalation_calls` when a guided adaptive criterion escalated, and
@@ -1546,7 +1568,11 @@ references — unaffected):
   a fast criterion's readout groups (a debiased label's two orders and a hits
   number path's continuations count once) and a guided escalation's calls
   included — and `references.json`'s `calls[]` gains `kind: "escalation"` and
-  a typed call's `answer`.
+  a typed call's `answer`. The same mark A on the box loop: a fast attempt
+  whose verify readout was shown reference crops AND rated by
+  `fast.calibration.verify` (fitted on unguided readouts) gains
+  `verify_calibration: "unguided"` (the closed `box_attempt` lists it; absent
+  otherwise, so an unguided attempt's record is unchanged).
 * **Every shown verdict is re-judged at submit too**: the result's (and the
   dry run's) `references.criteria[name].examples[]` carry each example's
   `polarity` and `expected.verdict` re-judged under the REQUEST criterion's
@@ -1585,7 +1611,8 @@ references — unaffected):
   (A fast or adaptive criterion cannot be stored there: that model has no
   `fast` block.)
 * **The reference record**: a stored hits `expected.answer.count` may be a
-  DECIMAL — a guided `combine: mean` answers the calls' mean count (2.5), and
+  DECIMAL — a guided `combine: mean` of reasoned calls answers its winning
+  side's mean count (a 4 and a 3 → 3.5), and
   `from_job` (or a creation run) stores it as observed;
   `$defs.reference_expected_answer` takes a number. `PATCH … answers` still
   takes a whole `count` (a person states a true count). A cv criterion
@@ -2093,16 +2120,18 @@ first that did not). No level combines distributions or
 probabilities beyond that: a rating or hits level carries no distribution
 and no `bands` of its own.
 
-A **guided** hits, label or value answer
+A **guided** hits, label or value answer combined by `any` / `all`
 ([§ How each answer type is guided](#how-each-answer-type-is-guided)) is
-reported the same way: its unit is its calls combined by
-`options.reference.combine`, the type's own aggregate formula, tagged with
-that rule (`all` reads as `worst`) — on the page's own `items[]` entry too,
-the one place an item's `detail.unit` carries a `rule`. Its calls' own units
-are in `detail.reference.calls[].unit` (an adaptive escalation's in
+reported the same way: its unit is the kept call's, tagged with that rule
+(`all` reads as `worst`) — on the page's own `items[]` entry too, the one
+place an item's `detail.unit` carries a `rule`. A guided **`mean`** is no
+level: its calls POOL into one answer (rule C), so its unit is one answer's,
+untagged — a readout pool's averaged distribution and its bands, a reasoned
+pool's stated answer (a point; a label one-hot). Its calls' own units are in
+`detail.reference.calls[].unit` (an adaptive escalation's in
 `detail.reference.escalation_calls[].unit`). A guided rating's unit is never
-tagged: the kept call's, or a `mean`'s with the calls' mixture as its
-distribution.
+tagged: the kept call's, or the pool's (a reasoned pool's distribution the
+calls' measured mixture).
 
 **`detail.aggregate.units`** hands every counted member's unit up
 UNCHANGED, by member label (`item n`, `document n`), beside `values`. A
@@ -2153,8 +2182,8 @@ the rule's result, tagged with the rule — a mean of one is its point).
   line of its criterion as the exact value: a mean of 6.99996 stores 6.9999
   (MARGINAL), never 7.0. So the verdict always agrees with the stored number.
   Unguided llm, cv, detector and text hits units keep integer scores and
-  counts; a mean, a text rating's closeness and a guided `combine: mean`
-  carry decimals.
+  counts; a mean, a text rating's closeness and a guided `combine: mean` of
+  reasoned calls carry decimals.
 
 Who writes it: for a unit, the scheduler
 (`units.attach` — evaluators never write it); for an aggregate, the `unit`
@@ -2736,11 +2765,17 @@ With `source: "stated"` every distribution key is `null`. Under
 criterion) when the readout stood, and the escalation model's own
 measurement (its `confidence.method` and headline) when it escalated. It is **not** a
 stable key: under `mean` it is only in `items[]`; under `any` / `worst` /
-`all` it is the chosen member's. A guided `combine: mean` scores the averaged
-answer against the mixture of the calls' distributions — a fast / adaptive
-readout mean's headline confidence is that mixture's mass on the mean's band
-(its `verdict_probability`), its reason the readout sentence over the
-mixture. The logprob payload
+`all` it is the chosen member's. A guided `combine: mean` POOLS its calls
+(rule C): a reasoned pool's block is measured against the mixture of the
+calls' distributions (shadow signals), its `stated` the winning band's
+support in the calls' stated numbers and its `calibrated` the same in their
+calibrated ones (the curve is never applied to a pooled number again; `null`
+when not every call has one — the pool is then on the stated numbers, its
+headline `stated` and its `note` saying so); a fast
+/ adaptive readout pool's block is the averaged distribution's, its headline
+confidence that average's mass on its verdict's band (its
+`verdict_probability`), its reason the readout sentence over it. The logprob
+payload
 itself is never stored — `llm_calls` keeps `usage` and `finish_reason` only.
 
 **Aggregates keep the shape.** When a criterion ran on more than one item or
@@ -2922,7 +2957,8 @@ rating, a hits count, a label yesno / choice / levels and a value
 ([§ Fast mode](#fast-mode--a-one-token-readout)) or adaptive
 ([§ Adaptive mode](#adaptive-mode--escalate-when-unsure)), and the box loop
 in either `options.boxes.mode`. Each type is shown its examples in ITS OWN
-prompt and combines its guided calls by its own aggregate formula —
+prompt and combines its guided calls by its own aggregate formula (`any` /
+`all`) or pools them into ONE answer judged as one (`mean`) —
 [§ How each answer type is guided](#how-each-answer-type-is-guided).
 
 **An example guides only a criterion it fits** — the same answer type (and
@@ -3144,7 +3180,7 @@ again) — [§ `PATCH /references/{reference_id}`](#patch-referencesreference_id
 | `input` | The criterion as validated and stored — as sent: its mode, answer, box loop, `key` |
 | `guides` | Whether the model answers it (`llm`; a `cv` name answered by the llm fallback) — such a criterion has a `composite` |
 | `regions` / `region_source` | Where, in ORIGINAL page pixels — `caller` (POST or PATCH), `pipeline` (located), `whole_page` |
-| `expected` | The ANSWER KEY — what an example teaches — or null (no example). `answer` is the answer in its type's own fields: `{"type": "rating", "score"}`, `{"type": "hits", "count", "censored"}` (`count` a decimal when a guided `combine: mean` answered it — the calls' mean count, as observed; a caller's is whole), `{"type": "label", "kind", "label"}`, `{"type": "value", "format", "value", "found"}`; `verdict` / `score` under the criterion's OWN pass block, as recorded (null for a choice / levels without `pass.labels`); `reason` only when the model or the caller wrote it (`reason_source` `model` \| `caller` \| null — a readout's service sentence, and a text / cv / detector reason, stay in `observed`; a cv criterion answered by its llm fallback keeps the model's words only, never the service's *No OpenCV detector matches 'X'; answered by the llm fallback.* before them); `source` `pipeline` (observed) \| `caller` (PATCH) |
+| `expected` | The ANSWER KEY — what an example teaches — or null (no example). `answer` is the answer in its type's own fields: `{"type": "rating", "score"}`, `{"type": "hits", "count", "censored"}` (`count` a decimal when a guided `combine: mean` of reasoned calls answered it — its winning side's mean count ([rule C](#how-each-answer-type-is-guided)), as observed; a caller's is whole), `{"type": "label", "kind", "label"}`, `{"type": "value", "format", "value", "found"}`; `verdict` / `score` under the criterion's OWN pass block, as recorded (null for a choice / levels without `pass.labels`); `reason` only when the model or the caller wrote it (`reason_source` `model` \| `caller` \| null — a readout's service sentence, and a text / cv / detector reason, stay in `observed`; a cv criterion answered by its llm fallback keeps the model's words only, never the service's *No OpenCV detector matches 'X'; answered by the llm fallback.* before them); `source` `pipeline` (observed) \| `caller` (PATCH) |
 | `observed` | The creation run's (or the `from_job` job's) whole result for the page — never edited; null when nothing ran |
 | `usable` | `guides` and an expected answer: the criterion is an example — for every request criterion it FITS ([§ References](#references): the same answer type and kind, label set, value format) |
 
@@ -3319,7 +3355,7 @@ loop (`boxes`):
 | Field | Default | Meaning |
 |---|---|---|
 | `criterion` | unset — then the `key`, else the name, decides (`options_used` shows the name) | Which reference criterion is the example, by NAME (case-insensitive); it **wins over `key`** — rule 1 of the [matching order](#how-a-criterion-finds-its-examples--the-matching-order). Named but in no listed reference: a 400 |
-| `combine` | `null` — the answer type's default: `any`, or `mean` for a choice without `pass.labels` (`options_used` shows the resolved rule) | How several example groups' calls become one answer — the answer type's OWN aggregate formula ([§ How each answer type is guided](#how-each-answer-type-is-guided)): a rating `any` the best (with its reason) / `all` the lowest / `mean` the unrounded mean; hits `any` / `all` / `mean` (never `sum`); a label `any` / `all` / `mean` (a choice without `pass.labels` `mean` only); a value `any` / `all` (never `mean`). Another rule is a 400 |
+| `combine` | `null` — the answer type's default: `any`, or `mean` for a choice without `pass.labels` (`options_used` shows the resolved rule) | How several example groups' calls become one answer ([§ How each answer type is guided](#how-each-answer-type-is-guided)): `any` the best and `all` the worst are the answer type's OWN aggregate formula, the chosen call kept whole (a rating `any` the highest score with its reason / `all` the lowest; a hits count the highest / the lowest; a label the first passing / the first failing call; a value the first call that found it / that did not); `mean` POOLS the calls into ONE answer judged as one answer of the type is (rule C — readouts' averaged distribution read as one readout; reasoned calls' confidences as support for their own band, the most supported band's mean score / count) — so it never reports a verdict no call gave. Allowed: a rating `any` / `all` / `mean`; hits `any` / `all` / `mean` (never `sum`; never `mean` beside an `up_to`); a label `any` / `all` / `mean` (a choice without `pass.labels` `mean` only); a value `any` / `all` (never `mean`). Another rule is a 400 |
 | `boxes` | unset: each key its service default (below) | The [box loop](#the-llm-enforcement-loop)'s reference settings, an object of the four keys below, each optional. Needs `options.boxes` (true or an object; a 400 otherwise — *options.reference.boxes guides the bounding-box loop, which runs only with options.boxes …*); refused on `cv` (its llm fallback never locates). The same in both box modes (`options.boxes.mode` reasoned or fast) |
 
 **`options.reference.boxes`** — `{ask, refine, verify, text}`:
@@ -3354,9 +3390,9 @@ for byte the one before 7b.
 
 | Answer | An example fits when it records | Its caption — *"REFERENCE EXAMPLE — in this reference 'X' …"* | Three images pair | `combine` (the default first) |
 |---|---|---|---|---|
-| rating | a rating | *… was PASS (8): two storeys; the coloured box outlines it.* — MARGINAL adds *— a borderline case*, FAIL *— an example of what does NOT satisfy the criterion*. A **fast** prompt prints the stored score − 1, on the readout's 0-9 scale (8 → *PASS (7)*, 7.5 → *6.5*) | a PASS-side (PASS, then MARGINAL) and a FAIL example | `any` the highest score, kept whole · `all` the lowest · `mean` the unrounded mean of the scores (reasoned: its measured distribution the calls' mixture, its confidence the stated ones' mean; fast / adaptive: its confidence and reason the readouts' MIXTURE's — below) |
-| hits | a hits count | *… counted 3 (PASS): three panels; …* (*9 or more* for a stored lower bound; *… counted 5 or more; …*, no verdict, for one below the request's `pass.min`) | a PASS-side and a FAIL count (against the request's `pass.min`); an unjudged lower bound rides alone | `any` the highest count · `all` the lowest · `mean` the mean count (reasoned: its confidence the calls' lowest; fast / adaptive: the readouts' MIXTURE's P(verdict side) — below) — never beside an `up_to` (a readout's "up_to or more" bucket is a lower bound, as a `mean` level refuses it: a 400). Never `sum`: a sum of guided calls counts one page several times |
-| label | a label of the same kind; a choice / levels the same label set | *… was 'utility bill' (PASS): …*; without a verdict (a choice / levels without `pass.labels`) *… was 'permit'; …* — the label as the REQUEST criterion spells it | two DIFFERENT labels, in list order — one label's examples always go in separate calls (a yes / no pairs a yes with a no) | `any` the first passing call · `all` the first failing · `mean` the calls' label distributions mixed (its confidence the mixture's; a readout mean's reason the readout sentence over the mixture). A choice without `pass.labels`: `mean` only (no best or worst label). Levels without it: `any` the highest level · `all` the lowest · `mean` |
+| rating | a rating | *… was PASS (8): two storeys; the coloured box outlines it.* — MARGINAL adds *— a borderline case*, FAIL *— an example of what does NOT satisfy the criterion*. A **fast** prompt prints the stored score − 1, on the readout's 0-9 scale (8 → *PASS (7)*, 7.5 → *6.5*) | a PASS-side (PASS, then MARGINAL) and a FAIL example | `any` the highest score, kept whole · `all` the lowest · `mean` the calls POOLED and judged as one rating (below): readouts' averaged distribution read as one readout; reasoned calls' confidences as support for their verdict bands, the most supported band's mean score |
+| hits | a hits count | *… counted 3 (PASS): three panels; …* (*9 or more* for a stored lower bound; *… counted 5 or more; …*, no verdict, for one below the request's `pass.min`) | a PASS-side and a FAIL count (against the request's `pass.min`); an unjudged lower bound rides alone | `any` the highest count · `all` the lowest · `mean` the calls POOLED and judged as one count (below): readouts' averaged distribution's likeliest count; reasoned calls' confidences as support for their side of `pass.min`, the winning side's mean count — never beside an `up_to` (a readout's "up_to or more" bucket is a lower bound, as a `mean` level refuses it: a 400). Never `sum`: a sum of guided calls counts one page several times |
+| label | a label of the same kind; a choice / levels the same label set | *… was 'utility bill' (PASS): …*; without a verdict (a choice / levels without `pass.labels`) *… was 'permit'; …* — the label as the REQUEST criterion spells it | two DIFFERENT labels, in list order — one label's examples always go in separate calls (a yes / no pairs a yes with a no) | `any` the first passing call · `all` the first failing · `mean` the calls POOLED and judged as one label (below): readouts' averaged distribution judged as one readout; reasoned calls' confidences as support for their labels, the most supported label on the winning side. A choice without `pass.labels`: `mean` only (no best or worst label). Levels without it: `any` the highest level · `all` the lowest · `mean` |
 | value | a value of the same format | *… was '0042-1777-3'; …*, or *… was not on the page; …* | a found and a not-found example | `any` the first call that found it · `all` the first that did not. Never `mean` |
 
 Each caption ends *"; the coloured box outlines it."* or *"; the whole image
@@ -3364,35 +3400,80 @@ is the example."*, with *": <reason>"* before it when the example has one; a
 fast prompt strips the model's `fast.strip_markers` from it. The wording is
 `config.REFERENCE_CAPTIONS`.
 
-**`combine` is the type's own aggregate formula** — exactly what an
+**`any` / `all` are the type's own aggregate formula** — exactly what an
 aggregate level does over the same units
 ([§ How each type aggregates](#how-each-type-aggregates)): each call's unit
-combined under the rule (`all` reads as `worst`), `detail.answer` rebuilt as
-a level rebuilds it, a `mean` judged once from its result (score 10 / 1; a
-label without a verdict: none) with its reason the nearest call's. **A `mean`
-of READOUTS** (fast, and adaptive's readout) keeps that verdict — the
-rating's mean score in its band, the mean count against `pass.min` — but
-reads its CONFIDENCE and its REASON off the MIXTURE of the readouts' own
-distributions (each score / count / label's probability averaged across the
-calls), as one readout's are read off its own: the confidence is the
-mixture's probability of that verdict (a rating: its mass on the mean's
-band; a count: its P(verdict side), on `detail.answer.confidence` too; a
-label: the mixture's, as above), the reason the readout sentence over the
-mixture — never one readout's. Two sure readouts that disagree, a *9* and a
-*2* at 0.95 each, mean to a MARGINAL 5.5 with confidence 0 (the mixture puts
-nothing between them), which adaptive escalates; a reasoned `mean` keeps the
-rule above (a rating: the stated confidences' mean). A hits,
-label or value answer's `detail.unit` — the page's `items[]` entry's too — is
-the combined unit, its `rule` the combine, its calls' own units in
+combined under the rule (`all` reads as `worst`), the chosen call kept whole
+(its score, verdict, confidence and reason), `detail.answer` rebuilt as a
+level rebuilds it.
+
+**A `mean` POOLS the calls into ONE answer, judged exactly as one answer of
+its type is** (the user's rule C, 2026-12-04; `units.pool_readouts` /
+`pool_stated`) — so it never reports a verdict no call gave, and its score
+always sits inside its verdict's band. It is not a level's mean: a pages or
+documents `mean` keeps its formula.
+
+* **Readouts** (fast, and adaptive's readout — each calibrated as an
+  unguided readout first): each score / count / label's probability is
+  averaged across the readouts, and that average is read as ONE readout — a
+  rating's verdict the band with the most probability (a tie to the LOWER
+  band), its score the most probable score inside it (a tie to the lower),
+  its confidence round(100 × that band's probability); a count the likeliest
+  count, judged against `pass.min`, its confidence the average's mass on that
+  side (on `detail.answer.confidence` too); a label its P(pass) (rounded
+  first) against 0.5 and the likeliest label on the verdict's side, its
+  confidence that side's mass (without a verdict: the likeliest label's).
+  The reason is the readout sentence over the average; `calibrated` when
+  every readout was.
+* **Reasoned calls** (each states one answer and one confidence, no
+  distribution): each call's HEADLINE confidence is SUPPORT for its own band
+  — a rating its verdict band, a count its side of `pass.min`, a label its
+  label — and 0 for the others, each band's support averaged over the calls.
+  The band with the most support wins (a tie to the LOWER band: FAIL <
+  MARGINAL < PASS; among the bands some call answered), its score / count the
+  MEAN of its calls' (stored on its side of each line), its confidence
+  round(its support) (half to even), its reason the model's own from its call
+  nearest that mean (the first on a tie; a label's, the first call that
+  stated the reported label). A judged label's side is the side
+  whose labels hold more support (a tie to FAIL) and its label the most
+  supported label on that side (a tie to the first listed); without a verdict
+  the most supported label (a tie to the first listed — a levels' lower
+  level). A calibrated headline (muse-glimmer's) pools the calls' CALIBRATED
+  numbers — `detail.confidence.calibrated` is that pool, `stated` the same
+  pool of their stated numbers. The pool is on ONE scale, never calibrated
+  and stated numbers mixed: when not every call's headline is calibrated
+  (`headline: calibrated` on a signal one call lacks — no logprobs in its
+  response; never with today's `models.yaml`, whose muse-glimmer calibrates
+  the `stated` number every call has), EVERY call's stated number is its
+  support, `detail.confidence.calibrated` is `null`, the headline is the
+  pooled stated number and `note` ends *headline calibrated on 'X', which
+  not every reference-guided call has; the calls' stated numbers are pooled
+  and the pooled stated number is the headline*
+  (`config.CONFIDENCE_POOLED_STATED_NOTE`).
+* **Worked examples** (default bands): readouts *9* and *2* at 0.95 each, the
+  rest in their own bands → PASS 0.5 / FAIL 0.5, a tie: FAIL, score 2,
+  confidence 50 (adaptive with `escalate_below` 80 escalates); readouts PASS
+  0.95 and PASS 0.85 → PASS at 90, the pool's most probable PASS score;
+  reasoned *PASS 9 conf 95* + *FAIL 2 conf 95* → support 47.5 / 47.5, a tie:
+  FAIL, score 2, confidence 48, the FAIL call's reason; *PASS 9 conf 95* +
+  *PASS 8 conf 90* → PASS 8.5 at 92; *PASS 9 conf 95* + *MARGINAL 6 conf 60*
+  → PASS 9 at 48 (47.5 over 30). A count: readouts *5* and *0* at 0.95 →
+  0 (the lower of a tie), FAIL at 50 against `pass.min` 2; reasoned *4 at 80*
+  + *1 at 60* → PASS 4 at 40.
+
+The pool's `detail.unit` is one answer's — no `rule`, a readout pool's
+averaged distribution and bands, a reasoned pool's stated answer — and
+`units` judges it to the reported verdict; a hits, label or value answer's
+`any` / `all` unit — the page's `items[]` entry's too — is the kept call's,
+its `rule` the combine; the calls' own units are in
 `detail.reference.calls[].unit`
-([§ Units and distributions](#units-and-distributions--detailunit)); a
-rating's stays untagged (the kept call's, or the mean's). Unset
+([§ Units and distributions](#units-and-distributions--detailunit)). Unset
 (`null`) resolves to the type's default; another rule is a 400 — *options:
 reference.combine 'mean' is not a rule a text value combines its guided calls
 by (any, all): a value has no mean — any keeps the first call that found it,
 all the first that did not*; *… 'any' is not a rule a label choice combines
 its guided calls by (mean): a choice without pass.labels has no best or worst
-label — mean mixes the calls' answers*; `sum` is pydantic's literal error.
+label — mean pools the calls' answers*; `sum` is pydantic's literal error.
 
 **Fast** (`options.mode: "fast"`): one readout per example group — a
 debiased label answer its two orders, each shown the SAME examples in the
@@ -3419,7 +3500,7 @@ escalation fails with it instead, so a complete readout's answer stands).
 
 **Adaptive** (`options.mode: "adaptive"`): the guided readouts as in fast,
 and their COMBINED confidence is the signal read against `escalate_below` (a
-`mean`'s the mixture's, above). Every readout failed and ANY was refused —
+`mean`'s the pool's, above). Every readout failed and ANY was refused —
 whatever the call order, a transport error first included —: it escalates, as
 a refused readout does — its note then says *N of M reference-guided readouts
 failed; the unit escalated*, never that the answer combines the rest (so does
@@ -3428,7 +3509,8 @@ the unit errors, as an unguided adaptive readout's does. When it
 escalates, the escalation's reasoned call is **guided by the same examples**,
 planned for the ESCALATION model's `max_images_per_prompt` (labels
 `escalate/<name>/ref<k>`, `escalate_answer/<name>/ref<k>`) and combined by the
-same rule; its rows are `detail.reference.escalation_calls` (each with
+same rule (a `mean` pooled by its calls' support, on the ESCALATION model's
+headline); its rows are `detail.reference.escalation_calls` (each with
 `examples`, the indexes into `detail.reference.examples` it carried) and
 `references.json` lists them with `kind: "escalation"`. A guided adaptive
 criterion therefore needs an escalation model that takes references (vision,
@@ -3864,7 +3946,12 @@ stated. **Flipping** a model is a separate edit: `headline: calibrated`, then
 `docker restart classifier` — the top-level `confidence` becomes
 `round(apply(points, x))` for that signal (monotone piecewise-linear between
 the points, flat beyond them). An answer without the signal (no logprobs in
-that response) keeps the stated headline and says so in `note`. Re-fit after
+that response) keeps the stated headline and says so in `note`. A guided
+`combine: mean` of reasoned calls pools their headlines on ONE scale — the
+calls' calibrated numbers when every call's headline is calibrated, else
+every call's stated number (`calibrated` then `null`, the pooled stated
+number the headline, and `note` says so; [§ How each answer type is
+guided](#how-each-answer-type-is-guided)). Re-fit after
 a model, prompt or reasoning change: a curve describes one model answering
 one prompt at one reasoning depth.
 
@@ -5496,9 +5583,9 @@ into `classifier.schemas.json` as `$defs.answer_detail` (a union on `type`):
 | `hits` key | Meaning |
 |---|---|
 | `type` | `hits` |
-| `count` | The count the verdict was judged from (a readout's likeliest; a stated one as stated); under `mean` the average (may be fractional), under `sum` the total |
+| `count` | The count the verdict was judged from (a readout's likeliest; a stated one as stated); under `mean` the average (may be fractional), under `sum` the total — a reference-guided `mean` POOLS its calls (rule C): readouts' averaged distribution's likeliest count, reasoned calls' winning side's mean count |
 | `censored` | The count is a lower bound ("9 or more"): the readout's "C or more" bucket |
-| `confidence` | 0-100 — a readout: P(the verdict's side) (may be under 50); stated: the stated number; under `any` / `worst` the kept member's, under `mean` / `sum` the members' lowest — a reference-guided `mean` of READOUTS: the mixture of the readouts' distributions' P(the mean count's verdict side) |
+| `confidence` | 0-100 — a readout: P(the verdict's side) (may be under 50); stated: the stated number; under `any` / `worst` the kept member's, under `mean` / `sum` the members' lowest — a reference-guided `mean` POOLS its calls (rule C): readouts' averaged distribution's P(verdict side), reasoned calls' winning side's support |
 | `source` | `readout` \| `stated`; an aggregate: the members' common source, else `mixed` |
 | `calibrated` | `fast.calibration.hits` was applied (one-digit path only) |
 | `coverage` | The probability on numbers over every readout read — the first readout's, less what its continuations read as no number; `null` stated; under `mean` / `sum` the lowest |
@@ -5514,7 +5601,7 @@ into `classifier.schemas.json` as `$defs.answer_detail` (a union on `type`):
 | `type` / `kind` | `label`; `yesno` \| `choice` \| `levels` |
 | `label` | The answer: its label as resolved (`options_used`) |
 | `index` | Its position in the labels (yesno: 0 = yes; levels: 0 = the lowest) |
-| `confidence` | 0-100 — a readout with a verdict: the verdict side's probability; without (a choice / levels without `pass.labels`): the label's; stated: the stated number; under `any` / `worst` the kept member's, under `mean` the mixture's (its P(verdict side), or its label's probability without a verdict) |
+| `confidence` | 0-100 — a readout with a verdict: the verdict side's probability; without (a choice / levels without `pass.labels`): the label's; stated: the stated number; under `any` / `worst` the kept member's, under `mean` the mixture's (its P(verdict side), or its label's probability without a verdict) — a reference-guided `mean` POOLS its calls (rule C): readouts the same off their averaged distribution, reasoned calls the winning side's (label's) support |
 | `source` | `readout` \| `stated`; under `mean` the members' common source, else `mixed` |
 | `calibrated` | The kind's `fast.calibration.label` was applied (never on number codes, nor on a debiased answer — the mean of its two raw readouts; under `mean`: every member's was) |
 | `coverage` | The readout's coverage — the probability on the listed symbols (codes: on valid code paths; debiased: the lower of the two); `null` stated; under `mean` the lowest |
@@ -5582,7 +5669,8 @@ without one keeps its first member's whole detail).
 * **References guide every answer type** (ZT-603 phase 7b): a hits, label
   or value answer is shown the examples of its own type (a label of its kind
   and label set, a value of its format) in its own prompt, and its guided
-  calls combine by its own aggregate formula
+  calls combine by its own aggregate formula (`any` / `all`) or pool into
+  ONE answer judged as one (`mean`)
   ([§ How each answer type is guided](#how-each-answer-type-is-guided)). A
   reference STORES them (ZT-603 phase 7a): `POST /references` runs a hits /
   label / value criterion as sent and `from_job` copies its answer whole —
@@ -6590,6 +6678,7 @@ each key absent on a reasoned attempt, so a reasoned record is unchanged:
 |---|---|---|
 | `mode` | every fast attempt | `"fast"` |
 | `verify_readout` | the visibility readout was read, or refused with a readout | `{"distribution": {"1": p, …, "10": p}, "coverage", "unseen_bound"}` — the RAW readout, every score present, keyed as a fast rating's `detail.confidence.distribution`; on an entry with `fast.calibration.verify` also `"calibrated"`: `true` when that temperature rated it, `false` when the readout was refused or held no mass |
+| `verify_calibration` | the verify readout was GUIDED (shown reference crops — `options.reference.boxes.verify`) AND rated by the entry's `fast.calibration.verify` | `"unguided"` — the leaf was fitted on UNGUIDED readouts (decision A, as `detail.reference.calibration`); absent for an unguided readout, on an entry without the leaf, and for a refused or massless readout (the partial readout is never calibrated) |
 | `verify_partial_readout` | the partial readout was read, or refused with a readout | `{"distribution": {"yes": p, "no": p}, "coverage", "unseen_bound"}` |
 | `verify_error` / `verify_partial_error` | that readout was refused, read with no probability on its labels, or its call failed | the service's sentence, never model words: the refusal's summary without the token the model wrote (*readout incomplete: coverage 0.31 < 0.5 (models.yaml fast.min_coverage)*), *readout incomplete: no probability on the labels (coverage 0; models.yaml fast.min_coverage 0.0 let it through)*, or the call error's message |
 | `marks_tokens` | a fast marks call answered with logprobs (fallbacks included) | `[{"token", "p"}, …]` — the answer as written, end token included where listed; the model's own words, so the bin tools copy only the `p` list |
@@ -7151,7 +7240,9 @@ docker exec classifier uv run --no-sync python bin/grounding_experiment.py \
   calibration changes which boxes a fast loop accepts. It stays if the gate is
   no worse than with the raw rule; otherwise the leaf comes out of
   `models.yaml` (no code changes either way). A record written under it says
-  so (`verify_readout.calibrated`), and its distribution is still the raw one.
+  so (`verify_readout.calibrated`), and its distribution is still the raw one;
+  a GUIDED verify readout it rated adds `verify_calibration: "unguided"` (the
+  leaf was fitted on unguided readouts — the gate's are unguided).
 * **`qwen3.8-solo` has one**: temperature 3.3636, fitted 2026-11-30 on the
   ZT-527 first set's 563 loop-only fast attempts and checked on the holdout's
   306 (log loss 0.774 → 0.413, ECE 0.156 → 0.116, Brier 0.154 → 0.125 — the

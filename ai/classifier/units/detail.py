@@ -40,7 +40,16 @@ class UnitField:
 
 
 _A_UNIT = "a unit (an aggregate level reports its rule's result only)"
+# A guided hits answer's unit is its calls combined, so it too reports the rule's result only.
+_A_HITS_UNIT = ("a unit (an aggregate level — and a guided hits answer's combined calls — "
+                "reports its rule's result only)")
 _A_LEVEL = "an aggregate level"
+# A guided hits, label or value answer's unit is its calls combined by options.reference.combine —
+# the type's own aggregate formula — so it carries the rule as a level's unit does, on an item too
+# (a guided rating's unit is never tagged: its own distribution and bands).
+_A_LEVEL_OR_GUIDED = ("an aggregate level, or a guided hits / label / value answer (detail.reference "
+                      "applied) — its calls combined by options.reference.combine, an item's unit "
+                      "included")
 _HANDED_UP = "a level handed up to the next one (an entry of detail.aggregate.units)"
 _A_TEXT = "a text criterion's unit or level"
 _BUCKETS = ("the bucket list [{lo, hi, p}], lo ascending — lo == hi a point, hi null 'lo or more', else "
@@ -49,6 +58,9 @@ _BANDS = ("P(each verdict) under the criterion's pass block, read from the unit'
           "'unsettled' is the mass of buckets that straddle a line, never guessed.")
 _RULE = ("The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, "
          "whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them.")
+_GUIDED_RULE = (" A guided answer's rule is options.reference.combine's (all reads as worst; never "
+                "sum): its calls' own units are in detail.reference.calls[].unit (an adaptive "
+                "escalation's in detail.reference.escalation_calls[].unit).")
 _UNITS = ("This level's members' units, by member label, each as its level handed it up (nested the "
           "same way) — every member's own data, for a formula to be computed again.")
 
@@ -81,10 +93,11 @@ UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
                                 "sum); stored on its side of fuzzy_threshold and of the near-miss floor.",
                                 when=_A_TEXT),
         "distribution": UnitField("array", "P(count): " + _BUCKETS + "; one point for a text search or "
-                                  "a stated count.", when=_A_UNIT),
+                                  "a stated count.", when=_A_HITS_UNIT),
         "bands": UnitField("object", _BANDS + " llm: PASS, FAIL, unsettled — P(count >= pass.min); "
-                           "text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict.", when=_A_UNIT),
-        "rule": UnitField("string", _RULE, when=_A_LEVEL),
+                           "text: PASS, MARGINAL, FAIL, one-hot on the rubric's verdict.",
+                           when=_A_HITS_UNIT),
+        "rule": UnitField("string", _RULE + _GUIDED_RULE, when=_A_LEVEL_OR_GUIDED),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
     },
     "label": {
@@ -100,8 +113,8 @@ UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
                            "(rounded first): a unit's own, the kept member's (any / worst), the "
                            "mixture's (mean). Null for a choice / levels without pass.labels (no "
                            "verdict).", nullable=True),
-        "rule": UnitField("string", _RULE + " A label mean mixed the members' distributions.",
-                          when=_A_LEVEL),
+        "rule": UnitField("string", _RULE + " A label mean mixed the members' distributions."
+                          + _GUIDED_RULE, when=_A_LEVEL_OR_GUIDED),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
     },
     # A value's unit is its own answer, nothing measured: no distribution and no bands (found is
@@ -117,7 +130,8 @@ UNIT_DETAIL: dict[str, dict[str, UnitField]] = {
                            "found, FAIL when not): a unit's own, or the kept member's (any: the "
                            "first member that found it; worst / all: the first that did not)."),
         "rule": UnitField("string", "The level's rule (any, worst — all is its alias): it kept a "
-                          "member, whose unit is in detail.aggregate.units.", when=_A_LEVEL),
+                          "member, whose unit is in detail.aggregate.units." + _GUIDED_RULE,
+                          when=_A_LEVEL_OR_GUIDED),
         "units": UnitField("object", _UNITS, when=_HANDED_UP),
     },
 }

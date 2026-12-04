@@ -449,8 +449,9 @@ JSON_ONLY_SENTENCE: str = "Return ONLY a valid JSON object."
 # "cut off" field — each sent only behind its own setting.
 #
 # Not here on purpose: llm/prompts.py SCORING_SCAFFOLD (the answer contract
-# llm/validate.py parses, not wording) and ReferenceExample.caption() (built
-# from the example's score and reason).
+# llm/validate.py parses, not wording). ReferenceExample.caption() only fills
+# in the wording below (REFERENCE_CAPTIONS, REFERENCE_CAPTION_WHERE / _WHY /
+# _CENSORED) with the example's answer, verdict, score and reason.
 #
 # ── The scoring call's examples (ReferenceExample; build_llm_prompt) ───────
 # The text block that separates the examples from what is being scored.
@@ -480,8 +481,10 @@ REFERENCE_SYSTEM_SENTENCE: str = (
 # readout's service sentence is never quoted: expected.reason is null for it), {where}
 # REFERENCE_CAPTION_WHERE; a rating's {score} (units.score_text — a FAST prompt prints the
 # score − FAST_SCORE_OFFSET, its 0-9 digit scale: stored 8 → "PASS (7)"); a hits {count}
-# (REFERENCE_CAPTION_CENSORED when it is a lower bound) and {verdict}; a label's {label} and,
-# judged (the REQUEST criterion has pass.labels), {verdict}; a value's {value}. Every verdict a
+# (REFERENCE_CAPTION_CENSORED when it is a lower bound) and {verdict} — none for a lower bound
+# below the request's pass.min —; a label's {label} (the REQUEST criterion's spelling of it:
+# llm.answers.spelled_as) and, judged (the REQUEST criterion has pass.labels), {verdict}; a
+# value's {value}. Every verdict a
 # caption shows is re-judged under the REQUEST criterion's pass block
 # (analysis/references.rejudged). The rating captions are what they always were (GOLDEN /
 # test_reference_prompts.py); every other is pinned per type and mode
@@ -503,6 +506,10 @@ REFERENCE_CAPTIONS: dict[str, dict[str, str]] = {
     "hits": {
         "judged": "REFERENCE EXAMPLE — in this reference '{criterion}' counted {count} "
                   "({verdict}){why}; {where}.",
+        # A censored count ("5 or more") below the request criterion's pass.min has no verdict
+        # under that line (api/criterion_options.example_verdict).
+        "unjudged": "REFERENCE EXAMPLE — in this reference '{criterion}' counted {count}{why}; "
+                    "{where}.",
     },
     "label": {
         "judged": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{label}' "
@@ -548,6 +555,18 @@ BOX_CAPTIONS: dict[tuple[str, bool], str] = {
                         "'{criterion}' (MARGINAL there, a borderline case).",
     ("FAIL", True): "REFERENCE EXAMPLE (from another document) — a crop of something that "
                     "is NOT {criterion} (FAIL there); do not box it.",
+}
+# A TYPED example's box caption, by crop (ZT-603 phase 7b, the user's F8): a label yesno's
+# "yes" or a found value (the only typed examples the loop is shown —
+# analysis/references.box_polarity) says what the example SHOWS — {answer} the label in the
+# request criterion's spelling, or the value as printed (units.value_text) — with NO verdict
+# word, so it never contradicts the scoring caption's verdict re-judged under the request's
+# pass block (a "yes" is FAIL under pass ["no"], yet the loop still locates it). A rating
+# example's caption is BOX_CAPTIONS, by its verdict, as before.
+BOX_ANSWER_CAPTIONS: dict[bool, str] = {
+    False: "REFERENCE EXAMPLE — '{criterion}' was '{answer}' here; the coloured box outlines it.",
+    True: "REFERENCE EXAMPLE (from another document) — a crop showing '{criterion}' ('{answer}' "
+          "there).",
 }
 
 # Said once after the ask's / refine's examples. Three things: the examples
@@ -682,8 +701,10 @@ MARKS_REFERENCE_GUARD: str = (
 # ── The verify (build_verify_prompt; llm/boxes.py) ──────────────────────────
 # The sentences the verify's prompts share. The reasoned verify's system
 # prompt is VERIFY_SYSTEM_ROLE + JSON_ONLY_SENTENCE; its unguided question
-# opens with VERIFY_QUESTION + VERIFY_CROP_NOTE (the guided one names the
-# CANDIDATE crop instead, inline in llm/prompts.py); then the scale. The box
+# opens with VERIFY_QUESTION + VERIFY_CROP_NOTE (the guided one with
+# VERIFY_GUIDED_QUESTION + VERIFY_REFERENCE_NOTE + VERIFY_GUIDED_CROP_NOTE,
+# which name the CANDIDATE crop; only its "Write 'reason' first …" sentence is
+# inline in llm/prompts.py); then the scale. The box
 # loop's FAST verify (options.boxes.mode "fast") asks the same question on the
 # same crop with reasoning off: VERIFY_SYSTEM_ROLE + FAST_SYSTEM_LINE, the same
 # opening, the scale on digits and FAST_VERIFY_ANSWER (§ The box loop's fast
@@ -1379,7 +1400,8 @@ ADAPTIVE_ESCALATION_UNAVAILABLE: str = (
     "'fast' or 'reasoned'"
 )
 # A fast result's `reason` (llm/confidence.py rate_readout): a readout writes
-# none, so the service writes the band probabilities. A reference keeps it in its
+# none, so the service writes the band probabilities — a reference-guided `mean` of
+# readouts the MIXTURE's (mean_readouts). A reference keeps it in its
 # `observed` entry only — never as `expected.reason` (references/finalize.py
 # observed_expected), so it never becomes an example's caption.
 FAST_REASON: str = (
@@ -1432,18 +1454,20 @@ MODE_FAST_SUMMARY: str = (
     "a label answer: one letter (or digit / number code) per label; a hits answer: one digit "
     "0-9, or the number written out with its unwritten digit branches resolved by prefilled "
     "continuations (models.yaml fast.prefill); a value answer: the value written out greedily, "
-    "its confidence the probability of the whole written answer; no model-written reason; never "
-    "guided by "
-    "references; the box loop runs per options.boxes.mode (default reasoned), on the "
-    "criterion's own model"
+    "its confidence the probability of the whole written answer; no model-written reason; with "
+    "options.reference each readout is shown the reference examples (a fast rating's caption "
+    "prints the score - 1, its 0-9 digit scale); the box loop runs per options.boxes.mode "
+    "(default reasoned), on the criterion's own model"
 )
 MODE_ADAPTIVE_SUMMARY: str = (
     "the fast readout first; when its confidence is under the threshold, or it could not be "
     "read (incomplete / the probability cap), the reasoned scoring call on the escalation "
     "model (" + ESCALATION_MODEL_ENV + ", GET /models escalation) answers instead — its "
     "answer, detail.model and detail.confidence; detail.escalation says what happened. A "
-    "failed escalation keeps a complete readout's answer. Never guided by references; the "
-    "box loop runs per options.boxes.mode (default reasoned), on the criterion's own model"
+    "failed escalation keeps a complete readout's answer. With options.reference the readout "
+    "and the escalation's reasoned call are shown the same reference examples (the escalation "
+    "planned for its own model's images per prompt); the box loop runs per options.boxes.mode "
+    "(default reasoned), on the criterion's own model"
 )
 ESCALATE_BELOW_RESOLUTION: str = (
     "options.escalate_below (adaptive only), else the criterion's model's models.yaml "
@@ -1721,7 +1745,8 @@ CODES_CAP_KNOBS: str = (
     "raising fast.top_logprobs does not help a number answer; a reasoned answer settles it "
     "(mode 'adaptive' escalates to one)"
 )
-# A label readout's `reason` (llm/answers.rate_label): the top labels by
+# A label readout's `reason` (llm/answers.rate_label; a reference-guided `mean` of readouts
+# over their mixture, readout_mean): the top labels by
 # probability (FAST_LABEL_REASON_TOP_N, ties in list order) and, judged,
 # P(pass) — FAST_LABEL_REASON_UNJUDGED for a choice / levels without
 # pass.labels (no verdict). Every number is printed with {decimals} places — the raise site
@@ -2096,6 +2121,14 @@ HITS_UP_TO_MEAN: str = (
     "bucketed counts cannot be read against pass.min; drop up_to, or aggregate by any, worst / all "
     "or sum; {accepts}"
 )
+# The same rule on a guided hits answer's options.reference.combine (ZT-603 phase 7b): its guided
+# calls combine by the hits formulas exactly as a level does, so their mean is refused beside an
+# up_to too (a readout's "up_to or more" bucket is a lower bound, not a count to average).
+HITS_UP_TO_REFERENCE_MEAN: str = (
+    "criterion {name!r}: up_to reads every count at up_to or more as one bucket, and a mean of "
+    "bucketed counts cannot be read against pass.min; drop up_to, or combine the guided calls by "
+    "any or all; {accepts}"
+)
 HITS_NEEDS_PREFILL: str = (
     "criterion {name!r}: its fast readout needs {need}, more than one digit, so the model writes the "
     "number and the readout resolves the digits it did not write, which needs a model with "
@@ -2156,6 +2189,8 @@ TEXT_REASON_NO_TEXT: str = (
 WEIGHTED_SCORE_FORMULA: str = "sum(normalised * weight) / total_weight"
 HITS_AGGREGATE_REASON: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark} — PASS at {min} or more."
 HITS_CENSORED_MARK: str = "+"
+# A hits readout's `reason` (llm/answers.rate_hits; a reference-guided `mean` of readouts over
+# their mixture, readout_mean): the likeliest count buckets, then P(count >= pass.min).
 FAST_HITS_REASON: str = "Fast readout (no reasoning): {top}; P(count >= {min}) {p:.{decimals}f}."
 FAST_HITS_REASON_ITEM: str = "{count}{mark} {p:.{decimals}f}"
 # A hits readout's probability cap (llm/client.py call_hits_readout): the unseen_bound at or over
@@ -2562,6 +2597,12 @@ CV_TEXT_MARGINAL_FROM: float = 0.03
 # detect_faces PASSes (strict pass) or is MARGINAL (loose pass) at this many
 # faces or more.
 CV_FACE_PASS_MIN_COUNT: int = 1
+# A cv criterion no OpenCV detector matches, answered by its `fallback` (analysis/cv_eval.py): the
+# note its `reason` opens with, before the answering path's own reason ({name} the criterion,
+# {fallback} detector | llm). A SERVICE sentence: a reference keeps only the model's words after
+# it as an llm fallback's expected.reason (references/finalize.py observed_expected), so a caption
+# never quotes it.
+CV_FALLBACK_NOTE: str = "No OpenCV detector matches '{name}'; answered by the {fallback} fallback."
 #
 # Decimal places every float in a structured result is rounded to — the cv
 # measurements (cv/result.py) and aggregated values (analysis/result_specs.py,
@@ -2899,6 +2940,40 @@ REFERENCE_BOX_TEXT: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_TEXT", "false")
 REFERENCE_BOX_TEXT_MAX_CHARS: int = 80
 REFERENCE_BOX_TEXT_PAD: float = 0.1
 REFERENCE_BOX_TEXT_MIN_SPAN: float = 0.05
+# Why the box loop is shown no example for a unit (analysis/references.py box_selection —
+# localization.references[].note), checked in this order: no example has a region at all; only
+# examples on the side the loop is never shown have one (a label yesno's "no", a value not found —
+# box_polarity); no room beside the candidate ({max_images}); a FAIL outline alone at two images; a
+# FAIL outline whose reference criterion's hint is not presence.
+REFERENCE_BOX_NO_REGION_NOTE: str = (
+    "no example has a region to show the box loop (a whole-page example teaches no location)"
+)
+REFERENCE_BOX_WRONG_SIDE_NOTE: str = (
+    "only a label yesno's 'no' examples or a value's not-found ones have regions, and the box "
+    "loop is shown the 'yes' / found side only"
+)
+REFERENCE_BOX_NO_ROOM_NOTE: str = (
+    "the model takes {max_images} image(s) per prompt — no room for an example beside the "
+    "candidate"
+)
+REFERENCE_BOX_FAIL_AT_TWO_NOTE: str = (
+    "only a FAIL example has a region, and at {max_images} images per prompt the box loop is "
+    "shown a PASS-side example only"
+)
+REFERENCE_BOX_FAIL_NOT_PRESENCE_NOTE: str = (
+    "only FAIL examples have regions, and the box loop is shown a FAIL only when its reference "
+    "criterion's hint is presence"
+)
+# The other localization.references[].note wording: every step off for the unit — while a
+# CLASSIFIER_REFERENCE_BOX_* default is on, the criterion's own options.reference.boxes turned
+# them off; else the knobs are (analysis/llm_eval.py _box_reference_entry) — and an example that
+# could not be loaded (analysis/references.py JobReferences.box_examples: dropped from every step,
+# {dropped} each one's "{reference_id}: why", joined by "; "; LOAD_FAILED when none was left).
+REFERENCE_BOX_STEPS_OFF_NOTE: str = "options.reference.boxes turns every step off for this criterion"
+REFERENCE_BOX_KNOBS_OFF_NOTE: str = "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
+REFERENCE_BOX_LOAD_FAILED_NOTE: str = "no example could be loaded for the box loop — {dropped}"
+REFERENCE_BOX_DROPPED_NOTE: str = "dropped from the box loop, could not be loaded — {dropped}"
+REFERENCE_BOX_PAGE_MISSING: str = "its page image ({file}) is missing or unreadable"
 
 # GET /document-kinds regions.llm_boxes.presence_gate (api/introspection.py): which score the box
 # loop locates from — the criterion's own PASS line (llm/boxes.wants_boxes).
@@ -3213,6 +3288,12 @@ REFERENCE_JPEG_QUALITY: int = 90
 # or is a 400 when options.reference.criterion names it (REFERENCE_CRITERION_UNFIT).
 # REFERENCE_ANSWER_WHAT says what an answer is ({kind}: a label's; {format}: a value's).
 # GET /criterion-types reference.fits — the rule, as a caller reads it.
+# GET /criterion-types reference.requires_model — what a guided criterion's model needs.
+REFERENCE_REQUIRES_MODEL: str = (
+    "a vision model with max_images_per_prompt >= 2 (3 pairs two examples in one call: a PASS "
+    "and a FAIL, two different labels, a found and a not-found value) — GET /models; an "
+    "adaptive criterion's escalation model too"
+)
 REFERENCE_FITS: str = (
     "a usable reference criterion is an example for a criterion that answers the same type: a "
     "rating for a rating, a hits count for hits, a label of the same kind (a choice / levels: "
@@ -3243,12 +3324,38 @@ REFERENCE_CRITERION_UNFIT: str = (
     "criterion {criterion!r}, which does not fit: {why} — an example guides only a criterion "
     "answering the same type (a choice / levels: the same labels; a value: the same format)"
 )
+# Inheriting (`criteria` omitted, references/resolve.py _inherit) a stored criterion today's
+# request rules refuse — its options.model since removed from models.yaml or made unavailable, a
+# rule tightened since it was stored: the same 400 on /assess and on its dry run.
+REFERENCE_INHERITED_INVALID: str = (
+    "reference {reference_id}'s criterion {criterion!r} is not a valid criterion any more: "
+    "{error}; send `criteria` explicitly to choose"
+)
+# The same 400 when every inherited criterion is valid alone but the REBUILT request is not
+# (references/resolve.py _inherit's last step; {error} is the request model's own message, e.g.
+# REFERENCE_NEEDS_PAIR_MODEL for a criterion stored on a one-image model, or REFERENCES_UNUSED).
+# Inheriting added options.reference to every criterion a model answers, so {error} may advise
+# dropping a block the caller never sent: the fix is to send `criteria` explicitly.
+REFERENCE_INHERITED_REQUEST_INVALID: str = (
+    "the criteria inherited from the references are not a valid request: {error}; send "
+    "`criteria` explicitly to choose (inheriting adds options.reference to every criterion a "
+    "model answers)"
+)
 # detail.reference.note when the plan holds no example for a criterion (analysis/references.py
-# JobReferences.guide): {rule} REFERENCE_MATCHED_BY_KEY / REFERENCE_MATCHED_BY_NAME.
+# JobReferences.guide): {rule} REFERENCE_MATCHED_BY_KEY / REFERENCE_MATCHED_BY_NAME. When every
+# matched example was skipped as unfit, the note is REFERENCE_UNFIT_NOTE alone (it names them).
 REFERENCE_NOT_IN_PLAN_NOTE: str = "this criterion was not in the submitted plan"
 REFERENCE_NO_EXAMPLE_NOTE: str = "no listed reference has a usable criterion {rule}"
 REFERENCE_MATCHED_BY_KEY: str = "with key {value!r}"
 REFERENCE_MATCHED_BY_NAME: str = "named {value!r}"
+# The same under `auto` (JobReferences._auto_guide): no selection for the item, a failed selection
+# call ({error}), or a selection that kept no match at or above {min} (REFERENCE_AUTO_MIN_CONFIDENCE)
+# with a usable criterion {rule} — REFERENCE_UNFIT_NOTE alone when the matches it kept do not fit.
+REFERENCE_AUTO_NO_SELECTION_NOTE: str = "no selection was made for this item"
+REFERENCE_AUTO_SELECTION_FAILED_NOTE: str = "the selection call failed: {error}"
+REFERENCE_AUTO_NO_EXAMPLE_NOTE: str = (
+    "the selection matched no reference with a usable criterion {rule} at confidence >= {min}"
+)
 # A guided unit some of whose calls failed (analysis/llm_eval.py): the answer combines the rest.
 REFERENCE_CALLS_FAILED_NOTE: str = (
     "{failed} of {calls} reference-guided calls failed; the answer combines the rest"
@@ -3256,6 +3363,20 @@ REFERENCE_CALLS_FAILED_NOTE: str = (
 # The same for a guided adaptive criterion's escalation (detail.reference.escalation_calls).
 REFERENCE_ESCALATION_CALLS_FAILED_NOTE: str = (
     "{failed} of {calls} reference-guided escalation calls failed"
+)
+# A guided ADAPTIVE criterion that escalated, some (or every one) of its guided readouts failed:
+# the answer is the escalation's, so nothing "combines the rest" (replaces
+# REFERENCE_CALLS_FAILED_NOTE for its readout calls).
+REFERENCE_READOUTS_FAILED_ESCALATED_NOTE: str = (
+    "{failed} of {calls} reference-guided readouts failed; the unit escalated"
+)
+# A guided stage planned at RUN time on a model that no longer takes an example beside the
+# candidate — its max_images_per_prompt lowered below 2, or made text-only, since submit (which
+# refuses such a model: REFERENCE_NEEDS_PAIR_MODEL / REFERENCE_ESCALATES_TO): the unit errors with
+# it; an adaptive escalation fails with it, so a complete readout's answer stands.
+REFERENCE_NO_ROOM_AT_RUN: str = (
+    "model {model!r} takes {images} image(s) per prompt now (the registry changed since this job "
+    "was submitted), so no reference example fits beside the candidate; resubmit"
 )
 # detail.reference.calibration (analysis/llm_eval.py; A): the confidence of a guided answer was
 # calibrated by a curve fitted on UNGUIDED answers — a readout's fast.calibration leaf (applied to
@@ -3268,7 +3389,8 @@ REFERENCE_CALIBRATION_UNGUIDED: str = "unguided"
 # level does over the same units; a rating's is today's: any the best, all the lowest, mean the
 # unrounded mean and its calls' mixture). REFERENCE_COMBINES is the field's values (a Literal in
 # api/criterion_options.py — a test pins them equal); REFERENCE_COMBINE_RULES what each answer
-# type takes: hits no `sum` (a sum of guided calls counts one page several times), a value no
+# type takes: hits no `sum` (a sum of guided calls counts one page several times — and no `mean`
+# beside an up_to, HITS_UP_TO_REFERENCE_MEAN, as a level refuses it), a value no
 # `mean`, a choice without pass.labels mean only (no best or worst label — REFERENCE_COMBINE_
 # UNJUDGED_CHOICE). Unset = REFERENCE_COMBINE_DEFAULT, or the type's own default where it refuses
 # that (a verdict-less choice: mean). Another is a 400 (REFERENCE_COMBINE_REFUSED: {combine},
@@ -3297,16 +3419,20 @@ REFERENCE_COMBINE_DESCRIPTION: str = (
     "'any' the best (a rating's highest score with its reason, a hits count's highest, a label's "
     "first passing answer, a value's first found), 'all' the worst, 'mean' the mean (a rating's "
     "unrounded mean, a count's mean, a label's calls mixed). A value takes any / all, a choice "
-    "without pass.labels mean only; unset = 'any', or 'mean' for that choice."
+    "without pass.labels mean only, a hits count with an up_to any / all (its 'up_to or more' "
+    "bucket is no count to average); unset = 'any', or 'mean' for that choice."
 )
 
 # The `auto` selection's catalogue (references/render.py catalogue_text): one line per usable
 # criterion of a pool reference, in its answer type's words, its verdict re-judged under the
-# request criterion it matches and fits (else as stored). {name} the reference criterion; a
-# rating's {score} as stored, a count's {count} (REFERENCE_CAPTION_CENSORED when a lower bound).
+# request criterion it matches and fits (else as stored; a typed score follows it —
+# api/criterion_options.rejudged_expected). {name} the reference criterion; a rating's {score} as
+# stored, a count's {count} (REFERENCE_CAPTION_CENSORED when a lower bound; no verdict when a lower
+# bound is below the request's pass.min).
 CATALOGUE_LINES: dict[str, str] = {
     "rating": "'{name}' was {verdict} ({score})",
     "hits": "'{name}' counted {count} ({verdict})",
+    "hits_unjudged": "'{name}' counted {count}",
     "label": "'{name}' was '{label}' ({verdict})",
     "label_unjudged": "'{name}' was '{label}'",
     "value": "'{name}' was '{value}'",
@@ -3325,8 +3451,9 @@ ANSWER_ALLOWS_REFERENCES: dict[str, str] = {
     ),
     "hits": (
         "yes, every mode: hits-count examples, captioned with the count and its verdict under "
-        "this criterion's pass.min; a three-image call pairs a PASS example with a FAIL one; "
-        "combine any / all / mean (the hits formulas — never sum)"
+        "this criterion's pass.min (a lower bound below it has none, and rides alone); a "
+        "three-image call pairs a PASS example with a FAIL one; "
+        "combine any / all / mean (the hits formulas — never sum; mean never beside an up_to)"
     ),
     "label": (
         "yes, every mode and kind: examples of the same kind (a choice / levels: the same labels "

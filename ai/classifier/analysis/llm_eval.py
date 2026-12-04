@@ -255,9 +255,13 @@ from config import (
     LABEL_PASS_ABOVE,
     READOUT_MODES,
     READOUT_SCHEME_CHANGED,
+    REFERENCE_BOX_KNOBS_OFF_NOTE,
+    REFERENCE_BOX_STEPS_OFF_NOTE,
     REFERENCE_CALIBRATION_UNGUIDED,
     REFERENCE_CALLS_FAILED_NOTE,
     REFERENCE_ESCALATION_CALLS_FAILED_NOTE,
+    REFERENCE_NO_ROOM_AT_RUN,
+    REFERENCE_READOUTS_FAILED_ESCALATED_NOTE,
     SCORE_HI,
     SCORE_LO,
 )
@@ -1215,14 +1219,29 @@ class _GuidedCalls:
     def first_error(self) -> Optional[BaseException]:
         return next((r for r in self.results if isinstance(r, BaseException)), None)
 
+    def failure(self) -> Optional[BaseException]:
+        """What a guided READOUT stage whose every call failed raises: the first REFUSED readout
+        (``llm.client.ReadoutIncomplete`` / ``ReadoutCapped``) when any call was refused —
+        whatever the call order, so adaptive escalates (its trigger) and a fast unit's error is
+        that refusal's — else the first error (every call a transport error: the unit errors,
+        as an unguided readout's does)."""
+        refused = next((r for r in self.results if isinstance(r, llm_client.ReadoutIncomplete)),
+                       None)
+        return refused if refused is not None else self.first_error()
+
 
 def _shown(guide: CriterionGuide, images: dict[int, str], call: list[int]) -> list[ReferenceExample]:
     """The examples of one call as the prompt needs them: each one's re-judged verdict, stored
     score, reason (null for a readout's service sentence → none), composite and expected
-    answer (its caption speaks the answer type)."""
+    answer (its caption speaks the answer type) — a label in the REQUEST criterion's spelling
+    (``llm.answers.spelled_as``: its entry with the same ``label_key``), never the
+    reference's."""
     out = []
     for i in call:
         e = guide.examples[i]
+        answer = e["expected"].get("answer")
+        if (answer or {}).get("type") == "label" and guide.answer is not None:
+            answer = {**answer, "label": llm_answers.spelled_as(answer["label"], guide.answer)}
         out.append(ReferenceExample(
             criterion=e["criterion"],
             verdict=e["expected"]["verdict"],
@@ -1231,7 +1250,7 @@ def _shown(guide: CriterionGuide, images: dict[int, str], call: list[int]) -> li
             reason=e["expected"].get("reason") or "",
             image_b64=images[i],
             whole_page=e.get("region_source") == "whole_page",
-            answer=e["expected"].get("answer"),
+            answer=answer,
         ))
     return out
 
@@ -1244,8 +1263,17 @@ async def _guided_calls(guide: CriterionGuide, ctx: DocumentContext, spec: Model
     ``call_one(k, examples)`` run concurrently (each its own slot of the model's
     ``max_concurrent``), counted in ``classifier_reference_calls_total{kind="scoring"}``. A
     call's failure is kept as its result (an ``EvaluationError`` — the registry changed since
-    submit — is raised at once: every call would hit it); a cancel re-raises."""
+    submit — is raised at once: every call would hit it); a cancel re-raises.
+
+    Raises:
+        EvaluationError: No call can be planned — ``spec`` takes fewer than two images now (the
+            registry changed since submit, which refuses such a model):
+            ``config.REFERENCE_NO_ROOM_AT_RUN``.
+    """
     plan = plan_calls(guide.examples, spec.max_images_per_prompt, by_label=guide.by_label)
+    if not plan:
+        raise EvaluationError(REFERENCE_NO_ROOM_AT_RUN.format(
+            model=spec.id, images=spec.max_images_per_prompt))
     images = {i: await ctx.references.image_b64(guide.examples[i]) for call in plan for i in call}
     results = await asyncio.gather(
         *(call_one(k, _shown(guide, images, call)) for k, call in enumerate(plan)),
@@ -1276,7 +1304,7 @@ def _nearest(members: list[dict], result: Any) -> dict:
 
 
 def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
-                   judged: bool) -> tuple[dict, Optional[int]]:
+                   judged: bool, *, readouts: bool = False) -> tuple[dict, Optional[int]]:
     """A hits, label or value answer's guided calls combined by its OWN aggregate formula —
     exactly what an aggregate level does over the same units (``analysis.aggregate.
     _answer_level``): each call's unit ``units.combine``d under ``rule`` (``all`` → worst;
@@ -1284,9 +1312,14 @@ def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
     ``llm.answers.combine``; a mean judged once from the result (score 10 / 1, never
     MARGINAL; a label without a verdict: none), its confidence the formula's (a label mean
     the mixture's, a hits mean the calls' lowest) and its reason the nearest call's
-    (:func:`_nearest`). The unit is the combine's result, tagged with the rule as a level's is.
-    Returns ``(combined, the chosen call or None)`` — ``combined`` has a rated readout's keys
-    (``signal`` = the confidence; ``label`` / ``count`` / ``value`` the answer's)."""
+    (:func:`_nearest`). ``readouts`` (a fast / adaptive criterion's guided readouts): a mean's
+    confidence and reason are read off the MIXTURE of the readouts' distributions instead
+    (``llm.answers.readout_mean`` — a count's P(verdict side) of the mixed counts, a label's
+    mixture as above; the reason the readout sentence over it, never one readout's), the
+    verdict still the type's own mean. The unit is the combine's result, tagged with the rule
+    as a level's is. Returns ``(combined, the chosen call or None)`` — ``combined`` has a rated
+    readout's keys (``signal`` = the confidence; ``label`` / ``count`` / ``value`` the
+    answer's)."""
     members = [r for _, r in survivors]
     unit_list = [m["unit"] for m in members]
     block = units.pass_block("llm", {"answer": answer})
@@ -1302,13 +1335,18 @@ def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
         call: Optional[int] = survivors[chosen][0]
     else:
         verdict = units.verdict_of(result, block) if block is not None else None
-        confidence = (units.label_confidence(result) if result.type == "label"
-                      else min(m["confidence"] for m in members))
+        if readouts:
+            detail, confidence, reason = llm_answers.readout_mean(
+                detail, result, unit_list, answer, judged=judged)
+        else:
+            confidence = (units.label_confidence(result) if result.type == "label"
+                          else min(m["confidence"] for m in members))
+            reason = _nearest(members, result)["reason"]
         out = {
             "score": None if verdict is None else (SCORE_HI if verdict == "PASS" else SCORE_LO),
             "verdict": verdict,
             "confidence": confidence,
-            "reason": _nearest(members, result)["reason"],
+            "reason": reason,
         }
         call = None
     out.update(detail=detail, unit=result, signal=out["confidence"], label=detail.get("label"),
@@ -1494,9 +1532,13 @@ async def _guided_readout(
     unguided readouts — A) and then combined by ``options.reference.combine``: a rating by its
     own rule (any the best, all the lowest — kept whole —, mean ``llm.confidence.mean_readouts``),
     a hits, label or value answer by its type's formula (:func:`_combine_typed`). Recorded in
-    ``references.json``. Returns ``(combined rated | None when every readout failed,
-    detail.reference, the first call's error)`` — the caller decides (fast fails the unit on a
-    refusal, adaptive escalates)."""
+    ``references.json``. A ``mean`` of readouts reads its confidence and reason off the MIXTURE
+    of the readouts' distributions (``llm.confidence.mean_readouts``; a typed answer's
+    ``llm.answers.readout_mean``), its verdict the type's own mean. Returns ``(combined rated |
+    None when every readout failed, detail.reference, what failed — the first REFUSED readout
+    when any was, else the first error: ``_GuidedCalls.failure``)`` — the caller decides (fast
+    fails the unit, adaptive escalates on a refusal; every call a transport error errors the
+    unit)."""
     typed = answer is not None
 
     async def one(k: int, shown: list[ReferenceExample]) -> dict:
@@ -1520,7 +1562,7 @@ async def _guided_readout(
     rule = guide.options["combine"]
     rated, chosen = None, None
     if calls.survivors and typed:
-        rated, chosen = _combine_typed(calls.survivors, rule, answer, judged)
+        rated, chosen = _combine_typed(calls.survivors, rule, answer, judged, readouts=True)
     elif calls.survivors and rule == "mean":
         rated = llm_confidence.mean_readouts([r for _, r in calls.survivors], rating_pass)
     elif calls.survivors:
@@ -1533,7 +1575,7 @@ async def _guided_readout(
         "combine=%s → %s", name, len(guide.examples), len(calls.plan), spec.id, rule,
         rated["verdict"] if rated is not None else "every readout failed",
     )
-    return rated, _reference_detail(guide, calls, rule, rows), calls.first_error()
+    return rated, _reference_detail(guide, calls, rule, rows), calls.failure()
 
 
 async def _fast_answer(
@@ -1557,8 +1599,8 @@ async def _fast_answer(
     Raises:
         EvaluationError: As :func:`_answer_readout`, or the readout was
             incomplete or capped (``config.FAST_UNIT_ERROR_FIX`` appended) — guided, every
-            readout was.
-        llm.client.LLMCallError: The request failed (guided: every one).
+            readout failed and the first REFUSED one is named (whatever the call order).
+        llm.client.LLMCallError: The request failed (guided: every one, none refused).
     """
     reference_detail = None
     try:
@@ -1599,9 +1641,10 @@ async def _fast(
         EvaluationError: The model has no ``fast:`` block any more (the
             registry changed after submit), or the readout was incomplete or
             capped — the message ends "— use mode 'reasoned' for this
-            criterion" (``config.FAST_UNIT_ERROR_FIX``); guided, every readout was.
+            criterion" (``config.FAST_UNIT_ERROR_FIX``); guided, every readout failed and the
+            first REFUSED one is named (whatever the call order).
         llm.client.LLMCallError: The request failed (a server refusing
-            ``top_logprobs`` is named); guided, every one.
+            ``top_logprobs`` is named); guided, every one, none refused.
     """
     reference_detail = None
     try:
@@ -1672,8 +1715,10 @@ async def _adaptive(
 
     **Guided** (``guide`` applies — ZT-603 phase 7b, C): the readout is
     :func:`_guided_readout` (one readout per call group, each calibrated as an unguided one,
-    combined) and its COMBINED confidence is the signal; every readout refused is the refused
-    readout (it escalates); the escalation's reasoned call is guided by the same examples,
+    combined — a ``mean``'s confidence the MIXTURE's) and its COMBINED confidence is the signal;
+    when every readout failed and ANY was refused, that refusal is the refused readout (it
+    escalates, whatever the call order); every one a transport error errors the unit (as
+    unguided); the escalation's reasoned call is guided by the same examples,
     planned for the ESCALATION model's ``max_images_per_prompt`` (:func:`_escalate`).
     ``detail.reference`` holds the readout's calls and, when it escalated, the escalation's
     (``escalation_calls``).
@@ -1859,7 +1904,24 @@ async def _adaptive(
         why=metric_why, answered_by=escalation.id, readout_failed=refused is not None,
     )
     return _Adaptive(_answer(escalated), block, headline, "reasoned", detail, tally, sent,
-                     answer_detail, unit, _with_escalation_calls(reference_detail, trace))
+                     answer_detail, unit,
+                     _with_escalation_calls(_escalated_readouts(reference_detail, guide), trace))
+
+
+def _escalated_readouts(reference_detail: Optional[dict],
+                        guide: Optional[CriterionGuide]) -> Optional[dict]:
+    """A guided adaptive unit that ESCALATED: when some (or every one) of its guided readouts
+    failed, the note says so in ``config.REFERENCE_READOUTS_FAILED_ESCALATED_NOTE`` — the answer
+    is the escalation's, so no readout "combines the rest"; unchanged otherwise."""
+    if reference_detail is None or guide is None:
+        return reference_detail
+    rows = reference_detail["calls"]
+    failed = sum(1 for row in rows if row["error"])
+    if not failed:
+        return reference_detail
+    return {**reference_detail, "note": joined_note(
+        guide.note, REFERENCE_READOUTS_FAILED_ESCALATED_NOTE.format(failed=failed,
+                                                                    calls=len(rows)))}
 
 
 def _with_escalation_calls(reference_detail: Optional[dict], trace: dict) -> Optional[dict]:
@@ -1917,7 +1979,9 @@ async def _escalate(
 
     Raises:
         _EscalationFailed: The entry is unavailable now (its key unset since
-            submit), or it is text-only and the page has no text.
+            submit), it is text-only and the page has no text, or — guided — it takes
+            fewer than two images now (``config.REFERENCE_NO_ROOM_AT_RUN``: the
+            registry changed since submit).
         llm.client.LLMCallError: The call failed (HTTP, timeout, no parseable
             answer after the retries) — guided, every one of them.
     """
@@ -1933,6 +1997,11 @@ async def _escalate(
     image_sent = bool(page_b64) and escalation.vision
     sent = _Sent(escalation, image_sent, _text_sent(text, truncated, escalation, layer))
     if _guided(guide):
+        if escalation.max_images_per_prompt < 2:
+            # No example fits beside the candidate (a text-only or one-image entry since
+            # submit): the escalation cannot run guided, so a complete readout stands.
+            raise _EscalationFailed(REFERENCE_NO_ROOM_AT_RUN.format(
+                model=escalation.id, images=escalation.max_images_per_prompt))
         if answer is not None:
             result, calls, rows, _ = await _guided_answer(
                 name, escalation, ctx, guide, page_b64, text, truncated=truncated,
@@ -2019,9 +2088,9 @@ def _box_reference_entry(
         # The service defaults of the steps.
         defaults = ReferenceBoxes().resolve()
         note = (
-            "options.reference.boxes turns every step off for this criterion"
+            REFERENCE_BOX_STEPS_OFF_NOTE
             if defaults["ask"] or defaults["refine"] or defaults["verify"]
-            else "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
+            else REFERENCE_BOX_KNOBS_OFF_NOTE
         )
     else:
         note = box_guide.note if box_guide else None

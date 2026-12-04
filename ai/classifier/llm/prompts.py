@@ -79,7 +79,9 @@ other:
                             mode". Each is guided like its reasoned twin
                             (ZT-603 phase 7b, D).
     BoxExample            — one example as the loop's prompts need it: a
-                            composite or a region crop, with its verdict —
+                            composite or a region crop, with its verdict (a
+                            rating) or what it shows (a typed example: a yes,
+                            a found value — no verdict word) —
                             and, behind CLASSIFIER_REFERENCE_BOX_TEXT, the
                             text inside its region, which its caption quotes
                             (``example_text`` normalises and cuts it).
@@ -192,6 +194,7 @@ from dataclasses import dataclass
 from typing import Optional, Union
 
 from config import (
+    BOX_ANSWER_CAPTIONS,
     BOX_CANDIDATE_HEADING,
     BOX_CAPTION_TEXT,
     BOX_CAPTIONS,
@@ -335,7 +338,8 @@ class ReferenceExample:
         verdict:    Its verdict RE-JUDGED under the guided criterion's pass block
                     (``analysis.references.rejudged``) — PASS, MARGINAL or FAIL; None for a
                     label when the guided criterion has no verdict (a choice / levels
-                    without ``pass.labels``).
+                    without ``pass.labels``), and for a censored count below its
+                    ``pass.min``.
         score:      Its expected 1-10 score, as stored (an integer, or a decimal a guided
                     ``combine: mean`` or a text rating stored); the rating caption prints
                     ``units.score_text``, so an integer prints as it always did. None for a
@@ -348,7 +352,8 @@ class ReferenceExample:
                     example.
         answer:     Its expected answer in its type's own fields (``expected.answer``:
                     ``{type: rating, score}`` | ``{type: hits, count, censored}`` |
-                    ``{type: label, kind, label}`` | ``{type: value, format, value, found}``);
+                    ``{type: label, kind, label}`` | ``{type: value, format, value, found}``;
+                    a label in the guided criterion's spelling — ``llm.answers.spelled_as``);
                     None is a rating (its ``score``).
     """
 
@@ -364,7 +369,8 @@ class ReferenceExample:
         """The sentence shown just before this example's image (``config.REFERENCE_CAPTIONS``,
         by answer type): a rating its verdict and score — in a ``fast`` prompt the score −
         ``FAST_SCORE_OFFSET``, the readout's 0-9 digit scale (stored 8 → "PASS (7)"); a hits
-        count with its verdict; a label with its verdict when it has one; a value, or "not on
+        count with its verdict when it has one (a lower bound below the request's ``pass.min``
+        has none); a label with its verdict when it has one; a value, or "not on
         the page". ``markers`` (a fast prompt's ``fast.strip_markers``) are removed from it.
         A rating caption is byte for byte what it always was."""
         where = REFERENCE_CAPTION_WHERE[bool(self.whole_page)]
@@ -375,7 +381,7 @@ class ReferenceExample:
             count = units.count_text(answer["count"])
             if answer.get("censored"):
                 count = REFERENCE_CAPTION_CENSORED.format(count=count)
-            text = REFERENCE_CAPTIONS["hits"]["judged"].format(
+            text = REFERENCE_CAPTIONS["hits"]["judged" if self.verdict else "unjudged"].format(
                 criterion=self.criterion, count=count, verdict=self.verdict, why=why, where=where)
         elif type_ == "label":
             template = REFERENCE_CAPTIONS["label"]["judged" if self.verdict else "unjudged"]
@@ -435,7 +441,10 @@ class BoxExample:
 
     Attributes:
         criterion: The reference criterion's name (the example's question).
-        verdict:   Its expected verdict — PASS, MARGINAL or FAIL.
+        verdict:   Its side of the loop — PASS, MARGINAL or FAIL
+                   (``analysis.references.box_polarity``: a rating's re-judged
+                   verdict, which its caption says; a label yesno's "yes" and a
+                   found value PASS, which theirs never say — ``answer``).
         image_b64: The composite (the reference's working image with the
                    criterion's outline drawn on it) or, when ``crop``, the
                    reference's ORIGINAL page cut around its first region
@@ -445,6 +454,10 @@ class BoxExample:
                    (CLASSIFIER_REFERENCE_BOX_TEXT, OCR'd by
                    ``analysis.references.region_text``), or None — then the
                    caption is exactly the one without it.
+        answer:    A TYPED example's answer as its caption says it — a label
+                   yesno's "yes" in the request criterion's spelling, a found
+                   value as printed (``units.value_text``) — or None (a rating:
+                   its caption is by ``verdict``).
     """
 
     criterion: str
@@ -452,13 +465,21 @@ class BoxExample:
     image_b64: str
     crop: bool = False
     text: Optional[str] = None
+    answer: Optional[str] = None
 
     def caption(self) -> str:
-        """The sentence shown just before this example's image (``BOX_CAPTIONS``;
-        a verdict outside the three reads as PASS, as ``ReferenceExample``'s
-        does), plus ``BOX_CAPTION_TEXT`` quoting ``text`` when there is any."""
-        template = BOX_CAPTIONS.get((self.verdict, self.crop)) or BOX_CAPTIONS[("PASS", self.crop)]
-        caption = template.format(criterion=self.criterion)
+        """The sentence shown just before this example's image: a rating's by its verdict
+        (``BOX_CAPTIONS``; a verdict outside the three reads as PASS, as ``ReferenceExample``'s
+        does), a typed example's what it shows with no verdict word (``BOX_ANSWER_CAPTIONS`` —
+        never contradicting the re-judged scoring caption), plus ``BOX_CAPTION_TEXT`` quoting
+        ``text`` when there is any."""
+        if self.answer is not None:
+            caption = BOX_ANSWER_CAPTIONS[self.crop].format(criterion=self.criterion,
+                                                            answer=self.answer)
+        else:
+            template = (BOX_CAPTIONS.get((self.verdict, self.crop))
+                        or BOX_CAPTIONS[("PASS", self.crop)])
+            caption = template.format(criterion=self.criterion)
         text = example_text(self.text)
         if text:
             caption += BOX_CAPTION_TEXT[self.crop].format(text=text)

@@ -164,23 +164,24 @@ def regions_document(
 # ---------------------------------------------------------------------------
 
 
-def catalogue_entry(ref: Reference, verdict_for: Any = None) -> dict[str, Any]:
+def catalogue_entry(ref: Reference, expected_for: Any = None) -> dict[str, Any]:
     """One reference's catalogue entry: who it is and what it can show — each USABLE criterion
     (every answer type: an example is offered for whatever it fits) with its expected answer
-    (``expected.answer``), verdict and score. ``verdict_for(name, entry)``
-    (``references.resolve``) gives the verdict to show: re-judged under the request criterion
-    the reference criterion matches and fits, else the stored one (also without it)."""
+    (``expected.answer``), verdict and score. ``expected_for(name, entry)``
+    (``references.resolve``) gives the expected answer to show: re-judged under the request
+    criterion the reference criterion matches and fits (``api.criterion_options.
+    rejudged_expected`` — its verdict, and a typed answer's score with it, so the pair never
+    contradicts itself), else the stored one (also without it)."""
     criteria = []
     for name, entry in ((ref.record or {}).get("criteria") or {}).items():
         if not entry.get("usable"):
             continue
-        expected = entry.get("expected") or {}
-        verdict = (verdict_for(name, entry) if verdict_for is not None
-                   else expected.get("verdict"))
+        expected = (expected_for(name, entry) if expected_for is not None
+                    else entry.get("expected") or {})
         criteria.append({
             "name": name,
             "answer": expected.get("answer"),
-            "verdict": verdict,
+            "verdict": expected.get("verdict"),
             "score": expected.get("score"),
         })
     return {
@@ -214,7 +215,8 @@ def catalogue_line(criterion: dict[str, Any]) -> str:
     """One catalogue criterion (``catalogue_entry``'s) as the selection prompt shows it, in its
     answer type's words (``config.CATALOGUE_LINES``): a rating's verdict and score as stored —
     "'x' was PASS (8)" —, a count with its verdict ("counted 3 (PASS)", "9 or more" when a
-    lower bound), a label with its verdict when it has one, a value or "not on the page"."""
+    lower bound — with no verdict when one is below the request's ``pass.min``), a label with
+    its verdict when it has one, a value or "not on the page"."""
     answer = criterion.get("answer") or {}
     name, verdict = criterion["name"], criterion.get("verdict")
     type_ = answer.get("type", "rating")
@@ -222,7 +224,8 @@ def catalogue_line(criterion: dict[str, Any]) -> str:
         count = units.count_text(answer["count"])
         if answer.get("censored"):
             count = REFERENCE_CAPTION_CENSORED.format(count=count)
-        return CATALOGUE_LINES["hits"].format(name=name, count=count, verdict=verdict)
+        line = "hits" if verdict is not None else "hits_unjudged"
+        return CATALOGUE_LINES[line].format(name=name, count=count, verdict=verdict)
     if type_ == "label":
         line = "label" if verdict is not None else "label_unjudged"
         return CATALOGUE_LINES[line].format(name=name, label=answer["label"], verdict=verdict)

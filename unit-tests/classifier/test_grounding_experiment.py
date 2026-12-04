@@ -485,6 +485,39 @@ def test_box_mode_fast_is_shown_the_examples_by_every_configuration(tmp_path, mo
     assert guided["chat_template_kwargs"] == dict(solo.fast.chat_template_kwargs)
 
 
+def test_stored_references_are_chosen_as_a_job_chooses_them(capsys):
+    """``--references`` picks examples for the measured rating as a job does: an example that
+    does not FIT a rating (a stored yes / no, even one with regions) is skipped and named, and a
+    rating example is re-judged under the rating's default bands (a 8 recorded MARGINAL under its
+    own pass.min 9 is shown PASS)."""
+    from references.model import RECORD_FILE
+    from references.store import reference_files
+
+    regions = [{"kind": "rect", "points": [[10, 10], [60, 40]], "page": 0, "label": AMOUNT,
+                "score": None, "source": "llm", "attrs": {}}]
+
+    def entry(options, answer, verdict, score):
+        return {"usable": True, "guides": True, "input": {"name": AMOUNT, "type": "llm",
+                                                          "options": options},
+                "expected": {"answer": answer, "verdict": verdict, "score": score,
+                             "reason": None, "reason_source": None, "source": "pipeline"},
+                "region_source": "pipeline", "regions": regions, "composite": "c.jpg"}
+
+    rating, yesno = "r0000000fe001", "r0000000fe002"
+    reference_files.write_json(rating, RECORD_FILE, {"page": {}, "criteria": {AMOUNT: entry(
+        {"answer": {"type": "rating", "pass": {"min": 9, "marginal_min": 4}}},
+        {"type": "rating", "score": 8}, "MARGINAL", 8)}})
+    reference_files.write_json(yesno, RECORD_FILE, {"page": {}, "criteria": {AMOUNT: entry(
+        {"answer": {"type": "label", "kind": "yesno"}},
+        {"type": "label", "kind": "yesno", "label": "yes"}, "PASS", 10)}})
+    by_name, _ = ge._stored_examples([rating, yesno])
+    (example,) = by_name[AMOUNT.casefold()]
+    assert example["reference_id"] == rating
+    assert (example["polarity"], example["expected"]["verdict"]) == ("pass", "PASS")
+    out = capsys.readouterr().out
+    assert f"{yesno} {AMOUNT!r} skipped" in out and "it records a label yesno" in out
+
+
 def test_box_mode_fast_needs_a_model_with_a_fast_block():
     from llm.models import get_registry
 

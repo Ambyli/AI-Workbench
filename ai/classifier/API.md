@@ -354,7 +354,7 @@ ai/classifier/
     judging.py         the one place a verdict is read off a unit: judge_rating,
                        judge_hits_llm, judge_hits_text, judge_label, bands, verdict_of
     combining.py       each aggregate level's rule: combine / pick
-    rounding.py        the stored numbers: as_number, score_text / count_text
+    rounding.py        the stored numbers: as_number, score_text / count_text, value_text
     detail.py          detail.unit and aggregate.units: report, report_for, handed_up —
                        UNIT_DETAIL; attach (the one writer of detail.unit)
   api/                 the HTTP layer
@@ -406,7 +406,9 @@ ai/classifier/
     sweeper.py         the TTL task, the DELETE hook's directory half, the disk gauges
   references/          stored worked examples — never imports analysis or llm
     model.py           the Reference row and its record (schema 2), the id and file-name
-                       grammar, guides (the model answers it), rating_example (7a's fit rule)
+                       grammar, guides (the model answers it), fit (which stored example
+                       guides which criterion: the same answer type and kind, label set,
+                       value format)
     store.py           ReferenceRegistry (`reference_examples` in classifier-db), the
                        sweeper-less file store at CLASSIFIER_REFERENCE_DIR, reconcile, gauges
     resolve.py         an /assess request's `references` against the store, at submit: the
@@ -673,9 +675,13 @@ shortens each call instead. Fetching a `type: "url"` document has its own fixed 
 Metrics: `classifier_jobs_total{type, status}` (`pending` at submit, then
 `completed` | `failed` | `cancelled` — a cancel, or a running job deleted),
 `classifier_job_queue_depth` (rows in `pending`), `classifier_jobs_open`
-(`staging` + `pending` + `processing` — what `CLASSIFIER_QUEUE_LIMIT` counts;
-refreshed with the depth and on every refusal) against
-`classifier_job_queue_limit` (set at start, 0 = none),
+(`staging` + `pending` + `processing` — what `CLASSIFIER_QUEUE_LIMIT` counts)
+against `classifier_job_queue_limit` (set at start, 0 = none) — snapshots:
+the depth is refreshed at each submit, cancel and service start, and
+`classifier_jobs_open` at those and at each refusal (a 429), never when a job
+is claimed or finishes, so an emptied queue keeps showing the last count (a
+submit's counts its own job); a live count of open jobs is the `jobs` table
+(§ `GET /jobs`),
 `classifier_jobs_rejected_total{type, reason="queue_full"}` (the 429s — a
 refused submit never counts as `pending`),
 `classifier_jobs_in_flight` (rows being processed), `classifier_llm_calls_total{status, model}`
@@ -848,7 +854,7 @@ payload queued by an older container — a `schema: 2` single-document assess,
 an older shape, or any `compare` / `locate` job — is refused by the new runner
 with a message naming why, and the job fails rather than half-running. Wait
 for `classifier_job_queue_depth` to reach 0 (or `GET /jobs?phase=pending` to
-come back empty) before `up -d --force-recreate`.
+come back empty) before `up -d --force-recreate`. (That check predates today's: `GET /jobs` ignores `?phase=` and the depth gauge is a snapshot — count open jobs in the `jobs` table, [§ `GET /jobs`](#get-jobs).)
 
 **Rename in `.env`.** `CLASSIFIER_MAX_CRITERIA_PER_JOB` is now
 `CLASSIFIER_MAX_UNITS_PER_JOB` (default since raised from 2 to 4, then 6) — the old name is not read
@@ -967,7 +973,7 @@ image and the classifier's pydantic floor is 2.11 (`serialize_by_alias`), so
   with a text criterion would fail on the `min_count` its stored criteria
   carry, which its caller never sent. Deploy with the queue empty or near it
   (`classifier_job_queue_depth`, `GET /jobs?phase=pending`), and tell the
-  Operations Assistant owner that a stale job must be resubmitted.
+  Operations Assistant owner that a stale job must be resubmitted. (That check predates today's: `GET /jobs` ignores `?phase=` and the depth gauge is a snapshot — count open jobs in the `jobs` table, [§ `GET /jobs`](#get-jobs).)
 * **`from_job`** on a job retained from the older build with a text criterion
   answers 409 (its stored criteria carry `min_count`) until the job's 24 h TTL
   sweeps it: send `criteria` explicitly.
@@ -1041,7 +1047,7 @@ classifier` (a recreate — the code is baked into the image):
   no `reference.use`). Pause the Operations Assistant during the restart, let
   queued and running jobs finish (`classifier_job_queue_depth`, `GET
   /jobs?phase=pending`), then recreate. A `schema: 4` job left in the queue
-  fails with "stale payload — resubmit".
+  fails with "stale payload — resubmit". (That check predates today's: `GET /jobs` ignores `?phase=` and the depth gauge is a snapshot — count open jobs in the `jobs` table, [§ `GET /jobs`](#get-jobs).)
 * **The box's `.env`.** Add `CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS=24` with
   its comment (optional — the compose default is 24 — but keep the box `.env`
   in step with `.env.example`), and reword the comments that changed: the
@@ -1160,7 +1166,7 @@ up classifier` (a recreate):
   `min_iou`, which this build refuses, so a job left in the queue fails with
   *this job's payload has schema 5, and this classifier runs schema 6;
   resubmit the request*. Wait for `classifier_job_queue_depth` to reach 0
-  (`GET /jobs?phase=pending` empty), then recreate.
+  (`GET /jobs?phase=pending` empty), then recreate. (That check predates today's: `GET /jobs` ignores `?phase=` and the depth gauge is a snapshot — count open jobs in the `jobs` table, [§ `GET /jobs`](#get-jobs).)
 * **The box's `.env`.** Remove `CLASSIFIER_REFERENCE_POSITION_MIN_IOU`,
   `CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET` and
   `CLASSIFIER_REFERENCE_POSITION_CAP` with their comment block, and reword the
@@ -1443,7 +1449,8 @@ typed criterion is a 400 again there.
 [§ References](#references), [§ How each answer type is
 guided](#how-each-answer-type-is-guided)). Code only: no env var, no
 `models.yaml` change, no vLLM change, no reference-record change (records stay
-schema 2 — nothing to delete or re-create), and no result `schema_version`
+schema 2 — nothing to delete or re-create; a stored hits count may now be a
+decimal, below), and no result `schema_version`
 bump (it stays **3**; the headline answer stays at
 `per_criterion_scores[<name>].detail.answer`). Every UNGUIDED request is
 answered byte for byte as before — every prompt, body and result pin passes
@@ -1456,10 +1463,21 @@ classifier && make up classifier` (a recreate):
   fails with *this job's payload has schema 6, and this classifier runs schema
   7; resubmit the request*. A restart also requeues every job still RUNNING
   (`processing`, and `staging`) with its schema-6 payload, so the queue must
-  hold NO open job at all: pause the Operations Assistant, wait until `GET
-  /jobs?phase=pending`, `?phase=processing` and `?phase=staging` are all empty
-  (`classifier_job_queue_depth` 0 and no job running), then recreate and
-  unpause.
+  hold NO open job at all: pause the Operations Assistant, wait until
+  `classifier-db` holds no open job —
+  `docker exec classifier-db psql -U classifier -c "SELECT phase, count(*) FROM jobs WHERE phase IN ('staging', 'pending', 'processing') GROUP BY phase"`
+  returns no rows (or the same SELECT on `postgres_classifier.public.jobs`
+  through Trino — § `GET /jobs`), with `classifier_jobs_in_flight` at 0 —
+  then recreate and unpause.
+  Neither `classifier_jobs_open` (a snapshot taken at each submit, cancel,
+  service start and refusal, never when a job finishes: it keeps the last
+  submit's count) nor `GET /jobs` (no filter: the 20 most recently updated
+  jobs of every phase) is a drain check. Route-policy submits
+  `/assess` jobs too (seconds long), OFF its `/decide` path: an analysis
+  caught by the recreate fails as stale, route-policy records it `failed`,
+  and its `llm_classifier` abstains for that prefix (*verdict failed:
+  failed*) — routing itself is unaffected; pause route-policy too if not even
+  one analysis may be lost.
 * **Cost.** A guided fast / adaptive / typed criterion now makes one call (or
   readout) per example group instead of being refused — up to 3 per item
   (two per group under `debias`; a hits number path adds its continuations;
@@ -1479,7 +1497,11 @@ references — unaffected):
   (options.answer) is not guided by references: a reference records reasoned
   1-10 answers* are gone. Inheriting (`criteria` omitted) now adds
   `options.reference: {}` to an inherited fast / adaptive / typed criterion
-  too, so it is guided.
+  too, so it is guided. A fast / adaptive / typed criterion WITHOUT
+  `options.reference`, in a request that lists references, no longer carries
+  `detail.reference` at all (it carried `{applied: false, note}`), nor
+  `localization.references` for a fast box loop — as a reasoned rating
+  without the block never did.
 * **`options.boxes.mode: "fast"` is shown examples** wherever the reasoned
   loop is: a SENT `options.reference.boxes` step or `text` that is `true` was
   the 400 *options.boxes.mode 'fast' shows the box loop no reference examples
@@ -1507,17 +1529,71 @@ references — unaffected):
   `any`, or `mean` for a choice without `pass.labels`. New 400s: `sum`
   (pydantic's literal error), `mean` on a value, `any` / `all` on a choice
   without `pass.labels` (*options: reference.combine … is not a rule … combines
-  its guided calls by …*). A rating's three rules are unchanged.
+  its guided calls by …*), and `mean` on a hits count with an `up_to`
+  (*options.reference.combine: criterion 'q': up_to reads every count at up_to
+  or more as one bucket, …*, as a `mean` level refuses it). A rating's three
+  rules are unchanged.
 * **`detail.reference`** gains `calibration` (`"unguided"` | `null`) on every
   criterion with `options.reference` (`applied: false` included),
   `escalation_calls` when a guided adaptive criterion escalated, and
   `examples[].expected.answer` (the stored answer in its type's fields); a
   hits / label / value answer's `calls[]` rows are `{call, images, score,
   verdict, confidence, reason, answer, unit, chosen, error}`. `polarity` can be
-  `unjudged`. A fast guided rating's `calls[]` are its readouts. The result's
-  `references.calls` counts every guided call — a fast criterion's readouts
-  and a guided escalation's calls included — and `references.json`'s
-  `calls[]` gains `kind: "escalation"` and a typed call's `answer`.
+  `unjudged` (a label without a verdict; a censored count — *5 or more* — below
+  the request's `pass.min`, which has no verdict under that line and rides in a
+  call of its own). A fast guided rating's `calls[]` are its readouts. The result's
+  `references.calls` counts every guided call, one per example group's call —
+  a fast criterion's readout groups (a debiased label's two orders and a hits
+  number path's continuations count once) and a guided escalation's calls
+  included — and `references.json`'s `calls[]` gains `kind: "escalation"` and
+  a typed call's `answer`.
+* **Every shown verdict is re-judged at submit too**: the result's (and the
+  dry run's) `references.criteria[name].examples[]` carry each example's
+  `polarity` and `expected.verdict` re-judged under the REQUEST criterion's
+  pass block — what `detail.reference.examples` and the model are shown —
+  where 7a echoed the stored ones; a hits / label / value example's
+  `expected.score` follows that verdict (10 / 1, null without one) in both
+  places — and in the `auto` plan's `catalogue[].criteria[]` (references.json)
+  —, a rating's stays its stored score.
+* **Notes**: a criterion whose every matched example was skipped as unfit says
+  only *skipped N example(s) that do not fit this criterion: …* (not *no listed
+  reference has a usable criterion …*); under `auto` the no-example note words
+  its rule as the explicit one's (*… a usable criterion named 'x' at confidence
+  >= 60*); a guided adaptive unit that escalated after some or every guided
+  readout failed says *N of M reference-guided readouts failed; the unit
+  escalated*; the box loop's note says *only a label yesno's 'no' examples or a
+  value's not-found ones have regions, …* when only those have one.
+* **New refusals where there were none**: inheriting a stored criterion
+  today's rules refuse (its `options.model` since removed or unavailable) is
+  the 400 *reference r…'s criterion 'X' is not a valid criterion any more: …*
+  (was a 500, on `/assess` too); a guided unit whose model no longer takes an
+  example beside the candidate (the registry changed after submit) errors
+  with *model 'X' takes 1 image(s) per prompt now …* (an adaptive escalation
+  fails with it, so the readout stands). And inheriting (`criteria` omitted) a
+  reasoned hits / label / value criterion stored with `options.model` on a
+  one-image vision model (`qwen2.5-vl`, the only one in `models.yaml`) is now
+  the 400 *the criteria inherited from the references are not a valid
+  request: criterion 'X' runs on model 'qwen2.5-vl', which takes 1 image per
+  prompt, …; send `criteria` explicitly to choose (inheriting adds
+  options.reference to every criterion a model answers)* — the block
+  inheritance adds to every criterion the model answers (7a ran such a typed
+  criterion unguided; a rating stored there was already this 400). Send
+  `criteria` explicitly to leave it out or move it. Every refusal of an
+  inherited request now ends with that clause (the 400 was *… not a valid
+  request: {the rule's message}*, which told the caller to drop an
+  `options.reference` it never sent; `config.REFERENCE_INHERITED_REQUEST_INVALID`).
+  (A fast or adaptive criterion cannot be stored there: that model has no
+  `fast` block.)
+* **The reference record**: a stored hits `expected.answer.count` may be a
+  DECIMAL — a guided `combine: mean` answers the calls' mean count (2.5), and
+  `from_job` (or a creation run) stores it as observed;
+  `$defs.reference_expected_answer` takes a number. `PATCH … answers` still
+  takes a whole `count` (a person states a true count). A cv criterion
+  answered by its llm fallback stores only the MODEL's words as
+  `expected.reason` (7a kept the service's *No OpenCV detector matches 'X';
+  answered by the llm fallback.* before them, which every guided caption then
+  quoted); references made before keep theirs until `PATCH … answers` sets a
+  reason.
 * **The `auto` pool and its catalogue**: a reference joins the pool when one
   of its usable criteria matches AND fits a guided request criterion (was: a
   usable rating criterion); the selection's catalogue lists every usable
@@ -2016,6 +2092,17 @@ members' mixture under `mean`; a value `{type, format, value, found, rule}`
 first that did not). No level combines distributions or
 probabilities beyond that: a rating or hits level carries no distribution
 and no `bands` of its own.
+
+A **guided** hits, label or value answer
+([§ How each answer type is guided](#how-each-answer-type-is-guided)) is
+reported the same way: its unit is its calls combined by
+`options.reference.combine`, the type's own aggregate formula, tagged with
+that rule (`all` reads as `worst`) — on the page's own `items[]` entry too,
+the one place an item's `detail.unit` carries a `rule`. Its calls' own units
+are in `detail.reference.calls[].unit` (an adaptive escalation's in
+`detail.reference.escalation_calls[].unit`). A guided rating's unit is never
+tagged: the kept call's, or a `mean`'s with the calls' mixture as its
+distribution.
 
 **`detail.aggregate.units`** hands every counted member's unit up
 UNCHANGED, by member label (`item n`, `document n`), beside `values`. A
@@ -2570,10 +2657,11 @@ A `cv` criterion answered by its `fallback` has the `llm` or `detector`
 shape; `method` says which. An errored or skipped criterion has `detail: null`.
 
 **`detail.reference`** — on every llm-answered unit with `options.reference`
-in a request that listed `references` (and on a fast, adaptive, hits, label or value
-one, which references never guide: `applied: false` with a note; a criterion
-without `options.reference` has none), declared once as `REFERENCE_FIELD` on
-the llm type's spec
+in a request that listed `references` — every answer type and every mode
+(reasoned, fast, adaptive's readout and escalation), guided by the examples
+that fit it ([§ How each answer type is guided](#how-each-answer-type-is-guided));
+a criterion without `options.reference` has none — declared once as
+`REFERENCE_FIELD` on the llm type's spec
 (`analysis/result_specs.py`); a `cv` criterion answered by the llm fallback
 has it too, through the llm shape:
 
@@ -2581,21 +2669,25 @@ has it too, through the llm shape:
 "reference": {
   "applied": true, "mode": "explicit", "combine": "any",
   "examples": [{"reference_id": "r1a2b3c4d5e6f", "criterion": "has a house",
-                "expected": {"score": 10, "verdict": "PASS"}, "polarity": "pass",
+                "expected": {"answer": {"type": "rating", "score": 10}, "score": 10,
+                             "verdict": "PASS"}, "polarity": "pass",
                 "region": "caller", "call": 0},
                {"reference_id": "r9f8e7d6c5b4a", "criterion": "has a house",
-                "expected": {"score": 2, "verdict": "FAIL"}, "polarity": "fail",
+                "expected": {"answer": {"type": "rating", "score": 2}, "score": 2,
+                             "verdict": "FAIL"}, "polarity": "fail",
                 "region": "whole_page", "call": 0}],
   "calls": [{"call": 0, "images": 3, "score": 9, "verdict": "PASS", "confidence": 80,
              "verdict_probability": 0.97, "reason": "…", "chosen": true, "error": null}],
-  "note": null
+  "note": null, "calibration": "unguided"
 }
 ```
 
+A hits, label or value answer's rows and examples:
+[§ How each answer type is guided](#how-each-answer-type-is-guided).
+
 `applied: false` (empty `examples` / `calls`, a `note` saying why — no matching
-reference, an empty `auto` pool, a failed selection, or a fast, adaptive,
-hits, label or value criterion, which references never guide) when the criterion
-scored without an example. `examples[].call` is the call it was
+reference, every matching one skipped because it does not fit, an empty `auto`
+pool, a failed selection) when the criterion scored without an example. `examples[].call` is the call it was
 shown in (`null` past the call cap); `calls[].images` counts the candidate.
 `detail.reference` is **not** a stable key: under `mean` it is only in
 `items[]`.
@@ -2645,7 +2737,10 @@ criterion) when the readout stood, and the escalation model's own
 measurement (its `confidence.method` and headline) when it escalated. It is **not** a
 stable key: under `mean` it is only in `items[]`; under `any` / `worst` /
 `all` it is the chosen member's. A guided `combine: mean` scores the averaged
-answer against the mixture of the calls' distributions. The logprob payload
+answer against the mixture of the calls' distributions — a fast / adaptive
+readout mean's headline confidence is that mixture's mass on the mean's band
+(its `verdict_probability`), its reason the readout sentence over the
+mixture. The logprob payload
 itself is never stored — `llm_calls` keeps `usage` and `finish_reason` only.
 
 **Aggregates keep the shape.** When a criterion ran on more than one item or
@@ -2843,17 +2938,25 @@ this criterion answers a rating)*) and in the result's
 example records is its stored criterion's (`input`), resolved alone, so a
 stored `options.model` the registry no longer has never hides it. A readout's
 service sentence is never an example's reason (its `expected.reason` is
-null), so its caption has no "why".
+null), so its caption has no "why". A label's caption spells the label as the
+REQUEST criterion does — the entry of its labels with the same key — never as
+the reference stored it (*'Utility Bill'*, not *'utility  bill'*);
+`detail.reference.examples[].expected.answer` still reports the stored one.
 
 **Every verdict the model or the loop sees is the REQUEST criterion's**: it
 is re-judged from the example's stored answer (`expected.answer`) under the
 pass block of the criterion it guides — a rating's score under its bands, a
-count against its `pass.min`, a label against its `pass.labels` (none
+count against its `pass.min` (a CENSORED count — *5 or more*, a lower bound
+— is PASS at or above it and has NO verdict below it, where the true count
+may be on either side: `unjudged`, captioned *counted 5 or more* with no
+verdict, in a call of its own), a label against its `pass.labels` (none
 without them: a choice / levels without `pass.labels` has no verdict, and
 its examples are `unjudged`), a value by found or not. That verdict is the
 example's caption, its side in the contrastive pairing and in the box loop's
-selection (`polarity`), and its `auto` catalogue line (a reference criterion
-no request criterion matches and fits keeps its stored verdict there).
+selection (`polarity`), and its `auto` catalogue line and entry (a hits,
+label or value example's `score` follows it — 10 / 1, null without one; a
+reference criterion no request criterion matches and fits keeps its stored
+verdict and score there).
 
 ### Creating one — `POST /references`
 
@@ -3041,9 +3144,9 @@ again) — [§ `PATCH /references/{reference_id}`](#patch-referencesreference_id
 | `input` | The criterion as validated and stored — as sent: its mode, answer, box loop, `key` |
 | `guides` | Whether the model answers it (`llm`; a `cv` name answered by the llm fallback) — such a criterion has a `composite` |
 | `regions` / `region_source` | Where, in ORIGINAL page pixels — `caller` (POST or PATCH), `pipeline` (located), `whole_page` |
-| `expected` | The ANSWER KEY — what an example teaches — or null (no example). `answer` is the answer in its type's own fields: `{"type": "rating", "score"}`, `{"type": "hits", "count", "censored"}`, `{"type": "label", "kind", "label"}`, `{"type": "value", "format", "value", "found"}`; `verdict` / `score` under the criterion's OWN pass block, as recorded (null for a choice / levels without `pass.labels`); `reason` only when the model or the caller wrote it (`reason_source` `model` \| `caller` \| null — a readout's service sentence, and a text / cv / detector reason, stay in `observed`); `source` `pipeline` (observed) \| `caller` (PATCH) |
+| `expected` | The ANSWER KEY — what an example teaches — or null (no example). `answer` is the answer in its type's own fields: `{"type": "rating", "score"}`, `{"type": "hits", "count", "censored"}` (`count` a decimal when a guided `combine: mean` answered it — the calls' mean count, as observed; a caller's is whole), `{"type": "label", "kind", "label"}`, `{"type": "value", "format", "value", "found"}`; `verdict` / `score` under the criterion's OWN pass block, as recorded (null for a choice / levels without `pass.labels`); `reason` only when the model or the caller wrote it (`reason_source` `model` \| `caller` \| null — a readout's service sentence, and a text / cv / detector reason, stay in `observed`; a cv criterion answered by its llm fallback keeps the model's words only, never the service's *No OpenCV detector matches 'X'; answered by the llm fallback.* before them); `source` `pipeline` (observed) \| `caller` (PATCH) |
 | `observed` | The creation run's (or the `from_job` job's) whole result for the page — never edited; null when nothing ran |
-| `usable` | `guides` and an expected answer: the criterion is an example. Today only an example whose `expected.answer.type` is `rating` guides (a reasoned rating) |
+| `usable` | `guides` and an expected answer: the criterion is an example — for every request criterion it FITS ([§ References](#references): the same answer type and kind, label set, value format) |
 
 A schema-1 record (before ZT-603 phase 7a) is not read — delete those
 references before deploying ([§ Deploying this version](#deploying-this-version)).
@@ -3156,8 +3259,16 @@ submit resolved.
 **Inheritance.** With explicit ids and `criteria` **omitted**, the references'
 criteria are the request's — merged by name in list order. The same name with
 a different type, options, weight, `score`, `depends_on` or `key` in two
-references is a 400 naming both; the merged list goes back through every
-request rule. A stored reference criterion never holds `options.reference`
+references is a 400 naming both; a stored criterion today's rules refuse — its
+`options.model` since removed from `models.yaml` or made unavailable — is a 400
+naming the reference and the criterion (*reference r…'s criterion 'X' is not a
+valid criterion any more: …; send `criteria` explicitly to choose*), the same
+on the dry run; the merged list goes back through every request rule, and a
+rule it breaks is the 400 *the criteria inherited from the references are not
+a valid request: …; send `criteria` explicitly to choose (inheriting adds
+options.reference to every criterion a model answers)* — on the dry run too —
+e.g. a criterion the model answers (any answer type) stored with
+`options.model` on a one-image model (`qwen2.5-vl`), which inheriting guides. A stored reference criterion never holds `options.reference`
 (its own criteria are never guided), so each inherited criterion the model
 answers gets `options.reference: {}` — every answer type and mode, inherited
 as stored (a fast one runs fast, guided as fast) — and the inherited request
@@ -3243,9 +3354,9 @@ for byte the one before 7b.
 
 | Answer | An example fits when it records | Its caption — *"REFERENCE EXAMPLE — in this reference 'X' …"* | Three images pair | `combine` (the default first) |
 |---|---|---|---|---|
-| rating | a rating | *… was PASS (8): two storeys; the coloured box outlines it.* — MARGINAL adds *— a borderline case*, FAIL *— an example of what does NOT satisfy the criterion*. A **fast** prompt prints the stored score − 1, on the readout's 0-9 scale (8 → *PASS (7)*, 7.5 → *6.5*) | a PASS-side (PASS, then MARGINAL) and a FAIL example | `any` the highest score, kept whole · `all` the lowest · `mean` the unrounded mean of the scores (reasoned: its measured distribution the calls' mixture; fast: the readouts' mixture) |
-| hits | a hits count | *… counted 3 (PASS): three panels; …* (*9 or more* for a stored lower bound) | a PASS-side and a FAIL count (against the request's `pass.min`) | `any` the highest count · `all` the lowest · `mean` the mean count, its confidence the calls' lowest. Never `sum`: a sum of guided calls counts one page several times |
-| label | a label of the same kind; a choice / levels the same label set | *… was 'utility bill' (PASS): …*; without a verdict (a choice / levels without `pass.labels`) *… was 'permit'; …* | two DIFFERENT labels, in list order — one label's examples always go in separate calls (a yes / no pairs a yes with a no) | `any` the first passing call · `all` the first failing · `mean` the calls' label distributions mixed. A choice without `pass.labels`: `mean` only (no best or worst label). Levels without it: `any` the highest level · `all` the lowest · `mean` |
+| rating | a rating | *… was PASS (8): two storeys; the coloured box outlines it.* — MARGINAL adds *— a borderline case*, FAIL *— an example of what does NOT satisfy the criterion*. A **fast** prompt prints the stored score − 1, on the readout's 0-9 scale (8 → *PASS (7)*, 7.5 → *6.5*) | a PASS-side (PASS, then MARGINAL) and a FAIL example | `any` the highest score, kept whole · `all` the lowest · `mean` the unrounded mean of the scores (reasoned: its measured distribution the calls' mixture, its confidence the stated ones' mean; fast / adaptive: its confidence and reason the readouts' MIXTURE's — below) |
+| hits | a hits count | *… counted 3 (PASS): three panels; …* (*9 or more* for a stored lower bound; *… counted 5 or more; …*, no verdict, for one below the request's `pass.min`) | a PASS-side and a FAIL count (against the request's `pass.min`); an unjudged lower bound rides alone | `any` the highest count · `all` the lowest · `mean` the mean count (reasoned: its confidence the calls' lowest; fast / adaptive: the readouts' MIXTURE's P(verdict side) — below) — never beside an `up_to` (a readout's "up_to or more" bucket is a lower bound, as a `mean` level refuses it: a 400). Never `sum`: a sum of guided calls counts one page several times |
+| label | a label of the same kind; a choice / levels the same label set | *… was 'utility bill' (PASS): …*; without a verdict (a choice / levels without `pass.labels`) *… was 'permit'; …* — the label as the REQUEST criterion spells it | two DIFFERENT labels, in list order — one label's examples always go in separate calls (a yes / no pairs a yes with a no) | `any` the first passing call · `all` the first failing · `mean` the calls' label distributions mixed (its confidence the mixture's; a readout mean's reason the readout sentence over the mixture). A choice without `pass.labels`: `mean` only (no best or worst label). Levels without it: `any` the highest level · `all` the lowest · `mean` |
 | value | a value of the same format | *… was '0042-1777-3'; …*, or *… was not on the page; …* | a found and a not-found example | `any` the first call that found it · `all` the first that did not. Never `mean` |
 
 Each caption ends *"; the coloured box outlines it."* or *"; the whole image
@@ -3258,8 +3369,24 @@ aggregate level does over the same units
 ([§ How each type aggregates](#how-each-type-aggregates)): each call's unit
 combined under the rule (`all` reads as `worst`), `detail.answer` rebuilt as
 a level rebuilds it, a `mean` judged once from its result (score 10 / 1; a
-label without a verdict: none) with its reason the nearest call's. The unit's
-`detail.unit` is the combined unit, its `rule` the combine. Unset
+label without a verdict: none) with its reason the nearest call's. **A `mean`
+of READOUTS** (fast, and adaptive's readout) keeps that verdict — the
+rating's mean score in its band, the mean count against `pass.min` — but
+reads its CONFIDENCE and its REASON off the MIXTURE of the readouts' own
+distributions (each score / count / label's probability averaged across the
+calls), as one readout's are read off its own: the confidence is the
+mixture's probability of that verdict (a rating: its mass on the mean's
+band; a count: its P(verdict side), on `detail.answer.confidence` too; a
+label: the mixture's, as above), the reason the readout sentence over the
+mixture — never one readout's. Two sure readouts that disagree, a *9* and a
+*2* at 0.95 each, mean to a MARGINAL 5.5 with confidence 0 (the mixture puts
+nothing between them), which adaptive escalates; a reasoned `mean` keeps the
+rule above (a rating: the stated confidences' mean). A hits,
+label or value answer's `detail.unit` — the page's `items[]` entry's too — is
+the combined unit, its `rule` the combine, its calls' own units in
+`detail.reference.calls[].unit`
+([§ Units and distributions](#units-and-distributions--detailunit)); a
+rating's stays untagged (the kept call's, or the mean's). Unset
 (`null`) resolves to the type's default; another rule is a 400 — *options:
 reference.combine 'mean' is not a rule a text value combines its guided calls
 by (any, all): a value has no mean — any keeps the first call that found it,
@@ -3279,13 +3406,25 @@ before they combine — and **`detail.reference.calibration`** says so:
 on UNGUIDED answers (a readout's leaf, or a reasoned answer's
 `confidence.calibration` headline, as muse-glimmer's), else `null`. Those
 curves are not yet re-measured on guided answers. One refused readout among
-several is left out and noted; when every guided readout is refused the unit
-fails with the first refusal's message (*… — use mode 'reasoned' for this
-criterion*), as an unguided fast criterion does.
+several is left out and noted; when every guided readout FAILED and any was
+refused, the unit fails with the first REFUSAL's message (*… — use mode
+'reasoned' for this criterion*), as an unguided fast criterion does — the same
+message whatever the call order —, and only when every failure is a transport
+error with that error. A model that no longer takes
+an example beside the candidate — its `max_images_per_prompt` lowered under 2
+since the job was submitted — fails the unit with *model 'X' takes 1 image(s)
+per prompt now (the registry changed since this job was submitted), so no
+reference example fits beside the candidate; resubmit* (an adaptive
+escalation fails with it instead, so a complete readout's answer stands).
 
 **Adaptive** (`options.mode: "adaptive"`): the guided readouts as in fast,
-and their COMBINED confidence is the signal read against `escalate_below`
-(every readout refused: it escalates, as a refused readout does). When it
+and their COMBINED confidence is the signal read against `escalate_below` (a
+`mean`'s the mixture's, above). Every readout failed and ANY was refused —
+whatever the call order, a transport error first included —: it escalates, as
+a refused readout does — its note then says *N of M reference-guided readouts
+failed; the unit escalated*, never that the answer combines the rest (so does
+one that escalated after some readouts failed); every one a transport error:
+the unit errors, as an unguided adaptive readout's does. When it
 escalates, the escalation's reasoned call is **guided by the same examples**,
 planned for the ESCALATION model's `max_images_per_prompt` (labels
 `escalate/<name>/ref<k>`, `escalate_answer/<name>/ref<k>`) and combined by the
@@ -3324,10 +3463,13 @@ carry the call's own `answer` (its `detail.answer`) and `unit` (its
 `detail.unit`) in place of `verdict_probability`. `chosen` is the call `any` /
 `all` kept — every answered call under `mean`. `polarity` is `pass`,
 `marginal`, `fail` or `unjudged` (a label example under a criterion without a
-verdict). `escalation_calls` appears only when a guided adaptive criterion
+verdict; a censored count below the criterion's `pass.min`). `escalation_calls`
+appears only when a guided adaptive criterion
 escalated. The result's `references.criteria[name]` lists the examples and the
-`skipped` ones; `references.calls` counts every guided call (readouts,
-reasoned calls and escalation calls); `references.json` records each call's
+`skipped` ones; `references.calls` counts the guided calls, one per example
+group's call (a reasoned call, a readout group — a debiased label's two orders
+and a hits number path's continuations count once — and each escalation call;
+every model call is in `GET /jobs/{id}/usage`); `references.json` records each call's
 examples, score, error and — a typed answer — `answer`.
 
 **Prompts, for one example pair** (a PASS and a FAIL example; `qwen3.8-solo`,
@@ -3338,7 +3480,8 @@ the text block elided as `…`):
   the fast rating prompt (*"Rate this one criterion on the 0-9 scale above
   … Answer with one digit."*);
 * **hits** — *"… counted 3 (PASS): three panels; …"* and *"… counted 0 (FAIL);
-  the whole image is the example."*, then *"Answer with a count: how many there
+  the whole image is the example."* (a lower bound below `pass.min`, in a call
+  of its own: *"… counted 5 or more; …"*), then *"Answer with a count: how many there
   are, 0 when there are none."* and the reasoned JSON scaffold (`count`,
   `confidence`, `reason`) — or, fast, *"Answer with the number, digits only,
   nothing else."*;
@@ -3410,9 +3553,18 @@ What the loop may be shown is chosen once per unit, after the gate passed:
 * **Only examples with regions.** A whole-page example teaches no location.
 * **A yes / no is shown its "yes" examples only, a value its found ones** —
   each as a PASS-side example (the loop locates a yes / a found value, whatever
-  `pass.labels` says, so it is never shown the other side). A rating's
+  `pass.labels` says, so it is never shown the other side), its caption saying
+  what it SHOWS with no verdict word — *"REFERENCE EXAMPLE — 'has a meter' was
+  'yes' here; the coloured box outlines it."*, a crop *"… a crop showing 'has a
+  meter' ('yes' there)."*, a value *"… 'account number' was '0042-1777-3'
+  here; …"* (`config.BOX_ANSWER_CAPTIONS`) — so it never contradicts the
+  scoring caption, which may re-judge that "yes" FAIL under `pass.labels`
+  `["no"]`. A rating's
   examples by their re-judged side, as below. (A hits, choice or levels
-  criterion takes no loop.)
+  criterion takes no loop.) When only "no" / not-found examples have regions
+  the loop is shown none, and `localization.references[].note` says so (*only
+  a label yesno's 'no' examples or a value's not-found ones have regions, …*)
+  — not that no example has a region.
 * **A FAIL example only when its reference criterion's hint is `presence`.**
   The reference's hint counts, not the candidate's: a `key` match can pair
   different hints. Under `presence`, FAIL means "not there", so whatever is
@@ -3545,7 +3697,7 @@ the first attempt saves the retries (the hard amount-due pages fell from
 
 | Status | Rule |
 |---|---|
-| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion; an `options.reference.combine` the answer type does not take (`sum` anywhere; `mean` on a value; `any` / `all` on a choice without `pass.labels` — [§ How each answer type is guided](#how-each-answer-type-is-guided)); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only — for a guided adaptive criterion, its escalation model too; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); `auto` without `criteria`; an `options.reference.criterion` no listed reference has, or naming a criterion that does not fit (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion — [§ The box loop's options](#the-box-loops-options--per-criterion) |
+| 400 | `options.reference` with no `references`; `references` with criteria none of which has `options.reference`; `options.reference` on a `text` / `detector` / OpenCV-answered `cv` criterion; an `options.reference.combine` the answer type does not take (`sum` anywhere; `mean` on a value; `any` / `all` on a choice without `pass.labels` — [§ How each answer type is guided](#how-each-answer-type-is-guided)); an empty list, duplicate ids, a malformed id, more than `CLASSIFIER_REFERENCE_MAX_PER_REQUEST`; `references` on a criterion (that uses them) whose model has `max_images_per_prompt` < 2 or is text-only — for a guided adaptive criterion, its escalation model too; `auto` with a text-only job model; unknown ids (all named); an inheritance conflict (both references named — a differing `key` included); an inherited criterion today's rules refuse (*reference r…'s criterion 'X' is not a valid criterion any more: …*), or an inherited request they refuse (*the criteria inherited from the references are not a valid request: …; send `criteria` explicitly to choose …* — e.g. a criterion stored with `options.model` on a one-image model); `auto` without `criteria`; an `options.reference.criterion` no listed reference has, or naming a criterion that does not fit (an unmatched `key` or name is not refused — [matching order](#how-a-criterion-finds-its-examples--the-matching-order)); more than `CLASSIFIER_REFERENCE_MAX_PER_CRITERION` examples for one criterion; `options.reference.boxes` without `options.boxes`, or on a `cv` criterion — [§ The box loop's options](#the-box-loops-options--per-criterion) |
 | 409 | A listed reference is not `ready` (`pending` or `failed`) |
 
 ### Retention
@@ -4950,7 +5102,8 @@ solar panels are on the roof" — judged PASS (10) iff the count reaches
 `pass.min`, else FAIL (1) — whatever `score` says. It defaults to
 `sum` / `sum` (the pages' and documents' counts added). `hint`
 `quality` / `presence` and `boxes` are refused on it (a count names no single
-feature), and references never guide it.
+feature); references guide it like every answer type
+([§ How each answer type is guided](#how-each-answer-type-is-guided)).
 
 **Reasoned** is one call, the label call's prefix then the count's
 instruction and scaffold (`HITS_GOLDEN` pins it):
@@ -4983,7 +5136,7 @@ full (`units.hits_need`), never cut at `pass.min`:
 
 | Criterion | `C` |
 |---|---|
-| `up_to` sent | `up_to` — at least `pass.min` and never beside a `mean` level (each a 400), so a count in the bucket PASSes whatever it is and cannot move a `sum`, `any`, `worst` or `all` verdict |
+| `up_to` sent | `up_to` — at least `pass.min` and never beside a `mean` level nor a `mean` `options.reference.combine` (each a 400), so a count in the bucket PASSes whatever it is and cannot move a `sum`, `any`, `worst` or `all` verdict |
 | no `up_to` | none — the number itself |
 
 and the path (`llm/answers.hits_scheme`, ONE function shared by the submit
@@ -5345,7 +5498,7 @@ into `classifier.schemas.json` as `$defs.answer_detail` (a union on `type`):
 | `type` | `hits` |
 | `count` | The count the verdict was judged from (a readout's likeliest; a stated one as stated); under `mean` the average (may be fractional), under `sum` the total |
 | `censored` | The count is a lower bound ("9 or more"): the readout's "C or more" bucket |
-| `confidence` | 0-100 — a readout: P(the verdict's side) (may be under 50); stated: the stated number; under `any` / `worst` the kept member's, under `mean` / `sum` the members' lowest |
+| `confidence` | 0-100 — a readout: P(the verdict's side) (may be under 50); stated: the stated number; under `any` / `worst` the kept member's, under `mean` / `sum` the members' lowest — a reference-guided `mean` of READOUTS: the mixture of the readouts' distributions' P(the mean count's verdict side) |
 | `source` | `readout` \| `stated`; an aggregate: the members' common source, else `mixed` |
 | `calibrated` | `fast.calibration.hits` was applied (one-digit path only) |
 | `coverage` | The probability on numbers over every readout read — the first readout's, less what its continuations read as no number; `null` stated; under `mean` / `sum` the lowest |
@@ -5449,7 +5602,7 @@ the type's accepted schema — nothing queued:
 | The shape | `answer must be null (the 1-10 rating, default bands) or an object; …; got …`; `answer.type must be one of rating, hits, label or value: an llm criterion answers in rating (the default), hits, label or value (GET /answer-types); got 'yesno'`; `a label answer names its kind: answer.kind must be yesno, choice or levels; got …`; a key the type or kind does not take (`answer.labels is not a label yesno field: yesno's labels are fixed (yes, no) — describe them with yes_means / no_means`, `pass_` included — the key is `pass`); `answer.pass must be an object or null; got a list of 1` (phase 3's list); `answer.pass.labels is not a rating pass key`; a value of the wrong JSON type |
 | Numbers | `answer.pass.min 11 is out of range: a rating line is a number 1-10`; `answer.pass.marginal_min 8 is above min 7 (the default): MARGINAL starts at marginal_min and PASS at min, so marginal_min <= min (equal = no MARGINAL band); send both`; `answer.pass.min 0 is out of range: a hits count is a whole number 1-1000 (CLASSIFIER_HITS_CAP)` (and `up_to`); a bool or a float where a count goes |
 | Per criterion type | `answer.type 'label' is not a text answer (a deterministic search has no label distribution): …` (text; a `value`: *… counts a pattern's matches; it reads no value off the page*); `answer.up_to is the range a model's count must resolve; a text search counts every match exactly — drop it` (text); `options.answer` on `cv` / `detector` (`ANSWER_FIXED_RATING`, above) |
-| `pass`, `score` and `up_to` | `criterion 'X': a label choice without pass.labels has no verdict, so it cannot count toward the overall verdict; name the labels that PASS, or set score: false to report the label without a verdict, left out of the overall` (missing, `null` or `{}`, under `score: true`); `… pass.labels is empty, so nothing could PASS …`; `criterion 'X': up_to 2 is under pass.min 3, so its 'up_to or more' bucket would straddle the pass line; raise up_to to pass.min or more, or drop it`; `criterion 'X': up_to reads every count at up_to or more as one bucket, and a mean of bucketed counts cannot be read against pass.min; drop up_to, or aggregate by any, worst / all or sum` |
+| `pass`, `score` and `up_to` | `criterion 'X': a label choice without pass.labels has no verdict, so it cannot count toward the overall verdict; name the labels that PASS, or set score: false to report the label without a verdict, left out of the overall` (missing, `null` or `{}`, under `score: true`); `… pass.labels is empty, so nothing could PASS …`; `criterion 'X': up_to 2 is under pass.min 3, so its 'up_to or more' bucket would straddle the pass line; raise up_to to pass.min or more, or drop it`; `criterion 'X': up_to reads every count at up_to or more as one bucket, and a mean of bucketed counts cannot be read against pass.min; drop up_to, or aggregate by any, worst / all or sum`; the same beside a guided `options.reference.combine: "mean"` — `… cannot be read against pass.min; drop up_to, or combine the guided calls by any or all` |
 | A label | not a string or `{"label", "means"}`; blank; over 100 characters; a control or invisible format character; a meaning over 500 characters; fewer than 2 labels; over 12 000 characters together; a repeated label (by its key); `pass.labels` naming an unknown label, one twice, or every label; more than `CLASSIFIER_ANSWER_MAX_LABELS` |
 | Rules | `options: aggregate 'sum' is not a rating rule (scores do not add): a rating answer is …` (and label: *labels do not add*); on cv / detector with their fixed-rating sentence; `options.aggregate: criterion 'X': a choice without pass.labels has no verdict, so no best or worst label to pick; aggregate it by mean (the default), or name the labels that PASS — levels can take any / worst on their order` |
 | A value | `answer.pass is not a value field: a value's verdict is whether it was found (PASS, score 10) or not (FAIL, score 1), so it takes no pass block`; `answer.format must be one of text, number or date, or null; got 'csv'`; `answer.debias is not a value field: … (a value read off the page has no list to reverse)`; `options: aggregate 'mean' is not a value rule (values do not average or add): …` (and `sum`) |
@@ -5740,7 +5893,7 @@ Inside `job.result`, `schema_version: 3` — here for a two-page invoice plus a
 | `page_geometry` | One entry per item, each with its `item`; `page` equals `item` (the global index the layers are drawn on). An item with no page image (.txt / .docx) has `width` / `height` / `working_scale` / `pdf_points` `null`; `pdf_points` is also `null` for an image or an SVG page |
 | `detector` | What the open-vocabulary detector did for the whole job |
 | `artifacts` | The job's files — each [labelled](#file-labels) with `kind`, `format`, `item`, `document`, `criteria`, exactly as the manifest endpoint labels them — and, under `items`, each item's combined layer URLs (items with a page image only) |
-| `references` | `null` when the request listed none. Otherwise `{mode: explicit \| auto, requested, pool (auto: the ids fixed at submit; else null), pool_truncated, resolved (the ids used — auto: those some item's selection kept), inherited, criteria: {name: {matched, matched_by: criterion \| key \| name, combine, examples: [{reference_id, criterion, polarity, expected}]}}, selection: [{item, status: ok \| failed \| skipped, matches: [{id, confidence, reason}], dropped, error, reason}], calls (guided scoring calls — the box loop's guided calls are in `references.json`, not counted here), selection_calls}`. Under `auto`, `criteria[*].examples` is empty — each item's picks are in `selection` and each unit's `detail.reference`. `matched_by` is the [matching order](#how-a-criterion-finds-its-examples--the-matching-order) rule that applied and `matched` its value (a reference criterion's name, or the key) |
+| `references` | `null` when the request listed none. Otherwise `{mode: explicit \| auto, requested, pool (auto: the ids fixed at submit; else null), pool_truncated, resolved (the ids used — auto: those some item's selection kept), inherited, criteria: {name: {matched, matched_by: criterion \| key \| name, combine, examples: [{reference_id, criterion, polarity, expected}], skipped: [{reference_id, criterion, why}]}}, selection: [{item, status: ok \| failed \| skipped, matches: [{id, confidence, reason}], dropped, error, reason}], calls (the guided scoring and escalation calls, one per example group's call — a debiased label's two orders and a hits number path's continuations count once; the box loop's guided calls are in `references.json`, not counted here), selection_calls}`. Each example's `polarity` and `expected` are as the criterion is shown them — re-judged at submit under its pass block (a typed answer's `score` with the verdict); `skipped` the matched examples that do not fit it. Under `auto`, `criteria[*].examples` is empty — each item's picks are in `selection` and each unit's `detail.reference`. `matched_by` is the [matching order](#how-a-criterion-finds-its-examples--the-matching-order) rule that applied and `matched` its value (a reference criterion's name, or the key) |
 | `request` | `{"criteria": [...], "model": "<id>"}` — `model` is the job's model, resolved (the request's `model`, else the registry default); the criteria exactly as validated (`key`, null when unset; `depends_on`, `weight`, every option as sent; inherited ones when `criteria` was omitted). What `POST /references` `from_job` rebuilds a job's criteria from |
 | `usage` | What the job's vision-model requests cost — the `totals` block of [`GET /jobs/{job_id}/usage`](#get-jobsjob_idusage): `calls` (every HTTP request, parse retries included), `errors`, `seconds`, `prompt_tokens` / `cached_tokens` / `completion_tokens` / `reasoning_tokens` / `total_tokens` (`null` when no call reported one), `models`, `first_call_at` / `last_call_at`, and `usage_url` for the per-call rows. `calls: 0` when nothing asked the model (`text` / `cv` criteria only). Added by the queue after the runner returns, so a `reference` job's result carries it too. See [§ Model usage](#model-usage) |
 
@@ -6418,7 +6571,7 @@ says fast, and a reasoned score by a fast loop when it does.
   readouts with the examples first ([§ What the model is
   shown](#what-the-model-is-shown-and-what-it-costs), "In both box modes").
   A reference may hold fast-located regions (`POST /references`, `from_job`);
-  they then guide later REASONED loops.
+  they then guide later loops of either box mode.
 * **A readout never fails the unit.** A verify readout that cannot be read
   (coverage under `fast.min_coverage`, no probability on the labels at all —
   which `fast.min_coverage` 0 lets through —, the probability cap, a server
@@ -7545,8 +7698,8 @@ curl http://localhost:4001/v1/classifier/criterion-types -H "Authorization: Bear
   "mode": {"applies_to": "llm criteria (a 400 on cv / text / detector, and at the top level of a request or a criterion)",
            "values": ["reasoned", "fast", "adaptive"], "default": "reasoned", "request_level": false,
            "fast_models": ["qwen3.5-4b", "qwen3.8-solo"],
-           "fast": "reasoning off, one token: a digit 0-9 read from its probabilities (score = digit + 1); …",
-           "adaptive": "the fast readout first; when its confidence is under the threshold, or it could not be read (…), the reasoned scoring call on the escalation model (…) answers instead — …",
+           "fast": "reasoning off, one token: a digit 0-9 read from its probabilities (score = digit + 1); …; with options.reference each readout is shown the reference examples (…); …",
+           "adaptive": "the fast readout first; when its confidence is under the threshold, or it could not be read (…), the reasoned scoring call on the escalation model (…) answers instead — …. With options.reference the readout and the escalation's reasoned call are shown the same reference examples (…); …",
            "escalation": {"id": "muse-glimmer", "available": true, "env": "CLASSIFIER_ESCALATION_MODEL",
                           "catalog": "GET /models escalation"},
            "escalate_below": {"minimum": 0, "maximum": 100, "default": 80,
@@ -7770,7 +7923,7 @@ curl http://localhost:4001/v1/classifier/answer-types -H "Authorization: Bearer 
                            "reasoned": "…", "paths": {"digits": "…"}},
                "allows": {"hint": "quality | presence | auto (llm; unset = auto) — the one answer that takes one",
                           "boxes": "yes (llm) — the loop runs when the score reaches the criterion's pass.min",
-                          "references": "yes (reasoned llm)", "score_false": "yes — leaves the overall verdict; its own answer, verdict and unit are reported"},
+                          "references": "yes, every mode (reasoned, fast, adaptive's readout and escalation): rating examples, …", "score_false": "yes — leaves the overall verdict; its own answer, verdict and unit are reported"},
                "signal_floor": "34 (three bands: the winning band holds at least a third); 50 with no MARGINAL band — …",
                "result": "detail.confidence (llm) and detail.unit"},
     "hits": {"description": "A count: a text criterion's default (its matches) and, on an llm criterion, how many of something the page shows",
@@ -8175,7 +8328,10 @@ the ready references).
   `inherited`, and `criteria` — per criterion with `options.reference`:
   `{matched, matched_by, combine, examples: [{reference_id, criterion, polarity,
   expected}], skipped: [{reference_id, criterion, why}]}`, the examples it would
-  be shown and the matched ones that do not fit it, each with why. Under
+  be shown — each one's `polarity` and `expected` re-judged under THIS
+  criterion's pass block, as the model sees them (a stored 9 under `pass.min`
+  10 is MARGINAL; a stored yes under `pass.labels ["no"]` FAIL) — and the
+  matched ones that do not fit it, each with why. Under
   `auto` every `examples` is empty: each page's selection picks them at run
   time. What the run adds is not here: `resolved`, `selection`, `calls`,
   `selection_calls`.
@@ -8186,7 +8342,10 @@ the two routes to it over every 400 the tests list): **400**
 `{"detail": "Invalid request: …"}` — ONE message, the first rule refused — for
 every request rule, and the reference store's 400s (*unknown reference id(s):
 […]*, *criterion 'q': options.reference.criterion …*, an inheritance
-conflict, the per-criterion cap, *references "auto" … needs `criteria`*);
+conflict, an inherited criterion today's rules refuse, an inherited request
+they refuse (*the criteria inherited from the references are not a valid
+request: …; send `criteria` explicitly to choose …*), the per-criterion cap,
+*references "auto" … needs `criteria`*);
 **409** a listed reference not ready (*reference(s) not ready: r… is pending —
 poll GET /references/{id} until ready*); and its own: **400** for a body that
 is not JSON (*Request body is not valid JSON: …*, `/assess`'s sentence) or not
@@ -8685,10 +8844,24 @@ the TTL sweeper, which take the history with the row.
 
 ### `GET /jobs`
 
-List recent jobs (newest first). `?phase=` filters, `?limit=` caps the page.
+List the 20 most recently updated jobs of every phase, newest first
+(`common.jobs.router`, `PostgresRegistry.list_all`). It takes no query
+parameters — a `?phase=` or `?limit=` is ignored.
 
 ```bash
-curl "http://localhost:4001/v1/classifier/jobs?limit=10" -H "Authorization: Bearer sk-1234"
+curl "http://localhost:4001/v1/classifier/jobs" -H "Authorization: Bearer sk-1234"
+```
+
+So count open jobs (a drain before a payload-schema change) in the `jobs` table
+itself, not with this list nor the `classifier_jobs_open` gauge (a snapshot
+taken at each submit, cancel, start and refusal, never when a job finishes, so
+it keeps the last submit's count). No rows means no job is staging, pending or
+processing:
+
+```bash
+docker exec classifier-db psql -U classifier -c "SELECT phase, count(*) FROM jobs WHERE phase IN ('staging', 'pending', 'processing') GROUP BY phase"
+# or through Trino (trino_reader, read-only):
+docker exec trino-coordinator trino --execute "SELECT phase, count(*) FROM postgres_classifier.public.jobs WHERE phase IN ('staging', 'pending', 'processing') GROUP BY phase"
 ```
 
 ---

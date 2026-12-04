@@ -11,7 +11,8 @@ every submit check that needs none through the SAME code as /assess — ``_json_
     file's own (``PARITY_400``: the request, the model rules on each effective model, the
     readout and hits schemes, the escalation model, the detector rule; the reference store's —
     unknown, not ready, an unfit ``options.reference.criterion``, the per-criterion cap, an
-    inheritance conflict, auto without criteria) is answered by the dry run with the SAME
+    inheritance conflict, an inherited criterion or rebuilt request today's rules refuse — the
+    latter pinned whole —, auto without criteria) is answered by the dry run with the SAME
     status and the SAME bytes; and the two request models share every validator and field
     (``test_both_request_models_share_every_rule``), so a rule added later is shared too.
   * **Its own refusals** — a ``documents`` / ``document`` key is pydantic's unknown-key 400;
@@ -59,7 +60,7 @@ from references.resolve import resolve_references
 from test_adaptive_mode import REGISTRY as ADAPTIVE_REGISTRY
 from test_adaptive_mode import _registry as adaptive_registry
 from test_label_answers import REQUEST_400
-from test_references_assess import STATIC_REFUSALS
+from test_references_assess import INHERITED_ONE_IMAGE_400, STATIC_REFUSALS
 
 TXT = {"type": "text", "data": "Total due $5"}
 VALIDATE = "/assess/validate"
@@ -267,6 +268,11 @@ PARITY_400 = [
     ({"criteria": [{"name": "q", "options": {"model": "qwen3.5-4b", "mode": "fast",
                                              "answer": {"type": "hits"}}}]},
      "which needs a model with fast.prefill"),
+    # A guided hits count with an up_to combines by any / all only (HITS_UP_TO_REFERENCE_MEAN).
+    ({"references": ["r000000000000"], "criteria": [{"name": "q", "options": {
+        **FAST, "answer": {"type": "hits", "pass": {"min": 3}, "up_to": 3},
+        "reference": {"combine": "mean"}}}]},
+     "options.reference.combine: criterion 'q': up_to reads every count at up_to or more"),
     # The detector rule (DETECTOR_URL is empty here): /assess's step 3, which reads no document.
     ({"criteria": [{"name": "has bicycle", "type": "detector"}]},
      "need the open-vocabulary detector"),
@@ -360,6 +366,27 @@ def test_the_store_checked_refusals_are_the_same_on_the_dry_run(client, checked_
     monkeypatch.setattr(assess_api, "reference_registry", _Store(*_references(), conflict))
     detail = _same_refusal(client, {"references": [R_A, "r0000000000d4"]})
     assert R_A in detail and "r0000000000d4" in detail and HOUSE in detail
+    # An inherited criterion today's rules refuse — its options.model since removed from the
+    # registry: the 400 naming the reference and the criterion on both routes, never a 500.
+    retired = _reference("r0000000000e5", **{HOUSE: _entry(
+        HOUSE, RATING_9, {"hint": "presence", "model": "qwen2.5-vl-retired"})})
+    monkeypatch.setattr(assess_api, "reference_registry", _Store(*_references(), retired))
+    detail = _same_refusal(client, {"references": ["r0000000000e5"]})
+    assert detail.startswith(config.REFERENCE_INHERITED_INVALID.split("{error}")[0].format(
+        reference_id="r0000000000e5", criterion=HOUSE))
+    assert "unknown model 'qwen2.5-vl-retired'" in detail
+    # With `criteria` sent, the same reference still guides: its stored answer is what fits.
+    out = _ok(client, {"references": ["r0000000000e5"], "criteria": [guided]})
+    assert [e["reference_id"] for e in out["references"]["criteria"][HOUSE]["examples"]] == [
+        "r0000000000e5"]
+    # A typed criterion stored on a one-image model (qwen2.5-vl) is valid alone; the rebuilt
+    # request that gives it options.reference is not: the whole inherited-request 400
+    # (config.REFERENCE_INHERITED_REQUEST_INVALID), the same bytes on both routes and as
+    # test_references_assess pins it on /assess.
+    one_image = _reference("r0000000000f6", **{METER: _entry(
+        METER, YES, {"answer": YESNO, "model": "qwen2.5-vl"}, score=10)})
+    monkeypatch.setattr(assess_api, "reference_registry", _Store(*_references(), one_image))
+    assert _same_refusal(client, {"references": ["r0000000000f6"]}) == INHERITED_ONE_IMAGE_400
 
 
 def test_both_request_models_share_every_rule():
@@ -592,6 +619,34 @@ def test_explicit_references(client, checked_in, store):
     body["criteria"][1]["options"]["answer"] = YESNO
     meter = _ok(client, body)["references"]["criteria"][METER]
     assert [e["criterion"] for e in meter["examples"]] == [METER] and meter["skipped"] == []
+
+
+def test_each_example_is_reported_as_its_criterion_is_shown_it(client, checked_in, store):
+    """The plan's examples are re-judged at submit under the REQUEST criterion's pass block
+    (``references.resolve._examples_for``) — the dry run and the job's ``references`` report the
+    side and verdict the worker's guide shows (decision 4), never the stored ones: a stored 9
+    under a stricter band is MARGINAL; a stored "yes" under pass ["no"] is FAIL, its score with
+    it (a typed answer's score follows its verdict)."""
+    body = {"references": [R_A], "criteria": [
+        {"name": HOUSE, "options": {"answer": {"type": "rating", "pass": {
+            "min": 10, "marginal_min": 4}}, "reference": {}}},
+        {"name": METER, "options": {"answer": {**YESNO, "pass": {"labels": ["no"]}},
+                                    "reference": {}}},
+    ]}
+    references = _ok(client, body)["references"]
+    assert references == _plan_as_the_job_reports(body, store)
+    shown = {name: [(e["polarity"], e["expected"]["verdict"], e["expected"]["score"])
+                    for e in entry["examples"]]
+             for name, entry in references["criteria"].items()}
+    assert shown == {HOUSE: [("marginal", "MARGINAL", 9)], METER: [("fail", "FAIL", 1)]}
+    # What the worker's guide shows each criterion, example for example.
+    request = AssessRequest.model_validate({"documents": [TXT], **body})
+    plan = asyncio.run(resolve_references(request, store)).plan
+    job = JobReferences(plan=json.loads(json.dumps(plan)))
+    for c in request.criteria:
+        guided = [(e["polarity"], e["expected"]) for e in job.guide(c).examples]
+        assert guided == [(e["polarity"], e["expected"])
+                          for e in references["criteria"][c.name]["examples"]], c.name
 
 
 def test_inherited_criteria(client, checked_in, store):

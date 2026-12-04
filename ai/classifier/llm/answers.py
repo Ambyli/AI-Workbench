@@ -1511,7 +1511,9 @@ HITS_DETAIL: dict[str, AnswerField] = {
         "integer", f"{CONFIDENCE_MIN}-{CONFIDENCE_MAX}. A readout: 100 × the probability on the "
                    "verdict's side (may be under 50); a stated answer: the stated number. At an "
                    "aggregate level: any / worst / all the kept member's own; mean / sum the members' "
-                   "lowest (a text hits sum's rule)."),
+                   "lowest (a text hits sum's rule). A reference-guided mean of READOUTS (fast / "
+                   "adaptive, detail.reference): 100 × the probability the MIXTURE of the readouts' "
+                   "distributions puts on the mean count's verdict side."),
     "source": AnswerField("string", "readout | stated; an aggregate: the members' common source, else "
                                     "mixed."),
     "calibrated": AnswerField(
@@ -1661,6 +1663,16 @@ def _top(p: Sequence[float], labels: Sequence[str]) -> str:
         for i in order)
 
 
+def _label_reason(p: Sequence[float], labels: Sequence[str], p_pass: Optional[float]) -> str:
+    """A label readout's ``reason`` over a label-order distribution ``p`` — the service's
+    sentence (``config.FAST_LABEL_REASON``: the top labels, then P(pass) — rounded — when it is
+    judged; ``FAST_LABEL_REASON_UNJUDGED`` without a verdict)."""
+    if p_pass is not None:
+        return FAST_LABEL_REASON.format(top=_top(p, labels), p=p_pass,
+                                        decimals=DETAIL_FLOAT_DECIMALS)
+    return FAST_LABEL_REASON_UNJUDGED.format(top=_top(p, labels))
+
+
 def label_probs(readout: Any, scheme: ReadoutScheme, kind: str, calibration: Any = None, *,
                 reverse: bool = False) -> tuple[list[float], bool]:
     """One readout's distribution over a label answer's labels, IN LABEL ORDER, and whether
@@ -1779,11 +1791,7 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
         tokens += _readout_tokens(reversed_readout, scheme)
     pass_labels = pass_of(answer) if judged else None
     judgement = _judge(p, labels, pass_labels)
-    if judgement["pass_probability"] is not None:
-        reason = FAST_LABEL_REASON.format(top=_top(p, labels), p=judgement["pass_probability"],
-                                          decimals=DETAIL_FLOAT_DECIMALS)
-    else:
-        reason = FAST_LABEL_REASON_UNJUDGED.format(top=_top(p, labels))
+    reason = _label_reason(p, labels, judgement["pass_probability"])
     detail = _label_detail(
         kind, labels, judgement,
         source="readout",
@@ -1823,6 +1831,16 @@ def match_label(text: Any, answer: Mapping[str, Any]) -> int:
     shown = ", ".join(repr(item["label"]) for item in labels[:5])
     more = f" (and {len(labels) - 5} more)" if len(labels) > 5 else ""
     raise ValueError(f"answer {str(text)[:60]!r} is not one of the labels: {shown}{more}")
+
+
+def spelled_as(label: str, answer: Mapping[str, Any]) -> str:
+    """``label`` in the RESOLVED ``answer``'s own spelling: the entry of its labels whose
+    :func:`label_key` equals ``label``'s — so a reference example's label is captioned as the
+    REQUEST criterion spells it (an example fits only a criterion with the same label set) —,
+    else ``label`` as given."""
+    key = label_key(label)
+    return next((item["label"] for item in labels_of(answer) if label_key(item["label"]) == key),
+                label)
 
 
 def stated_label_detail(parsed: Mapping[str, Any], answer: Mapping[str, Any], judged: bool) -> dict:
@@ -1872,6 +1890,19 @@ def _bucket_text(lo: Fraction, hi: Optional[Fraction]) -> tuple[str, str]:
     return units.count_text(lo), ("" if hi == lo else HITS_CENSORED_MARK)
 
 
+def _hits_reason(dist: "units.Dist", block: Mapping[str, Any], bands: Mapping[str, float]) -> str:
+    """A hits readout's ``reason`` over a count distribution — the service's sentence
+    (``config.FAST_HITS_REASON``: the likeliest buckets, then P(count >= pass.min) — ``bands``,
+    ``units.bands`` of that distribution)."""
+    top = sorted(dist, key=lambda b: (-b.p, b.lo))[:FAST_LABEL_REASON_TOP_N]
+    shown = FAST_LABEL_REASON_SEP.join(
+        FAST_HITS_REASON_ITEM.format(count=_bucket_text(b.lo, b.hi)[0], mark=_bucket_text(b.lo, b.hi)[1],
+                                     p=b.p, decimals=DETAIL_FLOAT_DECIMALS)
+        for b in top)
+    return FAST_HITS_REASON.format(top=shown, min=block["min"], p=bands["PASS"],
+                                   decimals=DETAIL_FLOAT_DECIMALS)
+
+
 def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
               calibration: Any = None) -> dict[str, Any]:
     """A hits answer from a believed readout (``common.logprobs.NumberReadout``, every stream
@@ -1915,16 +1946,10 @@ def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
     censored = best.hi is None
     unit = units.hits_unit(point, dist, censored=censored)
     block = units.pass_block("llm", {"answer": resolved})
-    top = sorted(dist, key=lambda b: (-b.p, b.lo))[:FAST_LABEL_REASON_TOP_N]
-    shown = FAST_LABEL_REASON_SEP.join(
-        FAST_HITS_REASON_ITEM.format(count=_bucket_text(b.lo, b.hi)[0], mark=_bucket_text(b.lo, b.hi)[1],
-                                     p=b.p, decimals=DETAIL_FLOAT_DECIMALS)
-        for b in top)
     score, verdict = units.judge_hits_llm(point, block)
     bands = units.bands(unit, block)
     confidence = _pct(bands[verdict])
-    reason = FAST_HITS_REASON.format(top=shown, min=block["min"], p=bands["PASS"],
-                                     decimals=DETAIL_FLOAT_DECIMALS)
+    reason = _hits_reason(dist, block, bands)
     count = units.as_number(point)
     detail = _hits_detail(
         count=count, censored=censored, confidence=confidence, source="readout",
@@ -2219,6 +2244,42 @@ def _combine_hits(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Ma
         tokens=None,
         stated_defaulted=any(defaulted) if defaulted else None,
     )
+
+
+def readout_mean(detail: Mapping[str, Any], result: "units.Unit",
+                 members: Sequence["units.Unit"], answer: Mapping[str, Any], *,
+                 judged: bool) -> tuple[dict, int, str]:
+    """A reference-guided READOUT ``mean`` (a fast / adaptive criterion's guided readouts —
+    ZT-603 phase 7b, the user's F7): ``(detail.answer, confidence, reason)`` read off the
+    MIXTURE of the readouts' own distributions — each count / label averaged separately
+    across the calls — as one readout's are read off its own (:func:`rate_hits` /
+    :func:`rate_label`), never one readout's; the verdict stays the type's own mean
+    (``result``, ``units.combine``). ``detail`` is :func:`combine`'s (the level formula's),
+    ``members`` the readouts' units.
+
+      * a hits count: the confidence is 100 × the mixture's probability on the verdict's side
+        — P(count >= ``pass.min``) for the mean count's PASS, its complement's certain mass for
+        a FAIL (``units.bands``, exact buckets) —, ``detail.answer.confidence`` with it (a level
+        mean's is the members' lowest), the reason ``config.FAST_HITS_REASON`` over the
+        mixture;
+      * a label: ``result`` IS the mixture (``units.combine``'s label mean) — its confidence
+        ``units.label_confidence`` as the level's, the reason ``FAST_LABEL_REASON`` (judged) /
+        ``FAST_LABEL_REASON_UNJUDGED`` over it.
+    """
+    if is_hits(answer):
+        k = len(members)
+        mixed = units.from_buckets([(b.lo, b.hi, b.p / k) for u in members for b in u.dist])
+        block = units.pass_block("llm", {"answer": answer})
+        _, verdict = units.judge_hits_llm(result.point, block)
+        bands = units.bands(units.hits_unit(result.point, mixed), block)
+        confidence = _pct(bands[verdict])
+        return {**detail, "confidence": confidence}, confidence, _hits_reason(mixed, block, bands)
+    labels = [item["label"] for item in labels_of(answer)]
+    p = [0.0] * len(labels)
+    for b in result.dist:
+        p[int(b.lo)] += b.p
+    p_pass = _r(result.p_pass) if judged else None
+    return dict(detail), units.label_confidence(result), _label_reason(p, labels, p_pass)
 
 
 def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[str, Any],

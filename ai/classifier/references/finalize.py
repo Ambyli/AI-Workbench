@@ -20,8 +20,10 @@ and gets back the per-criterion record and its warnings. The rules, all here:
     criterion's own pass block, as recorded), and the ``reason`` only when
     the MODEL wrote it (``reason_source: "model"``): a readout's service
     sentence ("Fast readout (no reasoning): …"), and a text / cv / detector
-    reason, stay in ``observed`` and leave ``reason`` null — a caption never
-    quotes the service. No answer (the unit errored) is None, with a warning.
+    reason, stay in ``observed`` and leave ``reason`` null (a cv criterion's
+    llm fallback keeps the model's words only, never the service's note
+    before them) — a caption never quotes the service. No answer (the unit
+    errored) is None, with a warning.
     ``PATCH answers`` replaces it (``source: "caller"``, ``api.references``).
   * **Regions.** Supplied regions win (``region_source: "caller"`` — drawn
     with the ``manual`` stroke — or ``"pipeline"`` for a job's regions);
@@ -52,6 +54,7 @@ from common.vision import PageGeometry, Region, clamp_points, slugify_criterion
 
 from api.schemas import CriterionInput
 from config import (
+    CV_FALLBACK_NOTE,
     REFERENCE_INCOMPLETE,
     REFERENCE_INCOMPLETE_SEE_JOB,
     REFERENCE_NO_EXPECTED,
@@ -114,13 +117,15 @@ def observed_expected(c: CriterionInput, obs: Optional[dict[str, Any]]) -> Optio
 
     ``reason`` is kept only when the model wrote it: the answering ``method`` is the llm and
     the answer is not a readout's (``detail.mode`` ``fast`` — a fast criterion, or an
-    adaptive one whose readout stood). Otherwise it is None, ``reason_source`` with it."""
+    adaptive one whose readout stood) — and a cv criterion's llm fallback keeps only the
+    model's words, after the service's ``config.CV_FALLBACK_NOTE`` (:func:`_model_words`).
+    Otherwise it is None, ``reason_source`` with it."""
     if not obs or obs.get("status") != "ok":
         return None
     answer = _observed_answer(c, obs)
     if answer is None:
         return None
-    reason = obs.get("reason") or None
+    reason = _model_words(c, obs.get("reason") or None)
     readout = (obs.get("detail") or {}).get("mode") == "fast"
     by_model = reason is not None and obs.get("method") == "llm" and not readout
     return {
@@ -131,6 +136,18 @@ def observed_expected(c: CriterionInput, obs: Optional[dict[str, Any]]) -> Optio
         "reason_source": "model" if by_model else None,
         "source": "pipeline",
     }
+
+
+def _model_words(c: CriterionInput, reason: Optional[str]) -> Optional[str]:
+    """``reason`` without the service's note a cv criterion answered by its llm fallback opens
+    with (``config.CV_FALLBACK_NOTE``, ``analysis.cv_eval``) — the model's own words, None when
+    nothing follows the note; any other reason unchanged."""
+    if reason is None or c.type != "cv":
+        return reason
+    note = CV_FALLBACK_NOTE.format(name=c.name, fallback="llm")
+    if reason.startswith(note):
+        return reason[len(note):].strip() or None
+    return reason
 
 
 def could_locate(c: CriterionInput) -> bool:

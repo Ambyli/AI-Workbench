@@ -77,7 +77,8 @@ that signal's value x, and the stated number stays in this block.
 
 Combining reference-guided calls: ``any`` / ``all`` keep the chosen call's
 block; ``mean`` scores the averaged answer against :func:`mixture` of the
-calls' distributions.
+calls' distributions — a mean of fast readouts (:func:`mean_readouts`) reads
+its confidence and reason off that mixture too.
 
 The calibration helpers are pure python (pool-adjacent-violators and a
 monotone piecewise-linear interpolation), shared by the harness and the
@@ -443,8 +444,7 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
         "score": score,
         "verdict": verdict,
         "confidence": confidence,
-        "reason": (FAST_REASON if "MARGINAL" in bands else FAST_REASON_TWO_BANDS).format(
-            **{b: bands[b] for b in BANDS if b in bands}),
+        "reason": _readout_reason(bands),
         "block": block,
         # The unit (ZT-603 phase 3b): the score and the readout's score distribution (after
         # calibration).
@@ -453,22 +453,35 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
     }
 
 
+def _readout_reason(bands: Mapping[str, float]) -> str:
+    """A rating readout's ``reason`` — the service's sentence over a score distribution's band
+    masses (``config.FAST_REASON``, ``FAST_REASON_TWO_BANDS`` when the block has no MARGINAL
+    band): a readout writes none of its own."""
+    return (FAST_REASON if "MARGINAL" in bands else FAST_REASON_TWO_BANDS).format(
+        **{b: bands[b] for b in BANDS if b in bands})
+
+
 def mean_readouts(rated: Sequence[dict[str, Any]], rating_pass: Mapping[str, Any]) -> dict[str, Any]:
-    """Several rated readouts (:func:`rate_readout` — a guided fast rating's calls) under
-    ``combine: mean``: the rating's own rule (``analysis.references.combine``, today's), on
-    readouts — the EXACT mean of their scores (stored on its verdict's side of each line,
-    ``units.as_number``; the unit's point unrounded), its verdict under ``rating_pass``, the
-    confidence the readouts' mean, the reason the readout's closest to the mean (the first on a
-    tie), and the block over the :func:`mixture` of their score distributions — ``headline``
-    ``calibrated`` (and ``calibrated`` the mean confidence) when every readout was calibrated
-    (the entry's ``fast.calibration.rating``, fitted on unguided readouts), ``unseen_bound`` the
-    highest. Returns :func:`rate_readout`'s keys."""
+    """Several rated readouts (:func:`rate_readout` — a guided fast / adaptive rating's calls)
+    under ``combine: mean`` (ZT-603 phase 7b, the user's F7): the VERDICT is the rating's own
+    mean rule (``analysis.references.combine``) — the EXACT mean of their scores (stored on its
+    verdict's side of each line, ``units.as_number``; the unit's point unrounded), judged under
+    ``rating_pass`` — and the CONFIDENCE and the REASON are read off the :func:`mixture` of
+    their score distributions (each score's probability averaged across the readouts), as one
+    readout's are read off its own (:func:`rate_readout`): the confidence ``round(100 ×`` the
+    mixture's mass on that verdict's band``)`` — so two sure readouts that disagree ("9" and
+    "2", each 0.95) mean to a MARGINAL 5.5 whose confidence is about 0, and adaptive escalates
+    —, the reason ``config.FAST_REASON`` over the mixture's bands (never one readout's
+    sentence). The block is :func:`signals` over the mixture — ``headline`` ``calibrated`` (and
+    ``calibrated`` the confidence) when every readout was calibrated (the entry's
+    ``fast.calibration.rating``, fitted on unguided readouts: the mixture is of calibrated
+    distributions), ``unseen_bound`` the highest. Returns :func:`rate_readout`'s keys."""
     scores = [exact(r["score"]) for r in rated]
     mean = sum(scores, exact(0)) / len(scores)
-    nearest = min(rated, key=lambda r: abs(exact(r["score"]) - mean))
-    confidence = int(round(sum(r["confidence"] for r in rated) / len(rated)))
     verdict = units.judge_rating(mean, rating_pass)
     dist = mixture([r[DIST_KEY] for r in rated])
+    bands = units.rating_bands(as_dist(dist), rating_pass)
+    confidence = max(0, min(100, int(round(100 * bands.get(verdict, 0.0)))))
     block = signals(dist, verdict, None, False, rating_pass=rating_pass, method="readout",
                     source="readout")
     calibrated = all(r["block"]["headline"] == "calibrated" for r in rated)
@@ -479,7 +492,7 @@ def mean_readouts(rated: Sequence[dict[str, Any]], rating_pass: Mapping[str, Any
         "score": units.as_number(mean, units.rating_lines(rating_pass)),
         "verdict": verdict,
         "confidence": confidence,
-        "reason": nearest["reason"],
+        "reason": _readout_reason(bands),
         "block": block,
         "unit": units.rating_unit(mean, as_dist(dist)),
         DIST_KEY: dist,

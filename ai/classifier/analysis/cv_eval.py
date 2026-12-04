@@ -53,7 +53,7 @@ from analysis.result_specs import (
 import units
 from api.criterion_options import LLMOptions
 from api.schemas import CriterionInput
-from config import DETECTOR_MIN_SCORE
+from config import CV_FALLBACK_NOTE, DETECTOR_MIN_SCORE
 from cv import get_detector
 from logger import logger
 
@@ -109,7 +109,7 @@ async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
             # when it set one (else the job's model, resolved in llm_eval).
             llm_opts = LLMOptions(model=resolved.get("model")).resolve(c.name)
             outcome = await llm_eval.evaluate_with(c.name, llm_opts, ctx, reference=guide)
-        note = f"No OpenCV detector matches '{c.name}'; answered by the {fallback} fallback."
+        note = CV_FALLBACK_NOTE.format(name=c.name, fallback=fallback)
         outcome.reason = f"{note} {outcome.reason or ''}".strip()
         return outcome
 

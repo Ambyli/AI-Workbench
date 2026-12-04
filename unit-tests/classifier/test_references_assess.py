@@ -19,7 +19,8 @@ What is pinned here:
     moved keys, ``use``, references with no guided criterion, bad / duplicate
     / too many ids, a one-image model) and the store-checked ones (unknown
     ids, not ready, an inheritance conflict, auto without criteria, an
-    explicit `criterion` nobody has, the per-criterion cap); auto WITH
+    explicit `criterion` nobody has, the per-criterion cap, the whole 400
+    for inheriting a typed criterion stored on a one-image model); auto WITH
     criteria is refused as not yet built;
   * inheritance — criteria omitted means the references' criteria, merged by
     name; name matching is case-insensitive and `options.reference.criterion`
@@ -1470,6 +1471,35 @@ def test_inheriting_only_unguidable_criteria_is_refused(client, model):
     assert client.delete(f"/references/{rid}").status_code == 204
 
 
+# The whole 400 for inheriting a typed criterion stored on a one-image model (qwen2.5-vl, the
+# only one in models.yaml): config.REFERENCE_INHERITED_REQUEST_INVALID around the request
+# model's REFERENCE_NEEDS_PAIR_MODEL. It names no reference id, so test_assess_validate.py pins
+# the dry run to the same bytes.
+INHERITED_ONE_IMAGE_400 = (
+    "the criteria inherited from the references are not a valid request: criterion "
+    "'has a meter' runs on model 'qwen2.5-vl', which takes 1 image per prompt, so a reference "
+    "example cannot be shown beside the candidate; pick a model with max_images_per_prompt "
+    ">= 2, drop options.reference, or drop `references`; send `criteria` explicitly to choose "
+    "(inheriting adds options.reference to every criterion a model answers)"
+)
+
+
+def test_inheriting_a_typed_criterion_stored_on_a_one_image_model_is_refused(client, model):
+    """A reasoned yes / no stored with ``options.model`` qwen2.5-vl is a valid criterion alone
+    (ZT-603 phase 7a stores it); inheriting gives it ``options.reference: {}`` (7b guides every
+    answer type), which a one-image model cannot carry — the rebuilt request's 400, whose last
+    clause names the fix the inner message cannot: send ``criteria`` explicitly."""
+    rid = _reference(client, criteria=[{"name": "has a meter", "type": "llm", "options": {
+        "model": "qwen2.5-vl", "answer": {"type": "label", "kind": "yesno"}}}])
+    try:
+        entry = client.get(f"/references/{rid}").json()["record"]["criteria"]["has a meter"]
+        assert entry["usable"] is True
+        assert _refuse(client, {"references": [rid]}) == INHERITED_ONE_IMAGE_400
+        assert model.calls == []
+    finally:
+        assert client.delete(f"/references/{rid}").status_code == 204
+
+
 # ---------------------------------------------------------------------------
 # ZT-603 phase 7a: a reference stores every answer type; 7b: an example guides
 # only a criterion it fits — a rating is guided by rating examples only
@@ -1479,9 +1509,9 @@ def test_inheriting_only_unguidable_criteria_is_refused(client, model):
 def test_a_stored_typed_example_never_guides_a_rating(client, model):
     """A reference may hold a yes / no example (stored, usable) under a rating criterion's
     name: it does not fit the rating, so the rating is scored unguided — no example, one
-    image, the no-example note naming the skipped example (``references.criteria[name]
-    .skipped`` lists it) — and an explicit ``options.reference.criterion`` naming it is a 400
-    saying why it does not fit."""
+    image, the skipped note naming the example (``references.criteria[name].skipped`` lists
+    it) — and an explicit ``options.reference.criterion`` naming it is a 400 saying why it does
+    not fit."""
     from config import REFERENCE_CRITERION_UNFIT, REFERENCE_UNFIT_TYPE
     rid = _reference(client, criteria=[{"name": HOUSE, "type": "llm", "options": {
         "answer": {"type": "label", "kind": "yesno"}}}], regions=[])
@@ -1494,8 +1524,7 @@ def test_a_stored_typed_example_never_guides_a_rating(client, model):
     reference = _entry(job)["detail"]["reference"]
     assert reference["applied"] is False
     assert reference["note"] == (
-        f"no listed reference has a usable criterion named {HOUSE!r}; skipped 1 example(s) that "
-        f"do not fit this criterion: {rid} {HOUSE!r} ({why})")
+        f"skipped 1 example(s) that do not fit this criterion: {rid} {HOUSE!r} ({why})")
     assert [FakeModel.images(p) for p in model.scoring()] == [1]
     assert job["result"]["references"]["criteria"][HOUSE]["examples"] == []
     assert job["result"]["references"]["criteria"][HOUSE]["skipped"] == [

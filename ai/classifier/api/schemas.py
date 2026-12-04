@@ -127,6 +127,7 @@ from config import (
     ESCALATE_BELOW_NOT_LLM,
     HITS_UP_TO_BELOW_PASS,
     HITS_UP_TO_MEAN,
+    HITS_UP_TO_REFERENCE_MEAN,
     MODE_IN_OPTIONS,
     MODE_NOT_REQUEST_LEVEL,
     MODE_REFUSED_BY_TYPE,
@@ -335,9 +336,11 @@ class CriterionInput(BaseModel):
         toward the overall — only with ``score: false`` (``score`` is read here for that alone:
         the overall's question); an EMPTY ``pass.labels`` is refused; an llm hits ``up_to``
         (any hits answer — the count is always read in full, or up to it) under ``pass.min``
-        would straddle the pass line, and with a ``mean`` level a mean of bucketed counts cannot
-        be read against ``pass.min``; a choice without a verdict aggregates by ``mean`` only (it
-        has no best or worst label); ``mode: "adaptive"`` on a rating whose resolved pass block
+        would straddle the pass line, and with a ``mean`` level — or a ``mean``
+        ``options.reference.combine``, the same formula over its guided calls — a mean of
+        bucketed counts cannot be read against ``pass.min``; a choice without a verdict
+        aggregates by ``mean`` only (it has no best or worst label); ``mode: "adaptive"`` on a
+        rating whose resolved pass block
         is not the default needs ``escalate_below`` (every fitted ``escalate_below.rating`` is
         fitted on the default bands — here, not in ``LLMOptions``, because the wording names
         the criterion). Every refusal ends with its type's accepted schema
@@ -368,6 +371,9 @@ class CriterionInput(BaseModel):
                     name=self.name, up_to=answer.up_to, min=line, accepts=accepted))
             if "mean" in self.aggregate_rules().values():
                 raise ValueError("options.aggregate: " + HITS_UP_TO_MEAN.format(
+                    name=self.name, accepts=accepted))
+            if (self.reference_options() or {}).get("combine") == "mean":
+                raise ValueError("options.reference.combine: " + HITS_UP_TO_REFERENCE_MEAN.format(
                     name=self.name, accepts=accepted))
         if no_verdict and kind == "choice":
             given = self.options._given_rules()

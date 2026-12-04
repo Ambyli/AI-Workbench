@@ -36,11 +36,15 @@ both request models):
   * an unknown id — 400, naming every unknown id at once;
   * a reference that is not ``ready`` — 409;
   * ``criteria`` omitted: the references' criteria are inherited, merged by
-    name in list order; one name with a different type / options / weight /
-    score / depends_on / key in two references is a 400 naming both, and the
-    merged list goes back through the request's own model — ``AssessRequest``,
-    or ``AssessValidateRequest`` on POST /assess/validate (every request rule
-    re-runs);
+    name in list order; a stored criterion today's rules refuse (its
+    ``options.model`` since removed or made unavailable) is a 400 naming it
+    (``config.REFERENCE_INHERITED_INVALID``); one name with a different type /
+    options / weight / score / depends_on / key in two references is a 400
+    naming both, and the merged list goes back through the request's own model
+    — ``AssessRequest``, or ``AssessValidateRequest`` on POST /assess/validate
+    (every request rule re-runs; a refusal there is the 400
+    ``config.REFERENCE_INHERITED_REQUEST_INVALID`` — e.g. a typed criterion stored
+    on a one-image model, now given ``options.reference``);
   * ``auto`` with ``criteria`` omitted — 400 (there is nothing to match on);
   * an explicit ``options.reference.criterion`` that no listed reference has —
     400 (an unmatched ``key`` or name is NOT an error: that criterion scores
@@ -97,11 +101,13 @@ from typing import Any, Generic, Optional
 
 from pydantic import ValidationError
 
-from api.criterion_options import example_verdict, identity
+from api.criterion_options import identity, rejudged_expected
 from api.schemas import CriteriaRequest, CriterionInput, RequestT, validation_message
 from config import (
     REFERENCE_AUTO_POOL_MAX,
     REFERENCE_CRITERION_UNFIT,
+    REFERENCE_INHERITED_INVALID,
+    REFERENCE_INHERITED_REQUEST_INVALID,
     REFERENCE_MAX_PER_CRITERION,
 )
 from references.model import Reference, fit
@@ -134,9 +140,10 @@ def _fold(name: str) -> str:
 
 def polarity_of(verdict: Any) -> str:
     """An example's polarity from its verdict: ``pass`` / ``fail`` / ``marginal``, and
-    ``unjudged`` for none (a label example guiding a choice / levels without ``pass.labels``) —
-    what the contrastive pairing (``analysis.references.plan_calls``) and the box loop's
-    selection read."""
+    ``unjudged`` for none (a label example guiding a choice / levels without ``pass.labels``; a
+    censored hits count below the request's ``pass.min`` — paired on neither side) — what the
+    contrastive pairing (``analysis.references.plan_calls``) and the box loop's selection
+    read."""
     if verdict is None:
         return "unjudged"
     return {"PASS": "pass", "FAIL": "fail"}.get(verdict, "marginal")
@@ -150,21 +157,21 @@ def _targets(request: CriteriaRequest) -> list[tuple[CriterionInput, str, str, d
             for c in request.criteria if c.uses_references()]
 
 
-def _verdict_for(request: CriteriaRequest):
-    """``(reference criterion name, its record entry) -> the verdict its catalogue line shows``:
-    re-judged under the first request criterion that matches it (``match_target`` /
-    ``_matches``: by key, else name) AND that it fits (``api.criterion_options.example_verdict``)
-    — else its stored verdict."""
+def _expected_for(request: CriteriaRequest):
+    """``(reference criterion name, its record entry) -> the expected answer its catalogue entry
+    shows``: re-judged under the first request criterion that matches it (``match_target`` /
+    ``_matches``: by key, else name) AND that it fits (``api.criterion_options.
+    rejudged_expected`` — its verdict, and a typed answer's score with it) — else as stored."""
     targets = _targets(request)
 
-    def verdict_for(name: str, entry: dict[str, Any]) -> Optional[str]:
+    def expected_for(name: str, entry: dict[str, Any]) -> dict[str, Any]:
         expected = entry.get("expected") or {}
         for _, by, value, answer in targets:
             if _matches(by, value, name, entry) and fit(entry, answer) is None:
-                return example_verdict(answer, expected["answer"], expected.get("verdict"))
-        return expected.get("verdict")
+                return rejudged_expected(answer, expected)
+        return expected
 
-    return verdict_for
+    return expected_for
 
 
 def _fold_key(key: Optional[str]) -> Optional[str]:
@@ -230,11 +237,19 @@ def _inherit(request: RequestT, refs: list[Reference]) -> RequestT:
     rest (text, detector, an OpenCV-answered cv) stay unguided; when none can be
     guided the rebuilt request fails as ``config.REFERENCES_UNUSED``. The rebuilt request is
     the caller's own model (``type(request)``) and keeps what that model says a rebuild keeps
-    (``inherited_fields``: an /assess request its documents, the dry run nothing)."""
+    (``inherited_fields``: an /assess request its documents, the dry run nothing); a rebuilt
+    request its rules refuse is ``config.REFERENCE_INHERITED_REQUEST_INVALID`` wrapping their
+    message — the same bytes on both routes."""
     merged: dict[str, tuple[CriterionInput, str]] = {}
     for ref in refs:
         for name, entry in ((ref.record or {}).get("criteria") or {}).items():
-            c = CriterionInput.model_validate(entry["input"])
+            try:
+                c = CriterionInput.model_validate(entry["input"])
+            except ValidationError as exc:
+                # A stored criterion today's rules refuse (its options.model gone from the
+                # registry or unavailable, a rule tightened since): a 400 naming it, never a 500.
+                raise ReferenceResolutionError(400, REFERENCE_INHERITED_INVALID.format(
+                    reference_id=ref.id, criterion=name, error=validation_message(exc)))
             if name in merged:
                 prior, owner = merged[name]
                 if not _same(prior, c):
@@ -261,10 +276,8 @@ def _inherit(request: RequestT, refs: list[Reference]) -> RequestT:
     try:
         return type(request).model_validate(body)
     except ValidationError as exc:
-        raise ReferenceResolutionError(
-            400, f"the criteria inherited from the references are not a valid request: "
-                 f"{validation_message(exc)}",
-        )
+        raise ReferenceResolutionError(400, REFERENCE_INHERITED_REQUEST_INVALID.format(
+            error=validation_message(exc)))
 
 
 def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]:
@@ -296,12 +309,23 @@ def _skip(ref: Reference, name: str, why: str) -> dict[str, Any]:
     return {"reference_id": ref.id, "criterion": name, "why": why}
 
 
+def _rejudged(example: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+    """``example`` (``_example``) as ``c`` is shown it: its expected verdict (and a typed
+    answer's score) re-judged under ``c``'s RESOLVED ``answer`` — its own pass block —
+    (``api.criterion_options.rejudged_expected``) and its polarity with it, so the plan, the
+    job result's ``references`` and the dry run report what the worker's guide shows (it
+    re-judges again: the same result)."""
+    expected = rejudged_expected(answer, example["expected"])
+    return {**example, "expected": expected, "polarity": polarity_of(expected["verdict"])}
+
+
 def _examples_for(
     c: CriterionInput, refs: list[Reference]
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
     """Every example for ``c`` across ``refs``, in list order — each usable reference criterion
-    it matches (``match_target``) that FITS it (``references.model.fit``) — the matched usable
-    ones that do not (``_skip``: why not), and the rule and value it matched by."""
+    it matches (``match_target``) that FITS it (``references.model.fit``), re-judged under
+    ``c``'s pass block (``_rejudged``) — the matched usable ones that do not (``_skip``: why
+    not), and the rule and value it matched by."""
     by, value = match_target(c)
     answer = c.resolved_answer()
     found, skipped = [], []
@@ -311,7 +335,7 @@ def _examples_for(
                 continue
             why = fit(entry, answer)
             if why is None:
-                found.append(_example(ref, name, entry))
+                found.append(_rejudged(_example(ref, name, entry), answer))
             else:
                 skipped.append(_skip(ref, name, why))
     return found, skipped, by, value
@@ -408,7 +432,7 @@ async def resolve_references(
                 "criteria": criteria_plan,
                 # The selection prompt's lines (config.CATALOGUE_LINES), each re-judged
                 # under the request criterion it matches and fits.
-                "catalogue": [catalogue_entry(ref, _verdict_for(request)) for ref in pool],
+                "catalogue": [catalogue_entry(ref, _expected_for(request)) for ref in pool],
                 "examples": examples,
                 "examples_by_key": examples_by_key,
             },

@@ -592,7 +592,10 @@ class ClassifierQueue:
         if phase in _TIMED_OUTCOMES:
             # What the next refusal's Retry-After is estimated from.
             self.durations.append(elapsed)
-        # Depth gauge is refreshed by the next enqueue/claim; keep the hook sync + cheap.
+        # Not the depth / open gauges: they are refreshed by the next submit, cancel or service
+        # start — the open gauge also by a refusal (main's 429 handler) — never on a claim or a
+        # finish, so they are snapshots, no drain check (API.md § GET /jobs reads the jobs
+        # table). Keep the hook sync + cheap.
 
 
 def _stages(job_type: str) -> tuple[Stage, ...]:

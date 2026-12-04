@@ -32,7 +32,9 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
       text, dependencies, the box loop (one and several items, and an
       ``options.boxes.mode`` fast loop — plus a fast attempt carrying every
       fast key, and its near misses, against ``box_attempt``), a guided
-      (references) run, measured confidence, a fast readout (``options.mode:
+      (references) run and guided hits, label and value answers (their calls
+      combined, each item's unit tagged with the rule; an adaptive value that
+      escalates), measured confidence, a fast readout (``options.mode:
       "fast"``, alone and under ``mean``), an adaptive one (stood, escalated,
       under ``mean``), a failed model, a cv criterion on a text document;
     * every aggregate rule pairing (pages x documents, and a document-scope
@@ -745,6 +747,106 @@ def test_guided_and_measured_confidence(schema_file, monkeypatch, muse_logprobs)
     entry = _entries(guided)["has a meter"]
     assert entry["detail"]["reference"]["applied"] is True and guided["references"]["mode"] == "explicit"
     assert entry["detail"]["confidence"]["source"] == "logprobs"
+
+
+def _typed_plan(name: str, options: dict, examples: list) -> dict:
+    """A plan whose ``examples`` (``(reference_id, expected answer, verdict)``) guide ``name``
+    (its resolved ``options.reference`` as ``options``), each composite in the reference store."""
+    from references.model import composite_name
+    from references.store import reference_files
+
+    rows = []
+    for k, (rid, answer, verdict) in enumerate(examples):
+        reference_files.write(rid, composite_name(name), _png(40 + 30 * k))
+        rows.append({
+            "reference_id": rid, "title": None, "criterion": name,
+            "expected": {"answer": answer, "verdict": verdict,
+                         "score": None if verdict is None else (10 if verdict == "PASS" else 1),
+                         "reason": None, "reason_source": None, "source": "pipeline"},
+            "polarity": {"PASS": "pass", "FAIL": "fail", None: "unjudged"}[verdict],
+            "region_source": "whole_page", "regions": [], "composite": composite_name(name),
+            "geometry": None, "hint": None,
+        })
+    return {
+        "mode": "explicit", "requested": sorted({r for r, _, _ in examples}), "pool": None,
+        "pool_truncated": False, "resolved": sorted({r for r, _, _ in examples}),
+        "inherited": False,
+        "criteria": {name: {"matched": name, "matched_by": "name", "examples": rows,
+                            "skipped": [], "options": options}},
+    }
+
+
+def test_guided_typed_answers(schema_file, monkeypatch):
+    """A guided hits, label or value answer's unit is its calls combined by
+    options.reference.combine, tagged with the rule — on each item's ``detail.unit`` too
+    (``$defs.unit_type_entry``, ``units.UNIT_DETAIL``): reasoned hits under ``mean`` (one page,
+    and two documents under an aggregate), a reasoned yes / no under ``all``, a fast yes / no,
+    a value under ``any`` and an adaptive value that escalates to guided reasoned calls."""
+    from api.schemas import CriterionInput as C
+    from llm import client as llm_client
+    from test_fast_mode import readout_response
+    from test_reference_guidance import _symbols
+    from test_value_answers import _written_reply
+
+    solo, muse = "qwen3.8-solo", "muse-glimmer"
+    hits = {"type": "hits", "count": 3, "censored": False}
+    yes = {"type": "label", "kind": "yesno", "label": "yes"}
+    no = {"type": "label", "kind": "yesno", "label": "no"}
+    found = {"type": "value", "format": "text", "value": "0042", "found": True}
+    missing = {"type": "value", "format": "text", "value": None, "found": False}
+    said = iter([])
+
+    async def send(prompt):
+        if prompt.get("logprobs") is True and "response_format" not in prompt:
+            symbols = _symbols(prompt)
+            if symbols:                                                   # a yes / no readout
+                return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
+            return _written_reply([("12", 0.5), ("345", 0.6)])            # unsure: escalates
+        return {"choices": [{"message": {"content": json.dumps(next(said))},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 50, "completion_tokens": 10}}
+
+    monkeypatch.setattr(llm_client, "_send", send)
+
+    def run(docs, criterion, examples):
+        c = C.model_validate(criterion)
+        plan = _typed_plan(c.name, c.reference_options(), examples)
+        result = check_result(schema_file, _run(docs, [c], references_plan=plan))
+        return _entries(result)[c.name]
+
+    # Reasoned hits under mean: [PASS, FAIL] then [PASS] — two calls, a mean count.
+    said = iter([{"count": n, "confidence": 80, "reason": f"{n} seen"} for n in (4, 1, 3, 2)])
+    criterion = {"name": "solar panels", "type": "llm", "options": {
+        "answer": {"type": "hits", "pass": {"min": 2}}, "reference": {"combine": "mean"}}}
+    examples = [("rfeed00000001", hits, "PASS"), ("rfeed00000002", {**hits, "count": 0}, "FAIL"),
+                ("rfeed00000003", {**hits, "count": 5}, "PASS")]
+    entry = run([_doc(_png(), "p.png")], criterion, examples)
+    assert entry["items"][0]["detail"]["unit"]["rule"] == "mean"
+    assert len(entry["detail"]["reference"]["calls"]) == 2
+    entry = run([_doc(_png(), "a.png"), _doc(_png(90), "b.png")], criterion, examples[:2])
+    assert {item["detail"]["unit"]["rule"] for item in entry["items"]} == {"mean"}
+    # A reasoned yes / no under all: one yes + no call; a value under any.
+    said = iter([{"answer": "no", "confidence": 70, "reason": "none"}])
+    entry = run([_doc(_png(), "p.png")], {"name": "has a meter", "type": "llm", "options": {
+        "answer": {"type": "label", "kind": "yesno"}, "reference": {"combine": "all"}}},
+        [("rfeed00000004", yes, "PASS"), ("rfeed00000005", no, "FAIL")])
+    assert entry["items"][0]["detail"]["unit"]["rule"] == "worst"
+    said = iter([{"value": "12345", "confidence": 90, "reason": "the account line"}])
+    entry = run([_doc(_png(), "p.png")], {"name": "the account number", "type": "llm", "options": {
+        "answer": {"type": "value"}, "reference": {}}}, [("rfeed00000006", found, "PASS")])
+    assert entry["items"][0]["detail"]["unit"]["rule"] == "any"
+    # A fast yes / no (one contrastive readout).
+    entry = run([_doc(_png(), "p.png")], {"name": "has a gate", "type": "llm", "options": {
+        "model": solo, "mode": "fast", "answer": {"type": "label", "kind": "yesno"},
+        "reference": {}}}, [("rfeed00000007", yes, "PASS"), ("rfeed00000008", no, "FAIL")])
+    assert entry["items"][0]["detail"]["unit"]["rule"] == "any"
+    # An adaptive value whose guided readout is unsure: the escalation's guided reasoned calls.
+    said = iter([{"value": "12345", "confidence": 90, "reason": "the account line"}])
+    entry = run([_doc(_png(), "p.png")], {"name": "the meter number", "type": "llm", "options": {
+        "model": solo, "mode": "adaptive", "answer": {"type": "value"}, "reference": {}}},
+        [("rfeed00000009", found, "PASS"), ("rfeed0000000a", missing, "FAIL")])
+    assert entry["detail"]["model"] == muse and entry["detail"]["reference"]["escalation_calls"]
+    assert entry["items"][0]["detail"]["unit"]["rule"] == "any"
 
 
 def test_a_fast_readout(schema_file, monkeypatch):

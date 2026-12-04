@@ -69,6 +69,7 @@ import importlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from config import SCORE_HI, SCORE_LO
 import units
 from units import Unit
 
@@ -234,13 +235,21 @@ REFERENCE_FIELD = FieldSpec(
     "region, call}], calls, note, calibration}` plus `escalation_calls` when an adaptive "
     "criterion's escalation ran guided. Each example's expected answer is in its type's own "
     "fields (`answer`), its verdict re-judged under this criterion's pass block (`polarity` "
-    "pass | marginal | fail | unjudged). `calls` — one row per guided call (a fast criterion's "
-    "readouts, or the reasoned calls): a rating's `{call, images, score, verdict, confidence, "
+    "pass | marginal | fail | unjudged — a label without a verdict, or a censored count "
+    "below pass.min, which rides in a call of its own; a hits, label or value example's "
+    "`score` follows that "
+    f"verdict — {SCORE_HI} PASS, {SCORE_LO} FAIL, null without one —, a rating's is its stored "
+    "score). `calls` — "
+    "one row per example group's call (a reasoned call, or a fast criterion's readout — a "
+    "debiased label's two orders and a hits number path's continuations are one row; every "
+    "model call is in GET /jobs/{id}/usage): a rating's `{call, images, score, verdict, confidence, "
     "verdict_probability, reason, chosen, error}`; a hits, label or value answer's `{call, "
     "images, score, verdict, confidence, reason, answer, unit, chosen, error}` (`answer` / "
     "`unit` the call's own detail.answer / detail.unit); `escalation_calls` the same rows on the "
     "escalation model plus `examples` (indexes into `examples`). `combine` the rule the calls "
-    "combined by (the answer type's own aggregate formula); `note` why nothing applied, the "
+    "combined by (the answer type's own aggregate formula; a `mean` of fast / adaptive READOUTS "
+    "reads the answer's confidence and reason off the mixture of their distributions); `note` "
+    "why nothing applied, the "
     "examples skipped because they do not fit, failed calls; `calibration` 'unguided' when the "
     "answer's confidence came through a calibration fitted on unguided answers (a readout's "
     "fast.calibration leaf, a reasoned answer's confidence.calibration headline), else null",

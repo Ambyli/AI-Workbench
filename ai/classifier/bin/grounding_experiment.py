@@ -250,11 +250,15 @@ pass refined rather than the grid fallback).
 loop's own mode, ``options.boxes.mode`` on a criterion — passed to
 ``llm.boxes.locate_criterion(box_mode=)``. ``fast`` turns the loop's
 reasoning off on ``--model``, which needs a ``fast`` block in models.yaml
-(else the run exits naming the fast-capable vision entries); it shows the
-loop no examples, so every examples flag (``--reference-image``,
-``--references``, ``--references-from-truth``, ``--fail-from-decoys``) and
-any ``--configs`` but ``off`` is refused (``--configs`` defaults to ``off``
-under fast). The header, ``summary.config.box_mode`` and every record
+(else the run exits naming the fast-capable vision entries). It is shown the
+examples exactly as ``reasoned`` is (ZT-603 phase 7b, D): every examples
+flag (``--reference-image``, ``--references``, ``--references-from-truth``,
+``--fail-from-decoys``) and every ``--configs`` (all five by default in
+either mode; without an examples flag only ``off`` is measured). A file
+meant for ``--gate`` or ``--fit-verify`` needs ``--configs off``: both are
+measured on the UNGUIDED loop (the verify calibration is fitted on unguided
+readouts, which guided ones then reuse), and they refuse a guided
+loop-only record. The header, ``summary.config.box_mode`` and every record
 (``box_mode``) say which ran; a fast run's call kinds are ``fast_ask`` /
 ``fast_refine`` / ``fast_verify`` (labels ``bbox_fast/…``,
 ``refine_fast/…``, ``refine_marks_fast/…``, ``verify_fast/…``,
@@ -841,16 +845,28 @@ def _ocr_lines(path: pathlib.Path, original) -> list[dict] | None:
     return _OCR_LINES[key]
 
 
+def _measured_answer() -> dict:
+    """The answer every measured criterion is: the rating at its default bands (the tool
+    measures ratings — llm_answers.resolve(None))."""
+    from llm import answers as llm_answers
+
+    return llm_answers.resolve(None, criterion_type="llm")
+
+
 def _stored_examples(reference_ids: list[str]) -> tuple[dict[str, list[dict]], set[str]]:
-    """``--references``: every usable example in those stored references, by
-    folded criterion name, in the shape a job's plan carries
-    (``references.resolve._example``) — read from ``record.json`` under
-    CLASSIFIER_REFERENCE_DIR, no database — and the file names their pages
-    were saved from, so no page is measured against itself."""
-    from references.model import RECORD_FILE, Reference, is_reference_id
+    """``--references``: every usable example in those stored references that FITS the
+    measured rating (``references.model.fit`` — a stored hits / label / value answer is
+    skipped, named, as a job skips it), by folded criterion name, in the shape a job's plan
+    carries (``references.resolve._example``, re-judged under the rating's default bands as a
+    job's guide re-judges it — ``analysis.references.rejudged``) — read from ``record.json``
+    under CLASSIFIER_REFERENCE_DIR, no database — and the file names their pages were saved
+    from, so no page is measured against itself."""
+    from analysis.references import rejudged
+    from references.model import RECORD_FILE, Reference, fit, is_reference_id
     from references.resolve import _example
     from references.store import reference_files
 
+    answer = _measured_answer()
     by_name: dict[str, list[dict]] = {}
     pages: set[str] = set()
     for rid in reference_ids:
@@ -864,8 +880,14 @@ def _stored_examples(reference_ids: list[str]) -> tuple[dict[str, list[dict]], s
         ref = Reference(id=rid, status="ready", source_kind="document",
                         created_at="", updated_at="", record=record)
         for name, entry in (record.get("criteria") or {}).items():
-            if entry.get("usable"):
-                by_name.setdefault(name.casefold().strip(), []).append(_example(ref, name, entry))
+            if not entry.get("usable"):
+                continue
+            why = fit(entry, answer)
+            if why is not None:
+                print(f"  --references: {rid} {name!r} skipped — {why}")
+                continue
+            by_name.setdefault(name.casefold().strip(), []).append(
+                rejudged(_example(ref, name, entry), answer))
     return by_name, pages
 
 
@@ -878,7 +900,7 @@ async def _stored_guide(
     from analysis.references import CriterionGuide, JobReferences
 
     examples = by_name.get(label.casefold().strip(), [])
-    guide = CriterionGuide(label, "explicit", {}, examples)
+    guide = CriterionGuide(label, "explicit", {}, examples, answer=_measured_answer())
     box_guide = await JobReferences(plan={}).box_examples(guide, spec, with_text=with_text)
     if box_guide.note:
         print(f"    {label}: {box_guide.note}")
@@ -2580,7 +2602,9 @@ def verify_attempts(path: pathlib.Path, truth: dict[str, Truth]) -> tuple[str, l
                              "reads the fast verify's readouts: fast-side files only")
         if tool == "loop" and record.get("config") != "off":
             raise SystemExit(f"--fit-verify: {path}: a loop-only record ran configuration "
-                             f"{record.get('config')!r}; the fast loop is unguided (--configs off)")
+                             f"{record.get('config')!r}; the verify fit is measured on unguided "
+                             "readouts (guided ones reuse that calibration) — run it with "
+                             "--configs off")
         if record.get("status") == "size_mismatch":
             left_out["size_mismatch"] += 1
             continue
@@ -2879,7 +2903,8 @@ def main(argv: list[str] | None = None) -> None:
         "--box-mode", choices=BOX_MODES, default=DEFAULT_BOX_MODE,
         help="the loop's own mode (options.boxes.mode): reasoned (default), or fast — "
              "reasoning off on --model, which needs a fast block in models.yaml; either is "
-             "shown the examples per --configs",
+             "shown the examples per --configs (a file for --gate or --fit-verify needs "
+             "--configs off: both measure the unguided loop)",
     )
     parser.add_argument(
         "--gate", nargs=2, default=None, metavar=("REASONED", "FAST"),

@@ -64,7 +64,9 @@ reference up by id.
                      images (the model's max_images_per_prompt ≥ 3) a call
                      pairs two examples — the i-th PASS-side one with the
                      i-th FAIL one (a rating, a hits count, a value: found vs
-                     not found), or, for a label, two DIFFERENT labels (one
+                     not found; an unjudged one — a censored count below the
+                     request's pass.min — rides alone), or, for a label, two
+                     DIFFERENT labels (one
                      label's examples go in separate calls) — one contrastive
                      call, three images; with room for two, each example is
                      its own call. At most CLASSIFIER_REFERENCE_MAX_PER_CRITERION
@@ -81,7 +83,9 @@ reference up by id.
                      rating's PASS then MARGINAL then FAIL (a FAIL only when
                      its reference criterion's hint is presence), a label
                      yesno's "yes" ones, a value's found ones — one PASS-side
-                     slot plus, at three images, one FAIL slot.
+                     slot plus, at three images, one FAIL slot; a typed one
+                     captioned by what it shows, never a verdict
+                     (``box_answer``).
     region_text()    the text inside a region of a page: the region cut
                      with some context (the OCR detector misses a thin strip
                      of one line), recognised, and only the lines centred
@@ -132,12 +136,23 @@ from analysis.ocr import get_ocr_engine
 from analysis.outcome import EvaluationError
 import units
 from api.schemas import CriterionInput
-from api.criterion_options import example_verdict
+from api.criterion_options import rejudged_expected
 from config import (
     REFERENCE_AUTO_MIN_CONFIDENCE,
+    REFERENCE_AUTO_NO_EXAMPLE_NOTE,
+    REFERENCE_AUTO_NO_SELECTION_NOTE,
+    REFERENCE_AUTO_SELECTION_FAILED_NOTE,
+    REFERENCE_BOX_DROPPED_NOTE,
+    REFERENCE_BOX_FAIL_AT_TWO_NOTE,
+    REFERENCE_BOX_FAIL_NOT_PRESENCE_NOTE,
+    REFERENCE_BOX_LOAD_FAILED_NOTE,
+    REFERENCE_BOX_NO_REGION_NOTE,
+    REFERENCE_BOX_NO_ROOM_NOTE,
+    REFERENCE_BOX_PAGE_MISSING,
     REFERENCE_BOX_TEXT,
     REFERENCE_BOX_TEXT_MIN_SPAN,
     REFERENCE_BOX_TEXT_PAD,
+    REFERENCE_BOX_WRONG_SIDE_NOTE,
     REFERENCE_DESCRIPTION_MAX_CHARS,
     REFERENCE_MATCHED_BY_KEY,
     REFERENCE_MATCHED_BY_NAME,
@@ -188,7 +203,9 @@ def plan_calls(
     ``max_images`` is what one request may carry INCLUDING the candidate.
     With three or more, call i pairs the i-th PASS-side example (PASS, then
     MARGINAL, in list order — a re-judged ``polarity``) with the i-th FAIL
-    example; ``by_label`` (a label answer) pairs two DIFFERENT labels instead
+    example, and each UNJUDGED one (a censored hits count below the request's
+    ``pass.min`` — on neither side) is a call of its own after them;
+    ``by_label`` (a label answer) pairs two DIFFERENT labels instead
     (:func:`_label_pairs`: one label's examples go in separate calls). With
     two, every example is a call of its own, in list order. Capped at
     ``max_calls``.
@@ -198,7 +215,7 @@ def plan_calls(
     if max_images >= 3 and by_label:
         calls = _label_pairs(examples)
     elif max_images >= 3:
-        positive = [i for i, e in enumerate(examples) if e["polarity"] != "fail"]
+        positive = [i for i, e in enumerate(examples) if e["polarity"] in ("pass", "marginal")]
         negative = [i for i, e in enumerate(examples) if e["polarity"] == "fail"]
         calls = []
         for k in range(max(len(positive), len(negative))):
@@ -208,6 +225,7 @@ def plan_calls(
             if k < len(negative):
                 call.append(negative[k])
             calls.append(call)
+        calls += [[i] for i, e in enumerate(examples) if e["polarity"] == "unjudged"]
     else:
         calls = [[i] for i in range(len(examples))]
     return calls[: max(1, max_calls)]
@@ -267,14 +285,16 @@ def combine(answers: list[tuple[int, dict]], rule: str, rating_pass: dict) -> tu
 def rejudged(example: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
     """``example`` with its ``expected.verdict`` and ``polarity`` judged again from its STORED
     answer (``expected.answer``) under the pass block of the request criterion it guides — its
-    RESOLVED ``answer`` (``api.criterion_options.example_verdict``: a rating's score under its
-    bands, a count against ``pass.min``, a label against ``pass.labels`` — none without them —, a
-    value by found) — so its caption, its contrastive pairing (``plan_calls``) and the box
-    loop's selection (``box_selection``) all read the criterion's own pass block. A stored
-    rating score that is not a number keeps the stored verdict."""
-    expected = example.get("expected") or {}
-    verdict = example_verdict(answer, expected.get("answer") or {}, expected.get("verdict"))
-    return {**example, "expected": {**expected, "verdict": verdict}, "polarity": polarity_of(verdict)}
+    RESOLVED ``answer`` (``api.criterion_options.rejudged_expected`` / ``example_verdict``: a
+    rating's score under its bands, a count against ``pass.min``, a label against
+    ``pass.labels`` — none without them —, a value by found; a typed answer's score follows
+    that verdict) — so its caption, its contrastive pairing (``plan_calls``) and the box loop's
+    selection (``box_selection``) all read the criterion's own pass block. A stored rating
+    score that is not a number keeps the stored verdict. Idempotent: an explicit plan's
+    examples were re-judged so at submit already (``references.resolve._examples_for``); an
+    ``auto`` pick is re-judged here."""
+    expected = rejudged_expected(answer, example.get("expected") or {})
+    return {**example, "expected": expected, "polarity": polarity_of(expected["verdict"])}
 
 
 def box_polarity(example: dict[str, Any], answer: Optional[dict[str, Any]]) -> Optional[str]:
@@ -295,12 +315,28 @@ def box_polarity(example: dict[str, Any], answer: Optional[dict[str, Any]]) -> O
     return None
 
 
+def box_answer(example: dict[str, Any], answer: Optional[dict[str, Any]]) -> Optional[str]:
+    """What a TYPED box-loop example's caption says it shows (``llm.prompts.BoxExample.answer``,
+    ``config.BOX_ANSWER_CAPTIONS`` — no verdict word, so it never contradicts the scoring
+    caption's re-judged verdict): a label yesno's label in the REQUEST criterion's spelling
+    (``llm.answers.spelled_as``), a found value as printed (``units.value_text``); None for a
+    rating (its caption is by its verdict). Only a yes / a found value reaches the loop
+    (:func:`box_selection`)."""
+    type_ = (answer or {}).get("type", "rating")
+    stored = (example.get("expected") or {}).get("answer") or {}
+    if type_ == "label":
+        return llm_answers.spelled_as(stored["label"], answer)
+    if type_ == "value":
+        return units.value_text(stored["value"])
+    return None
+
+
 def box_selection(
     examples: list[dict[str, Any]], max_images: int, answer: Optional[dict[str, Any]] = None,
 ) -> tuple[list[dict[str, Any]], Optional[str]]:
     """Which of a criterion's examples the BOX LOOP is shown, in order, and
-    — when none — why; each chosen one with its loop side (``box_polarity``,
-    for its caption and record) under ``"polarity"``.
+    — when none — why (``config.REFERENCE_BOX_*_NOTE``); each chosen one with its
+    loop side (``box_polarity``, for its caption and record) under ``"polarity"``.
 
     ``answer`` is the guided criterion's resolved answer (None: a rating). A
     rating's examples by their re-judged polarity; a label yesno's "yes"
@@ -331,21 +367,16 @@ def box_selection(
     reach it).
     """
     sided = [{**e, "polarity": box_polarity(e, answer)} for e in examples]
-    framed = [
-        e for e in sided
-        if e.get("region_source") != "whole_page" and e.get("regions")
-        and e["polarity"] is not None
-    ]
+    regioned = [e for e in sided if e.get("region_source") != "whole_page" and e.get("regions")]
+    if not regioned:
+        return [], REFERENCE_BOX_NO_REGION_NOTE
+    # A label yesno's "no" and a value not found are never shown (box_polarity None): when only
+    # they have regions, the note says so — not that no example has one.
+    framed = [e for e in regioned if e["polarity"] is not None]
     if not framed:
-        return [], (
-            "no example has a region to show the box loop (a whole-page example "
-            "teaches no location)"
-        )
+        return [], REFERENCE_BOX_WRONG_SIDE_NOTE
     if max_images < 2:
-        return [], (
-            f"the model takes {max_images} image(s) per prompt — no room for an "
-            "example beside the candidate"
-        )
+        return [], REFERENCE_BOX_NO_ROOM_NOTE.format(max_images=max_images)
     positive = (
         [e for e in framed if e["polarity"] == "pass"]
         + [e for e in framed if e["polarity"] == "marginal"]
@@ -355,14 +386,8 @@ def box_selection(
     if chosen:
         return chosen, None
     if negative:
-        return [], (
-            f"only a FAIL example has a region, and at {max_images} images per prompt "
-            "the box loop is shown a PASS-side example only"
-        )
-    return [], (
-        "only FAIL examples have regions, and the box loop is shown a FAIL only when "
-        "its reference criterion's hint is presence"
-    )
+        return [], REFERENCE_BOX_FAIL_AT_TWO_NOTE.format(max_images=max_images)
+    return [], REFERENCE_BOX_FAIL_NOT_PRESENCE_NOTE
 
 
 def region_text(
@@ -481,6 +506,13 @@ def _skipped_note(skipped: list[dict[str, Any]]) -> Optional[str]:
         REFERENCE_UNFIT_ITEM.format(**s) for s in skipped))
 
 
+def _matched_rule(matched_by: str, value: str) -> str:
+    """How a criterion matched its examples, as a note says it: ``with key 'k'`` or ``named 'n'``
+    (``config.REFERENCE_MATCHED_BY_KEY`` / ``REFERENCE_MATCHED_BY_NAME``)."""
+    return (REFERENCE_MATCHED_BY_KEY if matched_by == "key"
+            else REFERENCE_MATCHED_BY_NAME).format(value=value)
+
+
 def joined_note(*notes: Optional[str]) -> Optional[str]:
     """The notes that are set, joined by "; " — None when none is."""
     kept = [n for n in notes if n]
@@ -553,11 +585,12 @@ class JobReferences:
             return self._auto_guide(c, entry, options, answer, item)
         examples = [rejudged(e, answer) for e in entry["examples"]]
         skipped = list(entry["skipped"])
-        matched = entry["matched"]
-        rule = (REFERENCE_MATCHED_BY_KEY if entry["matched_by"] == "key"
-                else REFERENCE_MATCHED_BY_NAME).format(value=matched)
-        note = joined_note(None if examples else REFERENCE_NO_EXAMPLE_NOTE.format(rule=rule),
-                           _skipped_note(skipped))
+        # Nothing matched: the no-example note; every match skipped as unfit: the skipped note
+        # alone (it names each — "no reference has one" would be false).
+        note = joined_note(
+            None if examples or skipped else REFERENCE_NO_EXAMPLE_NOTE.format(
+                rule=_matched_rule(entry["matched_by"], entry["matched"])),
+            _skipped_note(skipped))
         return CriterionGuide(c.name, self.mode, options, examples, note=note, answer=answer,
                               skipped=skipped)
 
@@ -646,13 +679,14 @@ class JobReferences:
         record = self._selections.get(item) if item is not None else None
         if record is None:
             return CriterionGuide(c.name, "auto", options, [],
-                                  note="no selection was made for this item", answer=answer)
+                                  note=REFERENCE_AUTO_NO_SELECTION_NOTE, answer=answer)
         if record["status"] == "skipped":
             return CriterionGuide(c.name, "auto", options, [], note=record["reason"],
                                   answer=answer)
         if record["status"] == "failed":
             return CriterionGuide(c.name, "auto", options, [],
-                                  note=f"the selection call failed: {record['error']}",
+                                  note=REFERENCE_AUTO_SELECTION_FAILED_NOTE.format(
+                                      error=record["error"]),
                                   answer=answer)
         by, value = entry["matched_by"], entry["matched"]
         target = value.casefold().strip()
@@ -673,11 +707,11 @@ class JobReferences:
                 "confidence": match["confidence"], "reason": match["reason"]}})
             if len(examples) >= REFERENCE_MAX_PER_CRITERION:
                 break
-        rule = f"with key {value!r}" if by == "key" else repr(value)
-        note = joined_note(None if examples else (
-            f"the selection matched no reference with a usable criterion {rule} at "
-            f"confidence >= {REFERENCE_AUTO_MIN_CONFIDENCE}"
-        ), _skipped_note(skipped))
+        # As the explicit guide: the skipped note alone when every kept match was unfit.
+        note = joined_note(
+            None if examples or skipped else REFERENCE_AUTO_NO_EXAMPLE_NOTE.format(
+                rule=_matched_rule(by, value), min=REFERENCE_AUTO_MIN_CONFIDENCE),
+            _skipped_note(skipped))
         return CriterionGuide(c.name, "auto", options, examples, note=note, answer=answer,
                               skipped=skipped)
 
@@ -831,19 +865,21 @@ class JobReferences:
                 dropped.append(f"{rid}: {exc}")
                 continue
             if crop is None:
-                dropped.append(f"{rid}: its page image ({PAGE_FILE}) is missing or unreadable")
+                dropped.append(f"{rid}: " + REFERENCE_BOX_PAGE_MISSING.format(file=PAGE_FILE))
                 continue
             text = await self.text_of(example) if with_text else None
-            # The caption's verdict is the example's side of the LOOP (box_selection): a
-            # rating's re-judged verdict, a yes / a found value as PASS.
+            # The example's side of the LOOP (box_selection): a rating's re-judged verdict, which
+            # its caption says; a yes / a found value PASS, whose caption says what it shows
+            # instead, with no verdict word (box_answer — decision F8).
             verdict = _BOX_VERDICTS[example["polarity"]]
+            shown = box_answer(example, guide.answer)
             out.ask.append(BoxExample(
                 criterion=example["criterion"], verdict=verdict, image_b64=composite,
-                text=text,
+                text=text, answer=shown,
             ))
             out.crops.append(BoxExample(
                 criterion=example["criterion"], verdict=verdict, image_b64=crop, crop=True,
-                text=text,
+                text=text, answer=shown,
             ))
             record = {
                 "reference_id": rid, "criterion": example["criterion"],
@@ -853,10 +889,8 @@ class JobReferences:
                 record["text"] = text
             out.records.append(record)
         if dropped:
-            out.note = (
-                "no example could be loaded for the box loop — " if not out.ask
-                else "dropped from the box loop, could not be loaded — "
-            ) + "; ".join(dropped)
+            out.note = (REFERENCE_BOX_LOAD_FAILED_NOTE if not out.ask
+                        else REFERENCE_BOX_DROPPED_NOTE).format(dropped="; ".join(dropped))
             logger.warning("references: box examples for '%s': %s", guide.name, out.note)
         return out
 

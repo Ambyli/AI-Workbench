@@ -156,7 +156,7 @@ def test_a_temperature_moves_the_acceptance_of_a_borderline_readout():
     (lambda tmp: _out(tmp / "n.json", [{k: v for k, v in _run(PAGE, CRITERION, mode="fast").items()
                                         if k != "box_mode"}]), "has no box_mode"),
     (lambda tmp: _out(tmp / "g.json", [_run(PAGE, CRITERION, mode="fast", config="all")]),
-     "ran configuration 'all'"),
+     "ran configuration 'all'; the verify fit is measured on unguided readouts .* --configs off"),
 ])
 def test_what_it_refuses_in_a_file(tmp_path, make, fragment):
     with pytest.raises(SystemExit, match=fragment):

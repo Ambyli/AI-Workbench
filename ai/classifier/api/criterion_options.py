@@ -269,6 +269,9 @@ from config import (
     REFERENCE_MAX_PER_REQUEST,
     REFERENCE_OPTIONS_DOC,
     REFERENCE_OPTIONS_INTRO,
+    REFERENCE_REQUIRES_MODEL,
+    SCORE_HI,
+    SCORE_LO,
     TEXT_ANSWER_FIELD_DESCRIPTION,
     TEXT_RATING_AGGREGATE,
     VALUE_AGGREGATE,
@@ -1181,8 +1184,10 @@ def example_verdict(answer: dict[str, Any], expected_answer: dict[str, Any],
     """An example's verdict RE-JUDGED under the pass block of the criterion it guides — the
     RESOLVED ``answer`` it fits (:func:`answer_unfit`) — from its stored ``expected_answer``
     (``expected.answer``), per answer type: a rating's score under ``answer.pass``
-    (``units.judge_rating``), a hits count against ``pass.min`` (``units.judge_hits_llm``), a
-    label in ``pass.labels`` by ``llm.answers.label_key`` (PASS) or not (FAIL) — None when the
+    (``units.judge_rating``), a hits count against ``pass.min`` (``units.judge_hits_llm``) — a
+    CENSORED count ("5 or more", a lower bound) PASS at or above it and None below it (the
+    true count may be on either side: no verdict under that line) —, a label in
+    ``pass.labels`` by ``llm.answers.label_key`` (PASS) or not (FAIL) — None when the
     criterion has no verdict (a choice / levels without ``pass.labels``) —, a value found (PASS)
     or not (FAIL). A rating score that is not a number keeps ``stored`` (the stored verdict). The
     one re-judging rule: every verdict an example SHOWS — a caption, a pairing side, the box
@@ -1194,7 +1199,8 @@ def example_verdict(answer: dict[str, Any], expected_answer: dict[str, Any],
             return stored
         return units.judge_rating(score, units.rating_pass("llm", {"answer": answer}))
     if type_ == "hits":
-        return units.judge_hits_llm(expected_answer["count"], answer["pass"])[1]
+        verdict = units.judge_hits_llm(expected_answer["count"], answer["pass"])[1]
+        return None if verdict == "FAIL" and expected_answer.get("censored") else verdict
     if type_ == "value":
         return units.judge_value(bool(expected_answer.get("found")))[1]
     pass_labels = llm_answers.pass_of(answer)
@@ -1202,6 +1208,21 @@ def example_verdict(answer: dict[str, Any], expected_answer: dict[str, Any],
         return None
     inside = {llm_answers.label_key(label) for label in pass_labels}
     return "PASS" if llm_answers.label_key(expected_answer["label"]) in inside else "FAIL"
+
+
+def rejudged_expected(answer: dict[str, Any], expected: dict[str, Any]) -> dict[str, Any]:
+    """An example's ``expected`` as it is SHOWN to a criterion answering the RESOLVED ``answer``
+    (one it fits): its verdict re-judged (:func:`example_verdict`) and — a hits, label or value
+    answer, whose score only mirrors its verdict — its score derived again from that verdict
+    (``SCORE_HI`` PASS, ``SCORE_LO`` FAIL, null without one), so the pair never contradicts
+    itself; a rating keeps its stored score (its own answer). Idempotent: what the submit's plan
+    (``references.resolve``) and the worker's guide (``analysis.references.rejudged``) both
+    apply."""
+    verdict = example_verdict(answer, expected.get("answer") or {}, expected.get("verdict"))
+    out = {**expected, "verdict": verdict}
+    if answer["type"] != "rating":
+        out["score"] = None if verdict is None else (SCORE_HI if verdict == "PASS" else SCORE_LO)
+    return out
 
 
 def answer_unfit(ours: dict[str, Any], theirs: dict[str, Any]) -> Optional[str]:
@@ -1365,10 +1386,7 @@ def criterion_types() -> dict[str, Any]:
             },
             # Images per prompt is a property of the MODEL now: GET /models
             # max_images_per_prompt / supports.references.
-            "requires_model": "a vision model with max_images_per_prompt >= 2 "
-                              "(3 pairs two examples in one call: a PASS and a FAIL, two "
-                              "different labels, a found and a not-found value) — GET /models; "
-                              "an adaptive criterion's escalation model too",
+            "requires_model": REFERENCE_REQUIRES_MODEL,
             # Which stored examples guide which criterion, and how each answer type combines
             # its guided calls (options.reference.combine; null = the type's default).
             "fits": REFERENCE_FITS,

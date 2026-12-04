@@ -33,17 +33,40 @@ What is pinned:
     score, verdict, confidence) for every rule; a fast rating's mean
     (``llm.confidence.mean_readouts``) is the rating's own mean rule.
   * **End to end** (``analyze_document`` with a hand plan): a fast rating (one contrastive
-    readout, the calibration mark), reasoned hits under ``mean`` (rows, unit, ``references.json``
-    rows), a reasoned yes / no under ``all`` (a yes paired with a no), a debiased fast yes / no
-    (both orders shown the same examples), a verdict-less fast choice (one label's examples in
-    separate calls, mixed), a fast value under ``all``, a hits number path's continuation
-    carrying the prefix, adaptive (a guided readout that stands; a rating and a value that
-    escalate to guided reasoned calls on the escalation model — ``escalation_calls``), a fast
-    criterion whose every guided readout is refused (the unit errors), the mismatch note.
+    readout, the calibration mark; under ``mean`` too), reasoned hits under ``mean`` (rows, unit,
+    the ``references.json`` records ``_record`` writes — kind, a typed ``answer``), a reasoned
+    yes / no under ``all`` (a yes paired with a no), a debiased fast yes / no (both orders shown
+    the same examples) and a plain one (calibrated, marked), a verdict-less fast choice (one
+    label's examples in separate calls, mixed, calibrated), a judged choice and a judged levels
+    in every mode, a fast value under ``all``, a hits number path's continuation carrying the
+    prefix, adaptive (a rating and a hits readout that stand; a rating, a yes / no, a hits count
+    and a value that escalate to guided reasoned calls on the escalation model —
+    ``escalation_calls``, ``kind: "escalation"`` records —, planned for ITS image limit), the
+    REQUEST criterion's pass block flipping every shown verdict (captions, pairing,
+    ``detail.reference.examples``, records), a refused readout beside a good one, guided
+    escalation calls that partly or all fail, every readout refused then escalated (its note), a
+    model that lost its image room since submit, a fast criterion whose every guided readout is
+    refused (the unit errors), the mismatch note.
   * **The box loop** — a yes / no shows its "yes" examples only, a value its found ones (each
-    as a PASS-side example), a rating as before; a guided fast loop end to end.
-  * **auto** — the per-item pick skips an example that does not fit, naming it.
+    as a PASS-side example), a rating as before; a guided fast loop end to end, under pass
+    ["yes"] and under pass ["no"] (the criterion's answer reaches the selection); the note when
+    the examples with regions are all on the side the loop is not shown.
+  * **auto** — the per-item pick skips an example that does not fit, naming it; the catalogue
+    line re-judged under the request criterion (submit, ``references.resolve``).
+  * **resolve** — an explicit ``options.reference.criterion`` naming an example of another label
+    set or value format is the 400.
   * **Introspection** — ``GET /answer-types`` ``allows.references`` yes for every type and kind.
+  * **The review-round-2 decisions** — every guided readout failing: any refusal escalates
+    (adaptive) / is the unit's error (fast) whatever the call order, transport errors alone
+    error the unit (F6); a readout ``mean``'s confidence and reason read off the MIXTURE (F7: a
+    "9" and a "2" at 0.95 mean to a MARGINAL with confidence 0, which adaptive escalates; a
+    count's P(verdict side); a label's sentence over its mixture); a typed box caption says what
+    it shows, no verdict (F8); a censored count below pass.min is unjudged, alone in its call,
+    captioned and catalogued without a verdict (F20); a label caption spells the label as the
+    request does (F23); the ``auto`` pick re-judged, unit and end to end (R1-F12); the
+    catalogue entry's score following its re-judged verdict; a guided hits mean stored as a
+    decimal count the record schema admits (F5); a cv fallback's stored reason without the
+    service's note.
 """
 
 from __future__ import annotations
@@ -55,6 +78,7 @@ import json
 import re
 import typing
 
+import httpx
 import numpy as np
 import pytest
 
@@ -81,7 +105,9 @@ from llm.prompts import (
     build_marks_prompt,
     build_verify_prompt,
 )
-from references.model import composite_name, fit
+from references.model import Reference, composite_name, fit
+from references.render import catalogue_text
+from references.resolve import ReferenceResolutionError, resolve_references
 from references.store import reference_files
 from test_fast_mode import readout_response
 from test_hits_answers import _stream
@@ -130,6 +156,7 @@ CHOICE = {"type": "label", "kind": "choice", "labels": ["utility bill", "permit"
           "pass": {"labels": ["utility bill"]}}
 UNJUDGED = {"type": "label", "kind": "choice", "labels": ["utility bill", "permit", "other"]}
 LEVELS = {"type": "label", "kind": "levels", "levels": ["low", "mid", "high"]}
+JUDGED_LEVELS = {**LEVELS, "pass": {"labels": ["mid", "high"]}}
 VALUE = {"type": "value"}
 NUMBER = {"type": "value", "format": "number"}
 
@@ -235,6 +262,24 @@ def test_hits_never_sums_its_guided_calls():
     with pytest.raises(Exception) as info:
         _c(answer=HITS, reference={"combine": "sum"})
     assert "options.reference.combine" in str(info.value)
+
+
+@pytest.mark.parametrize("mode", [None, "fast", "adaptive"])
+def test_a_hits_up_to_never_combines_its_guided_calls_by_mean(checked_in, mode):
+    """The aggregate's own rule (HITS_UP_TO_MEAN): a readout's "up_to or more" bucket is a lower
+    bound, so a mean of guided calls beside an up_to is refused — in every mode, as a level's is."""
+    options = {"model": SOLO, "answer": {"type": "hits", "pass": {"min": 3}, "up_to": 3}}
+    if mode is not None:
+        options["mode"] = mode
+    with pytest.raises(Exception) as info:
+        _c(**options, reference={"combine": "mean"})
+    assert "options.reference.combine: " + config.HITS_UP_TO_REFERENCE_MEAN.format(
+        name="q", accepts=llm_answers.accepts("hits", None)) in str(info.value)
+    for rule in ("any", "all"):
+        assert _c(**options, reference={"combine": rule}).uses_references()
+    # Without up_to a guided hits mean is accepted; unset combine resolves to any.
+    assert _c(**{**options, "answer": HITS}, reference={"combine": "mean"}).uses_references()
+    assert _c(**options, reference={}).resolved_options()["reference"]["combine"] == "any"
 
 
 def test_combine_null_round_trips_through_the_payload():
@@ -377,6 +422,10 @@ def _typed_examples(kind: str) -> list[ReferenceExample]:
                        "PG&E statement", image="UEFTUw=="),
                    _ex({"type": "label", "kind": "choice", "label": "permit"}, "FAIL", 1, "",
                        image="RkFJTA==")],
+        "levels": [_ex({"type": "label", "kind": "levels", "label": "high"}, "PASS", 10,
+                       "crisp print", image="UEFTUw=="),
+                   _ex({"type": "label", "kind": "levels", "label": "low"}, "FAIL", 1, "",
+                       image="RkFJTA==")],
         "unjudged": [_ex({"type": "label", "kind": "choice", "label": "permit"}, None, None, "",
                          image="UEFTUw=="),
                      _ex({"type": "label", "kind": "choice", "label": "other"}, None, None, "",
@@ -395,7 +444,7 @@ _PAGE = (CAND, "the thing", None, "Total due $5")
 def _guided_call(solo, kind: str, style: str, *, reverse=False) -> tuple[dict, dict]:
     """``(guided prompt, the same prompt unguided)`` for one GUIDED_GOLDEN row."""
     answers = {"rating": None, "hits": HITS, "yesno": YESNO, "choice": CHOICE,
-               "unjudged": UNJUDGED, "value": VALUE}
+               "levels": JUDGED_LEVELS, "unjudged": UNJUDGED, "value": VALUE}
     answer = None if answers[kind] is None else _resolved(answers[kind])
     args = (CAND, "the thing", "presence" if answer is None else None, "Total due $5")
     kwargs = {"document_kind": "pdf", "model": solo, "style": style}
@@ -422,6 +471,9 @@ GUIDED_GOLDEN = [
     ("yesno", "fast", True, "f03d5fd354a30f0dbea10d808857b6f643d6d830d076da166db4837477930b22"),
     ("choice", "reasoned", False, "42ba8856b3835f4a471b81c3f89aa581d6d91703afa9e65fabfe66cd75b4c7a7"),
     ("choice", "fast", False, "d0fcc835694af193a04649bdcdc7ad0eba17be50764bf2a531a9c36933a99547"),
+    # A judged levels (pass.labels mid / high) — pinned in the fix-up of the 7b review.
+    ("levels", "reasoned", False, "c346b31dc1ca3c922ac9e880678d0d2a5aabd1055e59c950c950f802ce095e4d"),
+    ("levels", "fast", False, "a981a3da1523fe86c9d528fae2b1e3d56edfb61797c59f4a6315cfd03105bdb5"),
     ("unjudged", "fast", False, "8b5a3821d59b1fd22aa2aa393ee875a8aece77d0c83abea1820d31a6705eba67"),
     ("value", "reasoned", False, "0df983b0e46e7535604c56c8de5f59cae74b948735ff891008e7ffedab7a7278"),
     ("value", "fast", False, "b37801d4978165dec73056844b029930f6033f97f4f87f47e6a5135f8e4bec1f"),
@@ -588,6 +640,177 @@ def test_rejudged_reads_each_answer_under_the_requests_pass_block():
     assert (got["expected"]["verdict"], got["polarity"]) == ("FAIL", "fail")
 
 
+def test_a_typed_examples_score_follows_its_rejudged_verdict():
+    """A hits, label or value answer's score only mirrors its verdict (10 / 1, null without
+    one), so it is derived again with it — never a stored 10 beside a re-judged FAIL; a rating
+    keeps its stored score. Re-judging twice changes nothing (the submit re-judges, so does the
+    worker)."""
+    def ex(answer, verdict, score):
+        return {"expected": {"answer": answer, "verdict": verdict, "score": score},
+                "polarity": "pass"}
+
+    cases = [
+        (ex({"type": "hits", "count": 3, "censored": False}, "PASS", 10),
+         _resolved({"type": "hits", "pass": {"min": 5}}), ("FAIL", 1)),
+        (ex({"type": "label", "kind": "yesno", "label": "yes"}, "PASS", 10),
+         _resolved({**YESNO, "pass": {"labels": ["no"]}}), ("FAIL", 1)),
+        (ex({"type": "label", "kind": "yesno", "label": "no"}, "FAIL", 1),
+         _resolved({**YESNO, "pass": {"labels": ["no"]}}), ("PASS", 10)),
+        (ex({"type": "label", "kind": "choice", "label": "permit"}, "PASS", 10),
+         _resolved(UNJUDGED), (None, None)),
+        (ex({"type": "label", "kind": "choice", "label": "permit"}, None, None),
+         _resolved({**UNJUDGED, "pass": {"labels": ["permit"]}}), ("PASS", 10)),
+        (ex({"type": "value", "format": "text", "value": "x", "found": True}, "PASS", 10),
+         _resolved(VALUE), ("PASS", 10)),
+        (ex({"type": "rating", "score": 8}, "PASS", 8),
+         _resolved({"type": "rating", "pass": {"min": 9, "marginal_min": 6}}), ("MARGINAL", 8)),
+    ]
+    for example, answer, (verdict, score) in cases:
+        got = rejudged(example, answer)
+        assert (got["expected"]["verdict"], got["expected"]["score"]) == (verdict, score), example
+        assert rejudged(got, answer) == got
+
+
+def test_a_censored_count_below_the_requests_pass_min_has_no_verdict():
+    """F20: a censored count ("5 or more", a lower bound) below the REQUEST criterion's pass.min
+    has no verdict under that line — the true count may be on either side: re-judged verdict
+    null, score null, polarity ``unjudged`` (paired on neither side: a call of its own), its
+    caption "counted 5 or more" with no verdict. At or above pass.min it stays PASS; an exact
+    count below it is FAIL as before."""
+    five_plus = {"expected": {"answer": {"type": "hits", "count": 5, "censored": True},
+                              "verdict": "PASS", "score": 10}, "polarity": "pass"}
+    for pass_min, want in ((6, (None, None, "unjudged")), (5, ("PASS", 10, "pass")),
+                           (3, ("PASS", 10, "pass"))):
+        got = rejudged(five_plus, _resolved({"type": "hits", "pass": {"min": pass_min}}))
+        assert (got["expected"]["verdict"], got["expected"]["score"], got["polarity"]) == want
+    exact = {"expected": {"answer": {"type": "hits", "count": 5, "censored": False},
+                          "verdict": "PASS", "score": 10}, "polarity": "pass"}
+    got = rejudged(exact, _resolved({"type": "hits", "pass": {"min": 6}}))
+    assert (got["expected"]["verdict"], got["polarity"]) == ("FAIL", "fail")
+    # Paired on neither side: each unjudged example rides alone, after the pairs.
+    hits = {"type": "hits", "count": 1, "censored": False}
+    examples = [_plan_example(hits, "PASS", 0), _plan_example(hits, None, 1),
+                _plan_example(hits, "FAIL", 2), _plan_example(hits, None, 3)]
+    assert plan_calls(examples, 3, max_calls=4) == [[0, 2], [1], [3]]
+    assert plan_calls(examples, 2, max_calls=4) == [[0], [1], [2], [3]]
+    # The caption: the count, no verdict word.
+    caption = _ex({"type": "hits", "count": 5, "censored": True}, verdict=None).caption()
+    assert caption == ("REFERENCE EXAMPLE — in this reference 'the thing' counted 5 or more; the "
+                       "coloured box outlines it.")
+
+
+# ===========================================================================
+# Submit time (references.resolve): the catalogue, the explicit plan, its 400s
+# ===========================================================================
+
+
+class _Store:
+    """The reference store, stubbed: ``get`` by id, ``list`` for the auto pool."""
+
+    def __init__(self, *refs: Reference):
+        self.refs = {r.id: r for r in refs}
+
+    async def get(self, ref_id):
+        return self.refs.get(ref_id)
+
+    async def list(self, **_):
+        return list(self.refs.values()), len(self.refs)
+
+
+def _ready(rid: str, **entries) -> Reference:
+    return Reference(id=rid, status="ready", source_kind="document", created_at="",
+                     updated_at="", title="t", record={"page": {}, "criteria": entries})
+
+
+def _request(criteria, references) -> AssessRequest:
+    return AssessRequest.model_validate({"documents": [{"type": "text", "data": "x"}],
+                                         "references": references, "criteria": criteria})
+
+
+def test_the_auto_catalogue_line_and_the_explicit_plan_are_rejudged_at_submit(checked_in):
+    """A stored count 3, recorded PASS under its own pass.min 1: guiding a request criterion with
+    pass.min 5, its ``auto`` catalogue line says FAIL (``references.resolve._expected_for``) and
+    its catalogue entry's score follows that re-judged verdict, and an explicit plan carries it
+    as FAIL — polarity, verdict and score — what the worker's guide shows; under the stored
+    criterion's own pass block both say PASS, as stored."""
+    count = _stored({"type": "hits"}, {"type": "hits", "count": 3, "censored": False},
+                    verdict="PASS", score=10)
+    store = _Store(_ready("r00000000000a", **{"solar panels": count}))
+    for pass_min, verdict, polarity, score in ((5, "FAIL", "fail", 1), (1, "PASS", "pass", 10)):
+        criteria = [{"name": "solar panels", "options": {
+            "answer": {"type": "hits", "pass": {"min": pass_min}}, "reference": {}}}]
+        plan = asyncio.run(resolve_references(_request(criteria, {"auto": True}), store)).plan
+        assert f"'solar panels' counted 3 ({verdict})" in catalogue_text(plan["catalogue"])
+        # The catalogue ENTRY (references.json's `catalogue`) pairs the re-judged verdict with
+        # the score that follows it — never a stored 10 beside a re-judged FAIL.
+        (listed,) = plan["catalogue"][0]["criteria"]
+        assert (listed["verdict"], listed["score"]) == (verdict, score)
+        request = _request(criteria, ["r00000000000a"])
+        plan = asyncio.run(resolve_references(request, store)).plan
+        (example,) = plan["criteria"]["solar panels"]["examples"]
+        assert (example["polarity"], example["expected"]["verdict"],
+                example["expected"]["score"]) == (polarity, verdict, score)
+        (shown,) = JobReferences(plan=plan).guide(request.criteria[0]).examples
+        assert (shown["polarity"], shown["expected"]) == (example["polarity"],
+                                                          example["expected"])
+
+
+def test_the_auto_catalogue_entry_of_a_label_or_a_censored_count_follows_its_rejudged_verdict(
+        checked_in):
+    """The catalogue entry takes the verdict AND the score from the example re-judged under the
+    request criterion it matches and fits (``rejudged_expected``): a stored "yes" (PASS, 10)
+    under pass ["no"] is FAIL, 1; a stored choice label (PASS, 10) guiding a choice without
+    pass.labels has neither; a censored "5 or more" (PASS, 10) under pass.min 6 has neither, and
+    its line says the count with no verdict (F20)."""
+    yes = _stored(YESNO, {"type": "label", "kind": "yesno", "label": "yes"})
+    permit = _stored(CHOICE, {"type": "label", "kind": "choice", "label": "permit"})
+    five = _stored({"type": "hits"}, {"type": "hits", "count": 5, "censored": True})
+    store = _Store(_ready("r00000000000a", **{"has a meter": yes, "doc type": permit,
+                                              "solar panels": five}))
+    criteria = [
+        {"name": "has a meter", "options": {"answer": {**YESNO, "pass": {"labels": ["no"]}},
+                                            "reference": {}}},
+        {"name": "doc type", "score": False, "options": {"answer": UNJUDGED, "reference": {}}},
+        {"name": "solar panels", "options": {"answer": {"type": "hits", "pass": {"min": 6}},
+                                             "reference": {}}},
+    ]
+    plan = asyncio.run(resolve_references(_request(criteria, {"auto": True}), store)).plan
+    listed = {c["name"]: (c["verdict"], c["score"]) for c in plan["catalogue"][0]["criteria"]}
+    assert listed == {"has a meter": ("FAIL", 1), "doc type": (None, None),
+                      "solar panels": (None, None)}
+    text = catalogue_text(plan["catalogue"])
+    assert "'has a meter' was 'yes' (FAIL)" in text and "'doc type' was 'permit';" in text
+    assert text.endswith("'solar panels' counted 5 or more")
+    # Without a matching request criterion the stored answer is shown as stored.
+    assert asyncio.run(resolve_references(_request(criteria[:1], {"auto": True}), store)).plan[
+        "catalogue"][0]["criteria"][1] == {"name": "doc type", "answer": permit["expected"]["answer"],
+                                           "verdict": "PASS", "score": 10}
+
+
+def test_an_explicit_criterion_of_another_label_set_or_value_format_is_a_400(checked_in):
+    """options.reference.criterion naming a usable example that does not fit is the 400 for every
+    reason fit gives — another label set, another value format — not only another type."""
+    choice = _stored(CHOICE, {"type": "label", "kind": "choice", "label": "permit"})
+    text = _stored(VALUE, {"type": "value", "format": "text", "value": "x", "found": True})
+    store = _Store(_ready("r00000000000a", **{"doc type": choice, "account": text}))
+    lease = {"type": "label", "kind": "choice", "labels": ["utility bill", "lease", "other"],
+             "pass": {"labels": ["lease"]}}
+    for answer, name, why in (
+        (lease, "doc type", config.REFERENCE_UNFIT_LABELS.format(theirs="'permit'",
+                                                                 ours="'lease'")),
+        (NUMBER, "account", config.REFERENCE_UNFIT_TYPE.format(theirs="a text value",
+                                                               ours="a number value")),
+    ):
+        request = _request([{"name": "q", "options": {"answer": answer,
+                                                      "reference": {"criterion": name}}}],
+                           ["r00000000000a"])
+        with pytest.raises(ReferenceResolutionError) as info:
+            asyncio.run(resolve_references(request, store))
+        assert info.value.status == 400
+        assert info.value.detail == config.REFERENCE_CRITERION_UNFIT.format(
+            name="q", value=name, reference_id="r00000000000a", criterion=name, why=why)
+
+
 # ===========================================================================
 # Combine = the level formula
 # ===========================================================================
@@ -652,7 +875,7 @@ def test_a_value_combines_by_its_first_found_or_not_found_call(rule):
     assert combined["detail"]["value"] == ("0042" if rule == "any" else None)
 
 
-def test_a_verdictless_choice_means_and_a_levels_keeps_its_order():
+def test_a_verdictless_choice_means_exactly_as_an_aggregate_level():
     unjudged = _c(score=False, answer=UNJUDGED)
     answer = unjudged.resolved_answer()
     labels = [item["label"] for item in llm_answers.labels_of(answer)]
@@ -662,11 +885,40 @@ def test_a_verdictless_choice_means_and_a_levels_keeps_its_order():
     combined, call = llm_eval._combine_typed(list(enumerate(members)), "mean", answer, False)
     level = _level(unjudged, "mean", members)
     assert call is None and combined["unit"] == level.unit
+    assert combined["detail"] == level.detail["answer"]
+    assert (combined["score"], combined["verdict"], combined["confidence"]) == (
+        level.score, level.verdict, level.confidence)
     assert (combined["score"], combined["verdict"]) == (None, None)
     assert combined["detail"]["label"] == "permit" and combined["unit"].rule == "mean"
 
 
-def test_a_fast_rating_mean_is_the_ratings_mean_rule():
+@pytest.mark.parametrize("rule", ["any", "all", "mean"])
+def test_a_verdictless_levels_keeps_its_order_exactly_as_an_aggregate_level(rule):
+    """Levels are ordered: without pass.labels a levels answer still takes any (the highest
+    level) / all (the lowest) / mean — the aggregate level's own formula over the same units."""
+    levels = _c(score=False, answer=LEVELS)
+    answer = levels.resolved_answer()
+    labels = [item["label"] for item in llm_answers.labels_of(answer)]
+    members = [_stated(answer, {"answer": labels[i], "confidence": conf, "reason": labels[i]},
+                       False)
+               for i, conf in ((1, 70), (2, 90), (0, 60))]
+    combined, call = llm_eval._combine_typed(list(enumerate(members)), rule, answer, False)
+    level = _level(levels, rule, members)
+    assert combined["unit"] == level.unit
+    assert combined["detail"] == level.detail["answer"]
+    assert (combined["score"], combined["verdict"], combined["confidence"]) == (
+        level.score, level.verdict, level.confidence)
+    assert (combined["score"], combined["verdict"]) == (None, None)
+    if rule != "mean":
+        assert combined["detail"]["label"] == {"any": "high", "all": "low"}[rule]
+        assert call == {"any": 1, "all": 2}[rule]
+
+
+def test_a_fast_rating_mean_is_the_ratings_mean_rule_read_off_the_mixture():
+    """F7: the VERDICT is the rating's own mean rule (the exact mean of the scores, under the
+    criterion's bands); the CONFIDENCE and the REASON are the mixture's — each score's
+    probability averaged across the readouts —, never one readout's: the confidence the
+    mixture's mass on the mean's band, the reason the readout sentence over the mixture."""
     from test_fast_mode import _readout
 
     block = config.DEFAULT_RATING_PASS
@@ -675,10 +927,29 @@ def test_a_fast_rating_mean_is_the_ratings_mean_rule():
     mean = llm_confidence.mean_readouts(rated, block)
     assert mean["unit"].point == (units.Unit(type="rating", point=0).point + 10 + 5) / 2
     assert mean["score"] == 7.5 and mean["verdict"] == "PASS"
-    assert mean["confidence"] == round((rated[0]["confidence"] + rated[1]["confidence"]) / 2)
-    assert mean["reason"] == rated[0]["reason"]                         # the first on a tie
+    # The mixture: 10 0.45, 9 0.05 (PASS 0.5) and 5 0.4, 4 0.1 (MARGINAL 0.5).
+    assert mean["confidence"] == 50
+    assert mean["reason"] == config.FAST_REASON.format(PASS=0.5, MARGINAL=0.5, FAIL=0.0)
+    assert mean["block"]["verdict_probability"] == pytest.approx(0.5, abs=1e-4)
     assert mean["block"]["headline"] == "readout" and mean["block"]["calibrated"] is None
     assert mean["block"]["distribution"]["10"] == pytest.approx(0.45, abs=1e-4)
+
+
+def test_two_sure_readouts_that_disagree_mean_to_a_marginal_with_no_confidence():
+    """F7, the user's example: a guided fast-rating mean of a "9 at 0.95" and a "2 at 0.95"
+    readout is MARGINAL (the mean 5.5) with confidence ~0 — the mixture puts nothing in the
+    MARGINAL band —, where the readouts' own confidences (95 each) would have said sure."""
+    from test_fast_mode import _readout
+
+    block = config.DEFAULT_RATING_PASS
+    nine, two = (llm_confidence.rate_readout(_readout(top), block)
+                 for top in ({"8": 0.95, "9": 0.05}, {"1": 0.95, "0": 0.05}))
+    assert (nine["score"], nine["confidence"], two["score"], two["confidence"]) == (9, 100, 2, 100)
+    mean = llm_confidence.mean_readouts([nine, two], block)
+    assert (mean["score"], mean["verdict"], mean["confidence"]) == (5.5, "MARGINAL", 0)
+    assert mean["reason"] == config.FAST_REASON.format(PASS=0.5, MARGINAL=0.0, FAIL=0.5)
+    assert mean["reason"] not in (nine["reason"], two["reason"])
+    assert mean["block"]["verdict_probability"] == 0.0
 
 
 # ===========================================================================
@@ -814,7 +1085,22 @@ def test_a_guided_fast_rating_reads_out_once_per_pair_and_is_marked(e2e, monkeyp
     assert result["references"]["calls"] == 1
 
 
-def test_guided_reasoned_hits_combine_by_mean_with_typed_rows(e2e, monkeypatch):
+@pytest.fixture
+def recorded(monkeypatch):
+    """Every call record a unit hands ``references.json`` (``JobReferences.record_calls`` — what
+    ``llm_eval._record`` writes), in order."""
+    calls: list[dict] = []
+    original = JobReferences.record_calls
+
+    def record(self, name, item, rows):
+        calls.extend(rows)
+        original(self, name, item, rows)
+
+    monkeypatch.setattr(JobReferences, "record_calls", record)
+    return calls
+
+
+def test_guided_reasoned_hits_combine_by_mean_with_typed_rows(e2e, recorded, monkeypatch):
     c = _c("solar panels", model=SOLO, answer=HITS, reference={"combine": "mean"})
     ex = [_example("r00000000000a", "solar panels", {"type": "hits", "count": 3, "censored": False},
                    "PASS", score=10, value=80),
@@ -847,6 +1133,15 @@ def test_guided_reasoned_hits_combine_by_mean_with_typed_rows(e2e, monkeypatch):
     assert sorted(row["answer"]["count"] for row in reference["calls"]) == [1, 4]
     assert sorted(r["label"] for r in e2e.rows) == ["answer/solar panels/ref0",
                                                     "answer/solar panels/ref1"]
+    # references.json: one `scoring` record per call, its examples and the call's typed answer.
+    assert [r["kind"] for r in recorded] == ["scoring", "scoring"]
+    by_call = {r["call"]: r for r in recorded}
+    assert [e["reference_id"] for e in by_call[0]["examples"]] == ["r00000000000a", "r00000000000b"]
+    assert [e["polarity"] for e in by_call[0]["examples"]] == ["pass", "fail"]
+    assert [e["reference_id"] for e in by_call[1]["examples"]] == ["r00000000000c"]
+    assert sorted(r["answer"]["count"] for r in recorded) == [1, 4]
+    assert all(r["error"] is None and r["score"] == row["score"]
+               for r, row in zip(sorted(recorded, key=lambda r: r["call"]), reference["calls"]))
 
 
 def test_a_guided_debiased_yesno_shows_both_orders_the_same_examples(e2e, monkeypatch):
@@ -901,8 +1196,10 @@ def test_a_guided_verdictless_choice_mixes_its_calls(e2e, monkeypatch):
     mixed = sum(row["unit"]["distribution"]["other"] for row in rows) / len(rows)
     assert entry["detail"]["unit"]["distribution"]["other"] == pytest.approx(mixed, abs=1e-3)
     assert entry["detail"]["answer"]["label"] == "other" and mixed > 0.5
-    assert entry["detail"]["reference"]["calibration"] == (
-        config.REFERENCE_CALIBRATION_UNGUIDED if entry["detail"]["answer"]["calibrated"] else None)
+    # A: qwen3.8-solo's fast.calibration.label.choice (fitted on unguided readouts) rated both
+    # readouts before they mixed — calibrated, and marked so.
+    assert entry["detail"]["answer"]["calibrated"] is True
+    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
 
 
 def test_a_guided_fast_value_under_all_keeps_the_first_not_found(e2e, monkeypatch):
@@ -1086,12 +1383,686 @@ def test_the_examples_that_do_not_fit_are_named_in_the_note(e2e, monkeypatch):
     entry = _entry(_run([c], _plan(c, [yes], skipped)))
     assert entry["detail"]["reference"]["note"] == config.REFERENCE_UNFIT_NOTE.format(
         n=1, items=config.REFERENCE_UNFIT_ITEM.format(**skipped[0]))
-    # No example at all: the same note after "no listed reference has …".
+    # No example at all, every match skipped: that note alone — never "no listed reference has
+    # a usable criterion named 'q'", which the note then contradicts by naming one.
     entry = _entry(_run([c], _plan(c, [], skipped)))
     reference = entry["detail"]["reference"]
     assert reference["applied"] is False and reference["calibration"] is None
-    assert reference["note"].startswith(config.REFERENCE_NO_EXAMPLE_NOTE.format(
-        rule=config.REFERENCE_MATCHED_BY_NAME.format(value="q")) + "; skipped 1 example(s)")
+    assert reference["note"] == config.REFERENCE_UNFIT_NOTE.format(
+        n=1, items=config.REFERENCE_UNFIT_ITEM.format(**skipped[0]))
+    # Nothing matched at all: the no-example note.
+    entry = _entry(_run([c], _plan(c, [])))
+    assert entry["detail"]["reference"]["note"] == config.REFERENCE_NO_EXAMPLE_NOTE.format(
+        rule=config.REFERENCE_MATCHED_BY_NAME.format(value="q"))
+
+
+def _texts(prompt: dict) -> list[str]:
+    return [p["text"] for p in prompt["messages"][1]["content"] if p.get("type") == "text"]
+
+
+def test_the_request_pass_block_flips_what_every_guided_call_shows(e2e, recorded, monkeypatch):
+    """Decision 4 through the pipeline: a plan example carries its STORED verdict (recorded under
+    its reference criterion's own pass block) and the guide re-judges it under the REQUEST
+    criterion's — the caption, the pairing side, ``detail.reference.examples`` and the
+    ``references.json`` records all read the re-judged one (a typed score with it)."""
+    # Hits under pass.min 5: a stored count 3 recorded PASS is FAIL; 6 stays PASS.
+    c = _c("solar panels", model=SOLO, answer={"type": "hits", "pass": {"min": 5}}, reference={})
+    three, three_b64 = _example("r00000000000a", "solar panels",
+                                {"type": "hits", "count": 3, "censored": False}, "PASS", score=10,
+                                value=80)
+    six, six_b64 = _example("r00000000000b", "solar panels",
+                            {"type": "hits", "count": 6, "censored": False}, "PASS", score=10,
+                            value=60)
+    model = _Model(lambda prompt, _: _json({"count": 6, "confidence": 80, "reason": "six"}))
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [three, six])), "solar panels")
+    assert entry["status"] == "ok", entry["error"]
+    (prompt,) = [p for _, p in model.calls]
+    # One contrastive call: the PASS side (6) first, then the re-judged FAIL (3).
+    assert _user_images(prompt)[:2] == [six_b64, three_b64]
+    assert "counted 6 (PASS)" in _texts(prompt)[0] and "counted 3 (FAIL)" in _texts(prompt)[1]
+    assert [(e["polarity"], e["expected"]["verdict"], e["expected"]["score"])
+            for e in entry["detail"]["reference"]["examples"]] == [("fail", "FAIL", 1),
+                                                                   ("pass", "PASS", 10)]
+    assert [[e["polarity"] for e in r["examples"]] for r in recorded] == [["pass", "fail"]]
+
+    # A yes / no under pass ["no"]: the stored yes (PASS) is FAIL, the stored no (FAIL) PASS.
+    recorded.clear()
+    c = _c(model=SOLO, answer={**YESNO, "pass": {"labels": ["no"]}}, reference={})
+    yes, yes_b64 = _example("r00000000000c", "q", {"type": "label", "kind": "yesno", "label": "yes"},
+                            "PASS", score=10, value=80)
+    no, no_b64 = _example("r00000000000d", "q", {"type": "label", "kind": "yesno", "label": "no"},
+                          "FAIL", score=1, value=60)
+    model = _Model(lambda prompt, _: _json({"answer": "no", "confidence": 80, "reason": "none"}))
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [yes, no])))
+    assert entry["status"] == "ok" and entry["verdict"] == "PASS"
+    (prompt,) = [p for _, p in model.calls]
+    assert _user_images(prompt)[:2] == [yes_b64, no_b64]           # two different labels
+    assert "was 'yes' (FAIL)" in _texts(prompt)[0] and "was 'no' (PASS)" in _texts(prompt)[1]
+    assert [(e["polarity"], e["expected"]["verdict"], e["expected"]["score"])
+            for e in entry["detail"]["reference"]["examples"]] == [("fail", "FAIL", 1),
+                                                                   ("pass", "PASS", 10)]
+    assert [[e["polarity"] for e in r["examples"]] for r in recorded] == [["fail", "pass"]]
+
+    # A rating under min 9: a stored 8 (PASS) is MARGINAL — on the PASS side, captioned so.
+    c = _c("has a house", model=SOLO, hint="presence",
+           answer={"type": "rating", "pass": {"min": 9, "marginal_min": 6}}, reference={})
+    good, good_b64 = _example("r00000000000e", "has a house", {"type": "rating", "score": 8},
+                              "PASS", score=8, value=80)
+    bad, bad_b64 = _example("r00000000000f", "has a house", {"type": "rating", "score": 2},
+                            "FAIL", score=2, value=60)
+    model = _Model(lambda prompt, _: _json({"score": 9, "verdict": "PASS", "confidence": 90,
+                                            "reason": "a house"}))
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [bad, good])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    (prompt,) = [p for _, p in model.calls]
+    assert _user_images(prompt)[:2] == [good_b64, bad_b64]
+    assert "was MARGINAL (8) — a borderline case" in _texts(prompt)[0]
+    assert [(e["polarity"], e["expected"]["verdict"], e["expected"]["score"])
+            for e in entry["detail"]["reference"]["examples"]] == [("fail", "FAIL", 2),
+                                                                   ("marginal", "MARGINAL", 8)]
+
+
+def test_a_refused_guided_readout_beside_a_good_one_is_left_out_and_noted(e2e, recorded,
+                                                                         monkeypatch):
+    """A fast yes / no's two readout groups ([yes, no], [yes]): the second readout is refused —
+    the survivor alone is the answer, its row and record carry no error, the refused one's
+    carry it, and the note counts it (the unit does not fail)."""
+    c = _c(model=SOLO, mode="fast", answer=YESNO, reference={})
+    ex = [_example("r00000000000a", "q", {"type": "label", "kind": "yesno", "label": "yes"},
+                   "PASS", value=80),
+          _example("r00000000000b", "q", {"type": "label", "kind": "yesno", "label": "no"},
+                   "FAIL", value=60),
+          _example("r00000000000c", "q", {"type": "label", "kind": "yesno", "label": "yes"},
+                   "PASS", value=40)]
+
+    def answer(prompt, _):
+        if _user_images(prompt)[0] == ex[2][1]:
+            return readout_response({"I": 0.6, "The": 0.4})                     # refused
+        symbols = _symbols(prompt)
+        return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["answer"]["label"] == "yes" and entry["verdict"] == "PASS"
+    reference = entry["detail"]["reference"]
+    rows = sorted(reference["calls"], key=lambda r: r["call"])
+    assert [row["error"] is not None for row in rows] == [False, True]
+    assert (rows[1]["answer"], rows[1]["unit"], rows[1]["chosen"]) == (None, None, False)
+    assert rows[0]["chosen"] is True and rows[1]["error"].startswith("readout incomplete")
+    assert reference["note"] == config.REFERENCE_CALLS_FAILED_NOTE.format(failed=1, calls=2)
+    records = sorted(recorded, key=lambda r: r["call"])
+    assert [(r["kind"], r["error"] is not None) for r in records] == [("scoring", False),
+                                                                     ("scoring", True)]
+    assert records[0]["answer"]["label"] == "yes" and records[1]["answer"] is None
+
+
+def _house_examples(*scores: tuple[int, str]) -> list[tuple[dict, str]]:
+    """Rating examples of 'has a house', one reference each: ``(score, verdict)``."""
+    return [_example(f"r00000000000{'abcdef'[i]}", "has a house", {"type": "rating", "score": s},
+                     verdict, score=s, value=90 - 15 * i)
+            for i, (s, verdict) in enumerate(scores)]
+
+
+def test_guided_escalation_calls_that_partly_or_all_fail(e2e, recorded, monkeypatch):
+    """An adaptive rating's guided escalation ([PASS, FAIL], [PASS] on muse-glimmer): one call
+    failing leaves the other's answer, its row and record carrying the error, the note counting
+    it; every call failing keeps the complete readout (``escalated: false``) — the rows and the
+    note still say what failed."""
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", reference={})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
+    failing: set[str] = {ex[2][1]}
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            return readout_response({"9": 0.4, "5": 0.3, "1": 0.3})         # unsure: escalates
+        if _user_images(prompt)[0] in failing:
+            return httpx.ConnectError("down")
+        return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["mode"] == "reasoned" and entry["score"] == 8
+    reference = entry["detail"]["reference"]
+    rows = sorted(reference["escalation_calls"], key=lambda r: r["call"])
+    assert [row["examples"] for row in rows] == [[0, 1], [2]]
+    assert [row["error"] is not None for row in rows] == [False, True] and "down" in rows[1]["error"]
+    assert reference["note"] == config.REFERENCE_ESCALATION_CALLS_FAILED_NOTE.format(
+        failed=1, calls=2)
+    assert [r["kind"] for r in recorded] == ["scoring"] * 2 + ["escalation"] * 2
+    assert sorted(r["error"] is not None for r in recorded if r["kind"] == "escalation") == [
+        False, True]
+
+    # Every escalation call fails: the complete readout stands, the failure said three ways.
+    recorded.clear()
+    failing.update({ex[0][1]})
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["mode"] == "fast" and entry["detail"]["model"] == SOLO
+    escalation = entry["detail"]["escalation"]
+    assert escalation["escalated"] is False and "down" in escalation["error"]
+    reference = entry["detail"]["reference"]
+    assert all(row["error"] for row in reference["escalation_calls"])
+    assert reference["note"] == config.REFERENCE_ESCALATION_CALLS_FAILED_NOTE.format(
+        failed=2, calls=2)
+    assert [r["kind"] for r in recorded] == ["scoring"] * 2 + ["escalation"] * 2
+
+
+def test_an_adaptive_unit_that_escalated_says_its_readouts_failed(e2e, monkeypatch):
+    """Every guided readout refused: the unit escalates and its note says the READOUTS failed
+    and it escalated — never that the answer "combines the rest" (nothing survived; the answer
+    is the escalation's). One refused, the other unsure: the same note. One refused, the other
+    sure: the readout stands, combining the rest."""
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", escalate_below=50,
+           reference={})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
+    refused = {"I": 0.6, "The": 0.4}
+    readouts: dict[str, dict] = {}
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            return readout_response(readouts[_user_images(prompt)[0]])
+        return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    for first, second, mode, note in [
+        (refused, refused, "reasoned", config.REFERENCE_READOUTS_FAILED_ESCALATED_NOTE.format(
+            failed=2, calls=2)),
+        (refused, {"9": 0.4, "5": 0.3, "1": 0.3}, "reasoned",
+         config.REFERENCE_READOUTS_FAILED_ESCALATED_NOTE.format(failed=1, calls=2)),
+        (refused, {"9": 0.97, "8": 0.03}, "fast",
+         config.REFERENCE_CALLS_FAILED_NOTE.format(failed=1, calls=2)),
+    ]:
+        readouts.update({ex[0][1]: first, ex[2][1]: second})
+        entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+        assert entry["status"] == "ok", entry["error"]
+        assert entry["detail"]["mode"] == mode
+        assert entry["detail"]["reference"]["note"] == note
+
+
+def test_a_model_that_lost_its_image_room_since_submit(e2e, checked_in, monkeypatch):
+    """The registry changed after submit (an entry's max_images_per_prompt now under 2): no
+    guided call can be planned. Fast: the unit errors, naming the model (never "exceptions must
+    derive from BaseException"); adaptive whose ESCALATION model lost it: the complete readout
+    stands with the reason in ``escalation.error``."""
+    ex = _house_examples((9, "PASS"), (1, "FAIL"))
+    model = _Model(lambda prompt, model_id: readout_response({"9": 0.4, "5": 0.3, "1": 0.3}))
+    monkeypatch.setattr(llm_client, "_send", model)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(checked_in.get(SOLO), "max_images_per_prompt", 1)
+        c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={})
+        entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "error" and model.calls == []
+    assert entry["error"] == config.REFERENCE_NO_ROOM_AT_RUN.format(model=SOLO, images=1)
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(checked_in.get(MUSE), "max_images_per_prompt", 1)
+        c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", reference={})
+        entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["mode"] == "fast" and {m for m, _ in model.calls} == {SOLO}
+    assert entry["detail"]["escalation"]["escalated"] is False
+    assert entry["detail"]["escalation"]["error"] == config.REFERENCE_NO_ROOM_AT_RUN.format(
+        model=MUSE, images=1)
+
+
+def test_a_guided_fast_rating_mean_of_calibrated_readouts_is_marked(e2e, monkeypatch):
+    """A: a fast rating under ``mean`` whose every readout went through qwen3.8-solo's
+    fast.calibration.rating (fitted on unguided readouts) — headline ``calibrated``, the mark
+    ``unguided`` (``llm.confidence.mean_readouts``' calibrated branch)."""
+    c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={"combine": "mean"})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
+    tops = {ex[0][1]: {"9": 0.9, "8": 0.1}, ex[2][1]: {"7": 0.8, "8": 0.2}}
+    monkeypatch.setattr(llm_client, "_send", _Model(
+        lambda prompt, _: readout_response(tops[_user_images(prompt)[0]])))
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    reference = entry["detail"]["reference"]
+    assert reference["combine"] == "mean" and len(reference["calls"]) == 2
+    assert entry["detail"]["confidence"]["headline"] == "calibrated"
+    assert entry["detail"]["confidence"]["calibrated"] == entry["confidence"]
+    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+
+
+def test_a_guided_fast_yesno_readout_is_calibrated_and_marked(e2e, monkeypatch):
+    """A for a label: a plain (not debiased) fast yes / no readout goes through qwen3.8-solo's
+    fast.calibration.label.yesno — ``detail.answer.calibrated`` true, the mark ``unguided``."""
+    c = _c(model=SOLO, mode="fast", answer=YESNO, reference={})
+    yes, _ = _example("r00000000000a", "q", {"type": "label", "kind": "yesno", "label": "yes"},
+                      "PASS", value=80)
+
+    def answer(prompt, _):
+        symbols = _symbols(prompt)
+        return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    entry = _entry(_run([c], _plan(c, [yes])))
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["answer"]["calibrated"] is True
+    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+
+
+@pytest.mark.parametrize("kind", ["choice", "levels"])
+@pytest.mark.parametrize("mode", ["reasoned", "fast", "adaptive"])
+def test_a_guided_judged_choice_or_levels_in_every_mode(e2e, monkeypatch, kind, mode):
+    """A judged choice / levels (pass.labels): its PASS and FAIL examples — two different labels
+    — in one contrastive call, the label answered, the unit tagged with the combine."""
+    answer = CHOICE if kind == "choice" else JUDGED_LEVELS
+    passing, failing = ("utility bill", "permit") if kind == "choice" else ("high", "low")
+    options = {"model": SOLO, "answer": answer, "reference": {}}
+    if mode != "reasoned":
+        options["mode"] = mode
+    c = _c(**options)
+    good, good_b64 = _example("r00000000000a", "q", {"type": "label", "kind": kind,
+                                                     "label": passing}, "PASS", score=10, value=80)
+    bad, bad_b64 = _example("r00000000000b", "q", {"type": "label", "kind": kind,
+                                                   "label": failing}, "FAIL", score=1, value=60)
+
+    def reply(prompt, _):
+        symbols = _symbols(prompt)
+        if symbols:                                                       # a readout
+            return readout_response({symbols[passing]: 0.97, symbols[failing]: 0.03})
+        return _json({"answer": passing, "confidence": 90, "reason": "it is"})
+
+    model = _Model(reply)
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [good, bad])))
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["answer"]["label"] == passing and entry["verdict"] == "PASS"
+    (prompt,) = [p for _, p in model.calls]
+    assert _user_images(prompt)[:2] == [good_b64, bad_b64] and len(_user_images(prompt)) == 3
+    assert f"was '{passing}' (PASS)" in _texts(prompt)[0]
+    assert f"was '{failing}' (FAIL)" in _texts(prompt)[1]
+    label = {"reasoned": "answer/q/ref0"}.get(mode, "fast/q/ref0")
+    assert [r["label"] for r in e2e.rows] == [label]
+    reference = entry["detail"]["reference"]
+    assert reference["applied"] is True and entry["detail"]["unit"]["rule"] == "any"
+    if mode == "adaptive":
+        assert entry["detail"]["mode"] == "fast"
+        assert entry["detail"]["escalation"]["escalated"] is False
+
+
+def test_a_guided_adaptive_yesno_escalates_to_a_guided_reasoned_call(e2e, recorded, monkeypatch):
+    c = _c(model=SOLO, mode="adaptive", answer=YESNO, reference={})
+    yes, yes_b64 = _example("r00000000000a", "q", {"type": "label", "kind": "yesno", "label": "yes"},
+                            "PASS", value=80)
+    no, no_b64 = _example("r00000000000b", "q", {"type": "label", "kind": "yesno", "label": "no"},
+                          "FAIL", value=60)
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            symbols = _symbols(prompt)
+            return readout_response({symbols["yes"]: 0.55, symbols["no"]: 0.45})   # unsure
+        return _json({"answer": "yes", "confidence": 85, "reason": "a meter"})
+
+    model = _Model(answer)
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [yes, no])))
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["mode"] == "reasoned" and entry["detail"]["model"] == MUSE
+    assert entry["detail"]["answer"]["label"] == "yes" and entry["verdict"] == "PASS"
+    readout, escalation = [p for _, p in model.calls]
+    assert _user_images(readout)[:2] == _user_images(escalation)[:2] == [yes_b64, no_b64]
+    assert [r["label"] for r in e2e.rows] == ["fast/q/ref0", "escalate_answer/q/ref0"]
+    (row,) = entry["detail"]["reference"]["escalation_calls"]
+    assert row["examples"] == [0, 1] and row["answer"]["label"] == "yes"
+    assert row["unit"]["type"] == "label"
+    assert [r["kind"] for r in recorded] == ["scoring", "escalation"]
+    assert recorded[1]["answer"]["label"] == "yes"
+
+
+def test_a_guided_adaptive_hits_count_escalates(e2e, monkeypatch):
+    c = _c(model=SOLO, mode="adaptive", answer=HITS, reference={})
+    three, three_b64 = _example("r00000000000a", "q", {"type": "hits", "count": 3,
+                                                       "censored": False}, "PASS", value=80)
+    none, none_b64 = _example("r00000000000b", "q", {"type": "hits", "count": 0,
+                                                     "censored": False}, "FAIL", value=60)
+
+    def answer(prompt, model_id):
+        if model_id == MUSE:
+            return _json({"count": 3, "confidence": 85, "reason": "three panels"})
+        if prompt["messages"][-1]["role"] == "assistant":             # a continuation readout
+            return _stream([(END, 1.0)])
+        return _stream([("3", 0.5), ("1", 0.5)], [(END, 1.0)])        # P(count >= 2) 0.5
+
+    model = _Model(answer)
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [three, none])))
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["mode"] == "reasoned" and entry["detail"]["model"] == MUSE
+    assert entry["detail"]["answer"]["count"] == 3 and entry["verdict"] == "PASS"
+    escalation = [p for m, p in model.calls if m == MUSE]
+    assert len(escalation) == 1 and _user_images(escalation[0])[:2] == [three_b64, none_b64]
+    (row,) = entry["detail"]["reference"]["escalation_calls"]
+    assert row["examples"] == [0, 1] and row["answer"]["count"] == 3
+
+
+def test_a_guided_adaptive_rating_readout_that_stands(e2e, monkeypatch):
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", escalate_below=50,
+           reference={})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"))
+    model = _Model(lambda prompt, _: readout_response({"9": 0.97, "8": 0.03}))
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["mode"] == "fast" and entry["detail"]["model"] == SOLO
+    assert entry["detail"]["escalation"]["escalated"] is False
+    assert {m for m, _ in model.calls} == {SOLO} and len(model.calls) == 1
+    reference = entry["detail"]["reference"]
+    assert reference["applied"] is True and "escalation_calls" not in reference
+    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+
+
+def test_a_guided_escalation_is_planned_for_the_escalation_models_image_limit(e2e, checked_in,
+                                                                               monkeypatch):
+    """C: the escalation's calls are planned for ITS max_images_per_prompt — muse-glimmer at 2
+    takes one example per call, while the readout on qwen3.8-solo (3) paired them."""
+    monkeypatch.setattr(checked_in.get(MUSE), "max_images_per_prompt", 2)
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", reference={})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"))
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            return readout_response({"9": 0.4, "5": 0.3, "1": 0.3})         # unsure: escalates
+        return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
+
+    model = _Model(answer)
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    readouts = [p for m, p in model.calls if m == SOLO]
+    escalations = [p for m, p in model.calls if m == MUSE]
+    assert [len(_user_images(p)) for p in readouts] == [3]
+    assert sorted(len(_user_images(p)) for p in escalations) == [2, 2]
+    reference = entry["detail"]["reference"]
+    assert sorted(row["examples"] for row in reference["escalation_calls"]) == [[0], [1]]
+    assert [row["images"] for row in reference["calls"]] == [3]
+
+
+def test_a_guided_adaptive_unit_escalates_on_any_refusal_whatever_the_call_order(e2e,
+                                                                                monkeypatch):
+    """F6: every guided readout failed. When ANY of them was refused (ReadoutIncomplete /
+    ReadoutCapped) the unit escalates — adaptive's trigger — whatever the call order (a transport
+    error first, then a refusal, included); only when EVERY failure is a transport error does the
+    unit error, as an unguided adaptive readout's does."""
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence", reference={})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))       # calls [0, 1] and [2]
+    refused = {"I": 0.6, "The": 0.4}
+    down = httpx.ConnectError("the readout server is down")
+    readouts: dict[str, object] = {}
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            got = readouts[_user_images(prompt)[0]]
+            return got if isinstance(got, BaseException) else readout_response(got)
+        return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    for first, second in ((down, refused), (refused, down)):
+        readouts.update({ex[0][1]: first, ex[2][1]: second})
+        entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+        assert entry["status"] == "ok", entry["error"]
+        assert entry["detail"]["mode"] == "reasoned" and entry["detail"]["model"] == MUSE
+        escalation = entry["detail"]["escalation"]
+        assert escalation["escalated"] is True and escalation["signal"] is None
+        assert escalation["why"].startswith("readout incomplete")
+        assert entry["detail"]["reference"]["note"] == (
+            config.REFERENCE_READOUTS_FAILED_ESCALATED_NOTE.format(failed=2, calls=2))
+    readouts.update({ex[0][1]: down, ex[2][1]: down})
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "error" and "the readout server is down" in entry["error"]
+
+
+def test_a_fast_unit_whose_guided_readouts_all_fail_names_the_refusal_in_either_order(
+        e2e, monkeypatch):
+    """F6 in fast mode: the unit's error is the first REFUSAL's (with FAST_UNIT_ERROR_FIX) when
+    any readout was refused, the same whatever the call order."""
+    c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
+    refused = {"I": 0.6, "The": 0.4}
+    down = httpx.ConnectError("the readout server is down")
+    readouts: dict[str, object] = {}
+
+    def answer(prompt, _):
+        got = readouts[_user_images(prompt)[0]]
+        return got if isinstance(got, BaseException) else readout_response(got)
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    errors = set()
+    for first, second in ((down, refused), (refused, down)):
+        readouts.update({ex[0][1]: first, ex[2][1]: second})
+        entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+        assert entry["status"] == "error"
+        assert entry["error"].startswith("readout incomplete")
+        assert entry["error"].endswith(config.FAST_UNIT_ERROR_FIX)
+        errors.add(entry["error"])
+    assert len(errors) == 1
+
+
+def test_a_guided_adaptive_rating_mean_of_disagreeing_readouts_escalates(e2e, monkeypatch):
+    """F7 end to end: a guided ADAPTIVE rating under ``mean`` whose two readouts are sure and
+    disagree ("9" and "2", each 0.95) is MARGINAL with confidence 0 — the mixture's mass on the
+    mean's band — so it escalates (the readouts' own confidences would have let it stand)."""
+    c = _c("has a house", model=SOLO, mode="adaptive", hint="presence",
+           reference={"combine": "mean"})
+    ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
+    tops = {ex[0][1]: {"8": 0.95, "9": 0.05}, ex[2][1]: {"1": 0.95, "0": 0.05}}
+
+    def answer(prompt, model_id):
+        if model_id == SOLO:
+            return readout_response(tops[_user_images(prompt)[0]])
+        return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    escalation = entry["detail"]["escalation"]
+    assert escalation["escalated"] is True and escalation["signal"] == 0
+    assert escalation["why"] == config.ESCALATION_WHY_CONFIDENCE.format(
+        signal=0, threshold=escalation["threshold"])
+    assert (escalation["fast"]["score"], escalation["fast"]["verdict"],
+            escalation["fast"]["confidence"]) == (5.5, "MARGINAL", 0)
+    assert entry["detail"]["mode"] == "reasoned" and entry["score"] == 8
+
+    # The same readouts in mode fast: the answer is that MARGINAL, its reason the mixture's.
+    c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={"combine": "mean"})
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
+    assert entry["status"] == "ok", entry["error"]
+    assert (entry["score"], entry["verdict"], entry["confidence"]) == (5.5, "MARGINAL", 0)
+    assert entry["reason"] == config.FAST_REASON.format(PASS=0.5, MARGINAL=0.0, FAIL=0.5)
+    assert entry["detail"]["confidence"]["verdict_probability"] == 0.0
+    rows = entry["detail"]["reference"]["calls"]
+    assert sorted(row["confidence"] for row in rows) == [100, 100]
+    assert entry["reason"] not in [row["reason"] for row in rows]
+
+
+def _counts(pairs):
+    """A hits number-path readout of ``[(count, p), …]`` (the continuations end at once)."""
+    def answer(prompt, model_id):
+        if prompt["messages"][-1]["role"] == "assistant":             # a continuation readout
+            return _stream([(END, 1.0)])
+        return _stream(pairs, [(END, 1.0)])
+    return answer
+
+
+def test_a_guided_hits_mean_of_readouts_reads_the_mixture(e2e, monkeypatch):
+    """F7 for a hits count: two guided readouts ("5" and "0", each 0.95) mean to 2.5 — PASS
+    against pass.min 2, the type's own mean — but the CONFIDENCE is the mixture's P(count >= 2),
+    0.5 (not the readouts' lowest: each is sure of its own side, 100), on ``detail.answer`` too,
+    and the reason the readout sentence over the mixture. Under adaptive that confidence (50 <
+    80) escalates, where the readouts' own would have let it stand."""
+    ex = [_example("r00000000000a", "q", {"type": "hits", "count": 3, "censored": False},
+                   "PASS", value=80),
+          _example("r00000000000b", "q", {"type": "hits", "count": 0, "censored": False},
+                   "FAIL", value=60),
+          _example("r00000000000c", "q", {"type": "hits", "count": 5, "censored": False},
+                   "PASS", value=40)]
+    readouts = {ex[0][1]: _counts([("5", 0.95), ("4", 0.05)]),
+                ex[2][1]: _counts([("0", 0.95), ("1", 0.05)])}
+
+    def answer(prompt, model_id):
+        if model_id == MUSE:
+            return _json({"count": 3, "confidence": 85, "reason": "three panels"})
+        return readouts[_user_images(prompt)[0]](prompt, model_id)
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    c = _c(model=SOLO, mode="fast", answer=HITS, reference={"combine": "mean"})
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
+    assert entry["status"] == "ok", entry["error"]
+    assert (entry["detail"]["answer"]["count"], entry["verdict"]) == (2.5, "PASS")
+    assert entry["confidence"] == 50 and entry["detail"]["answer"]["confidence"] == 50
+    rows = entry["detail"]["reference"]["calls"]
+    assert sorted(row["confidence"] for row in rows) == [100, 100]
+    item = config.FAST_HITS_REASON_ITEM
+    top = config.FAST_LABEL_REASON_SEP.join(
+        item.format(count=n, mark="", p=p, decimals=config.DETAIL_FLOAT_DECIMALS)
+        for n, p in (("0", 0.475), ("5", 0.475), ("1", 0.025)))
+    assert entry["reason"] == config.FAST_HITS_REASON.format(
+        top=top, min=2, p=0.5, decimals=config.DETAIL_FLOAT_DECIMALS)
+
+    c = _c(model=SOLO, mode="adaptive", answer=HITS, reference={"combine": "mean"})
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
+    assert entry["status"] == "ok", entry["error"]
+    escalation = entry["detail"]["escalation"]
+    assert escalation["escalated"] is True and escalation["signal"] == 50
+    assert escalation["fast"]["count"] == 2.5 and escalation["fast"]["confidence"] == 50
+    assert entry["detail"]["model"] == MUSE and entry["detail"]["answer"]["count"] == 3
+
+
+def test_a_guided_label_mean_of_readouts_reasons_over_the_mixture(e2e, monkeypatch):
+    """F7's rule for a label (consistent with a rating and a count): a guided readout mean's
+    confidence is the mixture's (as an aggregate level's), and its reason is the readout
+    sentence over the mixture too — never one readout's."""
+    c = _c(model=SOLO, mode="fast", score=False, answer=UNJUDGED, reference={})
+    ex = [_example("r00000000000a", "q", {"type": "label", "kind": "choice", "label": "permit"},
+                   None, value=80),
+          _example("r00000000000b", "q", {"type": "label", "kind": "choice", "label": "other"},
+                   None, value=60),
+          _example("r00000000000c", "q", {"type": "label", "kind": "choice", "label": "permit"},
+                   None, value=40)]
+    tops = {ex[0][1]: {"permit": 0.6, "other": 0.4}, ex[2][1]: {"permit": 0.2, "other": 0.8}}
+
+    def answer(prompt, _):
+        symbols = _symbols(prompt)
+        return readout_response({symbols[k]: p for k, p in tops[_user_images(prompt)[0]].items()})
+
+    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
+    assert entry["status"] == "ok", entry["error"]
+    mixed = entry["detail"]["unit"]["distribution"]
+    labels = sorted(mixed, key=lambda label: -mixed[label])
+    top = config.FAST_LABEL_REASON_SEP.join(
+        config.FAST_LABEL_REASON_LABEL.format(label=label, p=mixed[label],
+                                              decimals=config.DETAIL_FLOAT_DECIMALS)
+        for label in labels[:config.FAST_LABEL_REASON_TOP_N])
+    assert entry["reason"] == config.FAST_LABEL_REASON_UNJUDGED.format(top=top)
+    assert entry["reason"] not in [row["reason"] for row in entry["detail"]["reference"]["calls"]]
+    assert entry["confidence"] == round(100 * mixed[entry["detail"]["answer"]["label"]])
+
+
+def test_a_censored_example_below_pass_min_is_shown_unjudged_in_a_call_of_its_own(
+        e2e, recorded, monkeypatch):
+    """F20 through the pipeline: a stored "5 or more" (recorded PASS) guiding a request with
+    pass.min 6 has no verdict — its caption "counted 5 or more" with none, a call of its own
+    (never paired as a PASS), and detail.reference.examples polarity ``unjudged``, verdict and
+    score null."""
+    c = _c("solar panels", model=SOLO, answer={"type": "hits", "pass": {"min": 6}},
+           reference={})
+    five, five_b64 = _example("r00000000000a", "solar panels",
+                              {"type": "hits", "count": 5, "censored": True}, "PASS", score=10,
+                              value=80)
+    none, none_b64 = _example("r00000000000b", "solar panels",
+                              {"type": "hits", "count": 0, "censored": False}, "FAIL", score=1,
+                              value=60)
+    model = _Model(lambda prompt, _: _json({"count": 7, "confidence": 80, "reason": "seven"}))
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [five, none])), "solar panels")
+    assert entry["status"] == "ok", entry["error"]
+    shown = sorted((_user_images(p)[:-1], _texts(p)[0]) for _, p in model.calls)
+    assert shown == sorted([
+        ([none_b64], "REFERENCE EXAMPLE — in this reference 'solar panels' counted 0 (FAIL); "
+                     "the whole image is the example."),
+        ([five_b64], "REFERENCE EXAMPLE — in this reference 'solar panels' counted 5 or more; "
+                     "the whole image is the example.")])
+    assert [(e["polarity"], e["expected"]["verdict"], e["expected"]["score"])
+            for e in entry["detail"]["reference"]["examples"]] == [("unjudged", None, None),
+                                                                   ("fail", "FAIL", 1)]
+    assert sorted(e["polarity"] for r in recorded for e in r["examples"]) == ["fail", "unjudged"]
+
+
+def test_a_label_caption_spells_the_label_as_the_request_criterion_does(e2e, monkeypatch):
+    """F23: an example of the same label set (by label_key) is captioned with the REQUEST
+    criterion's spelling of its label — never the reference's — in every mode; what the result
+    reports (detail.reference.examples[].expected.answer) stays the stored answer."""
+    spelled = {"type": "label", "kind": "choice", "labels": ["Utility Bill", "Permit", "Other"],
+               "pass": {"labels": ["Utility Bill"]}}
+    for mode in ("reasoned", "fast"):
+        options = {"model": SOLO, "answer": spelled, "reference": {}}
+        if mode == "fast":
+            options["mode"] = "fast"
+        c = _c(**options)
+        good, _ = _example("r00000000000a", "q", {"type": "label", "kind": "choice",
+                                                  "label": "utility  bill"}, "PASS", value=80)
+        bad, _ = _example("r00000000000b", "q", {"type": "label", "kind": "choice",
+                                                 "label": "permit"}, "FAIL", value=60)
+
+        def reply(prompt, _):
+            symbols = _symbols(prompt)
+            if symbols:
+                return readout_response({symbols["Utility Bill"]: 0.97, symbols["Permit"]: 0.03})
+            return _json({"answer": "Utility Bill", "confidence": 90, "reason": "it is"})
+
+        model = _Model(reply)
+        monkeypatch.setattr(llm_client, "_send", model)
+        entry = _entry(_run([c], _plan(c, [good, bad])))
+        assert entry["status"] == "ok", entry["error"]
+        (prompt,) = [p for _, p in model.calls]
+        assert "was 'Utility Bill' (PASS)" in _texts(prompt)[0], mode
+        assert "was 'Permit' (FAIL)" in _texts(prompt)[1], mode
+        assert [e["expected"]["answer"]["label"]
+                for e in entry["detail"]["reference"]["examples"]] == ["utility  bill", "permit"]
+
+
+def test_an_auto_pick_is_rejudged_under_the_request_criterion_end_to_end(e2e, recorded,
+                                                                         monkeypatch):
+    """R1-F12 through the pipeline: an ``auto`` plan's examples are shared across the request's
+    criteria and keep their STORED verdicts (a count 3 and a count 6, both recorded PASS under
+    pass.min 1); the per-item pick (``JobReferences._auto_guide``) re-judges each under the
+    REQUEST criterion's pass.min 5 — the caption, the pairing (6 PASS beside 3 FAIL),
+    detail.reference.examples and the references.json records all say so."""
+    criteria = [{"name": "solar panels", "options": {
+        "model": SOLO, "answer": {"type": "hits", "pass": {"min": 5}}, "reference": {}}}]
+    refs, images = [], {}
+    for rid, count, value in (("r00000000000a", 3, 80), ("r00000000000b", 6, 60)):
+        images[count] = _composite(rid, "solar panels", value)
+        entry = {**_stored({"type": "hits"}, {"type": "hits", "count": count, "censored": False}),
+                 "composite": composite_name("solar panels")}
+        refs.append(_ready(rid, **{"solar panels": entry}))
+    resolved = asyncio.run(resolve_references(_request(criteria, {"auto": True}), _Store(*refs)))
+    plan, (c,) = resolved.plan, resolved.request.criteria
+    # The shared examples keep their stored verdicts; only the pick re-judges.
+    assert {e["solar panels"]["expected"]["verdict"] for e in plan["examples"].values()} == {"PASS"}
+
+    def answer(prompt, _):
+        if any("- id: r00000000000a" in text for text in _texts(prompt)):   # the selection
+            return _json({"matches": [{"id": "r00000000000a", "confidence": 90, "reason": "x"},
+                                      {"id": "r00000000000b", "confidence": 85, "reason": "y"}]})
+        return _json({"count": 6, "confidence": 80, "reason": "six"})
+
+    model = _Model(answer)
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], plan), "solar panels")
+    assert entry["status"] == "ok", entry["error"]
+    (prompt,) = [p for _, p in model.calls if not any("- id:" in t for t in _texts(p))]
+    assert _user_images(prompt)[:2] == [images[6], images[3]]
+    assert "counted 6 (PASS)" in _texts(prompt)[0] and "counted 3 (FAIL)" in _texts(prompt)[1]
+    assert [(e["polarity"], e["expected"]["verdict"], e["expected"]["score"])
+            for e in entry["detail"]["reference"]["examples"]] == [("fail", "FAIL", 1),
+                                                                   ("pass", "PASS", 10)]
+    assert [[e["polarity"] for e in r["examples"]] for r in recorded] == [["pass", "fail"]]
 
 
 # ===========================================================================
@@ -1116,19 +2087,61 @@ def test_the_box_loop_is_shown_a_yes_or_a_found_value_only():
     chosen, note = box_selection([no, yes], 3, _resolved({**YESNO, "pass": {"labels": ["no"]}}))
     assert [e["reference_id"] for e in chosen] == ["yes"] and note is None
     assert chosen[0]["polarity"] == "pass"
+    # Only a "no" (or a not-found value) has regions: the loop is shown none, and the note says
+    # it is the side, not that no example has a region.
     chosen, note = box_selection([no], 3, _resolved(YESNO))
-    assert chosen == [] and note
+    assert chosen == [] and note == config.REFERENCE_BOX_WRONG_SIDE_NOTE
+    whole = {**no, "region_source": "whole_page", "regions": []}
+    assert box_selection([whole], 3, _resolved(YESNO)) == ([], config.REFERENCE_BOX_NO_REGION_NOTE)
     found = _framed({"type": "value", "format": "text", "value": "x", "found": True}, "PASS",
                     rid="found")
     missing = _framed({"type": "value", "format": "text", "value": None, "found": False}, "FAIL",
                       rid="missing")
     chosen, _ = box_selection([missing, found], 3, _resolved(VALUE))
     assert [e["reference_id"] for e in chosen] == ["found"]
+    assert box_selection([missing], 3, _resolved(VALUE)) == (
+        [], config.REFERENCE_BOX_WRONG_SIDE_NOTE)
     # A rating as before: PASS then FAIL (presence hint).
     rating = [_framed({"type": "rating", "score": 2}, "FAIL", hint="presence", rid="f"),
               _framed({"type": "rating", "score": 9}, "PASS", rid="p")]
     chosen, _ = box_selection(rating, 3, _resolved(RATING))
     assert [e["reference_id"] for e in chosen] == ["p", "f"]
+
+
+def test_a_typed_box_caption_says_what_the_example_shows_never_a_verdict():
+    """F8: the box loop's caption of a TYPED example (a yes / no's "yes", a found value) says
+    what the example shows — the label in the request criterion's spelling, the value as
+    printed — with no verdict word (config.BOX_ANSWER_CAPTIONS), so it never contradicts the
+    scoring caption's re-judged verdict; a rating's captions are as before, by verdict."""
+    from analysis.references import box_answer
+
+    yes = BoxExample(criterion="has a meter", verdict="PASS", image_b64="UEFTUw==", answer="yes")
+    assert yes.caption() == (
+        "REFERENCE EXAMPLE — 'has a meter' was 'yes' here; the coloured box outlines it.")
+    crop = BoxExample(criterion="has a meter", verdict="PASS", image_b64="Q1JPUA==", crop=True,
+                      answer="yes")
+    assert crop.caption() == (
+        "REFERENCE EXAMPLE (from another document) — a crop showing 'has a meter' ('yes' there).")
+    value = BoxExample(criterion="the account number", verdict="PASS", image_b64="UEFTUw==",
+                       answer="0042-1777-3", text="Acct 0042-1777-3")
+    assert value.caption() == (
+        "REFERENCE EXAMPLE — 'the account number' was '0042-1777-3' here; the coloured box "
+        "outlines it." + config.BOX_CAPTION_TEXT[False].format(text="Acct 0042-1777-3"))
+    for example in (yes, crop, value):
+        assert not any(word in example.caption() for word in ("PASS", "FAIL", "MARGINAL"))
+    # A rating example keeps its captions, by verdict (their pins: REASONED_BOX_PINS).
+    assert BoxExample("q", "PASS", "UEFTUw==").caption() == (
+        "REFERENCE EXAMPLE — 'q' was PASS here; the coloured box outlines it.")
+    assert BoxExample("q", "FAIL", "UEFTUw==", crop=True).caption() == config.BOX_CAPTIONS[
+        ("FAIL", True)].format(criterion="q")
+    # What box_examples puts on a chosen example: the yes in the request's spelling, a value as
+    # printed, nothing for a rating.
+    framed = {"expected": {"answer": {"type": "label", "kind": "yesno", "label": " YES "}}}
+    assert box_answer(framed, _resolved(YESNO)) == "yes"
+    number = {"expected": {"answer": {"type": "value", "format": "number", "value": 1200.5,
+                                      "found": True}}}
+    assert box_answer(number, _resolved(NUMBER)) == "1200.5"
+    assert box_answer({"expected": {"answer": {"type": "rating", "score": 9}}}, None) is None
 
 
 def test_a_guided_fast_box_loop_shows_the_yes_example(e2e, monkeypatch):
@@ -1163,8 +2176,65 @@ def test_a_guided_fast_box_loop_shows_the_yes_example(e2e, monkeypatch):
     assert located["applied"] is True and located["ask"] and located["verify"]
     assert located["examples"][0]["polarity"] == "pass"
     ask = next(p for _, p in model.calls if "You locate features" in p["messages"][0]["content"])
+    # F8: a typed example's box caption says what it shows, with no verdict word.
     assert _user_images(ask)[0] == yes_b64 and ask["messages"][1]["content"][0]["text"] == (
-        "REFERENCE EXAMPLE — 'q' was PASS here; the coloured box outlines it.")
+        "REFERENCE EXAMPLE — 'q' was 'yes' here; the coloured box outlines it.")
+    verify = next(p for _, p in model.calls
+                  if "Score 0-9" in p["messages"][1]["content"][-1]["text"])
+    assert verify["messages"][1]["content"][0]["text"] == (
+        "REFERENCE EXAMPLE (from another document) — a crop showing 'q' ('yes' there).")
+
+
+def test_a_guided_box_loop_under_pass_no_is_shown_the_yes_example(e2e, monkeypatch):
+    """Decision 6 through the pipeline: the box loop locates a yes whatever pass.labels says, so
+    under pass ["no"] — where the stored "no" re-judges PASS and the "yes" FAIL — the criterion's
+    answer must reach the selection (``box_examples`` → ``box_selection(…, guide.answer)``): the
+    yes example alone is shown, as the PASS-side outline; the "no" (regions and all) never."""
+    from llm import boxes as llm_boxes
+
+    monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
+    monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
+    c = _c(model=SOLO, mode="fast", answer={**YESNO, "pass": {"labels": ["no"]}},
+           boxes={"mode": "fast"}, reference={"boxes": {"ask": True, "verify": True}})
+    regions = [{"kind": "rect", "points": [[10, 10], [120, 90]], "page": 0, "label": "q",
+                "score": None, "source": "manual", "attrs": {}}]
+    examples = []
+    for rid, label, verdict, value in (("r00000000000a", "no", "FAIL", 60),
+                                       ("r00000000000b", "yes", "PASS", 80)):
+        reference_files.write(rid, "page.jpg", _png(value))
+        examples.append(_example(rid, "q", {"type": "label", "kind": "yesno", "label": label},
+                                 verdict, value=value, regions=regions))
+    (no, no_b64), (yes, yes_b64) = examples
+
+    def answer(prompt, _):
+        system = prompt["messages"][0]["content"]
+        if "You locate features" in system:
+            return _json({"bbox": [100, 200, 300, 400], "confidence": 90, "reason": "it"})
+        if "Score 0-9" in prompt["messages"][1]["content"][-1]["text"]:
+            return readout_response({"9": 0.95, "8": 0.05})
+        symbols = _symbols(prompt)
+        return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
+
+    model = _Model(answer)
+    monkeypatch.setattr(llm_client, "_send", model)
+    entry = _entry(_run([c], _plan(c, [no, yes])))
+    assert entry["status"] == "ok", entry["error"]
+    assert entry["detail"]["answer"]["label"] == "yes" and entry["verdict"] == "FAIL"
+    (located,) = entry["localization"]["references"]
+    assert located["applied"] is True and located["note"] is None
+    assert [(e["reference_id"], e["polarity"]) for e in located["examples"]] == [
+        ("r00000000000b", "pass")]
+    asks = [p for _, p in model.calls if "You locate features" in p["messages"][0]["content"]]
+    assert asks and all(no_b64 not in _user_images(p) for p in asks)
+    assert _user_images(asks[0])[0] == yes_b64
+    # F8: never "was PASS here" beside a scoring caption that re-judged the yes FAIL — the box
+    # caption says what the example shows, with no verdict word.
+    assert asks[0]["messages"][1]["content"][0]["text"] == (
+        "REFERENCE EXAMPLE — 'q' was 'yes' here; the coloured box outlines it.")
+    for _, p in model.calls:
+        for text in _texts(p):
+            if text.startswith("REFERENCE EXAMPLE") and "'yes'" in text and "(FAIL)" not in text:
+                assert not any(word in text for word in ("PASS", "FAIL", "MARGINAL")), text
 
 
 # ===========================================================================
@@ -1195,10 +2265,132 @@ def test_the_auto_pick_skips_an_example_that_does_not_fit(checked_in):
         "reason": None, "raw": None}
     guide = refs.guide(c, 0)
     assert [e["reference_id"] for e in guide.examples] == ["r00000000000a"]
-    assert guide.note == config.REFERENCE_UNFIT_NOTE.format(
+    skipped_note = config.REFERENCE_UNFIT_NOTE.format(
         n=1, items=config.REFERENCE_UNFIT_ITEM.format(reference_id="r00000000000b",
                                                       criterion="q", why=why))
+    assert guide.note == skipped_note
     assert refs.summary()["criteria"]["q"]["skipped"][0]["reference_id"] == "r00000000000b"
+    # Every kept match unfit: the skipped note alone (the selection DID match a usable one).
+    refs._selections[1] = {**refs._selections[0], "item": 1, "matches": [
+        {"id": "r00000000000b", "confidence": 95, "reason": "x"}]}
+    guide = refs.guide(c, 1)
+    assert guide.examples == [] and guide.note == skipped_note
+    # No kept match at all: the auto no-example note, its rule worded as the explicit one's.
+    refs._selections[2] = {**refs._selections[0], "item": 2, "matches": [
+        {"id": "r00000000000a", "confidence": 10, "reason": "x"}]}
+    assert refs.guide(c, 2).note == config.REFERENCE_AUTO_NO_EXAMPLE_NOTE.format(
+        rule=config.REFERENCE_MATCHED_BY_NAME.format(value="q"),
+        min=config.REFERENCE_AUTO_MIN_CONFIDENCE)
+    assert refs.guide(c, 3).note == config.REFERENCE_AUTO_NO_SELECTION_NOTE
+
+
+def test_the_auto_pick_is_rejudged_under_the_request_criterion(checked_in):
+    """R1-F12: an ``auto`` plan's per-reference examples are shared by every request criterion
+    and keep their STORED verdicts; ``JobReferences._auto_guide`` — the one place decision 4
+    holds for an auto pick — re-judges each example it picks under the REQUEST criterion's pass
+    block: a count 3 recorded PASS (pass.min 1) is FAIL under pass.min 5, a "yes" recorded PASS
+    is FAIL under pass ["no"] — polarity, verdict and score (1) — and the shared plan example
+    is left as stored."""
+    hits = _c("solar panels", answer={"type": "hits", "pass": {"min": 5}}, reference={})
+    meter = _c("has a meter", answer={**YESNO, "pass": {"labels": ["no"]}}, reference={})
+    three = {"reference_id": "r00000000000a", "criterion": "solar panels",
+             "expected": {"answer": {"type": "hits", "count": 3, "censored": False},
+                          "verdict": "PASS", "score": 10}, "polarity": "pass"}
+    yes = {"reference_id": "r00000000000a", "criterion": "has a meter",
+           "expected": {"answer": {"type": "label", "kind": "yesno", "label": "yes"},
+                        "verdict": "PASS", "score": 10}, "polarity": "pass"}
+    refs = JobReferences(plan={
+        "mode": "auto", "pool": ["r00000000000a"],
+        "criteria": {c.name: {"matched": c.name, "matched_by": "name",
+                              "options": c.reference_options(), "skipped": []}
+                     for c in (hits, meter)},
+        "examples": {"r00000000000a": {"solar panels": three, "has a meter": yes}},
+        "examples_by_key": {},
+    })
+    refs._selections[0] = {"item": 0, "status": "ok", "matches": [
+        {"id": "r00000000000a", "confidence": 90, "reason": "x"}], "dropped": [], "error": None,
+        "reason": None, "raw": None}
+    for c in (hits, meter):
+        (shown,) = refs.guide(c, 0).examples
+        assert (shown["polarity"], shown["expected"]["verdict"], shown["expected"]["score"]) == (
+            "fail", "FAIL", 1), c.name
+        assert shown["selection"] == {"confidence": 90, "reason": "x"}
+    assert (three["polarity"], three["expected"]["verdict"]) == ("pass", "PASS")
+    assert (yes["polarity"], yes["expected"]["verdict"]) == ("pass", "PASS")
+
+
+# ===========================================================================
+# What a reference stores from a guided job (from_job / the creation run)
+# ===========================================================================
+
+
+def _record_invalid(name: str, instance) -> list[str]:
+    """Every way ``instance`` fails ``$defs.<name>`` of classifier.schemas.json (the record's
+    schemas are hand-written and closed)."""
+    import pathlib
+
+    from common.apidocs import schemas
+
+    root = pathlib.Path(__file__).resolve().parents[2]
+    defs = schemas.load_schemas(root / "ai" / "classifier" / "classifier.schemas.json").defs
+    return schemas.validate(schemas.standalone({"$ref": f"#/$defs/{name}"}, defs), instance)
+
+
+def test_a_guided_hits_mean_is_stored_as_its_decimal_count(e2e, monkeypatch):
+    """F5: a guided hits ``combine: mean`` answers a mean count (2.5); ``from_job`` (and a
+    creation run) stores it as the expected answer as observed, which the record's closed schema
+    admits — a stored count is a number, a decimal included. PATCH ``answers`` still takes whole
+    counts only (``api.reference_schemas``' StrictInt)."""
+    from references.finalize import observed_expected, observed_on
+
+    c = _c("solar panels", model=SOLO, answer=HITS, reference={"combine": "mean"})
+    ex = [_example("r00000000000a", "solar panels", {"type": "hits", "count": 3,
+                                                     "censored": False}, "PASS", value=80),
+          _example("r00000000000b", "solar panels", {"type": "hits", "count": 0,
+                                                     "censored": False}, "FAIL", value=60),
+          _example("r00000000000c", "solar panels", {"type": "hits", "count": 5,
+                                                     "censored": False}, "PASS", value=40)]
+    counts = {ex[0][1]: 4, ex[2][1]: 1}
+    monkeypatch.setattr(llm_client, "_send", _Model(lambda prompt, _: _json({
+        "count": counts[_user_images(prompt)[0]], "confidence": 80, "reason": "panels"})))
+    result = _run([c], _plan(c, [e for e, _ in ex]))
+    entry = _entry(result, "solar panels")
+    assert entry["status"] == "ok", entry["error"]
+    stored = CriterionInput.model_validate({"name": "solar panels", "options": {"answer": HITS}})
+    expected = observed_expected(stored, observed_on(entry, 0, "j1"))
+    assert expected["answer"] == {"type": "hits", "count": 2.5, "censored": False}
+    assert _record_invalid("reference_expected", expected) == []
+    assert _record_invalid("reference_expected_answer", {"type": "hits", "count": 2.5,
+                                                         "censored": False}) == []
+    from api.reference_schemas import ReferencePatch
+
+    with pytest.raises(Exception):
+        ReferencePatch.model_validate({"answers": {"solar panels": {"count": 2.5}}})
+
+
+def test_a_cv_criterions_llm_fallback_keeps_the_models_words_only():
+    """A cv criterion answered by its llm fallback opens its reason with the service's note
+    (config.CV_FALLBACK_NOTE); the reference keeps only the model's words after it as
+    expected.reason — a caption never quotes the service — and none when the model wrote
+    nothing."""
+    from references.finalize import observed_expected
+
+    c = CriterionInput.model_validate({"name": "has a fence", "type": "cv",
+                                       "options": {"fallback": "llm"}})
+    note = config.CV_FALLBACK_NOTE.format(name="has a fence", fallback="llm")
+    assert note == "No OpenCV detector matches 'has a fence'; answered by the llm fallback."
+    obs = {"status": "ok", "method": "llm", "score": 9, "verdict": "PASS", "detail": {},
+           "reason": f"{note} a fence runs along the back yard"}
+    expected = observed_expected(c, obs)
+    assert (expected["reason"], expected["reason_source"]) == (
+        "a fence runs along the back yard", "model")
+    caption = _ex({"type": "rating", "score": 9}, score=9, reason=expected["reason"]).caption()
+    assert "No OpenCV" not in caption and ": a fence runs along the back yard;" in caption
+    expected = observed_expected(c, {**obs, "reason": note})
+    assert (expected["reason"], expected["reason_source"]) == (None, None)
+    # An llm criterion's reason is the model's, whatever it says.
+    llm = _c("has a fence")
+    assert observed_expected(llm, {**obs, "reason": f"{note} x"})["reason"] == f"{note} x"
 
 
 # ===========================================================================
@@ -1222,6 +2414,13 @@ def test_criterion_types_serve_the_fit_rule_and_the_combine_rules(checked_in):
         "rules": {t: list(r) for t, r in config.REFERENCE_COMBINE_RULES.items()},
         "label_choice_without_pass_labels": ["mean"], "default": "any"}
     assert reference["defaults"]["combine"] == "any"
+    assert reference["requires_model"] == config.REFERENCE_REQUIRES_MODEL
+    # The mode block says fast and adaptive ARE guided (decisions 1 and C) — never "never guided".
+    mode = criterion_options.criterion_types()["mode"]
+    for summary in (mode["fast"], mode["adaptive"]):
+        assert "never guided" not in summary.casefold()
+        assert "options.reference" in summary and "reference examples" in summary
+    assert "escalation's reasoned call are shown the same reference examples" in mode["adaptive"]
 
 
 def test_every_mode_and_answer_type_can_be_guided(checked_in):

@@ -19,8 +19,8 @@ in a sibling:
     llm_eval.py      the `llm` evaluator: one scoring call (or its reference-
                      guided calls, combined), then maybe boxes
     references.py    a job's reference plan: which examples guide which
-                     criterion, their images, the position check, the result
-                     block — and the reference page's description call
+                     criterion, their images, the result block — and the
+                     reference page's description call
     detector_eval.py the `detector` evaluator: the open-vocabulary service
     scheduler.py     (criterion, item) units, per-item dependency gating, the
                      per-job unit cap, error isolation

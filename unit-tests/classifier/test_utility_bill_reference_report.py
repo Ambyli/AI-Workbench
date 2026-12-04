@@ -83,7 +83,7 @@ def _llm_only_spec(tmp_path: pathlib.Path) -> tuple[pathlib.Path, str, dict]:
     [criterion] = spec["criteria"]
     path = tmp_path / "spec.json"
     path.write_text(json.dumps(spec), encoding="utf-8")
-    return path, criterion["name"], spec["reference"]["breakdown"][criterion["name"]]
+    return path, criterion["name"], spec["reference"]["answers"][criterion["name"]]
 
 
 def test_reference_guides_the_llm_criterion(monkeypatch, tmp_path, capsys, restore_environ):
@@ -104,10 +104,11 @@ def test_reference_guides_the_llm_criterion(monkeypatch, tmp_path, capsys, resto
     # ready + usable example, two jobs completed, the guided call, the verdict.
     assert "6/6 checks met\n" in stdout
 
-    # Creating the reference cost no model call (answer key, region and
-    # description all supplied); then one baseline call, one guided call.
-    assert [images for images, _ in model.calls] == [1, 2]
-    guided_text = "\n".join(model.calls[1][1])
+    # Creating the reference costs one scoring call (its creation job's own answer —
+    # region and description supplied; the answer key is then PATCHed); then one
+    # baseline call, one guided call.
+    assert [images for images, _ in model.calls] == [1, 1, 2]
+    guided_text = "\n".join(model.calls[2][1])
     assert f"REFERENCE EXAMPLE — in this reference '{name}' was PASS (10)" in guided_text
     assert answer["reason"] in guided_text
     assert "CANDIDATE — score only this image" in guided_text
@@ -131,7 +132,13 @@ def test_reference_guides_the_llm_criterion(monkeypatch, tmp_path, capsys, resto
     assert detail["applied"] is True and detail["mode"] == "explicit"
     [example] = detail["examples"]
     assert example["reference_id"] == ref["reference_id"]
-    assert example["expected"] == {"score": 10, "verdict": "PASS"}
+    assert example["expected"] == {"answer": {"type": "rating", "score": 10}, "score": 10,
+                                   "verdict": "PASS"}
+    # The record holds the PATCHed answer key over the creation job's own answer (7).
+    record = json.loads((out / "reference" / "record.json").read_text(encoding="utf-8"))
+    entry = record["criteria"][name]
+    assert entry["expected"]["source"] == "caller" and entry["expected"]["score"] == 10
+    assert entry["expected"]["reason"] == answer["reason"] and entry["observed"]["score"] == 7
     assert example["polarity"] == "pass"
     [call] = detail["calls"]
     assert call["images"] == 2 and call["score"] == 10 and call["error"] is None
@@ -162,7 +169,7 @@ def test_keep_reference_and_no_baseline(monkeypatch, tmp_path, capsys, restore_e
     assert code == 0, stdout
     assert "(1 skipped)" in stdout
     assert "kept — DELETE it when done" in stdout
-    assert [images for images, _ in model.calls] == [2]
+    assert [images for images, _ in model.calls] == [1, 2]       # the creation, the guided
     assert summary["reference"]["deleted"] is None
     [cand] = summary["candidates"]
     assert cand["baseline"] is None

@@ -13,9 +13,9 @@ Rounding: nothing is rounded here. ``Region.as_dict`` rounds at the
 serialisation boundary; rounding mid-transform would compound across a
 working → original → points chain.
 
-Comparing two regions on DIFFERENT pages (a reference example's box and a
-candidate's) goes through ``normalize_region`` first — each becomes a
-fraction of its own page — and then ``iou`` / ``center_distance``.
+Comparing two regions on pages of different sizes goes through
+``normalize_region`` first — each becomes a fraction of its own page — and
+then ``iou`` / ``center_distance``.
 
 Process flow position: called by every region producer before it constructs a
 Region, and by the artifact endpoints when re-deriving PDF rectangles.
@@ -222,9 +222,8 @@ def iou(a: Region, b: Region) -> float:
 def normalize_region(region: Region, geometry: PageGeometry) -> Region:
     """Return a copy of ``region`` in the page's unit square (0–1 on both axes).
 
-    Two regions on pages of different sizes — a reference example's box and
-    a candidate's — are only comparable once each is a fraction of its own
-    page. Each axis is divided by its own dimension, exactly as the 0–1000
+    Two regions on pages of different sizes are only comparable once each is
+    a fraction of its own page. Each axis is divided by its own dimension, exactly as the 0–1000
     grid is, so a box in the top-left tenth of a portrait page and of a
     landscape page normalise to the same numbers. Coordinates are clamped to
     0–1 (a stored region a hair outside its page must not score an overlap

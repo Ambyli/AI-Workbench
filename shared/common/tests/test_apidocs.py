@@ -757,6 +757,23 @@ def test_from_output_spec():
         generate.field_schema(_Field("x", "list"))
 
 
+def test_a_string_or_number_kind_is_either_type():
+    """A value read as a string or as a number (the classifier's ``detail.answer.value``): the two
+    JSON types, plus null when nullable — never a nested list."""
+    plain = generate.field_schema(_Field("The value", "string_or_number"))
+    assert plain == {"type": ["string", "number"], "description": "The value"}
+    nullable = generate.field_schema(_Field("The value", "string_or_number", nullable=True))
+    assert nullable == {"type": ["string", "number", "null"], "description": "The value"}
+    out = generate.fields_object({"value": _Field("The value", "string_or_number", nullable=True)})
+    assert schemas.check_schema(out) == []
+    for ok in ("12 Main St", 7.6, 1200, None):
+        assert schemas.validate(out, {"value": ok}) == [], ok
+    assert schemas.validate(out, {"value": True}) != [] and schemas.validate(out, {"value": []}) != []
+    # The table is not shared state: a caller changing one schema's list never changes another's.
+    plain["type"].append("boolean")
+    assert generate.field_schema(_Field("x", "string_or_number"))["type"] == ["string", "number"]
+
+
 def test_from_result_and_detector_specs():
     result = SimpleNamespace(type="text", fields={"metric": _Field("Name", "string"), "value": _Field("N", "number")})
     out = generate.from_result_spec(result, source="analysis.text_eval")
@@ -766,6 +783,40 @@ def test_from_result_and_detector_specs():
     out = generate.from_detector_spec(detector, source="cv.quality.blur")
     assert out["properties"]["variance"] == {"type": "number", "description": "Laplacian variance (unit: variance)"}
     assert "required" not in out and out["additionalProperties"] is False
+
+
+@dataclass(frozen=True)
+class _RefField(_Field):
+    ref: Optional[str] = None
+
+
+def test_a_field_with_a_ref_points_at_its_generated_definition():
+    """A nested object declared field by field (the classifier's
+    ``detail.answer``): ``ref`` names the ``$defs`` entry, nullable or not;
+    a spec without the attribute keeps the open object."""
+    answer_detail = generate.fields_object({"label": _Field("The answer", "string"),
+                                            "p": _Field("P(pass)", "number", nullable=True)})
+    plain = generate.field_schema(_RefField("The typed answer", "object", ref="answer_detail"))
+    assert plain == {"$ref": "#/$defs/answer_detail", "description": "The typed answer"}
+    when = generate.field_schema(_RefField("The typed answer", "object", when="typed", ref="answer_detail"))
+    assert when == {"$ref": "#/$defs/answer_detail", "description": "The typed answer (present only when typed)"}
+    nullable = generate.field_schema(_RefField("", "object", nullable=True, ref="answer_detail"))
+    assert nullable == {"anyOf": [{"$ref": "#/$defs/answer_detail"}, {"type": "null"}]}
+    assert generate.field_schema(_RefField("x", "object")) == generate.field_schema(_Field("x", "object"))
+    with pytest.raises(ValueError, match="unknown kind"):
+        generate.field_schema(_RefField("x", "dict", ref="answer_detail"))
+
+    detail = generate.fields_object({"answer": _RefField("The typed answer", "object", when="typed",
+                                                         ref="answer_detail"),
+                                     "maybe": _RefField("Or null", "object", nullable=True, ref="answer_detail")})
+    assert detail["required"] == ["maybe"]
+    schema = schemas.standalone(detail, {"answer_detail": answer_detail})
+    assert schemas.check_schema(schema) == []
+    assert schemas.validate(schema, {"answer": {"label": "yes", "p": 0.9}, "maybe": None}) == []
+    assert schemas.validate(schema, {"maybe": {"label": "no", "p": None}}) == []
+    assert schemas.validate(schema, {"answer": {"label": "yes", "p": 0.9, "x": 1}, "maybe": None}) == [
+        "$.answer: has undeclared properties: 'x'"]
+    assert schemas.validate(schema, {"answer": None, "maybe": None}) != []
 
 
 def test_by_discriminator_checks_each_case():
@@ -783,6 +834,28 @@ def test_by_discriminator_checks_each_case():
     assert schemas.validate(schema, {"type": "b", "detail": {"x": 1}}) == ["$.detail: has undeclared properties: 'x'"]
     assert schemas.validate(schema, {"type": "a", "detail": {}}) == ["$.detail: missing required 'x'"]
     assert schemas.validate(schema, {"type": "c", "detail": {}}) == ['$.type: is not one of ["a", "b"]']
+
+
+def test_union_on_checks_each_case_against_the_whole_object():
+    defs = {"hits": {"type": "object", "additionalProperties": False, "required": ["type", "count"],
+                     "properties": {"type": {"const": "hits"}, "count": {"type": "integer"}}},
+            "label": {"type": "object", "additionalProperties": False, "required": ["type", "kind"],
+                      "properties": {"type": {"const": "label"}, "kind": {"type": "string"}}}}
+    union = generate.union_on("type", {"hits": "#/$defs/hits", "label": "#/$defs/label"},
+                              source="pkg.units", description="one unit")
+    assert union["$comment"] == "generated from pkg.units — do not edit" and union["description"] == "one unit"
+    assert generate.is_generated(union)
+    # Stated open at its own level (schemas.open_objects): each case closes the object.
+    assert union["additionalProperties"] is True and schemas.open_objects(union) == []
+    schema = schemas.standalone({"$ref": "#/$defs/union"}, {**defs, "union": union})
+    assert schemas.check_schema(schema) == []
+    assert schemas.validate(schema, {"type": "hits", "count": 3}) == []
+    assert schemas.validate(schema, {"type": "label", "kind": "yesno"}) == []
+    assert schemas.validate(schema, {"type": "hits", "kind": "yesno"}) != []      # the hits case's keys
+    assert schemas.validate(schema, {"type": "label", "count": 3}) != []
+    assert schemas.validate(schema, {"type": "rating"}) == ['$.type: is not one of ["hits", "label"]']
+    assert schemas.validate(schema, {"count": 3}) == ["$: missing required 'type'"]
+    assert schemas.validate(schema, [1]) != []
 
 
 def test_from_mcp_tools():

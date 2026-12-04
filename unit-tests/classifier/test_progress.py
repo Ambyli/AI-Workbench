@@ -306,14 +306,16 @@ def test_an_assess_job_is_queued_then_runs_to_done(client, model):
 
 @pytest.mark.postgres
 def test_a_fully_supplied_reference_reaches_100_through_finalize(client, model):
-    house = {"name": "has a house", "type": "llm", "options": {"hint": "presence"}}
-    r = client.post("/references", json={
-        "document": _doc(),
-        "criteria": [house],
-        "breakdown": {"has a house": {"score": 10, "verdict": "PASS"}},
-        "regions": {"has a house": [{"box": [10, 20, 110, 120]}]},
-        "description": "given",
-    })
+    """A reference whose every criterion ``from_job`` answered AND located — since POST takes
+    no answer key (ZT-603 phase 7a), the one way its creation job runs nothing: the pipeline
+    stages complete empty."""
+    house = {"name": "has a house", "type": "llm", "options": {"hint": "presence", "boxes": True}}
+    r = client.post("/assess", json={"document": _doc(), "criteria": [house]})
+    assert r.status_code == 202, r.text
+    assessed = _wait_job(client, r.json()["job_id"])
+    assert assessed["phase"] == "completed", assessed
+    model.prompts.clear()
+    r = client.post("/references", json={"from_job": assessed["job_id"], "description": "given"})
     assert r.status_code == 202, r.text
     job = _wait_job(client, r.json()["job_id"])
     assert job["phase"] == "completed", job

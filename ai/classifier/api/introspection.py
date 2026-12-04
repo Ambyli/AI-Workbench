@@ -1,6 +1,6 @@
 """The cheap introspection endpoints: what can I send, and what will run?
 
-Six routes that answer questions about the SERVICE rather than about a
+Seven routes that answer questions about the SERVICE rather than about a
 document, so a caller can check before submitting a job:
 
     GET /models          the model registry (models.yaml): every model a
@@ -11,6 +11,12 @@ document, so a caller can check before submitting a job:
                          pydantic models themselves), resolved defaults, and
                          the server caps — the live answer for THIS container.
     GET /hints           every hint value and the LLM rubric it selects.
+    GET /answer-types    every ``options.answer`` type (rating, yesno,
+                         choice, levels): its request schema, defaults, pass
+                         rule, readout, what it allows, its aggregate
+                         defaults, the caps and ``detail.answer``'s fields —
+                         from the ``@answer_spec`` declarations
+                         (``llm.answers``).
     GET /cv-detectors    every registered OpenCV detector name, grouped by the
                          function behind it.
     GET /document-kinds  the upload kinds, the text-match modes, the live OCR
@@ -23,8 +29,8 @@ Nothing here is a per-request setting: the limits come from the container's
 environment.
 
 Process flow position: mounted by ``main``; reads ``config``, ``cv.REGISTRY``,
-``analysis.ocr``, ``api.criterion_options`` and ``detector.client`` and
-touches no job state.
+``analysis.ocr``, ``api.criterion_options``, ``llm.answers`` and
+``detector.client`` and touches no job state.
 """
 
 from fastapi import APIRouter
@@ -51,7 +57,7 @@ from config import (
     LLM_BBOX_MAX_AREA,
     LLM_BBOX_MAX_ATTEMPTS,
     LLM_BBOX_MIN_AREA,
-    LLM_BBOX_PRESENCE_MIN,
+    LLM_BBOX_PRESENCE_GATE,
     LLM_BBOX_VERIFY_PASS,
     MAX_CONCURRENT,
     MAX_ITEMS,
@@ -74,6 +80,7 @@ from config import (
 from cv import REGISTRY
 from cv.result import spec_of
 from detector import client as detector_client
+from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
 from logger import logger
@@ -83,7 +90,12 @@ router = APIRouter(tags=["introspection"])
 
 @router.get("/models")
 def list_models():
-    """The model registry: ``{default, models: [...]}``.
+    """The model registry: ``{default, escalation, models: [...]}``.
+
+    ``escalation`` is ``{id, host, authenticated, available}`` of the ONE
+    entry an ``options.mode: "adaptive"`` criterion escalates to
+    (``CLASSIFIER_ESCALATION_MODEL``, else the default) — where adaptive may
+    send pages, an external host included.
 
     One entry per ``models.yaml`` model, in file order: ``id`` (what a
     request's ``model`` and a criterion's ``options.model`` name), its
@@ -93,13 +105,17 @@ def list_models():
     ``authenticated`` (never the key itself), whether it is ``available``
     (an entry whose API key variable is unset is not, and says why),
     ``vision`` and ``max_images_per_prompt``, what it ``supports`` (boxes,
-    references, contrastive references, text-only scoring), its reasoning
-    setting, token budgets per call kind, ``text_char_budget``,
-    ``timeout_s``, ``max_concurrent``, the requests ``in_flight`` now, and
+    references, contrastive references, text-only scoring, ``fast`` — the
+    one-token readout of ``options.mode: "fast"``), its reasoning setting,
+    token budgets per call kind, ``text_char_budget``, ``timeout_s``,
+    ``max_concurrent``, the requests ``in_flight`` now,
     ``confidence: {method, headline, calibrated}`` — how its llm results'
     ``detail.confidence`` is measured (logprobs | sampling | stated), which
     number is the headline, and whether a calibration is fitted (never the
-    points or the request keys).
+    points or the request keys) — and ``fast``: null without a models.yaml
+    ``fast`` block, else ``{top_logprobs, min_coverage, max_unseen_mass,
+    calibrated: [answer types], escalate_below: {answer type: 0-100}}``
+    (never the body extras).
     """
     return JSONResponse(content=llm_models.get_registry().public())
 
@@ -111,10 +127,20 @@ def list_criterion_types():
     The schema is generated from the same pydantic models /assess validates
     against, so it cannot drift from what the endpoint accepts. ``defaults``
     are resolved for THIS container (a `cv` criterion's fallback depends on
-    whether DETECTOR_URL is set; an `llm` criterion's box-loop settings and
-    ``reference.boxes`` / ``.text`` show the service defaults, also listed
-    in the ``box_loop`` block); ``caps`` are the server limits a request
-    may not exceed.
+    whether DETECTOR_URL is set; an `llm` criterion's ``boxes`` is null — the
+    loop off — and the loop's settings, ``options.boxes.*`` and
+    ``options.reference.boxes.*``, with their service defaults are in the
+    ``box_loop`` block, beside ``box_loop.mode``); ``caps`` are the server limits a request
+    may not exceed. The ``mode`` block names ``options.mode``'s values, its
+    default (``reasoned``), that it is per criterion only
+    (``request_level: false``), ``fast_models`` — the ids ``fast`` (and
+    adaptive's readout) may run on in THIS container — what ``adaptive``
+    does, its ``escalation`` model here (``{id, available, env, catalog}``)
+    and how ``escalate_below`` resolves (``{minimum, maximum, default,
+    resolution}``). The ``answer`` block points at ``GET /answer-types``
+    (``options.answer``'s types, default, this container's ``max_labels``,
+    how it enters a criterion's identity); ``aggregate.label_answers`` says
+    how the rules read a label answer.
 
     Each type also carries ``result``: the shape of the ``detail`` it returns
     (``analysis.result_specs``) — its headline ``metric``, every field with
@@ -147,6 +173,24 @@ def list_hints():
     """
     logger.debug("list_hints: returning %d hint definitions", len(HINT_RUBRICS))
     return JSONResponse(content={"hints": HINT_RUBRICS})
+
+
+@router.get("/answer-types")
+def list_answer_types():
+    """Every ``options.answer`` type an ``llm`` criterion may send — the
+    1-10 ``rating`` (the llm default), the ``hits`` count (the text default)
+    and the ``label`` (kinds ``yesno`` / ``choice`` / ``levels``) — from their
+    ``@answer_spec`` declarations
+    (``llm.answers``): each type's request schema (``answer_schema``, from
+    its pydantic model), the defaults ``resolve()`` fills in, its ``pass``
+    rule, how fast and reasoned modes read it, what it allows (hint, boxes,
+    references, what ``score: false`` does), its default aggregate rules, the adaptive
+    signal's floor and where its answer is in a result. Beside them: THIS
+    container's caps (``max_labels`` is ``CLASSIFIER_ANSWER_MAX_LABELS``),
+    how each type is judged, the readouts (a rating's digits, a hits count's
+    digit / number path, a label's letters / digits / number codes),
+    ``detail.unit``'s and ``detail.answer``'s fields."""
+    return JSONResponse(content=llm_answers.answer_types_payload())
 
 
 @router.get("/cv-detectors")
@@ -266,8 +310,7 @@ def list_document_kinds():
             "has_page_images": False,
             "native_text": True,
             "notes": "No rendered surface — cv and detector criteria are SKIPPED, the "
-                     "llm call is text-only, and score:false criteria are refused "
-                     "when no document in the request has a page image.",
+                     "llm call is text-only, and the box loop never runs.",
         },
         {
             "kind": "docx",
@@ -320,7 +363,7 @@ def list_document_kinds():
                 "json": ["base64", "url", "text"],
                 "json_shape": "documents: [{type, data, filename?}, ...] — or document: "
                               "{...} for one; not both",
-                "multipart": ["file (or legacy 'image'), repeatable", "text, repeatable"],
+                "multipart": ["file, repeatable", "text, repeatable"],
             },
             "ocr": {
                 **ocr_engine_status(),
@@ -371,7 +414,7 @@ def list_document_kinds():
                     "verify_pass": LLM_BBOX_VERIFY_PASS,
                     "min_area": LLM_BBOX_MIN_AREA,
                     "max_area": LLM_BBOX_MAX_AREA,
-                    "presence_min_score": LLM_BBOX_PRESENCE_MIN,
+                    "presence_gate": LLM_BBOX_PRESENCE_GATE,
                     "grid": LLM_BBOX_GRID,
                 },
                 # The live answer, not the compiled-in one: `detector` is a

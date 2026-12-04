@@ -15,9 +15,11 @@ This module does four things and nothing else:
 Every endpoint handler lives in ``api/``:
 
     api.assess         POST /assess — the one analysis endpoint (JSON or
-                       multipart, parsed into one AssessRequest)
-    api.introspection  GET /models, /criterion-types, /hints, /cv-detectors,
-                       /document-kinds, /health
+                       multipart, parsed into one AssessRequest) — and POST
+                       /assess/validate, its dry run: the same checks
+                       without documents, no job, no queue slot
+    api.introspection  GET /models, /criterion-types, /hints, /answer-types,
+                       /cv-detectors, /document-kinds, /health
     api.artifacts      the four /jobs/{job_id}/artifacts routes
     api.references     POST/GET/PATCH/DELETE /references — saved worked
                        examples, each built by a "reference" job
@@ -27,9 +29,6 @@ Every endpoint handler lives in ``api/``:
                        DELETE /jobs/{id}, and GET /jobs/{id}/progress
                        (build_progress_router) — how far along a job is, and
                        its checkpoint history
-
-/locate and /assess/compare were removed and answer 404 like any unknown
-route; /locate's job is ``score: false`` on a criterion of /assess.
 
 Overall request flow for /assess:
   1. HTTP request arrives → CorrelationIDMiddleware assigns [request_id].

@@ -21,10 +21,6 @@ Fixtures produced (see README.md for the criteria → expected regions table):
                            criterion's options.ocr "always") for OCR line
                            polygons
 
-(The scene_before / scene_after change-detection pair was removed with
-`/assess/compare`; it was generated last, so removing it moved no other
-fixture's noise.)
-
 Deliberately NOT generated
 --------------------------
 **Faces.** A drawn face does not reliably trip a Haar cascade — it was trained

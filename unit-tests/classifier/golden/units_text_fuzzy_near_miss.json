@@ -1,0 +1,256 @@
+{
+ "assessment": {
+  "overall_score": 5,
+  "overall_verdict": "MARGINAL",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 1.0,
+   "weighted_sum": 5.0,
+   "unrounded_average": 5.0,
+   "final_score": 5,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "Notice of Completion": {
+     "score": 5,
+     "weight": 1.0,
+     "contribution": 5.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "Notice of Completion": {
+    "status": "ok",
+    "type": "text",
+    "key": null,
+    "method": "text",
+    "scored": true,
+    "score": 5,
+    "verdict": "MARGINAL",
+    "confidence": 100,
+    "reason": "sum over 2 document(s): Best fuzzy match scored 0.80, below the 0.85 threshold.",
+    "detail": {
+     "metric": "count",
+     "value": 0,
+     "found": false,
+     "count": 0,
+     "best_ratio": 0.8,
+     "mode": "fuzzy",
+     "pattern": "Notice of Completion",
+     "snippets": [],
+     "searched_chars": 293,
+     "case_sensitive": false,
+     "min_count": 1,
+     "fuzzy_threshold": 0.85,
+     "text_source": "native",
+     "aggregate": {
+      "rule": "sum",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 0,
+       "document 1": 0
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "pattern": "Notice of Completion",
+     "match": "fuzzy",
+     "case_sensitive": false,
+     "fuzzy_threshold": 0.85,
+     "min_count": 1,
+     "ocr": "auto",
+     "scope": "page",
+     "aggregate": {
+      "pages": "sum",
+      "documents": "sum"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "sum",
+     "documents": "sum"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 5,
+      "verdict": "MARGINAL",
+      "confidence": 100,
+      "reason": "Best fuzzy match scored 0.80, below the 0.85 threshold.",
+      "detail": {
+       "metric": "count",
+       "value": 0,
+       "found": false,
+       "count": 0,
+       "best_ratio": 0.8,
+       "mode": "fuzzy",
+       "pattern": "Notice of Completion",
+       "snippets": [],
+       "searched_chars": 73,
+       "case_sensitive": false,
+       "min_count": 1,
+       "fuzzy_threshold": 0.85,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 73
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Notice of Completion' not found in 72 characters of document text (fuzzy match, min_count=1).",
+      "detail": {
+       "metric": "count",
+       "value": 0,
+       "found": false,
+       "count": 0,
+       "best_ratio": 0.3902,
+       "mode": "fuzzy",
+       "pattern": "Notice of Completion",
+       "snippets": [],
+       "searched_chars": 72,
+       "case_sensitive": false,
+       "min_count": 1,
+       "fuzzy_threshold": 0.85,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 72
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 4,
+      "verdict": "MARGINAL",
+      "confidence": 100,
+      "reason": "Best fuzzy match scored 0.71, below the 0.85 threshold.",
+      "detail": {
+       "metric": "count",
+       "value": 0,
+       "found": false,
+       "count": 0,
+       "best_ratio": 0.7083,
+       "mode": "fuzzy",
+       "pattern": "Notice of Completion",
+       "snippets": [],
+       "searched_chars": 81,
+       "case_sensitive": false,
+       "min_count": 1,
+       "fuzzy_threshold": 0.85,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 81
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Notice of Completion' not found in 67 characters of document text (fuzzy match, min_count=1).",
+      "detail": {
+       "metric": "count",
+       "value": 0,
+       "found": false,
+       "count": 0,
+       "best_ratio": 0.3902,
+       "mode": "fuzzy",
+       "pattern": "Notice of Completion",
+       "snippets": [],
+       "searched_chars": 67,
+       "case_sensitive": false,
+       "min_count": 1,
+       "fuzzy_threshold": 0.85,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 67
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 5,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 4,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  }
+ ],
+ "verdict": "MARGINAL"
+}

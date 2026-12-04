@@ -7,24 +7,38 @@ survive a container restart — and what makes the ``job_id`` ride INSIDE the
 payload: the row is registered before the payload is written, so the id is
 already known here, and the runner needs it to name the artifact directory.
 
-    PAYLOAD_SCHEMA         — 3: a LIST of documents, each with its kind and
-                             page count as counted at submit. A payload with
-                             any other schema was written by an older
-                             container (schema 2: one single-page document;
-                             none: the pre-redesign shapes) and is refused by
-                             the runner by name rather than half-run. Drain
-                             the queue before deploying — see API.md
-                             § Deploying.
+    PAYLOAD_SCHEMA         — 7: a LIST of documents, each with its kind and
+                             page count as counted at submit, and criteria
+                             in the box-loop object shape (ZT-603 phase 4:
+                             an llm criterion's options.boxes is an object
+                             of the loop's settings or null, and
+                             options.reference is {criterion, combine,
+                             boxes} — the loop's reference settings in its
+                             boxes: ask, refine, verify, text; 6 dropped
+                             the position check's position / min_iou,
+                             which a schema-5 dump of every
+                             options.reference.boxes object carries; 7 —
+                             ZT-603 phase 7b — guides every answer type and
+                             mode: options.reference.combine is null when
+                             unset (the answer type's default), and the
+                             references plan carries each criterion's
+                             ``skipped`` examples — those that do not fit
+                             it — and examples of every answer type). A
+                             payload with any other schema is
+                             stale: the runner raises StalePayloadError
+                             (resubmit) rather than half-running it. Drain
+                             the queue before deploying a schema change —
+                             see API.md § Deploying.
     SubmittedDocument      — one document as the endpoint resolved it.
     build_assess_payload() — an /assess job's payload.
     build_reference_payload() — a reference creation job's (POST
                              /references): ONE document and the page of it,
-                             the reference's criteria, and what the submit
-                             already resolved — the caller's breakdown and
-                             regions (in page pixels) over a ``from_job``'s
-                             answers. Same schema number, ``type:
-                             "reference"`` added; the assess payload is
-                             unchanged.
+                             the reference's criteria (as sent — the job
+                             runs them so), and what the submit already
+                             resolved — a ``from_job``'s observations and
+                             regions, the caller's regions (in page pixels)
+                             over them. Same schema number, with ``type:
+                             "reference"``.
 
 The bytes are the ones resolved AT SUBMIT: a URL was fetched, inline text
 encoded, a multipart upload read, an SVG's external images fetched and
@@ -32,15 +46,17 @@ inlined (when CLASSIFIER_SVG_FETCH_IMAGES is on) — so the worker never
 touches the network for its input, and the item cap already ran on exactly
 these bytes.
 
-Either payload may carry ``model`` — the request's job-level registry id —
-only when the request named one; like ``references`` it needed no schema
-bump, and a payload without it runs on the registry default.
+Optional keys, present only when they have a value:
 
-Each document entry may carry ``warnings``: what the submit noticed about it
-(an SVG image it could not fetch, and why). Optional with a default of none,
-so it needed no schema bump — an older payload without the key loads exactly
-as before — and the runner prepends them to the loader's own in
-``Document.warnings``.
+    references   (an assess payload) the plan ``references.resolve`` built at
+                 submit, when the request listed references;
+    model        (either payload) the request's job-level registry id, when
+                 the request named one — without it the job runs on the
+                 registry default;
+    warnings     (a document entry) what the submit noticed about the
+                 document (an SVG image it could not fetch, and why); the
+                 runner prepends them to the loader's own in
+                 ``Document.warnings``.
 
 Process flow position: called by ``api.assess`` / ``api.references`` at
 submit time; read by ``jobs.runners.run_assess`` / ``run_reference`` after a
@@ -53,7 +69,7 @@ from typing import Any, Optional
 
 from api.schemas import AssessRequest, CriterionInput
 
-PAYLOAD_SCHEMA = 3
+PAYLOAD_SCHEMA = 7
 
 
 @dataclass
@@ -79,12 +95,10 @@ def build_assess_payload(
 ) -> dict[str, Any]:
     """Serialise one validated submission for the payload store.
 
-    ``references`` is the plan ``references.resolve`` built at submit; the
-    key is present only when the request listed references, so a plain
-    assess payload keeps exactly its old keys (same schema number — the
-    runner reads the key with ``get``). ``model`` (the request's job-level
-    registry id) follows the same rule: present only when the request named
-    one, so a payload without it runs on the registry default.
+    ``references`` is the plan ``references.resolve`` built at submit, present
+    only when the request listed references; ``model`` (the request's
+    job-level registry id) only when the request named one (the module
+    docstring's optional keys).
     """
     payload = {
         "schema": PAYLOAD_SCHEMA,
@@ -101,8 +115,7 @@ def build_assess_payload(
 
 def _document_entry(d: SubmittedDocument) -> dict[str, Any]:
     """One document's JSON-safe entry — shared by both payload types.
-    ``warnings`` only when there are some, so a plain document's entry keeps
-    exactly its old keys."""
+    ``warnings`` only when there are some."""
     entry: dict[str, Any] = {
         "file_b64": base64.b64encode(d.raw).decode("ascii"),
         "filename": d.filename,
@@ -124,14 +137,14 @@ def build_reference_payload(
     criteria: list[CriterionInput],
     supplied: dict[str, dict[str, Any]],
     source: dict[str, Any],
-    warnings: Optional[list[str]] = None,
     model: Optional[str] = None,
 ) -> dict[str, Any]:
     """Serialise one validated POST /references for the payload store.
 
-    ``supplied`` is ``{name: {"breakdown"?, "regions"?, "regions_source"?,
-    "observed"?}}`` exactly as ``references.finalize.merge`` reads it; the
-    regions are already in ORIGINAL page pixels (grid converted at submit).
+    ``supplied`` is ``{name: {"observed"?, "regions"?, "regions_source"?}}``
+    exactly as ``references.finalize.merge`` reads it — ``observed`` a
+    ``from_job``'s whole result for the item (``references.finalize.observed_on``);
+    the regions are already in ORIGINAL page pixels (grid converted at submit).
     ``model`` (the creation job's registry id) is present only when the
     request named one.
     """
@@ -145,7 +158,6 @@ def build_reference_payload(
         "criteria": [c.model_dump() for c in criteria],
         "supplied": supplied,
         "source": source,
-        "warnings": list(warnings or []),
     }
     if model is not None:
         payload["model"] = model

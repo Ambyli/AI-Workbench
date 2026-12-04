@@ -27,7 +27,7 @@ Modules:
                apply_to_collection(), schemas_markdown(), link_block(),
                apply_to_markdown(), render_service()
     generate   from_pydantic(), from_output_spec(), from_result_spec(),
-               from_detector_spec(), by_discriminator(), from_mcp_tools() /
+               from_detector_spec(), by_discriminator(), union_on(), from_mcp_tools() /
                from_mcp(), apply_generated()
 
 Stdlib only, except ``schemas.check_schema`` and ``schemas.validate``,

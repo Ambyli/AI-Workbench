@@ -301,10 +301,10 @@ uv run --package classifier python unit-tests/classifier/regions_report.py \
  "type": "llm", "score": false, "options": {"hint": "presence", "boxes": true}}
 ```
 
-No OCR criteria, no gate, no crop-and-resubmit. `score: false` locates without
-judging: the classifier still makes the one scoring call, because the
-enforcement loop gates on its presence score, then clears the judgement from
-the result. It then runs the loop: ask on the page with a labelled
+No OCR criteria, no gate, no crop-and-resubmit. `score: false` keeps it out of
+the overall verdict (when this was measured it also cleared the judgement from
+the result; since ZT-603 it reports it): the classifier makes the one scoring
+call, because the enforcement loop gates on its presence score. It then runs the loop: ask on the page with a labelled
 coordinate grid drawn on it, refine on a zoomed crop of the original, verify
 the crop alone, retry with feedback. That is **4 model calls** when attempt 1
 is accepted — the scoring call, then ask, refine, verify (the loop's

@@ -1,0 +1,377 @@
+{
+ "assessment": {
+  "overall_score": 1,
+  "overall_verdict": "FAIL",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 1.0,
+   "weighted_sum": 1.0,
+   "unrounded_average": 1.0,
+   "final_score": 1,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "has vegetation": {
+     "score": 1,
+     "weight": 1.0,
+     "contribution": 1.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "has vegetation": {
+    "status": "ok",
+    "type": "cv",
+    "key": null,
+    "method": "cv",
+    "scored": true,
+    "score": 1,
+    "verdict": "FAIL",
+    "confidence": 75,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 1: Green coverage: 0.0% of image (0 px)",
+    "detail": {
+     "detector": "detect_vegetation",
+     "metric": "green_ratio",
+     "value": 0.0,
+     "measurements": {
+      "green_ratio": 0.0,
+      "green_px": 0,
+      "total_px": 521250
+     },
+     "thresholds": {
+      "pass_above": 0.15,
+      "marginal_from": 0.05
+     },
+     "parameters": {
+      "hsv_lower": [
+       35,
+       40,
+       40
+      ],
+      "hsv_upper": [
+       85,
+       255,
+       255
+      ],
+      "morph_kernel_px": 5
+     },
+     "image": {
+      "width": 834,
+      "height": 625,
+      "frame": "working",
+      "working_scale": 1.0
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 0.0,
+       "document 1": 0.0
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "polygon",
+      "points": [
+       [
+        0.0,
+        0.0
+       ],
+       [
+        0.0,
+        624.0
+       ],
+       [
+        83.0,
+        624.0
+       ],
+       [
+        83.0,
+        0.0
+       ]
+      ],
+      "label": "has vegetation",
+      "score": 0.09936,
+      "source": "cv",
+      "attrs": {
+       "area_px": 51792
+      }
+     },
+     {
+      "page": 3,
+      "kind": "polygon",
+      "points": [
+       [
+        0.0,
+        0.0
+       ],
+       [
+        0.0,
+        624.0
+       ],
+       [
+        99.0,
+        624.0
+       ],
+       [
+        99.0,
+        0.0
+       ]
+      ],
+      "label": "has vegetation",
+      "score": 0.11848,
+      "source": "cv",
+      "attrs": {
+       "area_px": 61760
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "fallback": "detector",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 9,
+      "verdict": "MARGINAL",
+      "confidence": 65,
+      "reason": "Green coverage: 10.1% of image (52,500 px)",
+      "detail": {
+       "detector": "detect_vegetation",
+       "metric": "green_ratio",
+       "value": 0.1007,
+       "measurements": {
+        "green_ratio": 0.1007,
+        "green_px": 52500,
+        "total_px": 521250
+       },
+       "thresholds": {
+        "pass_above": 0.15,
+        "marginal_from": 0.05
+       },
+       "parameters": {
+        "hsv_lower": [
+         35,
+         40,
+         40
+        ],
+        "hsv_upper": [
+         85,
+         255,
+         255
+        ],
+        "morph_kernel_px": 5
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": null
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "Green coverage: 0.0% of image (0 px)",
+      "detail": {
+       "detector": "detect_vegetation",
+       "metric": "green_ratio",
+       "value": 0.0,
+       "measurements": {
+        "green_ratio": 0.0,
+        "green_px": 0,
+        "total_px": 521250
+       },
+       "thresholds": {
+        "pass_above": 0.15,
+        "marginal_from": 0.05
+       },
+       "parameters": {
+        "hsv_lower": [
+         35,
+         40,
+         40
+        ],
+        "hsv_upper": [
+         85,
+         255,
+         255
+        ],
+        "morph_kernel_px": 5
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 75,
+      "reason": "Green coverage: 0.0% of image (0 px)",
+      "detail": {
+       "detector": "detect_vegetation",
+       "metric": "green_ratio",
+       "value": 0.0,
+       "measurements": {
+        "green_ratio": 0.0,
+        "green_px": 0,
+        "total_px": 521250
+       },
+       "thresholds": {
+        "pass_above": 0.15,
+        "marginal_from": 0.05
+       },
+       "parameters": {
+        "hsv_lower": [
+         35,
+         40,
+         40
+        ],
+        "hsv_upper": [
+         85,
+         255,
+         255
+        ],
+        "morph_kernel_px": 5
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 10,
+      "verdict": "MARGINAL",
+      "confidence": 65,
+      "reason": "Green coverage: 12.0% of image (62,484 px)",
+      "detail": {
+       "detector": "detect_vegetation",
+       "metric": "green_ratio",
+       "value": 0.1199,
+       "measurements": {
+        "green_ratio": 0.1199,
+        "green_px": 62484,
+        "total_px": 521250
+       },
+       "thresholds": {
+        "pass_above": 0.15,
+        "marginal_from": 0.05
+       },
+       "parameters": {
+        "hsv_lower": [
+         35,
+         40,
+         40
+        ],
+        "hsv_upper": [
+         85,
+         255,
+         255
+        ],
+        "morph_kernel_px": 5
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": null
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 9,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 10,
+   "overall_verdict": "PASS",
+   "complete": true
+  }
+ ],
+ "verdict": "FAIL"
+}

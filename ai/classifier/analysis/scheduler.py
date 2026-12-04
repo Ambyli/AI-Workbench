@@ -39,10 +39,17 @@ Three rules, all enforced here and nowhere else:
     incomplete. Cancellation is the one exception that propagates: a shutdown
     must stop the job, and the queue requeues it.
 
-``score: false`` does not change how a unit runs — only what is kept: its
-score / verdict / confidence are cleared after it finishes, so it can never
-reach the weighting or satisfy a dependency (the latter was refused at submit
-too).
+``score: false`` changes nothing here: the unit runs, is judged and is kept
+exactly as with ``score: true`` (score, verdict, confidence, its unit and its
+detail) — ``score`` only leaves the criterion out of the overall
+(``analysis.weighting``). A dependency gate reads the target's verdict, which a
+``score: false`` target has like any other.
+
+**The unit guard** (ZT-603 phase 3b): every evaluator judges from an
+exact unit and sets it (``Outcome.unit``). An ``ok`` return without one is a
+``ValueError`` (``config.UNIT_MISSING``) that fails that unit alone — checked
+on the evaluator's OWN return, so no path can forget it. Last,
+``units.attach`` — the ONE writer of a unit's ``detail.unit`` — reports it.
 
 Every region a per-item unit returns is re-stamped ``page = item``: the
 evaluators work in one page's frame, and the global item index is the page
@@ -51,11 +58,6 @@ index the shared vision code (layers, ``p{n}.*`` files) draws on.
 With ``references: "auto"``, a unit that uses references first awaits its
 ITEM's selection (``JobReferences.select`` — one call per item, memoised),
 after its dependency gate and before it takes a slot.
-
-When the request lists references, a finished per-item unit then goes through
-``JobReferences.finish`` — the opt-in position check, which may CAP an llm
-score (never raise it) — before ``score: false`` clears the judgement, so a
-locate-only criterion still reports the check.
 
 Every unit is its own task under ``gather``, so the scheduler is also where a
 model call learns which unit it is for: ``run_item`` wraps the selection call
@@ -88,11 +90,11 @@ from common.jobs import progress
 from analysis import aggregate, cv_eval, detector_eval, llm_eval, text_eval
 from analysis.context import DocumentContext, DocumentGroup
 from analysis.outcome import Outcome, skipped
-from analysis.result_specs import clear_judgement
 from api.schemas import CriterionInput
-from config import MAX_UNITS_PER_JOB
+from config import MAX_UNITS_PER_JOB, UNIT_MISSING
 from llm.usage import unit_scope
 from logger import logger
+import units
 
 EVALUATORS = {
     "cv": cv_eval.evaluate,
@@ -256,38 +258,39 @@ def _failed(c: CriterionInput, exc: Exception) -> Outcome:
     )
 
 
-def _unjudged(c: CriterionInput, outcome: Outcome) -> Outcome:
-    if not c.score and outcome.status == "ok":
-        # Locate without judging: keep the geometry and the explanation,
-        # drop the judgement.
-        outcome.score = None
-        outcome.verdict = None
-        outcome.confidence = None
-        # An llm criterion's detail.value IS the score; it goes with the rest
-        # of the judgement. A cv measurement or a text count is not a
-        # judgement and stays.
-        outcome.detail = clear_judgement(outcome.detail, outcome.method)
-    return outcome
+def _check_unit(c: CriterionInput, outcome: Outcome) -> None:
+    """The unit guard: an ``ok`` evaluator return carries the unit it was judged from.
+
+    Raises:
+        ValueError: It does not (``config.UNIT_MISSING``) — the caller fails the unit.
+    """
+    if outcome.status == "ok" and outcome.unit is None:
+        raise ValueError(UNIT_MISSING.format(evaluator=c.type, name=c.name))
+
+
+def _attach(c: CriterionInput, outcome: Outcome) -> Outcome:
+    """``detail.unit`` on an ``ok`` unit (``units.attach`` — the one writer): the unit it was
+    judged from."""
+    if outcome.status != "ok":
+        return outcome
+    how = units.reporting(c.type, c.resolved_options())
+    return units.attach(outcome, how["block"], labels=how["labels"], options=how["options"])
 
 
 async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
-    """One evaluator call with the error isolation and ``score: false`` applied."""
+    """One evaluator call with the error isolation and its ``detail.unit`` written."""
     try:
         # Every model call this unit makes is attributed to it (llm.usage).
         with unit_scope(criterion=c.name, item=ctx.item, document=ctx.document):
             outcome = await EVALUATORS[c.type](c, ctx)
+        _check_unit(c, outcome)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — every failure is this unit's alone
         return _failed(c, exc)
     for region in outcome.regions:
         region.page = ctx.item
-    if ctx.references is not None:
-        try:
-            outcome = ctx.references.finish(c, ctx, outcome)
-        except Exception as exc:  # noqa: BLE001 — the check fails this unit alone
-            return _failed(c, exc)
-    return _unjudged(c, outcome)
+    return _attach(c, outcome)
 
 
 async def _evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
@@ -295,8 +298,9 @@ async def _evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome
     try:
         with unit_scope(criterion=c.name, document=group.index):
             outcome = await DOCUMENT_EVALUATORS[c.type](c, group)
+        _check_unit(c, outcome)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001
         return _failed(c, exc)
-    return _unjudged(c, outcome)
+    return _attach(c, outcome)

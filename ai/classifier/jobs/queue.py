@@ -26,9 +26,8 @@ Flow:
      dispatches on the row's ``metadata.type`` (``JOB_TYPES``: "assess" →
      ``run_assess``, "reference" → ``run_reference``), and deletes the
      payload once it finishes (a job whose runner was cancelled keeps its
-     payload — see Cancel below). A row of a removed job type
-     ("compare", "locate" — queued by an older container) fails with a
-     message naming it. A "reference" job that fails for ANY reason —
+     payload — see Cancel below). A row of any other type fails at once
+     (``config.JOB_TYPE_UNKNOWN``). A "reference" job that fails for ANY reason —
      including a payload that never landed — marks its reference
      ``failed``; a cancelled one leaves that to whoever cancelled it.
      ``handle_job`` also tags every model call the job makes with its id and
@@ -124,6 +123,7 @@ from common.jobs.worker import WorkerPool
 
 from config import (
     CANCEL_CHECK_INTERVAL_S,
+    JOB_TYPE_UNKNOWN,
     MAX_CONCURRENT,
     PAYLOAD_DIR,
     PROGRESS_FLUSH_INTERVAL_S,
@@ -151,7 +151,7 @@ from references.store import reference_files, reference_registry, refresh_gauges
 from regions.sweeper import ArtifactSweeper, delete_artifacts_for_job
 
 # The default job type (a row with no metadata.type is an assess), and every
-# type this container runs. Rows of the removed types fail by name.
+# type this container runs. A row of any other type fails (config.JOB_TYPE_UNKNOWN).
 JOB_TYPE = "assess"
 JOB_TYPES = frozenset({"assess", "reference"})
 
@@ -336,7 +336,7 @@ class ClassifierQueue:
         jobs are already open. The authoritative check: the registry counts
         and inserts in one transaction under an advisory lock
         (``register(max_open=)``), so the last slot goes to one submit only.
-        With no limit it is the plain register it replaced."""
+        With no limit it is a plain register."""
         limit = self.queue_limit
         try:
             return await self.registry.register(
@@ -540,10 +540,8 @@ class ClassifierQueue:
                         "written (usually a restart between enqueue and payload write)"
                     )
                 if job_type not in JOB_TYPES:
-                    raise RuntimeError(
-                        f"job type {job_type!r} no longer exists — /locate and "
-                        "/assess/compare were removed; resubmit to POST /assess"
-                    )
+                    raise RuntimeError(JOB_TYPE_UNKNOWN.format(
+                        job_type=job_type, types=", ".join(sorted(JOB_TYPES))))
                 # Looked up on the module at call time so a test can replace them.
                 if job_type == "reference":
                     result = await run_reference(payload)
@@ -559,9 +557,9 @@ class ClassifierQueue:
             #     cancels this task. The row is left in "processing" on
             #     purpose so the next start's `recover()` requeues it — and
             #     the worker that picks it up needs the INPUT to re-run it.
-            #     Deleting the payload here is what used to turn every
-            #     graceful restart into a "payload missing" failure for the
-            #     jobs that were in flight.
+            #     Deleting the payload here would turn every graceful
+            #     restart into a "payload missing" failure for the jobs
+            #     in flight.
             #   * A user's cancel (or a DELETE) of the running job: the pool's
             #     cancel check cancels this task, and once it has unwound,
             #     `finish_cancelled` (via `_on_pool_cancel`, in the worker
@@ -594,11 +592,14 @@ class ClassifierQueue:
         if phase in _TIMED_OUTCOMES:
             # What the next refusal's Retry-After is estimated from.
             self.durations.append(elapsed)
-        # Depth gauge is refreshed by the next enqueue/claim; keep the hook sync + cheap.
+        # Not the depth / open gauges: they are refreshed by the next submit, cancel or service
+        # start — the open gauge also by a refusal (main's 429 handler) — never on a claim or a
+        # finish, so they are snapshots, no drain check (API.md § GET /jobs reads the jobs
+        # table). Keep the hook sync + cheap.
 
 
 def _stages(job_type: str) -> tuple[Stage, ...]:
-    """A job type's progress stages; a removed type (which fails at once)
+    """A job type's progress stages; an unknown type (which fails at once)
     gets the assess stages, so its gauge still has somewhere to say so."""
     return STAGES.get(job_type, STAGES[JOB_TYPE])
 

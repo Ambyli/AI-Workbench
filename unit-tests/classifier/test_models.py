@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import logging
 
 import numpy as np
 import pytest
@@ -179,22 +178,30 @@ def test_the_default_body_carries_reasoning_as_a_template_variable():
     assert list(body) == ["model", "messages", "max_tokens", "response_format",
                           "chat_template_kwargs"]
     assert body["chat_template_kwargs"] == {"reasoning_strength": "low"}
-    # The SCORE body alone also asks for the logprobs its confidence is
-    # measured from (models.yaml confidence: {method: logprobs}).
+    # Its confidence is the stated number (ZT-603 phase 5: models.yaml
+    # confidence: {method: stated}), so the SCORE body asks for no logprobs
+    # either: the same keys. (A logprobs entry's score body:
+    # test_only_the_score_body_gets_the_confidence_request.)
     score = default.body([{"role": "user", "content": "x"}], "score")
     assert list(score) == ["model", "messages", "max_tokens", "response_format",
-                           "logprobs", "top_logprobs", "chat_template_kwargs"]
-    assert (score["logprobs"], score["top_logprobs"]) == (True, 20)
+                           "chat_template_kwargs"]
 
 
 def test_the_checked_in_confidence_methods():
     reg = load_registry()
     methods = {mid: spec.confidence.method for mid, spec in reg.models.items()}
-    assert methods == {"muse-glimmer": "logprobs", "qwen2.5-vl": "stated",
+    assert methods == {"muse-glimmer": "stated", "qwen2.5-vl": "stated",
                        "qwen3.5-4b": "logprobs", "qwen3.8-solo": "logprobs"}
-    # Shadow: no entry is calibrated yet, so every headline is the stated number.
+    # muse-glimmer's headline is its stated number through the isotonic fit
+    # (ZT-603 phase 5, fitted 2026-11-30); every other entry is still in shadow:
+    # no calibration, the headline is the stated number.
+    muse = reg.get("muse-glimmer").confidence
+    assert muse.headline == "calibrated"
+    cal = muse.calibration
+    assert (cal.signal, cal.n, cal.fitted_on, cal.ground_truth) == ("stated", 287, "2026-11-30", "mixed")
+    assert len(cal.points) == 10 and cal.points[0] == (0.35, 0.0) and cal.points[-1] == (0.99, 100.0)
     assert all(s.confidence.headline == "stated" and s.confidence.calibration is None
-               for s in reg.models.values())
+               for mid, s in reg.models.items() if mid != "muse-glimmer")
 
 
 # ---------------------------------------------------------------------------
@@ -405,17 +412,8 @@ def test_keys_reach_the_headers_and_never_get_models():
     assert by_id["raw"]["endpoint"] == {"scheme": "https", "host": "raw.example.com",
                                         "port": None}
     assert set(by_id["a"]["supports"]) == {"boxes", "references", "contrastive_references",
-                                           "text_only_scoring"}
-
-
-def test_the_startup_warning_names_removed_env_vars(monkeypatch, caplog):
-    monkeypatch.setenv("VISION_LLM_API", "http://old:8000")
-    monkeypatch.setenv("CLASSIFIER_MAX_LLM_CALLS", "4")
-    with caplog.at_level(logging.WARNING, logger="classifier"):
-        llm_models.startup_check()
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert "VISION_LLM_API" in warnings[0] and "CLASSIFIER_MAX_LLM_CALLS" in warnings[0]
+                                           "text_only_scoring", "fast"}
+    assert by_id["a"]["supports"]["fast"] is False and by_id["a"]["fast"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -526,18 +524,20 @@ def test_text_only_refusals(registry):
         "criteria": [{**boxes, "options": {**boxes["options"], "model": "gpu"}}]})
 
     assert "example cannot be shown" in _refusal({
-        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q"}],
+        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q", "options": {"reference": {}}}],
         "references": ["r000000000000"]})
-    # ...unless that criterion opts out of the references.
+    # ...only on a criterion that uses them: one without options.reference is not guided.
     AssessRequest.model_validate({
         "documents": [TXT], "model": "cpu", "references": ["r000000000000"],
-        "criteria": [{"name": "q", "options": {"reference": {"use": False}}}]})
+        "criteria": [{"name": "q"},
+                     {"name": "r", "options": {"model": "gpu", "reference": {}}}]})
 
     assert "question about the image" in _refusal({
         "documents": [TXT], "model": "cpu",
         "criteria": [{"name": "has a bicycle", "type": "cv", "options": {"fallback": "llm"}}]})
     assert "sends the page image" in _refusal({
-        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q"}], "references": "auto"})
+        "documents": [TXT], "model": "cpu", "criteria": [{"name": "q", "options": {"reference": {}}}],
+        "references": "auto"})
     # A cv name an OpenCV detector answers takes no options.model.
     assert "options.model" in _refusal({
         "documents": [TXT],
@@ -549,7 +549,8 @@ def test_a_one_image_model_refuses_references(registry):
     previous = llm_models.use_registry(parse_registry(data, env={}))
     try:
         assert "takes 1 image per prompt" in _refusal({
-            "documents": [TXT], "criteria": [{"name": "q"}], "references": ["r000000000000"]})
+            "documents": [TXT], "criteria": [{"name": "q", "options": {"reference": {}}}],
+            "references": ["r000000000000"]})
     finally:
         llm_models.use_registry(previous)
 
@@ -581,13 +582,13 @@ def test_references_need_a_vision_model(registry):
 
 
 def test_options_model_is_not_part_of_a_criterions_identity():
-    from api.criterion_options import without_model
+    from api.criterion_options import identity
     from references.resolve import _same
 
     a = CriterionInput(name="q", options={"hint": "presence"})
     b = CriterionInput(name="q", options={"hint": "presence", "model": "muse-glimmer"})
     assert "model" not in a.resolved_options() and b.resolved_options()["model"] == "muse-glimmer"
-    assert without_model(a.resolved_options()) == without_model(b.resolved_options())
+    assert identity(a.resolved_options(), a.type) == identity(b.resolved_options(), b.type)
     assert _same(a, b)
 
 

@@ -44,7 +44,7 @@ import json
 import pytest
 
 from analysis.references import box_selection, combine, plan_calls
-from config import DOCUMENT_TEXT_HEADING, HINT_RUBRICS
+from config import DEFAULT_RATING_PASS, DOCUMENT_TEXT_HEADING, HINT_RUBRICS
 from llm.prompts import (
     BOX_CANDIDATE_HEADING,
     BOX_REFERENCE_GUARD,
@@ -67,21 +67,8 @@ from llm.validate import description_validator
 
 # sha256 of json.dumps(build_llm_prompt(*args, **kwargs), sort_keys=True,
 # ensure_ascii=False), on the registry DEFAULT model (models.yaml
-# muse-glimmer). History: the two calls WITHOUT document text kept their
-# hashes from before references were added; the two WITH text were
-# regenerated when the DOCUMENT TEXT block moved ahead of the rubric and the
-# criterion for vLLM prefix caching (and the presence rubric's "provided
-# below" became "provided above").
-#
-# REGENERATED DELIBERATELY with the model registry (models.yaml): Muse
-# Glimmer's reasoning depth moved from a "\nReasoning strength: low" line at
-# the end of the system prompt to `chat_template_kwargs: {"reasoning_strength":
-# "low"}` in the body. Its stock chat template reads that variable and writes
-# "Reasoning strength: low." into the system text itself — and a reasoning
-# line already IN the system prompt overrides the variable, so the line had
-# to go. Nothing else changed: LEGACY below holds the previous hashes, and
-# test_the_only_change_is_the_reasoning_mechanism rebuilds each old prompt
-# from the new one (line put back, kwargs removed) and matches it exactly.
+# muse-glimmer, whose reasoning depth rides as `chat_template_kwargs` in the
+# body — never a system-prompt line). Regenerate on purpose only.
 GOLDEN = [
     ((("ZmFrZQ==", "has a house"), {}),
      "727dd5d757b738fc128706a7cdaea3cbec2a057c2a36a945973a1c68822e037f"),
@@ -92,14 +79,6 @@ GOLDEN = [
      "6d27054ae72627a9d310b81e7542cadef95d55762bee850cd23df5a3503dda10"),
     ((("ZmFrZQ==", "image sharpness", "quality"), {}),
      "13cf4c1d61fb86423140e47d2e20139c40e8c58b21ff2da3ab5308cc3c4d8433"),
-]
-
-# The hashes before the registry (system-prompt reasoning line, no kwargs).
-LEGACY = [
-    "e577ab6fc567d7a15314ea972227b3d4c4066d1fb19964f14f74ac2b524c2249",
-    "ff79fee2611e44ddcd6c16030c944c64c3bc3d67763b7a3cae1613d83a682f6e",
-    "096e85e3692b0d506ccb57ae9fa89d190dda1edbb9b4f8cbfde00cafc038af1f",
-    "08766fcc8c87747f99262f29aa162eae3c5b03755e370df3a291622c3810c20c",
 ]
 
 # The box loop's two prompts, pinned the same way and generated from the
@@ -150,10 +129,10 @@ def _hash(prompt: dict) -> str:
 
 def _without_confidence(prompt: dict) -> dict:
     """The prompt minus the keys the default model's ``confidence`` block adds
-    to every SCORE body (models.yaml muse-glimmer: ``logprobs: true,
-    top_logprobs: 20``), after checking they are exactly those. The hashes
-    above predate the measured confidence and still pin everything else:
-    the messages did not change, only the request asks for logprobs."""
+    to every SCORE body (models.yaml muse-glimmer: none since ZT-603 phase 5,
+    its method stated; ``logprobs: true, top_logprobs: 20`` while it measured
+    logprobs), after checking they are exactly those. The hashes above pin
+    everything else: the messages and the rest of the body."""
     from llm.models import get_registry
 
     added = get_registry().default.confidence.score_body()
@@ -168,19 +147,6 @@ def test_no_references_is_byte_identical_to_before(call, digest, references):
     if references != "omitted":
         kwargs = {**kwargs, "references": references}
     assert _hash(_without_confidence(build_llm_prompt(*args, **kwargs))) == digest
-
-
-@pytest.mark.parametrize("call, legacy", list(zip([c for c, _ in GOLDEN], LEGACY)))
-def test_the_only_change_is_the_reasoning_mechanism(call, legacy):
-    """The default model's prompt is the pre-registry prompt with exactly one
-    change: no reasoning line in the system prompt, chat_template_kwargs in
-    the body instead."""
-    args, kwargs = call
-    prompt = _without_confidence(build_llm_prompt(*args, **kwargs))
-    assert "Reasoning strength" not in json.dumps(prompt)
-    assert prompt.pop("chat_template_kwargs") == {"reasoning_strength": "low"}
-    prompt["messages"][0]["content"] += "\nReasoning strength: low"
-    assert _hash(prompt) == legacy
 
 
 @pytest.mark.parametrize("call, digest", BBOX_GOLDEN)
@@ -588,7 +554,7 @@ def test_plan_calls_one_per_call_at_two_images_and_the_cap():
 def _answer(score, reason="r", confidence=50):
     from utils import verdict_from_score
 
-    return {"score": score, "verdict": verdict_from_score(score),
+    return {"score": score, "verdict": verdict_from_score(score, DEFAULT_RATING_PASS),
             "confidence": confidence, "reason": reason}
 
 
@@ -598,9 +564,10 @@ def test_combine_rules():
     assert (best["score"], best["reason"], chosen) == (9, "high", 1)
     worst, chosen = combine(answers, "all")
     assert (worst["score"], worst["reason"], chosen) == (4, "low", 0)
-    mean, _ = combine(answers[:2], "mean")
-    assert mean["score"] == 6 and mean["verdict"] == "MARGINAL"   # round(6.5) == 6
-    assert mean["confidence"] == 65
+    # A mean is no pick: it POOLS the calls into one answer (the user's rule C,
+    # llm.confidence.mean_stated — test_guided_pool.py pins it).
+    with pytest.raises(ValueError):
+        combine(answers, "mean")
 
 
 # ── box_selection / box_examples — what the box loop is shown ──────────────
@@ -663,10 +630,8 @@ def test_a_fail_is_shown_only_under_a_presence_hint():
     assert _ids(chosen) == ["r-pass"]
     chosen, _ = box_selection([_framed("pass"), _framed("fail", hint="quality")], 3)
     assert _ids(chosen) == ["r-pass"]
-    # A plan queued before `hint` existed has no key at all: not presence.
-    old = _framed("fail")
-    del old["hint"]
-    chosen, note = box_selection([old], 3)
+    # A reference criterion with no hint (None) is not presence.
+    chosen, note = box_selection([_framed("fail", hint=None)], 3)
     assert chosen == [] and "hint is presence" in note
 
 
@@ -712,9 +677,8 @@ def test_box_examples_composites_for_the_ask_crops_for_refine_and_verify(monkeyp
 
     refs = _job_refs(monkeypatch)
     spec = SimpleNamespace(max_images_per_prompt=3)     # a stub ModelSpec
-    bg = asyncio.run(refs.box_examples(_guide(_framed("fail"), _framed("pass")), spec,
-                                       position_check=False))
-    assert bg.ask_images == "composite" and bg.note is None
+    bg = asyncio.run(refs.box_examples(_guide(_framed("fail"), _framed("pass")), spec))
+    assert bg.note is None
     assert [(e.verdict, e.crop, e.image_b64) for e in bg.ask] == [
         ("PASS", False, "COMP-r-pass"), ("FAIL", False, "COMP-r-fail")]
     assert [(e.verdict, e.crop, e.image_b64) for e in bg.crops] == [
@@ -725,14 +689,9 @@ def test_box_examples_composites_for_the_ask_crops_for_refine_and_verify(monkeyp
         {"reference_id": "r-fail", "criterion": LOGO, "polarity": "fail",
          "composite": "c.the-utilitys-logo-0a1b.jpg"},
     ]
-    # Under the position check the ask is shown the crops too.
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass")), spec, position_check=True))
-    assert bg.ask_images == "crop"
-    assert [(e.crop, e.image_b64) for e in bg.ask] == [(True, "CROP-r-pass")]
     # Two images: one PASS-side example.
     bg = asyncio.run(refs.box_examples(_guide(_framed("fail"), _framed("pass")),
-                                       SimpleNamespace(max_images_per_prompt=2),
-                                       position_check=False))
+                                       SimpleNamespace(max_images_per_prompt=2)))
     assert [e.verdict for e in bg.ask] == ["PASS"]
 
 
@@ -742,21 +701,18 @@ def test_box_examples_drops_what_cannot_be_loaded_and_never_raises(monkeypatch):
 
     spec = SimpleNamespace(max_images_per_prompt=3)
     refs = _job_refs(monkeypatch, gone={"r-pass"}, no_page={"r-fail"})
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec,
-                                       position_check=False))
+    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec))
     assert bg.ask == [] and bg.crops == [] and bg.records == []
     assert bg.note.startswith("no example could be loaded for the box loop")
     assert "r-pass: reference r-pass was deleted after" in bg.note
     assert "r-fail: its page image (page.jpg) is missing" in bg.note
     # One lost of two: the other is shown at EVERY step, and the note says so.
     refs = _job_refs(monkeypatch, no_page={"r-fail"})
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec,
-                                       position_check=False))
+    bg = asyncio.run(refs.box_examples(_guide(_framed("pass"), _framed("fail")), spec))
     assert _ids(bg.records) == ["r-pass"] and len(bg.ask) == len(bg.crops) == 1
     assert bg.note.startswith("dropped from the box loop, could not be loaded — r-fail")
     # Nothing selectable: box_selection's note.
-    bg = asyncio.run(refs.box_examples(_guide(_framed("pass", whole=True)), spec,
-                                       position_check=False))
+    bg = asyncio.run(refs.box_examples(_guide(_framed("pass", whole=True)), spec))
     assert bg.ask == [] and "whole-page" in bg.note
 
 
@@ -821,8 +777,14 @@ def _ref(rid="r0123456789ab", **record_criteria):
     from references.model import Reference
 
     criteria = record_criteria or {
-        "has a house": {"usable": True, "expected": {"verdict": "PASS", "score": 10}},
+        "has a house": {"usable": True, "expected": {
+            "answer": {"type": "rating", "score": 10}, "verdict": "PASS", "score": 10}},
         "Net 30": {"usable": False, "expected": None},
+        # A yes / no example: since ZT-603 phase 7b every usable criterion guides (the
+        # criterion it fits), so the catalogue lists it in its own words.
+        "has a meter": {"usable": True, "expected": {
+            "answer": {"type": "label", "kind": "yesno", "label": "yes"}, "verdict": "PASS",
+            "score": 10}},
     }
     return Reference(
         id=rid, status="ready", source_kind="document", created_at="t", updated_at="t",
@@ -831,14 +793,21 @@ def _ref(rid="r0123456789ab", **record_criteria):
     )
 
 
-def test_the_catalogue_lists_usable_criteria_only():
+def test_the_catalogue_lists_every_usable_criterion():
+    """§ 7: every usable criterion, its stored answer beside its verdict and score; each line in
+    its type's words (``config.CATALOGUE_LINES``)."""
     from references.render import catalogue_entry, catalogue_text
 
     entry = catalogue_entry(_ref())
     assert entry == {
         "reference_id": "r0123456789ab", "title": "Brick house",
         "description": "A two-storey brick house.", "tags": ["houses", "brick"],
-        "criteria": [{"name": "has a house", "verdict": "PASS", "score": 10}],
+        "criteria": [
+            {"name": "has a house", "answer": {"type": "rating", "score": 10}, "verdict": "PASS",
+             "score": 10},
+            {"name": "has a meter", "answer": {"type": "label", "kind": "yesno", "label": "yes"},
+             "verdict": "PASS", "score": 10},
+        ],
     }
     text = catalogue_text([entry, {**entry, "reference_id": "rfedcba987654", "title": None,
                                    "description": None, "tags": [], "criteria": []}])
@@ -847,7 +816,7 @@ def test_the_catalogue_lists_usable_criteria_only():
         "  title: Brick house",
         "  description: A two-storey brick house.",
         "  tags: houses, brick",
-        "  criteria: 'has a house' was PASS (10)",
+        "  criteria: 'has a house' was PASS (10); 'has a meter' was 'yes' (PASS)",
         "- id: rfedcba987654",
         "  criteria: (none)",
     ]

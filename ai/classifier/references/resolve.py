@@ -12,37 +12,46 @@ is refused on the POST:
     match_target()        how ONE criterion finds its examples — the matching
                           order below, as ``(matched_by, value)``.
     auto_pool()           ``references: "auto"``: the ready references with a
-                          usable criterion that one of the request's
-                          llm-answered criteria matches (the same order),
+                          usable criterion that one of the request's criteria
+                          that use references (``options.reference``) matches
+                          (the same order) AND that fits it
+                          (``references.model.fit``),
                           filtered by tags, newest first, capped at
                           CLASSIFIER_REFERENCE_AUTO_POOL_MAX. The plan then
                           carries, for the worker's per-item selection call,
                           each pool reference's catalogue entry
                           (``references.render.catalogue_entry``) and its
-                          examples by reference id — ``examples`` by folded
-                          criterion name and ``examples_by_key`` by folded
-                          key — so the worker picks from these and never
-                          reads the store's rows.
+                          usable examples by reference id — ``examples`` by
+                          folded criterion name and ``examples_by_key`` by
+                          folded key — and, per criterion, the pool examples it
+                          matches that do NOT fit it (``skipped``), so the
+                          worker picks from these and never reads the store's
+                          rows.
     ReferenceResolutionError  carries the HTTP status (400 / 409) and the
                           message; ``api.assess`` turns it into the response.
 
-The store-checked rules (the static ones are on ``api.schemas.AssessRequest``):
+The store-checked rules (the static ones are on ``api.schemas.CriteriaRequest``, the base of
+both request models):
 
   * an unknown id — 400, naming every unknown id at once;
   * a reference that is not ``ready`` — 409;
   * ``criteria`` omitted: the references' criteria are inherited, merged by
-    name in list order; one name with a different type / options / weight /
-    score / depends_on / key in two references is a 400 naming both, and the
-    merged list goes back through ``AssessRequest`` (every request rule
-    re-runs);
+    name in list order; a stored criterion today's rules refuse (its
+    ``options.model`` since removed or made unavailable) is a 400 naming it
+    (``config.REFERENCE_INHERITED_INVALID``); one name with a different type /
+    options / weight / score / depends_on / key in two references is a 400
+    naming both, and the merged list goes back through the request's own model
+    — ``AssessRequest``, or ``AssessValidateRequest`` on POST /assess/validate
+    (every request rule re-runs; a refusal there is the 400
+    ``config.REFERENCE_INHERITED_REQUEST_INVALID`` — e.g. a typed criterion stored
+    on a one-image model, now given ``options.reference``);
   * ``auto`` with ``criteria`` omitted — 400 (there is nothing to match on);
   * an explicit ``options.reference.criterion`` that no listed reference has —
     400 (an unmatched ``key`` or name is NOT an error: that criterion scores
-    unguided, with a note);
+    unguided, with a note) — and one that names a usable criterion that does
+    not FIT the criterion (``config.REFERENCE_CRITERION_UNFIT``);
   * more examples for one criterion than CLASSIFIER_REFERENCE_MAX_PER_CRITERION
-    — 400;
-  * ``position: "check"`` against an example that is the whole page (no box to
-    compare with) — 400.
+    — 400.
 
 The matching order (``match_target``; API.md § How a criterion finds its
 examples), the first that is set deciding, every comparison case-folded:
@@ -53,29 +62,55 @@ examples), the first that is set deciding, every comparison case-folded:
      (``"key"``) — a keyed criterion never falls back to its name;
   3. its own ``name`` → the reference criteria with that NAME (``"name"``).
 
-Only reference criteria that are ``usable`` (they guide the llm and have an
-expected answer) are examples. A criterion the model does not answer is
-never guided, and one with no matching example simply scores without one
-(``detail.reference.applied: false`` says why). The plan records the rule
-per criterion (``matched_by``); a plan written before keys has none, and the
-worker reads that as ``"name"``.
+Only ``usable`` reference criteria are examples (the model answers them and
+they have an expected answer), and only for a criterion they FIT
+(``references.model.fit``, ZT-603 phase 7b): the same answer type and kind, a
+choice / levels the same label set, a value the same format. A matched usable
+criterion that does not fit is SKIPPED — listed in the plan entry's
+``skipped`` (``{reference_id, criterion, why}``), which the worker names in
+``detail.reference.note`` — or a 400 when ``options.reference.criterion``
+names it. A criterion is guided only when it asks:
+``CriterionInput.uses_references`` — it has ``options.reference`` (ZT-603
+phase 4, B21) and references CAN guide it (``guided_by_llm``: the model
+answers it — every mode and answer type). Every other criterion gets no plan
+entry, no ``auto`` pool target and no selection. One with no matching example
+simply scores without one (``detail.reference.applied: false`` says why). The
+plan records the rule and the value per criterion (``matched_by``,
+``matched`` — both always written), and the worker reads them.
+
+Inheriting (``criteria`` omitted, explicit ids) adds ``options.reference: {}``
+to each copied criterion references can guide (``_inherit``): a stored
+reference criterion never holds the block (POST refuses it, and
+``api.references._as_reference_criterion`` drops a job's), so without it the
+inherited request would guide nothing — and when none can be guided, the
+rebuilt request is ``config.REFERENCES_UNUSED``. A stored criterion is
+inherited as it was sent — a fast or adaptive one, or a typed answer, runs so,
+guided by the references' examples that fit it.
 
 Process flow position: called by ``api.assess`` between validating the
-request and checking its documents. Imports the store and the request
-models; never ``analysis`` or ``llm``.
+request and checking its documents — and by its dry run, POST /assess/validate,
+on the same request without documents (``api.schemas.CriteriaRequest``, the
+base of both request models). Imports the store and the request models; never
+``analysis`` or ``llm``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Generic, Optional
 
 from pydantic import ValidationError
 
-from api.criterion_options import ReferenceOptions, without_model
-from api.schemas import AssessRequest, CriterionInput, validation_message
-from config import REFERENCE_AUTO_POOL_MAX, REFERENCE_MAX_PER_CRITERION
-from references.model import Reference
+from api.criterion_options import identity, rejudged_expected
+from api.schemas import CriteriaRequest, CriterionInput, RequestT, validation_message
+from config import (
+    REFERENCE_AUTO_POOL_MAX,
+    REFERENCE_CRITERION_UNFIT,
+    REFERENCE_INHERITED_INVALID,
+    REFERENCE_INHERITED_REQUEST_INVALID,
+    REFERENCE_MAX_PER_CRITERION,
+)
+from references.model import Reference, fit
 from references.render import catalogue_entry
 from references.store import ReferenceRegistry
 
@@ -90,16 +125,53 @@ class ReferenceResolutionError(Exception):
 
 
 @dataclass
-class Resolved:
-    """What the submit decided: the request to run, and the worker's plan."""
+class Resolved(Generic[RequestT]):
+    """What the submit decided: the request to run (the caller's own model — an /assess
+    request, or the dry run's), and the worker's plan."""
 
-    request: AssessRequest
+    request: RequestT
     plan: Optional[dict[str, Any]]
     reference_ids: list[str]
 
 
 def _fold(name: str) -> str:
     return name.casefold().strip()
+
+
+def polarity_of(verdict: Any) -> str:
+    """An example's polarity from its verdict: ``pass`` / ``fail`` / ``marginal``, and
+    ``unjudged`` for none (a label example guiding a choice / levels without ``pass.labels``; a
+    censored hits count below the request's ``pass.min`` — paired on neither side) — what the
+    contrastive pairing (``analysis.references.plan_calls``) and the box loop's selection
+    read."""
+    if verdict is None:
+        return "unjudged"
+    return {"PASS": "pass", "FAIL": "fail"}.get(verdict, "marginal")
+
+
+def _targets(request: CriteriaRequest) -> list[tuple[CriterionInput, str, str, dict[str, Any]]]:
+    """``(criterion, matched_by, value, its resolved answer)`` for every request criterion that
+    uses references — what a reference criterion is matched (``match_target``) and fitted
+    (``references.model.fit``) against."""
+    return [(c, *match_target(c), c.resolved_answer())
+            for c in request.criteria if c.uses_references()]
+
+
+def _expected_for(request: CriteriaRequest):
+    """``(reference criterion name, its record entry) -> the expected answer its catalogue entry
+    shows``: re-judged under the first request criterion that matches it (``match_target`` /
+    ``_matches``: by key, else name) AND that it fits (``api.criterion_options.
+    rejudged_expected`` — its verdict, and a typed answer's score with it) — else as stored."""
+    targets = _targets(request)
+
+    def expected_for(name: str, entry: dict[str, Any]) -> dict[str, Any]:
+        expected = entry.get("expected") or {}
+        for _, by, value, answer in targets:
+            if _matches(by, value, name, entry) and fit(entry, answer) is None:
+                return rejudged_expected(answer, expected)
+        return expected
+
+    return expected_for
 
 
 def _fold_key(key: Optional[str]) -> Optional[str]:
@@ -124,30 +196,32 @@ def match_target(c: CriterionInput) -> tuple[str, str]:
 def _matches(by: str, value: str, ref_name: str, entry: dict[str, Any]) -> bool:
     """Whether the reference criterion ``ref_name`` (its record ``entry``) is
     what ``(by, value)`` asks for: its KEY for ``key``, its NAME otherwise.
-    A record written before keys has no ``key`` in its input — key-less."""
+    ``key`` is optional: a reference criterion without one is matched by name only."""
     if by == "key":
         return _fold_key((entry.get("input") or {}).get("key")) == _fold(value)
     return _fold(ref_name) == _fold(value)
 
 
 def _same(a: CriterionInput, b: CriterionInput) -> bool:
-    """Whether two references hold the SAME criterion. ``options.model`` is
-    not part of a criterion's identity (``without_model``): the same question
-    answered on two models is one criterion — the first reference's options
-    (model included) are the ones inherited. The ``key`` is part of it
+    """Whether two references hold the SAME criterion. ``options.model`` /
+    ``options.mode`` are not part of a criterion's identity (``identity``):
+    the same question answered on two models is one criterion — the first
+    reference's options (model included) are the ones inherited. The ``key`` is part of it
     (compared case-folded): one name keyed two ways would be found two ways.
 
-    The box loop's per-criterion settings (``refine``, ``verify_partial``,
-    ``verify_min_span``, ``reference.boxes`` / ``.text``) ARE compared, as
-    resolved: a stored ``input`` holds what its creator sent (``null`` when
-    unset, nothing at all in a record written before the settings existed),
-    and both sides resolve an unset one to THIS container's service default.
-    So "unset" and "set to the current default" are the same criterion (the
-    first reference's input is inherited, unset staying unset), while two
-    references that would run the loop differently today are a conflict."""
+    The box loop's settings ARE compared, as resolved: ``options.boxes`` — every
+    setting, ``boxes.mode`` included (unset = ``"reasoned"``), ``boxes.refine``,
+    ``boxes.verify_partial``, ``boxes.verify_min_span``, ``boxes.max_attempts`` —
+    and ``options.reference.boxes.*`` when ``options.reference`` is there (a
+    stored input never holds it). A stored ``input`` holds what its creator sent
+    (``null`` when unset), and both sides resolve an unset one to THIS
+    container's service default. So "unset" and "set to the current default" are
+    the same criterion (the first reference's input is inherited, unset staying
+    unset), while two references that would run the loop differently today — a
+    fast loop and a reasoned one included — are a conflict."""
     return (
         a.type == b.type
-        and without_model(a.resolved_options()) == without_model(b.resolved_options())
+        and identity(a.resolved_options(), a.type) == identity(b.resolved_options(), b.type)
         and a.weight == b.weight
         and a.score == b.score
         and a.depends_on == b.depends_on
@@ -155,12 +229,27 @@ def _same(a: CriterionInput, b: CriterionInput) -> bool:
     )
 
 
-def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
-    """The request with the references' criteria, merged by name."""
+def _inherit(request: RequestT, refs: list[Reference]) -> RequestT:
+    """The request with the references' criteria, merged by name — each one
+    references can guide (``guided_by_llm``) with ``options.reference: {}`` added,
+    since a criterion is guided only with the block and a stored reference
+    criterion never holds one — every mode and answer type the model answers. The
+    rest (text, detector, an OpenCV-answered cv) stay unguided; when none can be
+    guided the rebuilt request fails as ``config.REFERENCES_UNUSED``. The rebuilt request is
+    the caller's own model (``type(request)``) and keeps what that model says a rebuild keeps
+    (``inherited_fields``: an /assess request its documents, the dry run nothing); a rebuilt
+    request its rules refuse is ``config.REFERENCE_INHERITED_REQUEST_INVALID`` wrapping their
+    message — the same bytes on both routes."""
     merged: dict[str, tuple[CriterionInput, str]] = {}
     for ref in refs:
         for name, entry in ((ref.record or {}).get("criteria") or {}).items():
-            c = CriterionInput.model_validate(entry["input"])
+            try:
+                c = CriterionInput.model_validate(entry["input"])
+            except ValidationError as exc:
+                # A stored criterion today's rules refuse (its options.model gone from the
+                # registry or unavailable, a rule tightened since): a 400 naming it, never a 500.
+                raise ReferenceResolutionError(400, REFERENCE_INHERITED_INVALID.format(
+                    reference_id=ref.id, criterion=name, error=validation_message(exc)))
             if name in merged:
                 prior, owner = merged[name]
                 if not _same(prior, c):
@@ -172,33 +261,32 @@ def _inherit(request: AssessRequest, refs: list[Reference]) -> AssessRequest:
                     )
                 continue
             merged[name] = (c, ref.id)
-    body = {
-        "documents": [d.model_dump() for d in request.documents or []],
-        "criteria": [c.model_dump() for c, _ in merged.values()],
-        "references": request.reference_ids(),
-    }
+    criteria = []
+    for c, _ in merged.values():
+        dump = c.model_dump()
+        if c.guided_by_llm() and dump["options"].get("reference") is None:
+            dump["options"]["reference"] = {}
+        criteria.append(dump)
+    body: dict[str, Any] = request.inherited_fields()
+    body.update(criteria=criteria, references=request.reference_ids())
     # The job's model rides through the rebuild (only when sent, so an
     # inherited request without one stays "default").
     if request.model is not None:
         body["model"] = request.model
     try:
-        return AssessRequest.model_validate(body)
+        return type(request).model_validate(body)
     except ValidationError as exc:
-        raise ReferenceResolutionError(
-            400, f"the criteria inherited from the references are not a valid request: "
-                 f"{validation_message(exc)}",
-        )
+        raise ReferenceResolutionError(400, REFERENCE_INHERITED_REQUEST_INVALID.format(
+            error=validation_message(exc)))
 
 
 def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]:
     """One example as the worker needs it — plain data, no store handle.
 
-    ``hint`` is the REFERENCE criterion's own ``options.hint`` (None when its
-    input has none): the box loop shows a FAIL example only when it is
-    ``presence``, where FAIL means "not there" (``analysis.references.
-    box_selection``). It is optional on purpose — the runner checks only the
-    payload's ``schema``, so a plan queued before it reads as None and the
-    loop is shown PASS-side examples only; no schema bump, no drain."""
+    ``hint`` is the REFERENCE criterion's own ``options.hint``, always written
+    (None when its input has none): the box loop shows a FAIL example only
+    when it is ``presence``, where FAIL means "not there"
+    (``analysis.references.box_selection``)."""
     expected = entry["expected"]
     verdict = expected["verdict"]
     page = (ref.record or {}).get("page") or {}
@@ -207,7 +295,7 @@ def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]
         "title": ref.title,
         "criterion": name,
         "expected": dict(expected),
-        "polarity": {"PASS": "pass", "FAIL": "fail"}.get(verdict, "marginal"),
+        "polarity": polarity_of(verdict),
         "region_source": entry.get("region_source"),
         "regions": list(entry.get("regions") or []),
         "composite": entry.get("composite"),
@@ -216,31 +304,53 @@ def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]
     }
 
 
+def _skip(ref: Reference, name: str, why: str) -> dict[str, Any]:
+    """A matched usable example that does not fit, as the plan's ``skipped`` lists it."""
+    return {"reference_id": ref.id, "criterion": name, "why": why}
+
+
+def _rejudged(example: dict[str, Any], answer: dict[str, Any]) -> dict[str, Any]:
+    """``example`` (``_example``) as ``c`` is shown it: its expected verdict (and a typed
+    answer's score) re-judged under ``c``'s RESOLVED ``answer`` — its own pass block —
+    (``api.criterion_options.rejudged_expected``) and its polarity with it, so the plan, the
+    job result's ``references`` and the dry run report what the worker's guide shows (it
+    re-judges again: the same result)."""
+    expected = rejudged_expected(answer, example["expected"])
+    return {**example, "expected": expected, "polarity": polarity_of(expected["verdict"])}
+
+
 def _examples_for(
     c: CriterionInput, refs: list[Reference]
-) -> tuple[list[dict[str, Any]], str, str]:
-    """Every usable example for ``c`` across ``refs``, in list order, and
-    the rule and value it matched by (``match_target``)."""
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
+    """Every example for ``c`` across ``refs``, in list order — each usable reference criterion
+    it matches (``match_target``) that FITS it (``references.model.fit``), re-judged under
+    ``c``'s pass block (``_rejudged``) — the matched usable ones that do not (``_skip``: why
+    not), and the rule and value it matched by."""
     by, value = match_target(c)
-    found = []
+    answer = c.resolved_answer()
+    found, skipped = [], []
     for ref in refs:
         for name, entry in ((ref.record or {}).get("criteria") or {}).items():
-            if entry.get("usable") and _matches(by, value, name, entry):
-                found.append(_example(ref, name, entry))
-    return found, by, value
+            if not entry.get("usable") or not _matches(by, value, name, entry):
+                continue
+            why = fit(entry, answer)
+            if why is None:
+                found.append(_rejudged(_example(ref, name, entry), answer))
+            else:
+                skipped.append(_skip(ref, name, why))
+    return found, skipped, by, value
 
 
 async def auto_pool(
-    request: AssessRequest, registry: ReferenceRegistry
+    request: CriteriaRequest, registry: ReferenceRegistry
 ) -> tuple[list[Reference], bool]:
     """The ``auto`` pool, fixed at submit: ``(references, truncated)``. A
-    reference joins when one of its usable criteria is what some
-    llm-answered criterion's ``match_target`` asks for — by name, or by key."""
+    reference joins when one of its usable criteria is what some criterion that
+    uses references (``uses_references``) asks for (``match_target`` — by name,
+    or by key) AND fits it (``references.model.fit``)."""
     auto = request.auto_references()
     assert auto is not None
-    targets = [match_target(c) for c in request.criteria if c.guided_by_llm()]
-    wanted_names = {_fold(value) for by, value in targets if by != "key"}
-    wanted_keys = {_fold(value) for by, value in targets if by == "key"}
+    targets = _targets(request)
     ready, _ = await registry.list(status="ready", limit=100_000)
     pool: list[Reference] = []
     for ref in ready:  # newest first
@@ -250,20 +360,19 @@ async def auto_pool(
                 continue
             if auto.tags_match == "any" and not set(auto.tags) & tags:
                 continue
-        usable = [
-            (n, e) for n, e in ((ref.record or {}).get("criteria") or {}).items()
-            if e.get("usable")
-        ]
-        names = {_fold(n) for n, _ in usable}
-        keys = {_fold_key((e.get("input") or {}).get("key")) for _, e in usable} - {None}
-        if names & wanted_names or keys & wanted_keys:
+        if any(
+            entry.get("usable") and _matches(by, value, name, entry)
+            and fit(entry, answer) is None
+            for name, entry in ((ref.record or {}).get("criteria") or {}).items()
+            for _, by, value, answer in targets
+        ):
             pool.append(ref)
     return pool[:REFERENCE_AUTO_POOL_MAX], len(pool) > REFERENCE_AUTO_POOL_MAX
 
 
 async def resolve_references(
-    request: AssessRequest, registry: ReferenceRegistry
-) -> Resolved:
+    request: RequestT, registry: ReferenceRegistry
+) -> Resolved[RequestT]:
     """Validate ``request.references`` against the store and build the plan.
 
     Raises:
@@ -282,11 +391,16 @@ async def resolve_references(
         pool, truncated = await auto_pool(request, registry)
         criteria_plan = {}
         for c in request.criteria:
-            if not c.guided_by_llm():
+            if not c.uses_references():
                 continue
-            by, value = match_target(c)
-            opts = c.reference_options() or ReferenceOptions().resolve(c.name)
-            criteria_plan[c.name] = {"matched": value, "matched_by": by, "options": opts}
+            # The pool examples this criterion matches that do not fit it: the worker skips
+            # each one an item's selection picks, naming it (a pool reference may have joined
+            # for another criterion).
+            _, skipped, by, value = _examples_for(c, pool)
+            criteria_plan[c.name] = {
+                "matched": value, "matched_by": by, "options": c.reference_options(),
+                "skipped": skipped,
+            }
         examples = {
             ref.id: {
                 _fold(name): _example(ref, name, entry)
@@ -316,7 +430,9 @@ async def resolve_references(
                 "resolved": [],
                 "inherited": False,
                 "criteria": criteria_plan,
-                "catalogue": [catalogue_entry(ref) for ref in pool],
+                # The selection prompt's lines (config.CATALOGUE_LINES), each re-judged
+                # under the request criterion it matches and fits.
+                "catalogue": [catalogue_entry(ref, _expected_for(request)) for ref in pool],
                 "examples": examples,
                 "examples_by_key": examples_by_key,
             },
@@ -343,12 +459,18 @@ async def resolve_references(
 
     criteria_plan: dict[str, Any] = {}
     for c in request.criteria:
-        if not c.guided_by_llm():
+        if not c.uses_references():
             continue
         opts = c.reference_options()
-        examples, by, value = _examples_for(c, refs)
+        examples, skipped, by, value = _examples_for(c, refs)
         # Only an explicit options.reference.criterion is a promise that the
-        # example exists; an unmatched key or name scores unguided, noted.
+        # example exists — and fits; an unmatched key or name scores unguided, noted, and a
+        # matched one that does not fit is skipped, noted.
+        if by == "criterion" and skipped:
+            unfit = skipped[0]
+            raise ReferenceResolutionError(400, REFERENCE_CRITERION_UNFIT.format(
+                name=c.name, value=value, reference_id=unfit["reference_id"],
+                criterion=unfit["criterion"], why=unfit["why"]))
         if by == "criterion" and not examples:
             raise ReferenceResolutionError(
                 400,
@@ -362,19 +484,12 @@ async def resolve_references(
                 f"references; CLASSIFIER_REFERENCE_MAX_PER_CRITERION is "
                 f"{REFERENCE_MAX_PER_CRITERION} — list fewer references",
             )
-        if opts and opts["position"] == "check":
-            whole = [e["reference_id"] for e in examples if e["region_source"] == "whole_page"]
-            if whole:
-                raise ReferenceResolutionError(
-                    400,
-                    f"criterion {c.name!r}: position 'check' needs a box to compare with, "
-                    f"and the example in {whole} is the whole page",
-                )
         criteria_plan[c.name] = {
             "matched": value,
             "matched_by": by,
-            "options": opts or ReferenceOptions().resolve(c.name),
+            "options": opts,
             "examples": examples,
+            "skipped": skipped,
         }
     return Resolved(
         request=request,

@@ -176,22 +176,30 @@ def _token(entry: Any) -> str:
     return ""
 
 
-def _candidates(entry: Any, top_key: str) -> list[tuple[str, float]]:
-    """The position's alternatives plus its sampled token, deduplicated by
-    exact token text (the top list normally contains the sampled one), each
-    with its probability. Entries with no usable logprob are dropped."""
+def _candidates(entry: Any, top_key: str, keep_same_text: bool = False) -> list[tuple[str, float]]:
+    """The position's alternatives plus its sampled token, each with its probability.
+    Entries with no usable logprob are dropped.
+
+    ``keep_same_text`` False (every reader but the number reader): deduplicated by exact
+    token text — the top list normally contains the sampled one, and the first row with a
+    text wins. True (``codes.number_step``): EVERY top-list row is kept, even two with the
+    same text — two special tokens that both decode to ``""`` are two masses — and only the
+    appended sampled row is dropped when a top row has its exact text."""
     seen: set[str] = set()
     out: list[tuple[str, float]] = []
     if not isinstance(entry, Mapping):
         return out
     top = entry.get(top_key)
     rows = list(top) if isinstance(top, list) else []
+    n_top = len(rows)
     rows.append({"token": entry.get("token"), "logprob": entry.get("logprob")})
-    for row in rows:
+    for k, row in enumerate(rows):
         if not isinstance(row, Mapping) or not isinstance(row.get("token"), str):
             continue
         lp = _logprob(row.get("logprob"))
-        if lp is None or row["token"] in seen:
+        if lp is None:
+            continue
+        if row["token"] in seen and (not keep_same_text or k == n_top):
             continue
         seen.add(row["token"])
         out.append((row["token"], math.exp(lp)))

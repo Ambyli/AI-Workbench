@@ -67,9 +67,7 @@ services:
       # may select (endpoint, served name, vision or text-only, images per
       # prompt, reasoning setting, token budgets, timeout, concurrency, text
       # budget) is an entry in ai/classifier/models.yaml, bind-mounted below
-      # and served as GET /models. The VISION_LLM_* / CLASSIFIER_MAX_LLM_CALLS
-      # / CLASSIFIER_HTTP_TIMEOUT_S / … variables it replaced are not read any
-      # more (startup logs one WARNING if any is still set).
+      # and served as GET /models.
       #
       # API KEYS: an entry with `api_key_env: SOME_KEY` reads that variable
       # from THIS container's environment, so it must be listed here as
@@ -77,6 +75,16 @@ services:
       # and set in .env. Unset or empty → the entry loads but is unavailable
       # (a request that selects it is a 400). None today: every entry is a
       # local vLLM service with no key.
+      #
+      # The ONE model setting that is an env var: the models.yaml entry an
+      # options.mode "adaptive" criterion escalates to (the reasoned scoring
+      # call that answers when its fast readout is unsure). Empty = the
+      # registry default. An id that names no entry stops startup; an entry
+      # whose key is unset logs a WARNING and adaptive is a 400 at submit. It
+      # may be an external entry (GET /models `escalation` shows its host). A
+      # change needs `make up classifier`, not a restart. See API.md
+      # § Adaptive mode.
+      - CLASSIFIER_ESCALATION_MODEL=${CLASSIFIER_ESCALATION_MODEL:-}
       - LOG_LEVEL=INFO
       # The three process-wide concurrency limits: jobs at once,
       # (criterion, item) units one job evaluates at once, and OCR passes at
@@ -116,9 +124,12 @@ services:
       # The thumbnail guard: a page image under this on either axis is a 400.
       - CLASSIFIER_MIN_IMAGE_WIDTH=${CLASSIFIER_MIN_IMAGE_WIDTH:-32}
       - CLASSIFIER_MIN_IMAGE_HEIGHT=${CLASSIFIER_MIN_IMAGE_HEIGHT:-32}
-      # Criterion input caps: longest criterion name, largest text min_count.
+      # Criterion input caps: longest criterion name, largest hits count
+      # (options.answer pass.min / up_to on text and llm), most label-answer
+      # labels.
       - CLASSIFIER_CRITERION_NAME_MAX_CHARS=${CLASSIFIER_CRITERION_NAME_MAX_CHARS:-200}
-      - CLASSIFIER_TEXT_MIN_COUNT_CAP=${CLASSIFIER_TEXT_MIN_COUNT_CAP:-1000}
+      - CLASSIFIER_HITS_CAP=${CLASSIFIER_HITS_CAP:-1000}
+      - CLASSIFIER_ANSWER_MAX_LABELS=${CLASSIFIER_ANSWER_MAX_LABELS:-200}
       # Region layers: where the per-job artifact directories live on the
       # classifier_data volume, how often the sweeper prunes them (and the
       # job rows past JOB_TTL_HOURS), the byte cap PER ITEM (a job may hold
@@ -153,17 +164,20 @@ services:
       # the refine pass by numbered OCR-line marks (grid | marks) and its cap
       # on lines, the verify's "cut off" field, and a minimum verify-crop
       # span (fraction of the page; 0 = the padded box). Each but the marks
-      # cap is a SERVICE DEFAULT: an llm criterion overrides it with
-      # options.refine / options.verify_partial / options.verify_min_span.
+      # cap and the fast marks ceiling is a SERVICE DEFAULT: an llm criterion
+      # overrides it with options.boxes.refine / .verify_partial /
+      # .verify_min_span. The fast marks ceiling bounds an options.boxes.mode
+      # "fast" marks answer (tokens; floor 2).
       - CLASSIFIER_LLM_BBOX_REFINE_MODE=${CLASSIFIER_LLM_BBOX_REFINE_MODE:-grid}
       - CLASSIFIER_LLM_BBOX_MARKS_MAX=${CLASSIFIER_LLM_BBOX_MARKS_MAX:-40}
+      - CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS=${CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS:-24}
       - CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL=${CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL:-false}
       - CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN=${CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN:-0}
       # Show a criterion's reference examples to the loop's ask, refine and
       # verify calls (each its own knob; off until measured with
       # bin/grounding_experiment.py), and quote each example's region text
       # in its caption. Service defaults: a criterion overrides them with
-      # options.reference.boxes.{ask,refine,verify} / options.reference.text.
+      # options.reference.boxes.{ask,refine,verify,text}.
       # See API.md § The box loop's options — per criterion.
       - CLASSIFIER_REFERENCE_BOX_ASK=${CLASSIFIER_REFERENCE_BOX_ASK:-false}
       - CLASSIFIER_REFERENCE_BOX_REFINE=${CLASSIFIER_REFERENCE_BOX_REFINE:-false}
@@ -172,8 +186,8 @@ services:
       # References — saved worked examples shown to the vision model beside a
       # candidate. Their own root on the classifier_data volume (never swept:
       # a reference is kept until DELETE, so the count cap bounds the disk),
-      # the per-request / per-criterion caps, the `auto` selection, the
-      # opt-in position check, and the generated page description. (How many
+      # the per-request / per-criterion caps, the `auto` selection, and the
+      # generated page description. (How many
       # images one model request may carry — muse-glimmer's
       # --limit-mm-per-prompt — is per model: models.yaml
       # max_images_per_prompt.) See the `## Classifier` block in .env and
@@ -184,9 +198,6 @@ services:
       - CLASSIFIER_REFERENCE_MAX_PER_CRITERION=${CLASSIFIER_REFERENCE_MAX_PER_CRITERION:-3}
       - CLASSIFIER_REFERENCE_AUTO_POOL_MAX=${CLASSIFIER_REFERENCE_AUTO_POOL_MAX:-20}
       - CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE=${CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE:-60}
-      - CLASSIFIER_REFERENCE_POSITION_MIN_IOU=${CLASSIFIER_REFERENCE_POSITION_MIN_IOU:-0.3}
-      - CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET=${CLASSIFIER_REFERENCE_POSITION_MAX_OFFSET:-0.15}
-      - CLASSIFIER_REFERENCE_POSITION_CAP=${CLASSIFIER_REFERENCE_POSITION_CAP:-5}
       - CLASSIFIER_REFERENCE_DESCRIBE=${CLASSIFIER_REFERENCE_DESCRIBE:-true}
       - CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS=${CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS:-500}
       # Open-vocabulary detector (ai/detector). DETECTOR_URL empty = off: a

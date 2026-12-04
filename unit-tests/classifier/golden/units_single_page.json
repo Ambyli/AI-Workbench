@@ -1,0 +1,686 @@
+{
+ "assessment": {
+  "overall_score": 8,
+  "overall_verdict": "PASS",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 6.0,
+   "weighted_sum": 51.0,
+   "unrounded_average": 8.5,
+   "final_score": 8,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "has a meter": {
+     "score": 7,
+     "weight": 1.0,
+     "contribution": 7.0
+    },
+    "Net 30": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "exposure": {
+     "score": 5,
+     "weight": 1.0,
+     "contribution": 5.0
+    },
+    "sharpness": {
+     "score": 9,
+     "weight": 1.0,
+     "contribution": 9.0
+    },
+    "has bicycle": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "is it a bill": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "has a meter": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 7,
+    "verdict": "PASS",
+    "confidence": 70,
+    "reason": "I see a 7.",
+    "detail": {
+     "metric": "score",
+     "value": 7,
+     "hint": "presence",
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "confidence": {
+      "method": "stated",
+      "source": "stated",
+      "headline": "stated",
+      "stated": 70,
+      "stated_defaulted": false,
+      "calibrated": null,
+      "verdict_probability": null,
+      "band": null,
+      "distribution": null,
+      "expected_score": null,
+      "entropy_bits": null,
+      "certainty": null,
+      "coverage": null,
+      "unresolved": null,
+      "samples": null,
+      "note": null
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "presence",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "all"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 7,
+      "verdict": "PASS",
+      "confidence": 70,
+      "reason": "I see a 7.",
+      "detail": {
+       "metric": "score",
+       "value": 7,
+       "hint": "presence",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "stated",
+        "source": "stated",
+        "headline": "stated",
+        "stated": 70,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": null,
+        "band": null,
+        "distribution": null,
+        "expected_score": null,
+        "entropy_bits": null,
+        "certainty": null,
+        "coverage": null,
+        "unresolved": null,
+        "samples": null,
+        "note": null
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "Net 30": {
+    "status": "ok",
+    "type": "text",
+    "key": null,
+    "method": "text",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "Found 1x via contains match.",
+    "detail": {
+     "metric": "count",
+     "value": 1,
+     "found": true,
+     "count": 1,
+     "best_ratio": 1.0,
+     "mode": "contains",
+     "pattern": "Net 30",
+     "snippets": [
+      {
+       "text": "Payment Terms: Net 30 MARK-7 LBL-0 TOP-0 The quick brown fox…",
+       "ratio": 1.0
+      }
+     ],
+     "searched_chars": 86,
+     "case_sensitive": false,
+     "min_count": 1,
+     "fuzzy_threshold": null,
+     "text_source": "native"
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        305.62,
+        93.65
+       ],
+       [
+        391.62,
+        133.72
+       ]
+      ],
+      "label": "Net 30",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        146.58,
+        44.95,
+        187.83,
+        64.19
+       ]
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "pattern": "Net 30",
+     "match": "contains",
+     "case_sensitive": false,
+     "fuzzy_threshold": 0.85,
+     "min_count": 1,
+     "ocr": "auto",
+     "scope": "page",
+     "aggregate": {
+      "pages": "sum",
+      "documents": "sum"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "sum",
+     "documents": "sum"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Found 1x via contains match.",
+      "detail": {
+       "metric": "count",
+       "value": 1,
+       "found": true,
+       "count": 1,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Payment Terms: Net 30 MARK-7 LBL-0 TOP-0 The quick brown fox…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 86,
+       "case_sensitive": false,
+       "min_count": 1,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      }
+     }
+    ]
+   },
+   "exposure": {
+    "status": "ok",
+    "type": "cv",
+    "key": null,
+    "method": "cv",
+    "scored": true,
+    "score": 5,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "Normal exposure (mean: 126.7)",
+    "detail": {
+     "detector": "check_exposure",
+     "metric": "mean_intensity",
+     "value": 126.7355,
+     "measurements": {
+      "mean_intensity": 126.7355
+     },
+     "thresholds": {
+      "normal_min": 30.0,
+      "normal_max": 220.0
+     },
+     "parameters": {},
+     "state": "normal",
+     "image": {
+      "width": 834,
+      "height": 625,
+      "frame": "working",
+      "working_scale": 1.0
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "fallback": "detector",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 5,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Normal exposure (mean: 126.7)",
+      "detail": {
+       "detector": "check_exposure",
+       "metric": "mean_intensity",
+       "value": 126.7355,
+       "measurements": {
+        "mean_intensity": 126.7355
+       },
+       "thresholds": {
+        "normal_min": 30.0,
+        "normal_max": 220.0
+       },
+       "parameters": {},
+       "state": "normal",
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     }
+    ]
+   },
+   "sharpness": {
+    "status": "ok",
+    "type": "cv",
+    "key": null,
+    "method": "cv",
+    "scored": true,
+    "score": 9,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "Laplacian variance: 281.3 (threshold: 100.0)",
+    "detail": {
+     "detector": "check_blur",
+     "metric": "laplacian_variance",
+     "value": 281.2885,
+     "measurements": {
+      "laplacian_variance": 281.2885
+     },
+     "thresholds": {
+      "pass_at_or_above": 100.0,
+      "full_score_at": 300.0
+     },
+     "parameters": {},
+     "image": {
+      "width": 834,
+      "height": 625,
+      "frame": "working",
+      "working_scale": 1.0
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "fallback": "detector",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 9,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Laplacian variance: 281.3 (threshold: 100.0)",
+      "detail": {
+       "detector": "check_blur",
+       "metric": "laplacian_variance",
+       "value": 281.2885,
+       "measurements": {
+        "laplacian_variance": 281.2885
+       },
+       "thresholds": {
+        "pass_at_or_above": 100.0,
+        "full_score_at": 300.0
+       },
+       "parameters": {},
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     }
+    ]
+   },
+   "has bicycle": {
+    "status": "ok",
+    "type": "detector",
+    "key": null,
+    "method": "detector",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 80,
+    "reason": "The open-vocabulary detector found 1 'has bicycle' box(es); best confidence 0.80 (>=0.50 scores 10, above the 0.25 floor scores 7).",
+    "detail": {
+     "metric": "best_score",
+     "value": 0.8,
+     "detector_matches": 1,
+     "best_score": 0.8,
+     "min_score": 0.25
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        1.0,
+        1.0
+       ],
+       [
+        50.0,
+        50.0
+       ]
+      ],
+      "label": "has bicycle",
+      "score": 0.8,
+      "source": "detector",
+      "attrs": {}
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "threshold": 0.25,
+     "aggregate": {
+      "pages": "any",
+      "documents": "all"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 80,
+      "reason": "The open-vocabulary detector found 1 'has bicycle' box(es); best confidence 0.80 (>=0.50 scores 10, above the 0.25 floor scores 7).",
+      "detail": {
+       "metric": "best_score",
+       "value": 0.8,
+       "detector_matches": 1,
+       "best_score": 0.8,
+       "min_score": 0.25
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": null
+     }
+    ]
+   },
+   "is it a bill": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 70,
+    "reason": "read utility bill",
+    "detail": {
+     "metric": "score",
+     "value": 10,
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "answer": {
+      "type": "choice",
+      "label": "utility bill",
+      "index": 0,
+      "confidence": 70,
+      "pass_probability": 1.0,
+      "source": "stated",
+      "calibrated": false,
+      "probabilities": null,
+      "coverage": null,
+      "unseen_bound": null,
+      "readout": null,
+      "tokens": null,
+      "stated_defaulted": false
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     },
+     "answer": {
+      "type": "choice",
+      "labels": [
+       {
+        "label": "utility bill",
+        "means": null
+       },
+       {
+        "label": "permit",
+        "means": null
+       },
+       {
+        "label": "other",
+        "means": "anything else"
+       }
+      ],
+      "pass": [
+       "utility bill"
+      ]
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 70,
+      "reason": "read utility bill",
+      "detail": {
+       "metric": "score",
+       "value": 10,
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "answer": {
+        "type": "choice",
+        "label": "utility bill",
+        "index": 0,
+        "confidence": 70,
+        "pass_probability": 1.0,
+        "source": "stated",
+        "calibrated": false,
+        "probabilities": null,
+        "coverage": null,
+        "unseen_bound": null,
+        "readout": null,
+        "tokens": null,
+        "stated_defaulted": false
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 8,
+   "overall_verdict": "PASS",
+   "complete": true
+  }
+ ],
+ "verdict": "PASS"
+}

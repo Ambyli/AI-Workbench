@@ -73,6 +73,8 @@ COPY ai/classifier/jobs ./ai/classifier/jobs
 COPY ai/classifier/llm ./ai/classifier/llm
 COPY ai/classifier/references ./ai/classifier/references
 COPY ai/classifier/regions ./ai/classifier/regions
+COPY ai/classifier/units ./ai/classifier/units
+COPY ai/classifier/utils ./ai/classifier/utils
 
 # The operator tools. `bin/` is not imported by the service — it holds scripts
 # that have to run WHERE THE MODEL IS (grounding_experiment.py talks to a

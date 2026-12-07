@@ -8,6 +8,22 @@ memoises one layer per item and setting and stores each as
 fuzzy near miss scores 1-6 in proportion to how close it got, so "almost
 there" is distinguishable from "not there at all".
 
+A text criterion answers in one of two answer types (ZT-603 phase 3b — its
+resolved ``options.answer``, ``units.answer_type_of``), each always with a
+verdict — ``score: false`` changes nothing here (it only leaves the overall):
+
+    hits    (the default) its matches, judged against ``answer.pass.min``:
+            the count — exact, a point — is the unit
+            (``units.hits_unit``, carrying the best ratio the rubric reads),
+            ``units.judge_hits_text`` its score and verdict (today's
+            scores; a near miss of 4-6 is MARGINAL), :func:`hits_reason` its
+            sentence.
+    rating  how close its best match comes, 1-10:
+            ``units.rate_closeness`` — fuzzy: 7 at the threshold up to 10 at a
+            perfect match, unrounded, a near miss 1-6; contains / exact /
+            regex 10 / 1 — judged under the criterion's rating pass block
+            (``units.judge_rating``). The unit is a rating point.
+
 Two unit shapes, picked by ``options.scope``:
 
     "page"      (default) one unit per ITEM: this page's layer alone —
@@ -20,9 +36,14 @@ Two unit shapes, picked by ``options.scope``:
                 landed on, and a hit that crosses the break is split into one
                 part per page, so every region carries its own item.
 
-    score_text()      — the rubric, from a hit count and a best ratio. Also
-                        what the ``sum`` aggregate re-scores summed counts with
-                        (``analysis.aggregate``), so the two cannot drift.
+    text_options()    — the criterion's resolved options, its resolved answer
+                        among them.
+    judge()           — a unit's ``(score, verdict, reason, unit)`` under its
+                        answer type.
+    hits_reason()     — the hits sentence for a count and a best ratio. Also
+                        what a hits ``mean`` / ``sum`` aggregate words its
+                        combined count with (``analysis.aggregate``, beside
+                        ``units.judge_hits_text``), so the two cannot drift.
     _text_regions()   — where the hits landed, from whichever source has
                         geometry (OCR line polygons, or PyMuPDF on a native
                         PDF page).
@@ -34,7 +55,7 @@ dispatches to.
 from __future__ import annotations
 
 import asyncio
-from typing import Optional
+from typing import Any, Optional
 
 from common.documents import (
     Document,
@@ -52,6 +73,7 @@ from analysis.context import DocumentContext, DocumentGroup, JoinedText, documen
 from analysis.outcome import Outcome
 from analysis.result_specs import (
     AGGREGATE_FIELD,
+    UNIT_FIELD,
     METRIC_FIELD,
     VALUE_FIELD,
     FieldSpec,
@@ -59,10 +81,25 @@ from analysis.result_specs import (
     result_spec,
     with_metric,
 )
+import units
 from api.schemas import CriterionInput
-from config import FUZZY_CREDIT_FLOOR, TEXT_REGION_MAX_HITS
+from config import (
+    FUZZY_CREDIT_FLOOR,
+    HITS_DEFAULT_PASS_MIN,
+    SCORE_LO,
+    TEXT_AGGREGATE_MAX_SNIPPETS,
+    TEXT_RATING_REASON,
+    TEXT_REASON_ABSENT,
+    TEXT_REASON_ABSENT_NO_MIN,
+    TEXT_REASON_FOUND,
+    TEXT_REASON_NEAR_MISS,
+    TEXT_REASON_NO_TEXT,
+    TEXT_REASON_RATIO,
+    TEXT_REASON_UNDER_MIN,
+    TEXT_REGION_MAX_HITS,
+)
 from logger import logger
-from utils import verdict_from_score as _verdict_from_score
+from utils import exact
 
 
 # The detail a `text` result carries — the match record — declared here,
@@ -76,23 +113,38 @@ TEXT_RESULT = ResultSpec(
     fields={
         "metric": METRIC_FIELD,
         "value": VALUE_FIELD,
-        "found": FieldSpec("Whether count reached min_count", "boolean"),
-        "count": FieldSpec("Hits found (summed across members under `sum`)", "integer"),
+        "found": FieldSpec(
+            "Whether count reached answer.pass.min (a rating answer: 1)", "boolean",
+        ),
+        "count": FieldSpec(
+            "Hits found — a whole number per unit; under a hits aggregate the combined count: "
+            "sum adds, mean averages (may be fractional), any / worst the chosen member's",
+            "number",
+        ),
         "best_ratio": FieldSpec(
-            "Best similarity seen, 0-1 — 1.0 for a literal/regex hit", "number",
+            "Best similarity seen, 0-1 — 1.0 for a literal/regex hit; under a hits mean / sum "
+            "the members' best", "number",
         ),
         "mode": FieldSpec("The match mode used", "string", stable=True),
         "pattern": FieldSpec("What was searched for", "string", stable=True),
-        "snippets": FieldSpec("Up to 8 context excerpts around the hits", "array"),
-        "searched_chars": FieldSpec("Characters searched", "integer"),
+        "snippets": FieldSpec(
+            f"Up to {TEXT_AGGREGATE_MAX_SNIPPETS} context excerpts around the hits; under a hits "
+            "mean / sum the members' first, each tagged `from`", "array",
+        ),
+        "searched_chars": FieldSpec(
+            "Characters searched; under a hits mean / sum the members' added", "integer",
+        ),
         "case_sensitive": FieldSpec("Whether matching was case-sensitive", "boolean", stable=True),
-        "min_count": FieldSpec("Hits required to PASS", "integer", stable=True),
+        "pass_min": FieldSpec(
+            "answer.pass.min — the hits a hits answer needs to PASS; null for a rating answer",
+            "integer", stable=True, nullable=True,
+        ),
         "fuzzy_threshold": FieldSpec(
             "Similarity a fuzzy window must reach; null for other modes", "number", stable=True,
             nullable=True,
         ),
         "text_source": FieldSpec(
-            "native | ocr | none — or `mixed` when summed across members that differ",
+            "native | ocr | none — or `mixed` under a hits mean / sum over members that differ",
             "string",
         ),
         "scope": FieldSpec(
@@ -105,6 +157,7 @@ TEXT_RESULT = ResultSpec(
         "items_with_hits": FieldSpec(
             "Items the hits landed on", "array", when="options.scope is document",
         ),
+        "unit": UNIT_FIELD,
         "aggregate": AGGREGATE_FIELD,
     },
     notes=("The full text searched is the `text.<key>.json` artifact the result links to.",),
@@ -124,46 +177,114 @@ def _confidence(layer: TextLayer) -> int:
     return 100
 
 
-def score_text(count: int, best_ratio: float, opts: dict, searched_chars: int) -> tuple[int, str]:
-    """``(score, reason)`` for ``count`` hits against ``opts["min_count"]``."""
-    if count >= max(1, opts["min_count"]):
-        return 10, (
-            f"Found {count}x via {opts['match']} match"
-            + (f" (best ratio {best_ratio:.2f})" if opts["match"] == "fuzzy" else "")
-            + "."
-        )
+def text_options(c: CriterionInput) -> dict:
+    """``c``'s resolved text options — its resolved ``answer`` always in them: what the
+    evaluator judges by (the hits aggregate reads the same, ``units.reporting``)."""
+    return c.resolved_options()
+
+
+def _hits_line(opts: dict) -> bool:
+    """Whether the criterion's answer is hits (it has a hits line, ``pass.min``) — a rating
+    answer has none."""
+    return "marginal_min" not in units.pass_block("text", opts)
+
+
+def hits_need(opts: dict) -> int:
+    """The hits a unit needs to be ``found``: a hits answer's ``answer.pass.min``, else 1 (a
+    rating answer, which has no hits threshold)."""
+    if not _hits_line(opts):
+        return HITS_DEFAULT_PASS_MIN
+    return int(units.pass_block("text", opts)["min"])
+
+
+def _min_text(need: int) -> str:
+    return units.count_text(need)
+
+
+def hits_reason(count, best_ratio: float, opts: dict, searched_chars: int) -> str:
+    """The hits sentence for ``count`` hits (a point; under a hits mean a fraction) and the best
+    ratio, against the criterion's ``answer.pass.min`` (``need``; a rating answer's 1):
+
+      * at or over it — ``config.TEXT_REASON_FOUND`` (today's sentence);
+      * a shortfall, ``0 < count < need`` — ``TEXT_REASON_UNDER_MIN`` ("Found 1x via
+        contains match, under min 2."; the score is today's);
+      * no hit, a fuzzy best ratio at or over ``FUZZY_CREDIT_FLOOR`` — ``TEXT_REASON_NEAR_MISS``
+        (today's);
+      * no hit — ``TEXT_REASON_ABSENT`` ("… (contains match, min 1)."); a rating answer, which
+        has no hits line to name, ``TEXT_REASON_ABSENT_NO_MIN``.
+    """
+    need = hits_need(opts)
+    value = exact(count)
+    ratio = TEXT_REASON_RATIO.format(best=best_ratio) if opts["match"] == "fuzzy" else ""
+    shown = units.count_text(value, [need])
+    if value >= need:
+        return TEXT_REASON_FOUND.format(count=shown, match=opts["match"], ratio=ratio)
+    if value > 0:
+        return TEXT_REASON_UNDER_MIN.format(count=shown, match=opts["match"], ratio=ratio,
+                                            min=_min_text(need))
     if opts["match"] == "fuzzy" and best_ratio >= FUZZY_CREDIT_FLOOR:
-        # Scale the near miss into 2-6 so "almost there" outranks "absent".
-        # Below FUZZY_CREDIT_FLOOR there is no credit at all: difflib gives any
-        # unrelated pair of phrases ~0.3-0.5, so anything less is noise.
-        span = max(1e-6, opts["fuzzy_threshold"] - FUZZY_CREDIT_FLOOR)
-        closeness = min(1.0, (best_ratio - FUZZY_CREDIT_FLOOR) / span)
-        score = max(1, min(6, int(round(1 + 5 * closeness))))
-        return score, (
-            f"Best fuzzy match scored {best_ratio:.2f}, below the "
-            f"{opts['fuzzy_threshold']:.2f} threshold."
-        )
-    return 1, (
-        f"'{opts['pattern']}' not found in {searched_chars} characters of document text "
-        f"({opts['match']} match, min_count={opts['min_count']})."
-    )
+        return TEXT_REASON_NEAR_MISS.format(best=best_ratio, threshold=opts["fuzzy_threshold"])
+    if not _hits_line(opts):
+        return TEXT_REASON_ABSENT_NO_MIN.format(pattern=opts["pattern"], searched=searched_chars,
+                                                match=opts["match"])
+    return TEXT_REASON_ABSENT.format(pattern=opts["pattern"], searched=searched_chars,
+                                     match=opts["match"], min=_min_text(need))
+
+
+def judge(count, best_ratio: float, opts: dict, searched_chars: int) -> tuple[Any, str, str, units.Unit]:
+    """One unit's ``(score, verdict, reason, unit)`` under the criterion's answer type:
+
+      * hits — ``units.judge_hits_text`` (HEAD's score for any count against ``pass.min``, its
+        verdict under the default bands), :func:`hits_reason`, a hits point carrying the best
+        ratio (``units.hits_unit``).
+      * rating — ``units.rate_closeness`` (unrounded, stored by ``units.as_number`` on its
+        verdict's side of each line), judged by the criterion's rating pass block; the reason
+        ``config.TEXT_RATING_REASON`` when a fuzzy match reached the threshold, else the hits
+        sentence at min 1; a rating point.
+    """
+    answer = opts.get("answer")
+    if units.answer_type_of("text", answer) == "rating":
+        block = units.rating_pass("text", opts)
+        exact_score = units.rate_closeness(best_ratio, opts)
+        verdict = units.judge_rating(exact_score, block)
+        score = units.as_number(exact_score, units.rating_lines(block))
+        if opts["match"] == "fuzzy" and best_ratio >= opts["fuzzy_threshold"]:
+            reason = TEXT_RATING_REASON.format(
+                count=units.count_text(count), best=best_ratio, threshold=opts["fuzzy_threshold"],
+                score=units.score_text(exact_score, units.rating_lines(block)))
+        else:
+            reason = hits_reason(count, best_ratio, opts, searched_chars)
+        return score, verdict, reason, units.rating_unit(exact_score)
+    score, verdict = units.judge_hits_text(count, best_ratio, opts)
+    reason = hits_reason(count, best_ratio, opts, searched_chars)
+    return score, verdict, reason, units.hits_unit(count, best_ratio=best_ratio)
 
 
 def _no_text(c: CriterionInput, opts: dict, source: str, ref: dict) -> Outcome:
     logger.info("text_eval: '%s' — no text layer under ocr=%s", c.name, opts["ocr"])
+    if units.answer_type_of("text", opts.get("answer")) == "rating":
+        verdict = units.judge_rating(SCORE_LO, units.rating_pass("text", opts))
+        unit = units.rating_unit(SCORE_LO)
+    else:
+        verdict = "FAIL"
+        unit = units.hits_unit(0, best_ratio=0)
     return Outcome(
         method="text",
-        score=1,
-        verdict="FAIL",
+        score=SCORE_LO,
+        verdict=verdict,
         confidence=0,
-        reason=(
-            f"No text available for this document under ocr={opts['ocr']} (no "
-            "native text layer, and OCR did not run or found nothing — "
-            "ocr=never, or the OCR engine is disabled/unavailable)."
-        ),
+        reason=TEXT_REASON_NO_TEXT.format(ocr=opts["ocr"]),
         detail=_no_text_detail(opts, source),
         text_layer=ref,
+        unit=unit,
     )
+
+
+def pass_min(opts: dict) -> Optional[int]:
+    """The record's ``pass_min``: a hits answer's ``pass.min``, else null (a rating answer)."""
+    if not _hits_line(opts):
+        return None
+    return int(units.pass_block("text", opts)["min"])
 
 
 def _match(view: Document, c: CriterionInput, opts: dict, locate: bool):
@@ -173,7 +294,7 @@ def _match(view: Document, c: CriterionInput, opts: dict, locate: bool):
         opts["match"],
         case_sensitive=opts["case_sensitive"],
         fuzzy_threshold=opts["fuzzy_threshold"],
-        min_count=opts["min_count"],
+        min_count=hits_need(opts),
         locate=locate,
         label=c.name,
     )
@@ -187,7 +308,7 @@ def _detail(res, opts: dict, source: str) -> dict:
         snippet.pop("page", None)
     detail.update(
         case_sensitive=opts["case_sensitive"],
-        min_count=opts["min_count"],
+        pass_min=pass_min(opts),
         fuzzy_threshold=opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
         text_source=source,
     )
@@ -207,7 +328,7 @@ def _no_text_detail(opts: dict, source: str) -> dict:
             "snippets": [],
             "searched_chars": 0,
             "case_sensitive": opts["case_sensitive"],
-            "min_count": opts["min_count"],
+            "pass_min": pass_min(opts),
             "fuzzy_threshold": opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
             "text_source": source,
         },
@@ -219,7 +340,7 @@ def _no_text_detail(opts: dict, source: str) -> dict:
 @result_spec(TEXT_RESULT)
 async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
     """Score one text criterion against this item's own text layer."""
-    opts = c.resolved_options()
+    opts = text_options(c)
     view, layer = await ctx.text_document(opts["ocr"])
     ref = ctx.layer_ref(opts["ocr"], layer)
 
@@ -228,23 +349,24 @@ async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
 
     locate = ctx.geometry is not None
     res = _match(view, c, opts, locate)
-    score, reason = score_text(res.count, res.best_ratio, opts, res.searched_chars)
+    score, verdict, reason, unit = judge(res.count, res.best_ratio, opts, res.searched_chars)
     detail = _detail(res, opts, layer.source)
     regions = await asyncio.to_thread(_text_regions, view, c.name, opts, res) if locate else []
     logger.info(
-        "text_eval: '%s' item=%d pattern=%r match=%s found=%s count=%d score=%d regions=%d",
+        "text_eval: '%s' item=%d pattern=%r match=%s found=%s count=%d score=%s regions=%d",
         c.name, ctx.item, opts["pattern"], opts["match"], res.found, res.count, score,
         len(regions),
     )
     return Outcome(
         method="text",
         score=score,
-        verdict=_verdict_from_score(score),
+        verdict=verdict,
         confidence=_confidence(layer),
         reason=reason,
         detail=detail,
         regions=regions,
         text_layer=ref,
+        unit=unit,
     )
 
 
@@ -289,7 +411,7 @@ def _text_regions(view: Document, name: str, opts: dict, res) -> list[Region]:
 @result_spec(TEXT_RESULT)
 async def evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
     """Score one text criterion against a document's pages joined in order."""
-    opts = c.resolved_options()
+    opts = text_options(c)
     joined = await group.joined_text(opts["ocr"])
     ref = {
         "key": joined.key,
@@ -308,7 +430,7 @@ async def evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
         pages=[Page(index=0, text=joined.text, text_source="native")],
     )
     res = _match(flat, c, opts, locate=True)
-    score, reason = score_text(res.count, res.best_ratio, opts, res.searched_chars)
+    score, verdict, reason, unit = judge(res.count, res.best_ratio, opts, res.searched_chars)
     detail = _detail(res, opts, joined.source())
     per_item = _split_hits(joined, res.hits)
     detail["scope"] = "document"
@@ -320,19 +442,20 @@ async def evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
         _confidence(layer) for layer in joined.layers.values() if layer.text.strip()
     ]
     logger.info(
-        "text_eval: '%s' document=%d (scope document, %d pages) count=%d score=%d regions=%d",
+        "text_eval: '%s' document=%d (scope document, %d pages) count=%d score=%s regions=%d",
         c.name, group.index, len(group.items), res.count, score, len(regions),
     )
     return Outcome(
         method="text",
         score=score,
-        verdict=_verdict_from_score(score),
+        verdict=verdict,
         # The joined text is only as trustworthy as its least trustworthy page.
         confidence=min(confidences) if confidences else 0,
         reason=reason,
         detail=detail,
         regions=regions,
         text_layer=ref,
+        unit=unit,
     )
 
 

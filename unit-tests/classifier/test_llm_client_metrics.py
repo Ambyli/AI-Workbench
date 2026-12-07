@@ -61,6 +61,19 @@ FULL_USAGE = {
     ("verify/has solar panels#3", "verify"),
     ("reference/select#4", "select"),
     ("reference/describe", "describe"),
+    ("answer/what kind of page", "answer"),          # a typed answer's reasoned call
+    ("escalate_answer/what kind of page", "escalate_answer"),
+    ("score/answer/x", "score"),                     # a rating criterion named "answer/x"
+    ("refine/marks/has solar panels#1", "refine"),
+    # The box loop under options.boxes.mode "fast" (ZT-603 phase 4).
+    ("bbox_fast/has solar panels#1", "fast_ask"),
+    ("refine_fast/has solar panels#1", "fast_refine"),
+    ("refine_marks_fast/has solar panels#1", "fast_refine"),
+    ("verify_fast/has solar panels#1", "fast_verify"),
+    ("verify_partial_fast/has solar panels#1", "fast_verify"),
+    ("bbox/fast/x#1", "ask"),                        # a reasoned criterion named "fast/x"
+    ("refine/marks/fast/x#1", "refine"),
+    ("verify/fast/x#1", "verify"),
     ("", "other"),
     ("has solar panels", "other"),  # a bare criterion name is never a kind
 ])
@@ -116,11 +129,13 @@ def test_a_scoring_call_records_tokens_latency_and_one_log_line(monkeypatch, cap
     }
     with caplog.at_level(logging.INFO, logger=llm_client.logger.name):
         answer = asyncio.run(llm_client.call_model({}, label="score/has a house"))
-    # The default model measures confidence from logprobs (models.yaml): a
-    # response without them is answered as before, plus the private keys
-    # llm.confidence reads (no distribution, and a note saying why).
-    assert {k: v for k, v in answer.items() if not k.startswith("_")} == {"score": 9}
-    assert answer["_score_dist"] is None and "no entries" in answer["_confidence_note"]
+    # The default model's confidence is the stated number (models.yaml
+    # muse-glimmer: method stated since ZT-603 phase 5): nothing is measured,
+    # so the answer is the model's JSON exactly, with none of the private keys
+    # llm.confidence reads. (A logprobs entry's response without them:
+    # test_confidence.py::test_missing_logprobs_fall_back_to_stated.)
+    assert get_registry().default.confidence.method == "stated"
+    assert answer == {"score": 9}
 
     assert _sample("classifier_llm_prompt_tokens_total", kind="score") - before["prompt"] == 1200
     assert _sample("classifier_llm_cached_prompt_tokens_total", kind="score") - before["cached"] == 1024

@@ -24,7 +24,7 @@ claim, not a measurement, so nothing here trusts one:
              the coarse box is kept when the second answer is unusable, and
              both are recorded (``coarse_bbox_grid``, ``refined``).
              MARKS MODE (``refine_mode="marks"``, a criterion's
-             ``options.refine``): the same crop, but
+             ``options.boxes.refine``): the same crop, but
              instead of the grid every text line inside the window is
              outlined and numbered (common.vision.draw_marks_overlay), and
              the model says which mark(s) are the feature
@@ -49,7 +49,9 @@ claim, not a measurement, so nothing here trusts one:
              ask whether the feature is visible in it. Accept at
              LLM_BBOX_VERIFY_PASS or better. With ``verify_partial``
              the answer also says whether the crop cuts the feature off
-             (``verify_partial``) — never moving the score.
+             (``verify_partial``) — never moving the score; no extra call
+             in reasoned mode, one yes / no readout per read verify in
+             fast mode (below).
                                                 (llm.prompts.build_verify_prompt)
     cross-check  IoU against the detector's best box for the same criterion,
              when phase 2's detector produced one. Informational: it is
@@ -69,18 +71,84 @@ after it is fitted to the working size (``to_crop_px``); a box on the crop's
 own grid back to the page grid (``window_to_full``). The ≤1000-px WORKING
 copy only ever appears as the ask image — its 0-1000 grid is the page's.
 
-**Per criterion, not per service.** The opt-in settings — the marks refine
-(``refine_mode``), the cut-off verify (``verify_partial``), the verify
-crop's floor (``verify_min_span``) and which steps see reference examples
-(``guide_ask`` / ``guide_refine`` / ``guide_verify``) — are keyword
-arguments. The service passes each criterion's own (its ``options.refine``,
-``options.verify_partial``, ``options.verify_min_span``,
+**Per criterion, not per service.** The opt-in settings — the box mode
+(``box_mode``), the marks refine (``refine_mode``), the cut-off verify
+(``verify_partial``), the verify crop's floor (``verify_min_span``) and
+which steps see reference examples (``guide_ask`` / ``guide_refine`` /
+``guide_verify``) — are keyword arguments. The service passes each
+criterion's own (its ``options.boxes.mode``, ``options.boxes.refine``,
+``options.boxes.verify_partial``, ``options.boxes.verify_min_span``,
 ``options.reference.boxes``), resolved against the service defaults by
 ``api.criterion_options`` and handed over by ``analysis.llm_eval``; the
-module-level defaults below (LLM_BBOX_REFINE_MODE, LLM_BBOX_VERIFY_PARTIAL,
-LLM_BBOX_VERIFY_MIN_SPAN, REFERENCE_BOX_ASK / _REFINE / _VERIFY) are read
-here only when a DIRECT caller leaves a keyword out —
-``bin/grounding_experiment.py``. LLM_BBOX_MARKS_MAX stays service-wide.
+module-level defaults below (DEFAULT_BOX_MODE, LLM_BBOX_REFINE_MODE,
+LLM_BBOX_VERIFY_PARTIAL, LLM_BBOX_VERIFY_MIN_SPAN, REFERENCE_BOX_ASK /
+_REFINE / _VERIFY) are read here only when a DIRECT caller leaves a keyword
+out — ``bin/grounding_experiment.py``. LLM_BBOX_MARKS_MAX stays
+service-wide, the same in both box modes.
+
+**FAST MODE** (``box_mode="fast"``, a criterion's ``options.boxes.mode``;
+unset is ``"reasoned"`` — every call exactly as above). The same loop — ask,
+validate, refine, verify, retry; the same validation, area checks, refine
+window, marks tiers and cap, reject sentences and attempts cap — on the
+criterion's own model, which must have a ``fast:`` block, with reasoning
+off. Each step's label has its own first segment (``_LABELS``; the call
+kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``llm.client``):
+
+    ask      the same prompt, byte for byte, its body with reasoning off
+             (``build_bbox_prompt(style="fast")`` →
+             ``ModelSpec.body(..., reasoning=False)``: the entry's own
+             sampling, ``response_format`` and ``max_tokens.box``), through
+             ``call_model_json`` with its parse retries — ``bbox_fast/``.
+    refine   the grid refine the same way (``refine_fast/``). The marks
+             refine writes the mark number(s) instead of JSON — greedy,
+             posted ONCE (``client.call_written``, ``FAST_MARKS_PROMPT``,
+             at most LLM_BBOX_FAST_MARKS_MAX_TOKENS tokens;
+             ``refine_marks_fast/``) — and :func:`read_fast_marks` reads the
+             text into :func:`parse_marks`; a truncated, empty, "0" or
+             non-numeric answer is a grid fallback (the fast grid refine)
+             whose sentence describes the answer's SHAPE, never its text.
+    verify   a one-digit readout of the crop (``client.call_readout`` over
+             FAST_DIGITS, ``build_verify_prompt(style="fast")``;
+             ``verify_fast/``), rated by ``llm.confidence.rate_readout``
+             under the two-band block :func:`_verify_fast_pass` builds at
+             CALL time from this module's LLM_BBOX_VERIFY_PASS: accepted
+             when the scores at or over the line hold more probability than
+             those under it (a tie rejects); ``verify_score`` is the
+             likeliest score on the winning side, so the acceptance line
+             below is the reasoned one. The entry's
+             ``fast.calibration.verify`` temperature, when fitted
+             (``FastConfig.calibration_for("verify")``), scales the digits
+             first — the band rule then reads the calibrated masses; never
+             the criterion's pass block (the verify judges a location). A
+             GUIDED verify readout (shown reference crops) that leaf rated
+             marks its attempt ``verify_calibration: "unguided"`` (the leaf
+             was fitted on unguided readouts — decision A). With
+             ``verify_partial`` a second readout of the SAME crop bytes
+             (encoded once) asks yes / no "is it cut off?"
+             (``question="partial"``; ``verify_partial_fast/``) after every
+             verify that was READ — a yesno label readout in every respect
+             but its prompt: ``llm.answers.readout_scheme``'s letters,
+             ``units.judge_label``'s yes.
+
+A fast readout is posted once and never fails the unit: a refused one
+(``ReadoutIncomplete`` / ``ReadoutCapped``), one read with no probability on
+its labels (coverage 0, which ``fast.min_coverage`` 0 lets through) or a
+failed call (``LLMCallError``) makes the verify unreadable — the attempt is
+rejected and its retry told what an unreadable reasoned verify is told — or
+leaves ``verify_partial`` unset, and why is recorded in the service's words
+alone (``verify_error`` / ``verify_partial_error``: the refusal's
+``service_summary``, never the token the model wrote; ``BOX_READOUT_NO_MASS``;
+the call error's message). Every fast attempt
+records ``mode: "fast"`` and each step's own data, nothing derived from it:
+the readouts' distributions, coverage and unseen bound
+(``verify_readout``, ``verify_partial_readout``) and the marks answer's
+written tokens with their probabilities (``marks_tokens``); no
+``verify_reason`` (a readout writes none). A fast loop is shown reference
+examples wherever a reasoned one is (ZT-603 phase 7b, D — below: the ask and
+the grid refine the composites / crops of the reasoned prompts, the marks
+refine and both verify readouts the crops), and the fast prompts strip the
+entry's ``fast.strip_markers`` from the name, the feedback and every example
+caption (labels and logs keep the real name).
 
 **Never ``analysis``.** The marks pass's window OCR is a callable the
 service hands in (``window_lines``, ``analysis.context.DocumentContext
@@ -95,9 +163,8 @@ its knob):
 
     ask      REFERENCE_BOX_ASK: up to one PASS-side and one FAIL example
              (``ask_examples``) captioned BEFORE the gridded candidate —
-             composites, the reference page with the feature outlined, or
-             region crops under the position check — so the model knows WHAT
-             to box. Identification is the loop's documented weakness: asked
+             composites, the reference page with the feature outlined — so
+             the model knows WHAT to box. Identification is the loop's documented weakness: asked
              for a logo, it boxes the heading that names the company.
     refine   REFERENCE_BOX_REFINE: the examples' region crops
              (``crop_examples``, cut by ``example_crop``) before the zoomed
@@ -111,7 +178,10 @@ its knob):
 The examples are chosen and loaded by ``analysis.references`` once per unit
 and are the same on every attempt; validation, the gate, the area checks, the
 rejection wording and the labels are untouched. With every step off (or no
-examples) every prompt is byte-for-byte the unguided one. The loop never
+examples) every prompt is byte-for-byte the unguided one. Both box modes take
+them alike: in fast mode the marks refine's written answer and BOTH verify
+readouts (the visibility one and, with ``verify_partial``, the partial one)
+carry the crops, each logged as a guided call (``box_refine`` / ``box_verify``). The loop never
 imports ``analysis``: it returns what carried examples
 (``Localization.guided`` / ``guided_calls``) and ``analysis.llm_eval``
 records it.
@@ -123,18 +193,21 @@ additionally the criterion's ``source="llm"`` region.
 
 **The loop never changes a score or a verdict.** It runs AFTER the scoring
 call, reads that call's score to decide whether there is anything to locate at
-all (below LLM_BBOX_PRESENCE_MIN the model just said the feature is absent, so
-there is not), and only ever adds keys. A criterion whose every attempt was
+all (below the criterion's PASS line — its rating pass block's ``min``,
+:func:`wants_boxes` — the model just said the feature is absent, so there is
+not), and only ever adds keys. A criterion whose every attempt was
 rejected keeps its score and comes back with ``accepted_attempt: null``.
 
 Cost: one ask per attempt, plus one refine and one verify per attempt whose
-box validated — so at most ``3 × max_attempts`` small calls per located
-criterion, on top of that criterion's own scoring call (examples add images
-to those calls, never calls; in marks mode a marks answer that falls back to
-the grid adds the grid refine, so at most ``4 × max_attempts``). That is why the loop
+box validated, plus the grid refine when a marks answer falls back to it —
+at most 4 small calls per attempt; 5 in fast mode with ``verify_partial``
+(its partial check is a second readout) — so at most ``max_attempts`` × that
+per located criterion, on top of that criterion's own scoring call
+(examples add images to those calls, never calls; a parse retry of a JSON
+ask or refine is one more request of the same call). That is why the loop
 is opt-in per criterion (``options.boxes``), capped per criterion
-(``options.max_attempts``, never above LLM_BBOX_MAX_ATTEMPTS) and gated on the
-presence score. Every call goes to the criterion's model (``model``, the
+(``options.boxes.max_attempts``, never above LLM_BBOX_MAX_ATTEMPTS) and gated
+on the presence score. Every call goes to the criterion's model (``model``, the
 same registry entry its scoring call used — a vision model: the submit
 refuses boxes on a text-only one) through ``llm.client``, so that model's
 ``max_concurrent`` limit applies to each one.
@@ -146,9 +219,11 @@ Process flow position: called by the ``llm`` evaluator
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Awaitable, Callable, Mapping, Optional
 
+from common.logprobs import TRIM_CHARS
 from common.vision import (
     PageGeometry,
     Region,
@@ -160,7 +235,25 @@ from common.vision import (
 )
 
 from config import (
+    BOX_ASK_NO_ANSWER,
+    BOX_MODES,
+    BOX_READOUT_NO_MASS,
+    BOX_REFINE_NO_ANSWER,
+    BOX_REFINE_NO_CROP,
+    BOX_REFINE_UNUSABLE,
+    BOX_VERIFY_NO_CROP,
+    BOX_VERIFY_REJECT,
+    DEFAULT_BOX_MODE,
+    DETAIL_FLOAT_DECIMALS,
+    FAST_DIGITS,
+    FAST_MARKS_CEILING,
+    FAST_MARKS_EMPTY,
+    FAST_MARKS_NONE,
+    FAST_MARKS_NOT_NUMBERS,
+    FAST_SCORE_OFFSET,
+    FAST_VERIFY_CALIBRATION,
     LLM_BBOX_CROP_PAD,
+    LLM_BBOX_FAST_MARKS_MAX_TOKENS,
     LLM_BBOX_GRID,
     LLM_BBOX_GRID_STEP,
     LLM_BBOX_GRIDLINES,
@@ -169,7 +262,6 @@ from config import (
     LLM_BBOX_MAX_AREA,
     LLM_BBOX_MAX_ATTEMPTS,
     LLM_BBOX_MIN_AREA,
-    LLM_BBOX_PRESENCE_MIN,
     LLM_BBOX_REFINE,
     LLM_BBOX_REFINE_MIN_SPAN,
     LLM_BBOX_REFINE_MODE,
@@ -177,19 +269,28 @@ from config import (
     LLM_BBOX_VERIFY_MIN_SPAN,
     LLM_BBOX_VERIFY_PARTIAL,
     LLM_BBOX_VERIFY_PASS,
+    MARKS_NO_ANSWER,
     MAX_WORKING_DIMENSION,
     REFERENCE_BOX_ASK,
     REFERENCE_BOX_REFINE,
     REFERENCE_BOX_VERIFY,
+    REFERENCE_CALIBRATION_UNGUIDED,
+    SCORE_HI,
+    SCORE_LO,
     VERIFY_PARTIAL_REJECT,
+    YESNO_LABELS,
 )
 # Imported as modules, not by name, so a test can script the model by
-# replacing `llm.client.call_model_json` — the same reason the pipeline imports
-# `detector.client` as a module.
+# replacing `llm.client.call_model_json` (or `call_readout` / `call_written`)
+# — the same reason the pipeline imports `detector.client` as a module.
+from llm import answers as llm_answers
 from llm import client, prompts
+from llm import confidence as llm_confidence
 from llm.models import ModelSpec
 from logger import logger
 from metrics import llm_bbox_attempts
+import units
+from utils import exact
 
 # The marks pass's window OCR, injected by the service (``analysis.context
 # .DocumentContext.window_lines``): a rect ``(left, top, right, bottom)`` in
@@ -201,6 +302,31 @@ WindowLines = Callable[[tuple[int, int, int, int]], Awaitable[Optional[list[dict
 # records as ``marks_lines``, and how its fallback sentences say "<n> … text
 # lines" of it.
 MARKS_TIERS = {"native": "native", "ocr": "OCR", "window": "window-OCR"}
+
+# Each call's label prefix, per box mode (config.BOX_MODES) and step; the
+# label is "<prefix>/<criterion name>#<attempt>". llm.client._KIND_PREFIXES
+# maps each prefix to its call kind (ask / refine / verify; fast_ask /
+# fast_refine / fast_verify). A fast prefix is its own first segment, so a
+# reasoned criterion NAMED "fast/x" never reads as a fast call.
+_LABELS: dict[str, dict[str, str]] = {
+    "reasoned": {
+        "ask": "bbox", "refine": "refine", "marks": "refine/marks", "verify": "verify",
+    },
+    "fast": {
+        "ask": "bbox_fast", "refine": "refine_fast", "marks": "refine_marks_fast",
+        "verify": "verify_fast", "partial": "verify_partial_fast",
+    },
+}
+
+# The fast verify's readout symbol → its record key: each digit → its score
+# (digit + FAST_SCORE_OFFSET, "1".."10"), the key shape of a fast rating's
+# detail.confidence.distribution.
+_VERIFY_KEYS: dict[str, str] = {d: str(int(d) + FAST_SCORE_OFFSET) for d in FAST_DIGITS}
+
+
+def _label(box_mode: str, step: str, name: str, number: int) -> str:
+    """One call's label: ``_LABELS[box_mode][step]``, the criterion's REAL name, the attempt."""
+    return f"{_LABELS[box_mode][step]}/{name}#{number}"
 
 
 # ---------------------------------------------------------------------------
@@ -236,7 +362,9 @@ class BoxAttempt:
                        ``"grid"`` when it fell back. None in grid mode.
         marks:         The mark numbers the model chose (1-based, as shown),
                        when the marks pass produced the box. Ids only — the
-                       lines' text is never recorded here.
+                       lines' text is never recorded here. (``marks_tokens``
+                       below is what the MODEL wrote, which can quote the
+                       page.)
         marks_shown:   How many marks the marks call drew (none made: None).
         marks_lines:   Which tier those marks were (``MARKS_TIERS``):
                        ``"native"`` (the PDF / SVG page's own lines),
@@ -246,7 +374,47 @@ class BoxAttempt:
         marks_fallback: Why the grid refine ran instead of the marks.
         verify_partial: The verify's ``partial`` answer (the crop cut the
                        feature off) — only with ``verify_partial``, and
-                       None when the verify did not say.
+                       None when the verify did not say. Fast mode: the
+                       partial readout's yes (``units.judge_label``); None
+                       when it was refused, failed or never ran.
+
+    Fast mode only (``box_mode="fast"``; None — absent from the record — on
+    a reasoned attempt, so a reasoned record is unchanged):
+
+        mode:          ``"fast"``.
+        verify_readout: The visibility readout's own data, when it was read
+                       or refused with a readout: ``{distribution: {"1".."10":
+                       p}, coverage, unseen_bound}`` (:func:`_readout_record`;
+                       keyed by score, every key present, rounded) — the RAW
+                       distribution — plus, only on an entry with
+                       ``fast.calibration.verify``, ``calibrated``: whether that
+                       calibration rated this readout (false when it was
+                       refused or held no mass).
+        verify_calibration: ``config.REFERENCE_CALIBRATION_UNGUIDED``
+                       (``"unguided"``) when the verify readout was GUIDED — it
+                       was shown reference crops — AND the entry's
+                       ``fast.calibration.verify``, fitted on UNGUIDED readouts,
+                       rated it (decision A's mark, as ``detail.reference
+                       .calibration``); None — absent — otherwise (an unguided
+                       readout, no fitted leaf, a refused or massless readout).
+                       The partial readout is never calibrated, so never marked.
+        verify_partial_readout: The partial readout's, keyed ``yes`` / ``no``.
+        verify_error / verify_partial_error: Why that readout could not be
+                       read, in the service's words alone — the refusal's
+                       ``service_summary`` (never the token the model wrote),
+                       ``BOX_READOUT_NO_MASS`` or the call error's
+                       caller-facing message; the verify is then unreadable
+                       (rejected) / ``verify_partial`` unset.
+        marks_tokens:  What the fast marks call wrote: ``[{"token", "p"}]``
+                       in order, the end token included where the server
+                       lists it, ``p`` rounded — set whenever the answer
+                       carried logprobs, fallbacks included. The MODEL's
+                       words (like ``verify_reason``): on a "not numbers"
+                       fallback they can quote the page; the bin tools copy
+                       only the ``p`` list.
+
+    ``verify_score`` of a fast attempt is the readout's rated score
+    (:func:`_verify_fast_pass`), and it carries no ``verify_reason``.
 
     In marks mode ``bbox_grid`` of a marks-refined attempt is the union box
     converted to the page grid (``pixels_to_grid``), not a number the model
@@ -272,6 +440,13 @@ class BoxAttempt:
     marks_lines: Optional[str] = None
     marks_fallback: Optional[str] = None
     verify_partial: Optional[bool] = None
+    mode: Optional[str] = None
+    verify_readout: Optional[dict[str, Any]] = None
+    verify_calibration: Optional[str] = None
+    verify_partial_readout: Optional[dict[str, Any]] = None
+    verify_error: Optional[str] = None
+    verify_partial_error: Optional[str] = None
+    marks_tokens: Optional[list[dict[str, Any]]] = None
 
     def as_dict(self) -> dict[str, Any]:
         """JSON-safe view for ``localization.attempts`` and regions.json.
@@ -280,8 +455,10 @@ class BoxAttempt:
         attempt the validator rejected has no ``verify_score`` because no
         verify call was made, which is a different fact from a verify call
         that scored nothing. The marks keys and ``verify_partial`` exist only
-        behind their settings, so with those off the record is exactly what
-        it always was.
+        behind their settings, and the fast keys (``mode``, the readouts,
+        their errors, ``marks_tokens``, ``verify_calibration`` — a guided,
+        calibrated verify readout's mark) only on a fast attempt, so with those
+        off the record is exactly what it always was.
         """
         out: dict[str, Any] = {
             "attempt": self.attempt,
@@ -290,14 +467,26 @@ class BoxAttempt:
             "valid": self.valid,
             "accepted": self.accepted,
         }
+        if self.mode is not None:
+            out["mode"] = self.mode
         if self.reject:
             out["reject"] = self.reject
         if self.verify_score is not None:
             out["verify_score"] = self.verify_score
         if self.verify_reason:
             out["verify_reason"] = self.verify_reason
+        if self.verify_readout is not None:
+            out["verify_readout"] = self.verify_readout
+        if self.verify_calibration is not None:
+            out["verify_calibration"] = self.verify_calibration
+        if self.verify_error:
+            out["verify_error"] = self.verify_error
         if self.verify_partial is not None:
             out["verify_partial"] = self.verify_partial
+        if self.verify_partial_readout is not None:
+            out["verify_partial_readout"] = self.verify_partial_readout
+        if self.verify_partial_error:
+            out["verify_partial_error"] = self.verify_partial_error
         if self.detector_iou is not None:
             out["detector_iou"] = round(self.detector_iou, 4)
         if self.coarse_bbox_grid is not None:
@@ -316,6 +505,8 @@ class BoxAttempt:
                     out["marks_lines"] = self.marks_lines
                 if self.marks:
                     out["marks"] = list(self.marks)
+                if self.marks_tokens is not None:
+                    out["marks_tokens"] = [dict(t) for t in self.marks_tokens]
                 if self.marks_fallback:
                     out["marks_fallback"] = self.marks_fallback
         return out
@@ -396,7 +587,7 @@ class Localization:
 # ---------------------------------------------------------------------------
 
 
-def wants_boxes(hint: str, entry: Any) -> bool:
+def wants_boxes(hint: str, entry: Any, rating_pass: Mapping[str, Any]) -> bool:
     """Is this criterion worth spending the loop's calls on?
 
     Called only for an ``llm`` criterion with ``options.boxes`` set (a `cv` /
@@ -406,22 +597,28 @@ def wants_boxes(hint: str, entry: Any) -> bool:
 
       * the hint is ``presence`` or ``auto`` — "image sharpness" is a
         property of the whole page and boxing it would be a fabrication;
-      * the scoring call gave it LLM_BBOX_PRESENCE_MIN or more — below that
-        line the model has just said the feature is absent, and asking the
-        same model where the thing it cannot see is produces a guess.
+      * the scoring call's score reaches the criterion's PASS line —
+        ``rating_pass["min"]``, its resolved rating pass block (the default
+        block, ``config.DEFAULT_RATING_PASS``, when none was sent — ``score:
+        false`` changes nothing here). Below it the model has just said the feature is
+        absent, and asking the same model where the thing it cannot see is
+        produces a guess. It is the criterion's own line, not a service-wide
+        one: a separate presence line could locate features the same result
+        calls FAIL (a located MARGINAL / FAIL), or leave a PASS unlocated.
 
     Args:
-        hint:  The criterion's ``options.hint``.
-        entry: Its scoring-call answer (``{"score", ...}``).
+        hint:        The criterion's ``options.hint``.
+        entry:       Its scoring-call answer (``{"score", ...}``).
+        rating_pass: The criterion's resolved rating pass block (``units.rating_pass``).
     """
     if hint not in ("presence", "auto"):
         return False
     if not isinstance(entry, dict):
         return False
     score = entry.get("score")
-    if not isinstance(score, (int, float)):
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
         return False
-    return score >= LLM_BBOX_PRESENCE_MIN
+    return exact(score) >= exact(rating_pass["min"])
 
 
 # ---------------------------------------------------------------------------
@@ -640,6 +837,7 @@ async def locate_criterion(
     verify_min_span: Optional[float] = None,
     native_lines: Optional[list[dict]] = None,
     window_lines: Optional[WindowLines] = None,
+    box_mode: Optional[str] = None,
 ) -> tuple[list[Region], Localization]:
     """Run the full ask → validate → refine → verify → retry loop for one criterion.
 
@@ -654,7 +852,7 @@ async def locate_criterion(
                           it straight into original pixels.
         detector_regions: Phase 2's ``source="detector"`` boxes for the same
                           criterion, for the IoU cross-check. Informational.
-        max_attempts:     The criterion's resolved ``options.max_attempts``
+        max_attempts:     The criterion's resolved ``options.boxes.max_attempts``
                           (at most LLM_BBOX_MAX_ATTEMPTS — the options model
                           refuses more at submit, and this clamps again).
         working_image:    BGR array of the ≤MAX_WORKING_DIMENSION page the
@@ -670,10 +868,9 @@ async def locate_criterion(
         model:            The registry entry every ask / refine / verify call
                           goes to (its ``max_tokens.box`` budget); None → the
                           registry default.
-        ask_examples:     Reference examples for the ASK (composites, or
-                          region crops under the position check), built once
-                          per unit by ``analysis.references`` and the same on
-                          every attempt.
+        ask_examples:     Reference examples for the ASK (composites), built
+                          once per unit by ``analysis.references`` and the
+                          same on every attempt.
         crop_examples:    Region crops of the same examples, for REFINE and
                           (unless ``verify_examples``) VERIFY.
         verify_examples:  What VERIFY shows instead of ``crop_examples`` —
@@ -702,7 +899,7 @@ async def locate_criterion(
                           pass); empty for a native layer. None → the tier
                           is skipped (noted if marks falls back).
         refine_mode:      ``"grid"`` | ``"marks"`` — the service passes the
-                          criterion's resolved ``options.refine`` (default,
+                          criterion's resolved ``options.boxes.refine`` (default,
                           for a direct caller, LLM_BBOX_REFINE_MODE; anything
                           else is grid).
         marks_max:        Most marks one marks call may show (default
@@ -722,18 +919,39 @@ async def locate_criterion(
                           → the tier is off. Its None, or an exception, is
                           a grid fallback, never a failed unit.
         verify_partial:   Ask the verify whether the crop cuts the feature
-                          off — ``options.verify_partial`` (direct-caller
+                          off — ``options.boxes.verify_partial`` (direct-caller
                           default LLM_BBOX_VERIFY_PARTIAL).
         verify_min_span:  Grow the verify crop to this share of the page on
-                          each axis — ``options.verify_min_span``
+                          each axis — ``options.boxes.verify_min_span``
                           (direct-caller default LLM_BBOX_VERIFY_MIN_SPAN; 0
                           = the padded box as always).
+        box_mode:         ``"reasoned"`` | ``"fast"`` (``config.BOX_MODES``) —
+                          the criterion's resolved ``options.boxes.mode``;
+                          None = DEFAULT_BOX_MODE (reasoned; no env default).
+                          Fast (module docstring, FAST MODE) needs ``model``
+                          with a ``fast:`` block; it shows the examples as a
+                          reasoned loop does.
 
     Returns:
         ``(regions, localization)``. ``regions`` holds one Region per attempt
         that had a drawable box, accepted first; ``localization`` records
         every attempt including the undrawable ones.
+
+    Raises:
+        ValueError: An unknown ``box_mode``; ``"fast"`` without a ``model``
+            that has a ``fast:`` block — a programming error: the submit
+            refuses it first.
     """
+    if box_mode is None:
+        box_mode = DEFAULT_BOX_MODE
+    if box_mode not in BOX_MODES:
+        raise ValueError(f"box_mode must be one of {BOX_MODES}, got {box_mode!r}")
+    fast = box_mode == "fast"
+    if fast and (model is None or model.fast is None):
+        raise ValueError(
+            "box_mode 'fast' needs a model with a fast block in models.yaml, got "
+            f"{model.id if model is not None else 'the registry default'!r}"
+        )
     if gridlines is None:
         gridlines = LLM_BBOX_GRIDLINES
     if refine is None:
@@ -777,26 +995,24 @@ async def locate_criterion(
         )
 
     for number in range(1, max_attempts + 1):
-        attempt = BoxAttempt(attempt=number)
+        attempt = BoxAttempt(attempt=number, mode="fast" if fast else None)
         loc.attempts.append(attempt)
 
-        # Step 1 — ask.
+        # Step 1 — ask. Fast: the same prompt, its body with reasoning off.
         loc.calls += 1
         answer = await client.call_model_json(
             prompts.build_bbox_prompt(
                 ask_b64, name, feedback=feedback,
                 gridlines=grid_on_ask, grid_step=LLM_BBOX_GRID_STEP,
-                references=shown_ask, model=model,
+                references=shown_ask, model=model, style=box_mode,
             ),
-            label=f"bbox/{name}#{number}",
+            label=_label(box_mode, "ask", name, number),
             model=model,
         )
         _log_guided(loc, "box_ask", number, shown_ask, answer)
         if answer is None:
-            attempt.reject = (
-                "the model did not return a usable answer for this attempt"
-            )
-            llm_bbox_attempts.labels(outcome="rejected_invalid").inc()
+            attempt.reject = BOX_ASK_NO_ANSWER
+            llm_bbox_attempts.labels(outcome="rejected_invalid", mode=box_mode).inc()
             feedback.append(attempt.reject)
             continue
 
@@ -810,7 +1026,7 @@ async def locate_criterion(
             _cross_check(attempt, name, geometry, best_detector)
         if reject:
             attempt.reject = reject
-            llm_bbox_attempts.labels(outcome="rejected_invalid").inc()
+            llm_bbox_attempts.labels(outcome="rejected_invalid", mode=box_mode).inc()
             logger.info("locate_criterion: '%s' attempt %d rejected — %s",
                         name, number, reject)
             if bbox is None and "bbox" in answer and raw_bbox is None:
@@ -841,9 +1057,7 @@ async def locate_criterion(
             attempt.refine_window_grid = window
             crop = crop_window(original_image, window)
             if crop is None:
-                attempt.refine_reject = (
-                    "the page image was not available to crop for the refine pass"
-                )
+                attempt.refine_reject = BOX_REFINE_NO_CROP
             else:
                 marked = False
                 if refine_mode == "marks":
@@ -853,46 +1067,52 @@ async def locate_criterion(
                         text_lines=text_lines, native_lines=native_lines,
                         window_lines=window_lines, marks_max=int(marks_max),
                         feedback=list(feedback), shown=shown_refine, model=model,
+                        style=box_mode,
                     )
                 if not marked:
                     await _refine_by_grid(
                         attempt, loc, name, number, crop=crop, window=window,
                         geometry=geometry, gridlines=gridlines, shown=shown_refine,
-                        model=model,
+                        model=model, style=box_mode,
                     )
             _cross_check(attempt, name, geometry, best_detector)
 
         # Step 3 — verify by crop. The candidate's only image in this call is
-        # the crop (example crops, when shown, are of other pages).
+        # the crop (example crops, when shown, are of other pages). Encoded
+        # once: the fast verify's two readouts send the same bytes.
         crop = crop_for(original_image, attempt.bbox_px or [], min_span=float(verify_min_span))
         if crop is None:
-            attempt.reject = (
-                "the page image was not available to crop, so the box could "
-                "not be verified"
-            )
-            llm_bbox_attempts.labels(outcome="rejected_verify").inc()
+            attempt.reject = BOX_VERIFY_NO_CROP
+            llm_bbox_attempts.labels(outcome="rejected_verify", mode=box_mode).inc()
             break
-        loc.calls += 1
-        verdict = await client.call_model_json(
-            prompts.build_verify_prompt(
-                client.encode_image_to_base64(crop), name,
-                references=shown_verify, model=model, partial=bool(verify_partial),
-            ),
-            label=f"verify/{name}#{number}",
-            model=model,
-        )
-        _log_guided(loc, "box_verify", number, shown_verify, verdict)
-        attempt.verify_score = _score_of(verdict)
-        attempt.verify_reason = (
-            str(verdict.get("reason"))[:400] if isinstance(verdict, dict) else None
-        )
-        if verify_partial:
-            attempt.verify_partial = _partial_of(verdict)
+        crop_b64 = client.encode_image_to_base64(crop)
+        if fast:
+            await _verify_fast(
+                attempt, loc, name, number, crop_b64=crop_b64, model=model,
+                verify_partial=bool(verify_partial), shown=shown_verify,
+            )
+        else:
+            loc.calls += 1
+            verdict = await client.call_model_json(
+                prompts.build_verify_prompt(
+                    crop_b64, name,
+                    references=shown_verify, model=model, partial=bool(verify_partial),
+                ),
+                label=_label(box_mode, "verify", name, number),
+                model=model,
+            )
+            _log_guided(loc, "box_verify", number, shown_verify, verdict)
+            attempt.verify_score = _score_of(verdict)
+            attempt.verify_reason = (
+                str(verdict.get("reason"))[:400] if isinstance(verdict, dict) else None
+            )
+            if verify_partial:
+                attempt.verify_partial = _partial_of(verdict)
 
         if attempt.verify_score is not None and attempt.verify_score >= LLM_BBOX_VERIFY_PASS:
             attempt.accepted = True
             loc.accepted_attempt = number
-            llm_bbox_attempts.labels(outcome="accepted").inc()
+            llm_bbox_attempts.labels(outcome="accepted", mode=box_mode).inc()
             logger.info(
                 "locate_criterion: '%s' accepted attempt %d (verify %d, iou %s)",
                 name, number, attempt.verify_score,
@@ -908,15 +1128,14 @@ async def locate_criterion(
                 box=_fmt(attempt.bbox_grid or []), name=name, score=shown,
             )
         else:
-            attempt.reject = (
-                f"the crop of your previous box {_fmt(attempt.bbox_grid or [])} did "
-                f"not show {name} (verify score {shown}); look elsewhere"
+            attempt.reject = BOX_VERIFY_REJECT.format(
+                box=_fmt(attempt.bbox_grid or []), name=name, score=shown,
             )
-        llm_bbox_attempts.labels(outcome="rejected_verify").inc()
+        llm_bbox_attempts.labels(outcome="rejected_verify", mode=box_mode).inc()
         feedback.append(attempt.reject)
 
     if loc.accepted_attempt is None and loc.attempts:
-        llm_bbox_attempts.labels(outcome="exhausted").inc()
+        llm_bbox_attempts.labels(outcome="exhausted", mode=box_mode).inc()
         logger.info(
             "locate_criterion: '%s' — %d attempt(s), none accepted; the score "
             "is unchanged and regions carry accepted=false",
@@ -1011,8 +1230,8 @@ def example_crop(page_bgr: Any, bounds: list[float], pad: float = LLM_BBOX_CROP_
     photo can be most of it. ``bounds`` is ``[x1, y1, x2, y2]`` in that
     page's pixels (a polygon's bounds will do). None when there is no image.
 
-    Used by ``analysis.references`` (the refine / verify examples, and the
-    ask's under the position check) and ``bin/grounding_experiment.py``."""
+    Used by ``analysis.references`` (the refine / verify examples) and
+    ``bin/grounding_experiment.py``."""
     crop = crop_for(page_bgr, list(bounds), pad)
     return None if crop is None else _fit_working(crop)
 
@@ -1062,27 +1281,30 @@ async def _refine_by_grid(
     gridlines: bool,
     shown: list[prompts.BoxExample],
     model: Optional[ModelSpec],
+    style: str = DEFAULT_BOX_MODE,
 ) -> None:
     """The grid refine: ``crop`` (the window, cut from the ORIGINAL page and
     fitted to the working size) with its own grid, a box on it, mapped back
     to the page grid (``window_to_full``). An unusable answer keeps the
-    coarse box, with ``refine_reject`` saying why. One call."""
+    coarse box, with ``refine_reject`` saying why. One call — under
+    ``style="fast"`` the same prompt with reasoning off (``refine_fast/``),
+    a marks fallback's grid refine included."""
     coarse = attempt.coarse_bbox_grid or []
     loc.calls += 1
     fine = await client.call_model_json(
         prompts.build_bbox_prompt(
             client.encode_image_to_base64(_with_grid(crop) if gridlines else crop),
             name, gridlines=gridlines, grid_step=LLM_BBOX_GRID_STEP,
-            zoomed=True, references=shown, model=model,
+            zoomed=True, references=shown, model=model, style=style,
         ),
-        label=f"refine/{name}#{number}",
+        label=_label(style, "refine", name, number),
         model=model,
     )
     _log_guided(loc, "box_refine", number, shown, fine)
     fine_bbox, fine_reject = (
         validate_bbox(fine.get("bbox"), present="bbox" in fine)
         if isinstance(fine, dict)
-        else (None, "the model did not return a usable answer for the refine pass")
+        else (None, BOX_REFINE_NO_ANSWER)
     )
     if fine_bbox is not None and fine_reject is None:
         bbox = window_to_full(fine_bbox, window)
@@ -1094,7 +1316,7 @@ async def _refine_by_grid(
             name, number, _fmt(coarse), _fmt(bbox), _fmt(window),
         )
     else:
-        attempt.refine_reject = fine_reject or "unusable refine answer"
+        attempt.refine_reject = fine_reject or BOX_REFINE_UNUSABLE
         logger.info(
             "locate_criterion: '%s' attempt %d kept the coarse box %s — refine pass: %s",
             name, number, _fmt(coarse), attempt.refine_reject,
@@ -1118,9 +1340,18 @@ async def _refine_by_marks(
     model: Optional[ModelSpec],
     native_lines: Optional[list[dict]] = None,
     window_lines: Optional[WindowLines] = None,
+    style: str = DEFAULT_BOX_MODE,
 ) -> bool:
     """The marks refine. True when it set the attempt's box; False when the
     grid refine must run instead, with ``marks_fallback`` saying why.
+
+    ``style="fast"`` (the box loop's fast mode): the same lines, cap and
+    overlay; the model WRITES the mark number(s) — greedy, posted once
+    (``client.call_written``, ``build_marks_prompt(style="fast")``, label
+    ``refine_marks_fast/``) — and :func:`read_fast_marks` reads the text
+    into :func:`parse_marks`; a failed call is a missing answer. The written
+    tokens and their probabilities are recorded (``marks_tokens``) whenever
+    the answer carried logprobs, a fallback's too.
 
     The lines of the first tier with any mostly inside the window
     (``marks_lines_in``: native, then the OCR layer, then window OCR;
@@ -1150,19 +1381,36 @@ async def _refine_by_marks(
         loc.calls += 1
         attempt.marks_shown = len(inside)
         attempt.marks_lines = tier
-        answer = await client.call_model_json(
-            prompts.build_marks_prompt(
-                client.encode_image_to_base64(
-                    _with_marks(crop, to_crop_px(inside, rect, crop.shape))
-                ),
-                name, marks=len(inside), feedback=feedback, references=shown,
-                model=model,
+        prompt = prompts.build_marks_prompt(
+            client.encode_image_to_base64(
+                _with_marks(crop, to_crop_px(inside, rect, crop.shape))
             ),
-            label=f"refine/marks/{name}#{number}",
-            model=model,
+            name, marks=len(inside), feedback=feedback, references=shown,
+            model=model, style=style,
         )
-        _log_guided(loc, "box_refine", number, shown, answer)
-        chosen, why = parse_marks(answer, len(inside))
+        label = _label(style, "marks", name, number)
+        if style == "fast":
+            try:
+                written: Optional[client.Written] = await client.call_written(
+                    prompt, label=label, model=model,
+                )
+            except client.LLMCallError as exc:
+                logger.info(
+                    "locate_criterion: '%s' attempt %d — fast marks call failed: %s",
+                    name, number, exc,
+                )
+                written = None
+            _log_guided(loc, "box_refine", number, shown, written)
+            if written is not None and written.tokens is not None:
+                attempt.marks_tokens = [
+                    {"token": token, "p": round(p, DETAIL_FLOAT_DECIMALS)}
+                    for token, p in written.tokens
+                ]
+            chosen, why = read_fast_marks(written, len(inside))
+        else:
+            answer = await client.call_model_json(prompt, label=label, model=model)
+            _log_guided(loc, "box_refine", number, shown, answer)
+            chosen, why = parse_marks(answer, len(inside))
         if chosen:
             x1, y1, x2, y2 = union_box([inside[i - 1] for i in chosen])
             attempt.marks = chosen
@@ -1365,7 +1613,7 @@ def parse_marks(answer: Any, count: int) -> tuple[Optional[list[int]], Optional[
     numbers, or a number outside 1..``count``. A bare number, numeric
     strings and ``3.0`` are read as numbers; ``true`` is not."""
     if not isinstance(answer, dict):
-        return None, "the model did not return a usable answer for the marks pass"
+        return None, MARKS_NO_ANSWER
     if "marks" not in answer:
         return None, "the marks answer had no 'marks' key"
     raw = answer["marks"]
@@ -1381,7 +1629,7 @@ def parse_marks(answer: Any, count: int) -> tuple[Optional[list[int]], Optional[
         if not isinstance(value, bool):
             try:
                 number = float(value)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):   # an int past a float's range
                 number = None
         if number is None or not math.isfinite(number) or not number.is_integer():
             shown = repr(answer["marks"])[:80]
@@ -1393,6 +1641,53 @@ def parse_marks(answer: Any, count: int) -> tuple[Optional[list[int]], Optional[
     return sorted(chosen), None
 
 
+def read_fast_marks(
+    written: Optional[client.Written], count: int,
+) -> tuple[Optional[list[int]], Optional[str]]:
+    """A fast marks answer (``client.call_written``: the mark number(s) WRITTEN out,
+    ``FAST_MARKS_PROMPT``) → ``(numbers, None)`` or ``(None, why)``, as :func:`parse_marks`
+    answers. The first rule that applies wins:
+
+      1. no answer (``written`` None — the call failed) → ``MARKS_NO_ANSWER``;
+      2. ``finish_reason`` ``length`` → ``FAST_MARKS_CEILING``: the answer hit
+         LLM_BBOX_FAST_MARKS_MAX_TOKENS and is NEVER parsed — ``12, 13, 1`` cut short would
+         pick a wrong line;
+      3. no text, or whitespace only → ``FAST_MARKS_EMPTY`` (an answer filed under
+         ``reasoning_content`` included);
+      4. the text split on commas and whitespace, each piece stripped of
+         ``common.logprobs.TRIM_CHARS`` (``[12, 13]`` reads), empty pieces dropped: none left
+         → ``FAST_MARKS_EMPTY``; exactly ``0`` → ``FAST_MARKS_NONE`` (none of the lines is the
+         feature);
+      5. a piece that is not ASCII digits (a word, ``12-14``, ``1.5``) →
+         ``FAST_MARKS_NOT_NUMBERS`` — its SHAPE only (characters, pieces that are not a
+         number), never its text: with reasoning off and no JSON the likely failure is the
+         model writing the line's own words, and ``marks_fallback`` is copied off the box as
+         the service's own sentence (the words are in ``marks_tokens``);
+      6. else :func:`parse_marks` on the pieces — ASCII-digit strings, which it reads as
+         numbers (never through ``int``: a run-on number of hundreds of digits reads as no
+         number, it never raises) — its range check, de-duplication and sort, so ``0`` among
+         others, or ``45`` of 40, reads "mark 45 is not one of the 40 marks shown", as in the
+         reasoned mode.
+    """
+    if written is None:
+        return None, MARKS_NO_ANSWER
+    if written.finish_reason == "length":
+        return None, FAST_MARKS_CEILING.format(n=LLM_BBOX_FAST_MARKS_MAX_TOKENS)
+    text = written.text
+    if text is None or not text.strip():
+        return None, FAST_MARKS_EMPTY
+    pieces = [piece.strip(TRIM_CHARS) for piece in re.split(r"[,\s]+", text.strip())]
+    pieces = [piece for piece in pieces if piece]
+    if not pieces:
+        return None, FAST_MARKS_EMPTY
+    if pieces == ["0"]:
+        return None, FAST_MARKS_NONE
+    words = [piece for piece in pieces if not re.fullmatch(r"[0-9]+", piece)]
+    if words:
+        return None, FAST_MARKS_NOT_NUMBERS.format(chars=len(text.strip()), pieces=len(words))
+    return parse_marks({"marks": pieces}, count)
+
+
 def _with_marks(image_bgr: Any, boxes: list[list[float]]) -> Any:
     """A BGR crop → the same crop with ``boxes`` (its own pixels) outlined
     and numbered 1..N (``common.vision.draw_marks_overlay``), BGR."""
@@ -1401,6 +1696,178 @@ def _with_marks(image_bgr: Any, boxes: list[list[float]]) -> Any:
     rgb = np.ascontiguousarray(np.asarray(image_bgr)[:, :, ::-1])
     marked = draw_marks_overlay(rgb, boxes)
     return np.ascontiguousarray(np.asarray(marked)[:, :, ::-1])
+
+
+# ---------------------------------------------------------------------------
+# The fast verify (box_mode "fast"): a one-digit readout, and the partial one
+# ---------------------------------------------------------------------------
+
+
+def _verify_fast_pass() -> dict[str, Any]:
+    """The fast verify's two-band rating pass block, ``{min, marginal_min}`` both at
+    LLM_BBOX_VERIFY_PASS — built at CALL time from the SAME module binding the acceptance
+    line (``verify_score >= LLM_BBOX_VERIFY_PASS``) reads, so the rule and the acceptance
+    never split (a patch of ``llm.boxes.LLM_BBOX_VERIFY_PASS`` moves both). Under it
+    ``llm.confidence.rate_readout``'s verdict is the side holding more probability (a tie
+    goes to FAIL) and its score the likeliest score on that side, so accepted ⇔
+    P(score ≥ line) > P(score < line) ⇔ ``verify_score`` ≥ the line. Never the criterion's
+    pass block: the verify judges a location, not the criterion."""
+    return {"min": LLM_BBOX_VERIFY_PASS, "marginal_min": LLM_BBOX_VERIFY_PASS}
+
+
+async def _verify_fast(
+    attempt: BoxAttempt,
+    loc: Localization,
+    name: str,
+    number: int,
+    *,
+    crop_b64: str,
+    model: ModelSpec,
+    verify_partial: bool,
+    shown: Optional[list[prompts.BoxExample]] = None,
+) -> None:
+    """The fast verify: one readout of the crop over ``FAST_DIGITS``
+    (``build_verify_prompt(style="fast")``, ``client.call_readout``, label
+    ``verify_fast/``), recorded (``verify_readout``, the RAW distribution) and rated under
+    :func:`_verify_fast_pass` — after the entry's ``fast.calibration.verify`` temperature
+    when one is fitted (``llm.confidence.rate_readout``'s calibration: the band rule reads
+    the calibrated masses), else the raw readout as always — ``verify_score`` the rated
+    score (1-10). The caller's acceptance line is unchanged. With the leaf set the record
+    adds ``calibrated`` (true when it rated this readout; false when the readout was
+    refused or held no mass); without it the record is what it always was. A GUIDED readout
+    (``shown`` crops) the leaf rated also marks the attempt ``verify_calibration``
+    ``"unguided"`` (decision A: the leaf was fitted on unguided readouts).
+
+    A refused readout (``ReadoutIncomplete`` / ``ReadoutCapped``: its readout recorded when
+    there is one), one with no probability on the digits (:func:`_no_mass`) or a failed
+    call (``LLMCallError``) leaves ``verify_score`` None — the attempt is unreadable,
+    rejected with the reasoned wording — and records why in the service's words as
+    ``verify_error`` (the refusal's ``service_summary``: never the token the model
+    wrote); it never fails the unit. With ``verify_partial`` a read verify (accepted or
+    not) is followed by the partial readout of the same crop bytes
+    (:func:`_verify_partial_fast`); an unreadable one is not. ``shown`` (the verify step's
+    region crops, when guided) open both readouts' prompts, each logged as a guided
+    ``box_verify`` call."""
+    loc.calls += 1
+    shown = list(shown or [])
+    label = _label("fast", "verify", name, number)
+    calibration = model.fast.calibration_for(FAST_VERIFY_CALIBRATION)
+    # `calibrated` is recorded only on an entry with the leaf: unset, the record is unchanged.
+    unrated = None if calibration is None else False
+    try:
+        readout = await client.call_readout(
+            prompts.build_verify_prompt(
+                crop_b64, name, model=model, style="fast", question="visible",
+                references=shown,
+            ),
+            labels=FAST_DIGITS, label=label, model=model,
+        )
+    except client.ReadoutIncomplete as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
+        if exc.readout is not None:
+            attempt.verify_readout = _readout_record(exc.readout, _VERIFY_KEYS, calibrated=unrated)
+        attempt.verify_error = exc.service_summary
+        logger.info("locate_criterion: '%s' attempt %d — fast verify unreadable: %s",
+                    name, number, exc.summary)
+        return
+    except client.LLMCallError as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
+        attempt.verify_error = str(exc)
+        logger.info("locate_criterion: '%s' attempt %d — fast verify failed: %s",
+                    name, number, exc)
+        return
+    _log_guided(loc, "box_verify", number, shown, readout)
+    attempt.verify_readout = _readout_record(readout, _VERIFY_KEYS, calibrated=unrated)
+    empty = _no_mass(readout, label, model)
+    if empty is not None:
+        attempt.verify_error = empty
+        logger.info("locate_criterion: '%s' attempt %d — fast verify unreadable: %s",
+                    name, number, empty)
+        return
+    attempt.verify_score = int(
+        llm_confidence.rate_readout(readout, _verify_fast_pass(), calibration)["score"])
+    if calibration is not None:
+        attempt.verify_readout["calibrated"] = True
+        if shown:
+            # A — a guided readout rated by a leaf fitted on UNGUIDED readouts, marked so.
+            attempt.verify_calibration = REFERENCE_CALIBRATION_UNGUIDED
+    if verify_partial:
+        await _verify_partial_fast(attempt, loc, name, number, crop_b64=crop_b64, model=model,
+                                   shown=shown)
+
+
+async def _verify_partial_fast(
+    attempt: BoxAttempt,
+    loc: Localization,
+    name: str,
+    number: int,
+    *,
+    crop_b64: str,
+    model: ModelSpec,
+    shown: Optional[list[prompts.BoxExample]] = None,
+) -> None:
+    """The fast verify's partial check: "is it cut off?" as its own readout of the same
+    crop (``build_verify_prompt(style="fast", question="partial")``, label
+    ``verify_partial_fast/``) — a yes / no LABEL readout in every respect but its prompt:
+    its symbols are ``llm.answers.readout_scheme(prompts._PARTIAL_ANSWER, model.fast)``'s and
+    its yes is ``units.judge_label(P(yes))`` (the rounded ``> LABEL_PASS_ABOVE`` rule), so
+    nothing writes the letters or the rule out again; never calibrated (its prompt is not
+    the answer prompt ``label.yesno`` is fitted on). Read: ``verify_partial`` and
+    ``verify_partial_readout`` (keyed ``yes`` / ``no``). Refused, read with no probability
+    on its letters (:func:`_no_mass`) or failed: ``verify_partial`` stays None ("did not
+    say" — never a "no" read off nothing), the readout recorded when there is one,
+    ``verify_partial_error`` why, in the service's words (as ``verify_error``). ``shown``:
+    the visibility readout's examples, the same prefix again (a guided ``box_verify`` call)."""
+    loc.calls += 1
+    shown = list(shown or [])
+    scheme = llm_answers.readout_scheme(prompts._PARTIAL_ANSWER, model.fast)
+    keys = dict(zip(scheme.symbols, YESNO_LABELS))
+    label = _label("fast", "partial", name, number)
+    try:
+        readout = await client.call_readout(
+            prompts.build_verify_prompt(
+                crop_b64, name, model=model, style="fast", question="partial",
+                references=shown,
+            ),
+            labels=scheme.symbols, label=label, model=model,
+        )
+    except client.ReadoutIncomplete as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
+        if exc.readout is not None:
+            attempt.verify_partial_readout = _readout_record(exc.readout, keys)
+        attempt.verify_partial_error = exc.service_summary
+        logger.info("locate_criterion: '%s' attempt %d — partial readout unreadable: %s",
+                    name, number, exc.summary)
+        return
+    except client.LLMCallError as exc:
+        _log_guided(loc, "box_verify", number, shown, None)
+        attempt.verify_partial_error = str(exc)
+        logger.info("locate_criterion: '%s' attempt %d — partial readout failed: %s",
+                    name, number, exc)
+        return
+    _log_guided(loc, "box_verify", number, shown, readout)
+    attempt.verify_partial_readout = _readout_record(readout, keys)
+    empty = _no_mass(readout, label, model)
+    if empty is not None:
+        attempt.verify_partial_error = empty
+        logger.info("locate_criterion: '%s' attempt %d — partial readout unreadable: %s",
+                    name, number, empty)
+        return
+    attempt.verify_partial = units.judge_label(readout.probs[scheme.symbols[0]])[1] == "PASS"
+
+
+def _no_mass(readout: Any, label: str, model: ModelSpec) -> Optional[str]:
+    """``config.BOX_READOUT_NO_MASS`` when a readout the client returned holds NO probability
+    on its labels — coverage 0, which ``fast.min_coverage`` 0 lets through: there is nothing
+    to rate (``rate_readout`` would raise) and no yes to read (all-zero probabilities would
+    read "no") — counted as the coverage refusal it is
+    (``classifier_readout_incomplete_total{kind="fast_verify", reason="coverage"}``); None
+    for a readout with any mass on them."""
+    if readout.coverage > 0.0:
+        return None
+    client.readout_incomplete.labels(
+        model=model.id, kind=client.call_kind(label), reason="coverage").inc()
+    return BOX_READOUT_NO_MASS.format(min_coverage=model.fast.min_coverage)
 
 
 # ---------------------------------------------------------------------------
@@ -1456,9 +1923,31 @@ def _score_of(verdict: Any) -> Optional[int]:
     if not isinstance(verdict, dict):
         return None
     try:
-        return max(1, min(10, int(float(verdict.get("score")))))
+        return max(SCORE_LO, min(SCORE_HI, int(float(verdict.get("score")))))
     except (TypeError, ValueError):
         return None
+
+
+def _readout_record(readout: Any, keys: Mapping[str, str], *,
+                    calibrated: Optional[bool] = None) -> dict[str, Any]:
+    """A fast verify readout's own data for the attempt record (no band mass, no expected
+    score — nothing derived): ``distribution`` — the ``OptionReadout``'s renormalised
+    ``probs`` (raw, before any calibration), one entry per symbol in ``keys`` (symbol →
+    record key: ``_VERIFY_KEYS``' digit → score, the partial's letter → ``yes`` / ``no``),
+    every key present — plus its ``coverage`` and ``unseen_bound``, each rounded to
+    DETAIL_FLOAT_DECIMALS as ``detail.confidence`` rounds them; ``calibrated`` added when not
+    None (the visibility readout on an entry with ``fast.calibration.verify``)."""
+    out = {
+        "distribution": {
+            key: round(float(readout.probs.get(symbol, 0.0)), DETAIL_FLOAT_DECIMALS)
+            for symbol, key in keys.items()
+        },
+        "coverage": round(float(readout.coverage), DETAIL_FLOAT_DECIMALS),
+        "unseen_bound": round(float(readout.unseen_bound), DETAIL_FLOAT_DECIMALS),
+    }
+    if calibrated is not None:
+        out["calibrated"] = calibrated
+    return out
 
 
 def _partial_of(verdict: Any) -> Optional[bool]:

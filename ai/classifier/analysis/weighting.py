@@ -4,9 +4,24 @@ Dependencies are resolved by the scheduler BEFORE evaluation (a dependant of
 a criterion that did not pass is never run), so what arrives here is final;
 this module only collapses it into one number a caller can audit.
 
-    compute_weighted_score() — sum(score x weight) / total_weight over the
-                               criteria that COUNT, plus the breakdown, the
-                               verdict, and ``complete``.
+    compute_weighted_score() — sum(normalised x weight) / total_weight over
+                               the criteria that COUNT, plus the breakdown,
+                               the verdict, and ``complete``.
+
+**Unrounded and band-normalised** (ZT-603 phase 3b). Each counted
+criterion contributes ``units.normalised_score`` of its exact score under ITS
+rating pass block — the piecewise-linear map of its own bands onto the
+default ones, the identity at the default block (every cv / detector
+criterion, every rating without a pass block; a hits or label score of 10 /
+1 and a text near miss of 1-6 pass through unchanged) — times its weight
+(the decimal as sent, ``Fraction(str(weight))``), in exact arithmetic.
+``overall_score`` is that weighted mean, UNROUNDED and unclamped (a mean of
+1-10 values stays in 1-10), stored on the side of each default line the
+exact mean is on (``units.as_number``); ``overall_verdict`` is read from the
+exact mean under the DEFAULT bands (``config.DEFAULT_RATING_PASS`` — there is
+no request-level pass block). So a contribution always sits in its own
+verdict's default band: a criterion MARGINAL under its own ``min: 9`` at 8
+adds a MARGINAL-band number, never a PASS-band 8.
 
 It runs twice over a result, with the same rules: once per ITEM, over that
 item's own per-criterion outcomes (each item's ``overall_score`` /
@@ -15,9 +30,14 @@ item's own per-criterion outcomes (each item's ``overall_score`` /
 document-scope ``text`` criterion has no per-item outcome, so the per-item
 pass lists it under ``excluded`` as not applicable.
 
-What counts: a criterion with ``score: true`` and ``status: "ok"``. Excluded:
+What counts: a criterion with ``score: true`` and ``status: "ok"``. ``score``
+means only "counts toward the overall" — read here, by the pipeline's
+``scored`` echo and by the submit check that a verdict-less answer cannot count
+(``CriterionInput._check_answer``), nowhere else; whether a criterion has its
+own verdict is its answer's (``CriterionInput.has_verdict``). Excluded:
 
-  * ``score: false``   — located, not judged;
+  * ``score: false``   — the caller left it out of the overall; it is still
+    evaluated, judged and reported in full;
   * ``status: "skipped"`` — not applicable, or its dependency did not pass;
     excluding it (rather than scoring it 1) is what keeps "not applicable"
     from dragging the document down for the wrong reason;
@@ -39,8 +59,19 @@ from __future__ import annotations
 
 from analysis.outcome import Outcome
 from api.schemas import CriterionInput
+from config import DEFAULT_RATING_PASS, WEIGHTED_SCORE_FORMULA
 from logger import logger
-from utils import verdict_from_score as _verdict_from_score
+import units
+from utils import exact
+
+
+def _criterion_score(c: CriterionInput, o: Outcome):
+    """A counted criterion's exact score — its unit's point for a rating (the unrounded mean,
+    the clamped cv score), else its stored score (a hits / label 10 / 1, a text near miss)."""
+    unit = o.unit
+    if unit is not None and unit.type == "rating":
+        return exact(unit.point)
+    return exact(o.score)
 
 
 def compute_weighted_score(
@@ -81,17 +112,26 @@ def compute_weighted_score(
     complete = not errored
 
     breakdown = None
-    final = None
+    mean = None
+    lines = units.rating_lines(DEFAULT_RATING_PASS)
     if counted:
-        total_weight = sum(c.weight for c, _ in counted)
-        weighted_sum = sum(o.score * c.weight for c, o in counted)
-        unrounded = weighted_sum / total_weight
-        final = max(1, min(10, round(unrounded)))
+        rows = {}
+        for c, o in counted:
+            # A rating is normalised from ITS pass block (the identity at the default one); a
+            # hits / label score (10 / 1, a text near miss 1-6) is on the default scale already.
+            score = _criterion_score(c, o)
+            normalised = (units.normalised_score(score, units.rating_pass(c.type, c.resolved_options()))
+                          if c.answer_type() == "rating" else score)
+            weight = exact(c.weight)
+            rows[c.name] = (c, o, score, normalised, weight)
+        total_weight = sum((w for *_, w in rows.values()), exact(0))
+        weighted_sum = sum((n * w for *_, n, w in rows.values()), exact(0))
+        mean = weighted_sum / total_weight
+        final = units.as_number(mean, lines)
         breakdown = {
-            "formula": "sum(score * weight) / total_weight",
-            "total_weight": round(total_weight, 4),
-            "weighted_sum": round(weighted_sum, 4),
-            "unrounded_average": round(unrounded, 4),
+            "formula": WEIGHTED_SCORE_FORMULA,
+            "total_weight": units.as_number(total_weight),
+            "weighted_sum": units.as_number(weighted_sum),
             "final_score": final,
             "partial": not complete,
             "excluded": {
@@ -104,20 +144,21 @@ def compute_weighted_score(
                 if c.name not in counted_names
             },
             "per_criterion": {
-                c.name: {
+                name: {
                     "score": o.score,
+                    "normalised": units.as_number(normalised, lines),
                     "weight": c.weight,
-                    "contribution": round(o.score * c.weight, 4),
+                    "contribution": units.as_number(normalised * weight),
                 }
-                for c, o in counted
+                for name, (c, o, score, normalised, weight) in rows.items()
             },
         }
 
-    overall = final if complete else None
-    verdict = _verdict_from_score(overall) if overall is not None else None
+    overall = units.as_number(mean, lines) if complete and mean is not None else None
+    verdict = units.judge_rating(mean, DEFAULT_RATING_PASS) if overall is not None else None
     logger.info(
-        "compute_weighted_score: final=%s complete=%s counted=%d errored=%s",
-        final, complete, len(counted), errored,
+        "compute_weighted_score: overall=%s complete=%s counted=%d errored=%s",
+        overall, complete, len(counted), errored,
     )
     return {
         "overall_score": overall,

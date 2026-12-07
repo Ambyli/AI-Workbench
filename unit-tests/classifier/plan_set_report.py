@@ -217,7 +217,7 @@ def read_evidence(result: rr.CaseResult, criteria: list[dict]) -> list[dict]:
 
 def _text_evidence(entry: dict) -> dict:
     detail = entry.get("detail") or {}
-    count, wanted = detail.get("count") or 0, detail.get("min_count") or 1
+    count, wanted = detail.get("count") or 0, detail.get("pass_min") or 1
     pages = [int(i) + 1 for i in detail.get("items_with_hits") or []]
     snippets = [s.get("text", "") for s in detail.get("snippets") or []][:2]
     return {

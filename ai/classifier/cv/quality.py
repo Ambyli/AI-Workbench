@@ -18,7 +18,14 @@ Process flow position: registered in ``cv/__init__.py``'s REGISTRY and run by
 import cv2
 import numpy as np
 
-from config import BLUR_FULL_SCORE_MULTIPLE, BLUR_THRESHOLD, EXPOSURE_HIGH, EXPOSURE_LOW
+from config import (
+    BLUR_FULL_SCORE_MULTIPLE,
+    BLUR_THRESHOLD,
+    EXPOSURE_HIGH,
+    EXPOSURE_LOW,
+    SCORE_HI,
+    SCORE_LO,
+)
 from cv.result import DetectorSpec, Measurement, cv_result, describes
 from logger import logger
 
@@ -68,7 +75,7 @@ def check_blur(image) -> dict:
         # Floored at 1: scores are 1-10 everywhere in this service, and a flat
         # or badly blurred page (variance under a tenth of full_score_at) used
         # to score 0 — which then entered the weighted average as a zero.
-        score=max(1, min(10, int(
+        score=max(SCORE_LO, min(SCORE_HI, int(
             10 * min(variance / (BLUR_THRESHOLD * BLUR_FULL_SCORE_MULTIPLE), 1.0)
         ))),
         verdict="PASS" if variance >= BLUR_THRESHOLD else "FAIL",
@@ -110,7 +117,7 @@ def check_exposure(image) -> dict:
     A correctly exposed image has mean intensity between EXPOSURE_LOW (30)
     and EXPOSURE_HIGH (220).  Images outside this range receive a fixed
     FAIL score of 2.  Within the normal range, mean intensity is linearly
-    mapped to 1-10.
+    mapped to 1-10, which ``cv_result`` clamps into the PASS band (7-10).
     Confidence is always 100 — this is a deterministic measurement.
 
     Emits no ``regions`` — like check_blur, the measurement is whole-page.

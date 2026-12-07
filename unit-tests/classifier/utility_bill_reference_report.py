@@ -7,9 +7,11 @@ utility bill?* — and answers it twice, so the report can show what a saved
 example changes:
 
     POST /references   the reference bill (utility_bill_2.jpeg, AEP Ohio),
-                       criteria + answer key from utility_bill_reference.json
-      → poll GET /references/{id} until ready → download the composite
-        (the exact image the model is shown) and record.json
+                       criteria + regions from utility_bill_reference.json
+      → poll GET /references/{id} until ready
+    PATCH /references/{id}  the answer key (the spec's ``answers``)
+      → download the composite (the exact image the model is shown) and
+        record.json
     for each candidate (utility_bill.jpeg, Ohio Edison, by default):
       POST /assess     baseline — the criteria, no references
       POST /assess     guided   — the same criteria, references: [id]
@@ -26,10 +28,13 @@ reference (captioned *"in this reference '…' was PASS (10): …"*) and the
 candidate. The text criteria come out the same both times; they are there
 so the overall verdict does not rest on one model call.
 
-**The reference's answer key is supplied, not inferred.** The breakdown
+**The reference's answer key is supplied, not inferred.** The answers
 (PASS 10, with a reason), the region (``[]`` — the whole page is the
-example) and the description are all in the spec, so creating the
-reference costs no model call at all. Its reason describes the bill's
+example) and the description are all in the spec. POST /references takes no
+answer key, so the creation job scores the llm criterion once (its own
+answer, one model call — the region and description being given, nothing
+else), and the answers are then set with ``PATCH /references/{id}``
+``answers``. Its reason describes the bill's
 structure, never its values: the reference is a stored copy of a customer
 document, kept until deleted, so this script deletes it at the end unless
 ``--keep-reference`` is given (``--reference-id`` reuses a kept one and
@@ -126,7 +131,7 @@ class Spec:
     title: str
     description: Optional[str]
     tags: list[str]
-    breakdown: dict[str, dict]
+    answers: dict[str, dict]
     regions: dict[str, list]
     criteria: list[dict]
     candidates: list[Candidate] = dataclasses.field(default_factory=list)
@@ -141,7 +146,7 @@ class Spec:
         return [
             {k: v for k, v in c.items() if k != "depends_on"}
             for c in self.criteria
-            if c["name"] in self.breakdown
+            if c["name"] in self.answers
         ]
 
     @property
@@ -149,7 +154,7 @@ class Spec:
         """The criteria the reference can guide: llm-answered, with an answer key."""
         return [
             c["name"] for c in self.criteria
-            if (c.get("type") or "llm") == "llm" and c["name"] in self.breakdown
+            if (c.get("type") or "llm") == "llm" and c["name"] in self.answers
         ]
 
 
@@ -158,18 +163,19 @@ def load_spec(path: pathlib.Path, document: Optional[pathlib.Path]) -> Spec:
     ref = raw.get("reference") or {}
     criteria = list(raw.get("criteria") or [])
     names = {c["name"] for c in criteria}
-    breakdown = dict(ref.get("breakdown") or {})
+    answers = dict(ref.get("answers") or {})
     regions = dict(ref.get("regions") or {})
-    unknown = sorted((set(breakdown) | set(regions)) - names)
+    unknown = sorted((set(answers) | set(regions)) - names)
     if unknown:
-        raise SystemExit(f"{path.name}: reference breakdown / regions name no criterion: {unknown}")
-    if not breakdown:
-        raise SystemExit(f"{path.name}: the reference needs a breakdown (its answer key)")
+        raise SystemExit(f"{path.name}: reference answers / regions name no criterion: {unknown}")
+    if not answers:
+        raise SystemExit(f"{path.name}: the reference needs answers (its answer key)")
     for c in criteria:
         if (c.get("options") or {}).get("reference") is not None:
             raise SystemExit(
                 f"{path.name}: {c['name']!r} carries options.reference, which the "
-                "baseline call (no references) would refuse — the guided call matches by name"
+                "baseline call (no references) would refuse — the guided call adds it to "
+                "the criteria the reference holds"
             )
     candidates = []
     for entry in raw.get("candidates") or []:
@@ -187,7 +193,7 @@ def load_spec(path: pathlib.Path, document: Optional[pathlib.Path]) -> Spec:
         title=ref.get("title") or doc.name,
         description=ref.get("description"),
         tags=list(ref.get("tags") or []),
-        breakdown=breakdown,
+        answers=answers,
         regions=regions,
         criteria=criteria,
         candidates=candidates,
@@ -228,11 +234,11 @@ class ReferenceResult:
 def create_reference(
     spec: Spec, transport: Any, out_dir: pathlib.Path, timeout_s: float
 ) -> ReferenceResult:
-    """POST /references (multipart) and poll it to ready or failed."""
+    """POST /references (multipart), poll it to ready or failed, then set its answer key
+    (``PATCH … answers``)."""
     ref = ReferenceResult(document=spec.document, created=True)
     data: dict[str, Any] = {
         "criteria": rr._compact(spec.reference_criteria),
-        "breakdown": rr._compact(spec.breakdown),
         "regions": rr._compact(spec.regions),
         "title": spec.title,
         "tags": rr._compact(spec.tags),
@@ -266,9 +272,24 @@ def create_reference(
         return ref
 
     _poll_reference(ref, transport, timeout_s)
+    if ref.status == "ready":
+        _set_answers(ref, spec, transport)
     ref.elapsed_s = time.monotonic() - started
     _download_reference(ref, transport, out_dir)
     return ref
+
+
+def _set_answers(ref: ReferenceResult, spec: Spec, transport: Any) -> None:
+    """``PATCH /references/{id}`` with the spec's answers — the answer key the creation job's
+    own answer is replaced by. A refusal fails the reference (its status ``rejected``)."""
+    response = transport.request(
+        "PATCH", f"/v1/classifier/references/{ref.reference_id}", json={"answers": spec.answers}
+    )
+    if response.status_code != 200:
+        ref.status = "rejected"
+        ref.error = f"PATCH answers returned {response.status_code}: {rr._short(response.text, 200)}"
+        return
+    ref.body = response.json()
 
 
 def fetch_reference(reference_id: str, transport: Any, out_dir: pathlib.Path) -> ReferenceResult:
@@ -336,7 +357,7 @@ def check_reference(ref: ReferenceResult, spec: Spec) -> None:
     for name in spec.guided:
         entry = ref.criteria.get(name) or {}
         expected = entry.get("expected") or {}
-        want = spec.breakdown[name]
+        want = spec.answers[name]
         ref.checks.append({
             "kind": "reference",
             "target": f"'{rr._clip(name, 60)}' is a usable example",
@@ -383,17 +404,26 @@ class CandidateResult:
 
 def _assess_case(
     document: pathlib.Path, criteria: list[dict], *, index: int, reference_id: Optional[str],
-    adhoc: bool,
+    adhoc: bool, guided: tuple[str, ...] = (),
 ) -> rr.Case:
+    if reference_id:
+        # A criterion is guided only with options.reference (ZT-603 phase 4): the ones the
+        # reference holds get {} — the defaults, matching by name.
+        criteria = [
+            {**c, "options": {**(c.get("options") or {}), "reference": {}}}
+            if c["name"] in guided else c
+            for c in criteria
+        ]
     form = {"criteria": rr._compact(criteria)}
     if reference_id:
         form["references"] = rr._compact([reference_id])
         name = f"guided by the reference — {document.name}"
         description = (
-            "The same criteria with references: [the reference]. Each llm criterion "
-            "matches the reference's criterion by name, so its one scoring call carries "
-            "two images: the reference (captioned with its answer) and this document. "
-            "Text criteria are not answered by the model and are unchanged."
+            "The same criteria with references: [the reference], each llm criterion the "
+            "reference holds with options.reference: {}. It matches the reference's "
+            "criterion by name, so its one scoring call carries two images: the reference "
+            "(captioned with its answer) and this document. Text criteria are not answered "
+            "by the model and are unchanged."
         )
     else:
         name = f"baseline, no reference — {document.name}"
@@ -431,7 +461,7 @@ def run_candidate(
         index += 1
     guided = rr.run_case(
         _assess_case(document, json.loads(json.dumps(spec.criteria)), index=index,
-                     reference_id=reference_id, adhoc=adhoc),
+                     reference_id=reference_id, adhoc=adhoc, guided=tuple(spec.guided)),
         transport, out_root, args, keep_remote=True,
     )
     return CandidateResult(document=document, expect=candidate.expect, guided=guided,

@@ -197,9 +197,11 @@ def test_an_independent_criterion_is_not_held_back_by_a_slow_chain(monkeypatch):
     async def slow_gate(c, ctx):
         await asyncio.sleep(0.1 if c.name == "gate" else 0)
         order.append(c.name)
+        import units
         from analysis.outcome import Outcome
 
-        return Outcome(method="text", score=10, verdict="PASS", confidence=100)
+        return Outcome(method="text", score=10, verdict="PASS", confidence=100,
+                       unit=units.hits_unit(1, best_ratio=1.0))
 
     monkeypatch.setitem(scheduler.EVALUATORS, "text", slow_gate)
     monkeypatch.setattr(scheduler, "MAX_UNITS_PER_JOB", 4)

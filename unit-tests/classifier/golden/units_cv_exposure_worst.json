@@ -1,0 +1,667 @@
+{
+ "assessment": {
+  "overall_score": 3,
+  "overall_verdict": "FAIL",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 2.0,
+   "weighted_sum": 6.0,
+   "unrounded_average": 3.0,
+   "final_score": 3,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "exposure": {
+     "score": 2,
+     "weight": 1.0,
+     "contribution": 2.0
+    },
+    "has text": {
+     "score": 4,
+     "weight": 1.0,
+     "contribution": 4.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "exposure": {
+    "status": "ok",
+    "type": "cv",
+    "key": null,
+    "method": "cv",
+    "scored": true,
+    "score": 2,
+    "verdict": "FAIL",
+    "confidence": 100,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 1: Underexposed (mean: 25.1, min: 30.0)",
+    "detail": {
+     "detector": "check_exposure",
+     "metric": "mean_intensity",
+     "value": 25.0605,
+     "measurements": {
+      "mean_intensity": 25.0605
+     },
+     "thresholds": {
+      "normal_min": 30.0,
+      "normal_max": 220.0
+     },
+     "parameters": {},
+     "state": "underexposed",
+     "image": {
+      "width": 834,
+      "height": 625,
+      "frame": "working",
+      "working_scale": 1.0
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 25.0605,
+       "document 1": 59.8875
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "fallback": "detector",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 9,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Normal exposure (mean: 199.0)",
+      "detail": {
+       "detector": "check_exposure",
+       "metric": "mean_intensity",
+       "value": 199.0384,
+       "measurements": {
+        "mean_intensity": 199.0384
+       },
+       "thresholds": {
+        "normal_min": 30.0,
+        "normal_max": 220.0
+       },
+       "parameters": {},
+       "state": "normal",
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 2,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "Underexposed (mean: 25.1, min: 30.0)",
+      "detail": {
+       "detector": "check_exposure",
+       "metric": "mean_intensity",
+       "value": 25.0605,
+       "measurements": {
+        "mean_intensity": 25.0605
+       },
+       "thresholds": {
+        "normal_min": 30.0,
+        "normal_max": 220.0
+       },
+       "parameters": {},
+       "state": "underexposed",
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 2,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Normal exposure (mean: 59.9)",
+      "detail": {
+       "detector": "check_exposure",
+       "metric": "mean_intensity",
+       "value": 59.8875,
+       "measurements": {
+        "mean_intensity": 59.8875
+       },
+       "thresholds": {
+        "normal_min": 30.0,
+        "normal_max": 220.0
+       },
+       "parameters": {},
+       "state": "normal",
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 5,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Normal exposure (mean: 127.4)",
+      "detail": {
+       "detector": "check_exposure",
+       "metric": "mean_intensity",
+       "value": 127.4144,
+       "measurements": {
+        "mean_intensity": 127.4144
+       },
+       "thresholds": {
+        "normal_min": 30.0,
+        "normal_max": 220.0
+       },
+       "parameters": {},
+       "state": "normal",
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": null
+     }
+    ]
+   },
+   "has text": {
+    "status": "ok",
+    "type": "cv",
+    "key": null,
+    "method": "cv",
+    "scored": true,
+    "score": 4,
+    "verdict": "MARGINAL",
+    "confidence": 60,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 1: High-density edge blocks: 20/540 (3.7%)",
+    "detail": {
+     "detector": "detect_text",
+     "metric": "dense_block_ratio",
+     "value": 0.037,
+     "measurements": {
+      "dense_block_ratio": 0.037,
+      "dense_blocks_count": 20,
+      "total_blocks_count": 540,
+      "text_regions_count": 1
+     },
+     "thresholds": {
+      "pass_above": 0.1,
+      "marginal_from": 0.03
+     },
+     "parameters": {
+      "block_px": 32,
+      "block_density": 0.35,
+      "edge_threshold": 50,
+      "min_blocks_per_region": 2
+     },
+     "image": {
+      "width": 834,
+      "height": 625,
+      "frame": "working",
+      "working_scale": 1.0
+     },
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 0.037,
+       "document 1": 0.0444
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        832.0,
+        0.0
+       ],
+       [
+        834.0,
+        625.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.03704,
+      "source": "cv",
+      "attrs": {
+       "blocks": 20
+      }
+     },
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        128.0,
+        256.0
+       ],
+       [
+        544.0,
+        288.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.02407,
+      "source": "cv",
+      "attrs": {
+       "blocks": 13
+      }
+     },
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        96.0,
+        128.0
+       ],
+       [
+        160.0,
+        160.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.0037,
+      "source": "cv",
+      "attrs": {
+       "blocks": 2
+      }
+     },
+     {
+      "page": 1,
+      "kind": "box",
+      "points": [
+       [
+        832.0,
+        0.0
+       ],
+       [
+        834.0,
+        625.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.03704,
+      "source": "cv",
+      "attrs": {
+       "blocks": 20
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        832.0,
+        0.0
+       ],
+       [
+        834.0,
+        625.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.03704,
+      "source": "cv",
+      "attrs": {
+       "blocks": 20
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        320.0,
+        256.0
+       ],
+       [
+        448.0,
+        288.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.00741,
+      "source": "cv",
+      "attrs": {
+       "blocks": 4
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        832.0,
+        0.0
+       ],
+       [
+        834.0,
+        625.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.03704,
+      "source": "cv",
+      "attrs": {
+       "blocks": 20
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        128.0,
+        256.0
+       ],
+       [
+        544.0,
+        288.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.02407,
+      "source": "cv",
+      "attrs": {
+       "blocks": 13
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        96.0,
+        128.0
+       ],
+       [
+        192.0,
+        160.0
+       ]
+      ],
+      "label": "has text",
+      "score": 0.00556,
+      "source": "cv",
+      "attrs": {
+       "blocks": 3
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "fallback": "detector",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 5,
+      "verdict": "MARGINAL",
+      "confidence": 60,
+      "reason": "High-density edge blocks: 29/540 (5.4%)",
+      "detail": {
+       "detector": "detect_text",
+       "metric": "dense_block_ratio",
+       "value": 0.0537,
+       "measurements": {
+        "dense_block_ratio": 0.0537,
+        "dense_blocks_count": 29,
+        "total_blocks_count": 540,
+        "text_regions_count": 3
+       },
+       "thresholds": {
+        "pass_above": 0.1,
+        "marginal_from": 0.03
+       },
+       "parameters": {
+        "block_px": 32,
+        "block_density": 0.35,
+        "edge_threshold": 50,
+        "min_blocks_per_region": 2
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 3,
+      "text_layer": null
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 4,
+      "verdict": "MARGINAL",
+      "confidence": 60,
+      "reason": "High-density edge blocks: 20/540 (3.7%)",
+      "detail": {
+       "detector": "detect_text",
+       "metric": "dense_block_ratio",
+       "value": 0.037,
+       "measurements": {
+        "dense_block_ratio": 0.037,
+        "dense_blocks_count": 20,
+        "total_blocks_count": 540,
+        "text_regions_count": 1
+       },
+       "thresholds": {
+        "pass_above": 0.1,
+        "marginal_from": 0.03
+       },
+       "parameters": {
+        "block_px": 32,
+        "block_density": 0.35,
+        "edge_threshold": 50,
+        "min_blocks_per_region": 2
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": null
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 4,
+      "verdict": "MARGINAL",
+      "confidence": 60,
+      "reason": "High-density edge blocks: 24/540 (4.4%)",
+      "detail": {
+       "detector": "detect_text",
+       "metric": "dense_block_ratio",
+       "value": 0.0444,
+       "measurements": {
+        "dense_block_ratio": 0.0444,
+        "dense_blocks_count": 24,
+        "total_blocks_count": 540,
+        "text_regions_count": 2
+       },
+       "thresholds": {
+        "pass_above": 0.1,
+        "marginal_from": 0.03
+       },
+       "parameters": {
+        "block_px": 32,
+        "block_density": 0.35,
+        "edge_threshold": 50,
+        "min_blocks_per_region": 2
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 2,
+      "text_layer": null
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 5,
+      "verdict": "MARGINAL",
+      "confidence": 60,
+      "reason": "High-density edge blocks: 30/540 (5.6%)",
+      "detail": {
+       "detector": "detect_text",
+       "metric": "dense_block_ratio",
+       "value": 0.0556,
+       "measurements": {
+        "dense_block_ratio": 0.0556,
+        "dense_blocks_count": 30,
+        "total_blocks_count": 540,
+        "text_regions_count": 3
+       },
+       "thresholds": {
+        "pass_above": 0.1,
+        "marginal_from": 0.03
+       },
+       "parameters": {
+        "block_px": 32,
+        "block_density": 0.35,
+        "edge_threshold": 50,
+        "min_blocks_per_region": 2
+       },
+       "image": {
+        "width": 834,
+        "height": 625,
+        "frame": "working",
+        "working_scale": 1.0
+       }
+      },
+      "error": null,
+      "regions": 3,
+      "text_layer": null
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 7,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 3,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 3,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 5,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  }
+ ],
+ "verdict": "FAIL"
+}

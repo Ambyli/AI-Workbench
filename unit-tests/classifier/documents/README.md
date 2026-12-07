@@ -418,10 +418,9 @@ curl -s $LITELLM/v1/classifier/assess \
 curl -s $LITELLM/v1/classifier/document-kinds -H "Authorization: Bearer $KEY"
 ```
 
-The legacy field name still works — `-F "image=@…"` is accepted anywhere
-`-F "file=@…"` is. The old `ocr` and `regions` form fields are refused with a
-400 naming where each one went (`options.ocr` on each criterion; regions are
-always stored).
+Each document is a `-F "file=@…"` part (or a `-F "text=…"` field); any other
+form field is a 400 (*Unknown form field(s) […]*). OCR is set per criterion
+(`options.ocr`), and regions are always stored.
 
 ---
 

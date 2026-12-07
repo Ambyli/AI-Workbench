@@ -1,20 +1,27 @@
-"""/assess with `references`: resolution, guided scoring, the position check.
+"""/assess with `references`: resolution and guided scoring.
 
 Same harness as test_references_api.py — the app in-process through
 TestClient, its real queue and stores on the session temp directory, the
 model scripted at ``llm.client._send`` (so every call takes a real slot of
-its model's ``max_concurrent`` limit). References are created fully supplied (a
-breakdown and regions for every criterion, and a description), so building
-one costs no model call and the fake model only ever sees /assess traffic.
+its model's ``max_concurrent`` limit). References are created with regions for
+every criterion and a description, their creation job answered by a model of
+its own (``_reference``), then given their answer key with ``PATCH answers``
+— so the test's fake model only ever sees /assess traffic.
+
+Every criterion a test expects guided carries ``options.reference`` (``_guided``
+gives it ``{}``): a criterion is guided by the request's references only with
+the block (ZT-603 phase 4, B21).
 
 What is pinned here:
 
   * every refusal at submit — the static ones on the request model (no
-    references, a non-llm criterion, position without boxes, bad / duplicate
+    references, a non-llm criterion, reference.boxes without the loop, the
+    moved keys, ``use``, references with no guided criterion, bad / duplicate
     / too many ids, a one-image model) and the store-checked ones (unknown
     ids, not ready, an inheritance conflict, auto without criteria, an
-    explicit `criterion` nobody has, the per-criterion cap, position against
-    a whole-page example); auto WITH criteria is refused as not yet built;
+    explicit `criterion` nobody has, the per-criterion cap, the whole 400
+    for inheriting a typed criterion stored on a one-image model); auto WITH
+    criteria is refused as not yet built;
   * inheritance — criteria omitted means the references' criteria, merged by
     name; name matching is case-insensitive and `options.reference.criterion`
     redirects it;
@@ -22,12 +29,17 @@ What is pinned here:
     differently named criteria, a keyed criterion never falls back to its
     name (unguided, noted — not a 400), a key-less one still matches by
     name, `options.reference.criterion` beats the key, an inheritance
-    conflict on keys, inherited keys, a reference keyed by PATCH, the `auto`
-    pool and pick by key, and an old `auto` plan without `matched_by`;
+    conflict on keys, inherited keys, a reference keyed by PATCH, and the
+    `auto` pool and pick by key;
   * the images per call — 2 for one example, 3 for a contrastive PASS + FAIL
     call, one example per call when the model takes only two; the box loop
     (knobs off) and an unguided criterion still send one;
-  * a criterion's own `options.reference.boxes` / `.text` over the knobs
+  * guidance only on request — ``true`` ≡ ``{}``, ``false`` ≡ absent (llm and
+    cv), ``use`` refused, references with no guided criterion refused (ids and
+    auto), a criterion without the block gets no plan entry, no selection, no
+    examples and no ``options_used.reference``, inheriting adds ``{}`` to the
+    guidable criteria only, the two-image rule only on a guided criterion;
+  * a criterion's own `options.reference.boxes` (`.text` inside it) over the knobs
     (their service defaults): one criterion of two guided with the knobs
     off, one unguided with them on (and the note saying why), and the
     region text reaching the captions;
@@ -37,12 +49,9 @@ What is pinned here:
     per page on a two-page criterion, the notes when the loop ran unguided,
     a missing `page.jpg` or a reference deleted before the loop (dropped,
     the unit `ok`), a FAIL not shown unless its reference is `presence` (an
-    old plan without `hint` included), the position check's ask crops, and a
-    position check unchanged by what the loop was shown;
+    old plan without `hint` included);
   * `combine` any / all / mean, a partial failure (noted) and a total one
     (the unit errors), a reference deleted after submit (the unit errors);
-  * the position check — hit, miss (capped), unlocated (not capped), and a
-    cap that would RAISE a score does nothing; `score: false` reports only;
   * the cv → llm fallback carries the reference;
   * the result: `detail.reference`, top-level `references`, `request`, the
     `references.json` artifact and its label, and the job's metadata.
@@ -57,6 +66,8 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import pathlib
+import re
 import time
 
 import httpx
@@ -65,8 +76,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 HOUSE = "has a house"
+# A reasoned label prompt's listed labels ('  - "yes"').
+_LISTED = re.compile(r'^  - "(.*?)"', re.MULTILINE)
 GOOD_BOX = [100, 200, 300, 400]     # grid; on 400×300 → x 40-120, y 60-120
-FAR_BOX = [700, 700, 900, 900]
 
 
 @pytest.fixture(scope="module")
@@ -142,6 +154,10 @@ class FakeModel:
                  "reason": "same kind of thing"}
                 for i in ids if self.select_conf.get(i, self.select_default) is not None
             ]}
+        elif '"answer": "..."' in FakeModel.texts(prompt)[-1]:
+            # A reasoned label answer (a reference's typed criterion): its first listed label.
+            first = _LISTED.search(FakeModel.texts(prompt)[-1])
+            body = {"answer": first.group(1), "confidence": 70, "reason": "read it"}
         else:
             text = json.dumps(prompt)
             score = self.default
@@ -182,6 +198,12 @@ def _house(**options) -> dict:
     return {"name": HOUSE, "type": "llm", "options": {"hint": "presence", **options}}
 
 
+def _guided(**options) -> dict:
+    """``_house`` guided by the request's references: ``options.reference`` ``{}`` (the
+    defaults) unless one is given — a criterion is guided only with the block."""
+    return _house(**{"reference": {}, **options})
+
+
 def _wait(client, path: str, done, timeout=20.0) -> dict:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -193,25 +215,39 @@ def _wait(client, path: str, done, timeout=20.0) -> dict:
 
 
 def _reference(client, *, criteria=None, score=10, reason="a two-storey house",
-               regions=None, tags=None) -> str:
-    """A ready reference, fully supplied — no model call."""
+               regions=None, tags=None, document=None, page=None) -> str:
+    """A ready reference whose every llm criterion's answer key is ``score`` with ``reason``.
+
+    POST takes no answer key: the creation job scores each criterion (on a FakeModel of its
+    own, so the test's ``model`` never sees it — every criterion has regions, so no box loop,
+    and a description, so no describe call), then ``PATCH answers`` sets the answer key."""
+    from llm import client as llm_client
+
     criteria = criteria or [_house()]
     body = {
-        "document": _doc(),
+        "document": document or _doc(),
         "criteria": criteria,
-        "breakdown": {c["name"]: {"score": score, "reason": reason}
-                      for c in criteria if c.get("score", True)},
         "regions": {c["name"]: ([{"box": [40, 60, 120, 120]}] if regions is None else regions)
                     for c in criteria},
         "description": "given",
         "tags": tags or [],
     }
-    r = client.post("/references", json=body)
-    assert r.status_code == 202, r.text
-    rid = r.json()["reference_id"]
-    ref = _wait(client, f"/references/{rid}", lambda b: b.get("status") != "pending")
-    assert ref["status"] == "ready", ref
-    _wait(client, f"/jobs/{ref['job_id']}", lambda b: b.get("phase") == "completed")
+    if page is not None:
+        body["page"] = page
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(llm_client, "_send", FakeModel())
+        r = client.post("/references", json=body)
+        assert r.status_code == 202, r.text
+        rid = r.json()["reference_id"]
+        ref = _wait(client, f"/references/{rid}", lambda b: b.get("status") != "pending")
+        assert ref["status"] == "ready", ref
+        _wait(client, f"/jobs/{ref['job_id']}", lambda b: b.get("phase") == "completed")
+    answers = {c["name"]: {"score": score, "reason": reason}
+               for c in criteria if c.get("type", "llm") == "llm"
+               and ((c.get("options") or {}).get("answer") or {}).get("type", "rating") == "rating"}
+    if answers:
+        r = client.patch(f"/references/{rid}", json={"answers": answers})
+        assert r.status_code == 200, r.text
     return rid
 
 
@@ -257,7 +293,9 @@ def _entry(job, name=HOUSE) -> dict:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("body, needle", [
+# Every static refusal (the request model's, before the store is read) — a table, so POST
+# /assess/validate's parity test (test_assess_validate.py) runs the same bodies.
+STATIC_REFUSALS = [
     ({"criteria": [_house(reference={})]}, "the request lists no `references`"),
     ({"criteria": [{"name": "Net 30", "type": "text", "options": {"reference": {}}}],
       "references": ["r000000000000"]}, "references guide the vision model"),
@@ -265,28 +303,33 @@ def _entry(job, name=HOUSE) -> dict:
       "references": ["r000000000000"]}, "references guide the vision model"),
     ({"criteria": [{"name": "sharpness", "type": "cv", "options": {"reference": {}}}],
       "references": ["r000000000000"]}, "answered by an OpenCV detector"),
-    ({"criteria": [_house(reference={"position": "check"})],
-      "references": ["r000000000000"]}, "needs options.boxes: true"),
+    ({"criteria": [_house(reference={"boxes": {"text": True}})],
+      "references": ["r000000000000"]}, "runs only with options.boxes (true, or an object"),
     ({"criteria": [{"name": HOUSE, "type": "llm", "options": {
-        "hint": "quality", "boxes": True, "reference": {"position": "check"}}}],
-      "references": ["r000000000000"]}, "needs options.boxes: true"),
-    ({"criteria": [_house()], "references": []}, "empty list"),
-    ({"criteria": [_house()], "references": ["r000000000000", "r000000000000"]},
+        "hint": "quality", "boxes": True, "reference": {"boxes": {"ask": True}}}}],
+      "references": ["r000000000000"]}, "hint 'quality' asks how good the page is"),
+    ({"criteria": [_house(reference=None)], "references": ["r000000000000"]},
+     "the request lists references, and no criterion has options.reference"),
+    ({"criteria": [_house(reference=False)], "references": "auto"},
+     "the request lists references, and no criterion has options.reference"),
+    ({"criteria": [_guided()], "references": []}, "empty list"),
+    ({"criteria": [_guided()], "references": ["r000000000000", "r000000000000"]},
      "duplicate reference ids"),
-    ({"criteria": [_house()], "references": ["nope"]}, "not reference ids"),
-    ({"criteria": [_house()], "references": [f"r{i:012x}" for i in range(11)]},
+    ({"criteria": [_guided()], "references": ["nope"]}, "not reference ids"),
+    ({"criteria": [_guided()], "references": [f"r{i:012x}" for i in range(11)]},
      "CLASSIFIER_REFERENCE_MAX_PER_REQUEST"),
     ({"criteria": [_house(reference={"combine": "best"})], "references": ["r000000000000"]},
      "combine"),
-    # The box loop's per-criterion options need the loop, and their
-    # reference half needs references.
+    # The box loop's reference settings need the loop, and references.
     ({"criteria": [_house(reference={"boxes": {"ask": True}})], "references": ["r000000000000"]},
-     "reference.boxes tunes the bounding-box loop, which runs only with options.boxes: true"),
-    ({"criteria": [_house(boxes=True, reference={"text": True})]},
+     "options.reference.boxes guides the bounding-box loop, which runs only with options.boxes"),
+    ({"criteria": [_house(boxes=True, reference={"boxes": {"text": True}})]},
      "the request lists no `references`"),
-    ({"criteria": [_house(refine="marks")]}, "refine tunes the bounding-box loop"),
-    ({"criteria": [_house(boxes=True, verify_min_span=2)]}, "options.verify_min_span"),
-])
+    ({"criteria": [_house(boxes={"verify_min_span": 2})]}, "options.boxes.verify_min_span"),
+]
+
+
+@pytest.mark.parametrize("body, needle", STATIC_REFUSALS)
 def test_static_refusals(client, model, body, needle):
     assert needle in _refuse(client, body)
     assert model.calls == []
@@ -296,7 +339,7 @@ def test_a_one_image_model_refuses_references(client, model, monkeypatch):
     from llm.models import get_registry
 
     monkeypatch.setattr(get_registry().default, "max_images_per_prompt", 1)
-    detail = _refuse(client, {"criteria": [_house()], "references": ["r000000000000"]})
+    detail = _refuse(client, {"criteria": [_guided()], "references": ["r000000000000"]})
     assert "takes 1 image per prompt" in detail and "example cannot be shown" in detail
 
 
@@ -306,13 +349,13 @@ def test_store_checked_refusals(client, model, refs, monkeypatch):
     from references.store import reference_registry
 
     unknown = ["r00000000000a", "r00000000000b"]
-    detail = _refuse(client, {"criteria": [_house()], "references": [refs["pass"], *unknown]})
+    detail = _refuse(client, {"criteria": [_guided()], "references": [refs["pass"], *unknown]})
     assert str(unknown) in detail
 
     pending = new_reference_id()
     asyncio.run(reference_registry.create(pending, source_kind="document", job_id=None))
     assert "is pending" in _refuse(
-        client, {"criteria": [_house()], "references": [pending]}, status=409
+        client, {"criteria": [_guided()], "references": [pending]}, status=409
     )
     asyncio.run(reference_registry.delete(pending))
 
@@ -328,14 +371,9 @@ def test_store_checked_refusals(client, model, refs, monkeypatch):
 
     monkeypatch.setattr(resolve, "REFERENCE_MAX_PER_CRITERION", 1)
     assert "CLASSIFIER_REFERENCE_MAX_PER_CRITERION" in _refuse(
-        client, {"criteria": [_house()], "references": [refs["pass"], refs["pass2"]]}
+        client, {"criteria": [_guided()], "references": [refs["pass"], refs["pass2"]]}
     )
     monkeypatch.undo()
-
-    assert "is the whole page" in _refuse(client, {
-        "criteria": [_house(boxes=True, reference={"position": "check"})],
-        "references": [refs["whole"]],
-    })
     assert model.calls == []
 
 
@@ -343,7 +381,7 @@ def test_multipart_takes_references_and_omitted_criteria_still_default(client, m
     r = client.post(
         "/assess",
         files={"file": ("p.png", _png(), "image/png")},
-        data={"criteria": json.dumps([_house()]), "references": json.dumps([refs["pass"]])},
+        data={"criteria": json.dumps([_guided()]), "references": json.dumps([refs["pass"]])},
     )
     assert r.status_code == 202, r.text
     job = _wait(client, f"/jobs/{r.json()['job_id']}", lambda b: b.get("phase") == "completed")
@@ -368,14 +406,23 @@ def test_omitted_criteria_are_inherited_from_the_references(client, model, refs)
     # The llm criterion is guided by its own reference; the text one is not.
     assert _entry(job, "a roof")["detail"]["reference"]["applied"] is True
     assert "reference" not in _entry(job, "Net 30")["detail"]
+    # Inheriting gave the guidable criterion options.reference: {} (a stored reference
+    # criterion never holds one); the text criterion, which references cannot guide, none.
+    # request.criteria keeps it as validated — combine null (resolved per answer type, ZT-603
+    # phase 7b) — and options_used the resolved rule.
+    roof, net = job["result"]["request"]["criteria"]
+    assert roof["options"]["reference"] == {"criterion": None, "combine": None, "boxes": None}
+    assert "reference" not in net["options"]
+    assert _entry(job, "a roof")["options_used"]["reference"] == {
+        "criterion": "a roof", "combine": "any", "boxes": None}
 
 
 def test_names_match_case_insensitively_and_criterion_redirects(client, model, refs):
     job = _assess(client, {
-        "criteria": [{"name": "HAS A HOUSE", "type": "llm"},
+        "criteria": [{"name": "HAS A HOUSE", "type": "llm", "options": {"reference": {}}},
                      {"name": "is a dwelling", "type": "llm",
                       "options": {"reference": {"criterion": "has a house"}}},
-                     {"name": "unrelated", "type": "llm"}],
+                     {"name": "unrelated", "type": "llm", "options": {"reference": {}}}],
         "references": [refs["pass"]],
     })
     assert _entry(job, "HAS A HOUSE")["detail"]["reference"]["applied"] is True
@@ -392,12 +439,22 @@ def test_names_match_case_insensitively_and_criterion_redirects(client, model, r
         "criterion", HOUSE)
 
 
-def test_use_false_scores_without_examples(client, model, refs):
-    job = _assess(client, {"criteria": [_house(reference={"use": False})],
-                           "references": [refs["pass"]]})
-    ref = _entry(job)["detail"]["reference"]
-    assert ref["applied"] is False and "use is false" in ref["note"]
-    assert [FakeModel.images(p) for p in model.scoring()] == [1]
+def test_a_criterion_without_the_block_is_not_guided(client, model, refs):
+    """Guidance only on request: beside a guided criterion, one without
+    options.reference gets no plan entry, no examples, no detail.reference and
+    no options_used.reference — and is scored with the candidate alone."""
+    job = _assess(client, {"criteria": [
+        _house(), {"name": "is a dwelling", "type": "llm",
+                   "options": {"hint": "presence", "reference": {"criterion": HOUSE}}},
+    ], "references": [refs["pass"]]})
+    plain = _entry(job)
+    assert "reference" not in plain["detail"] and "reference" not in plain["options_used"]
+    guided = _entry(job, "is a dwelling")
+    assert guided["detail"]["reference"]["applied"] is True
+    assert guided["options_used"]["reference"] == {
+        "criterion": HOUSE, "combine": "any", "boxes": None}
+    assert list(job["result"]["references"]["criteria"]) == ["is a dwelling"]
+    assert sorted(FakeModel.images(p) for p in model.scoring()) == [1, 2]
 
 
 # ---------------------------------------------------------------------------
@@ -431,7 +488,8 @@ def keyed(client):
 
 def test_one_key_guides_differently_named_criteria(client, model, keyed):
     job = _assess(client, {
-        "criteria": [_shape(RECTANGLE, SHAPE_KEY.upper()), _shape(SQUARE, SHAPE_KEY)],
+        "criteria": [_shape(RECTANGLE, SHAPE_KEY.upper(), reference={}),
+                     _shape(SQUARE, SHAPE_KEY, reference={})],
         "references": [keyed["square"]],
     })
     for name in (RECTANGLE, SQUARE):
@@ -463,7 +521,7 @@ def test_a_keyed_criterion_never_falls_back_to_its_name(client, model, keyed):
     # The name matches the reference's criterion; the key does not. No 400:
     # it scores unguided, and the note names the key.
     job = _assess(client, {
-        "criteria": [_shape(SQUARE, "no-such-key")],
+        "criteria": [_shape(SQUARE, "no-such-key", reference={})],
         "references": [keyed["square"], keyed["square_unkeyed"]],
     })
     ref = _entry(job, SQUARE)["detail"]["reference"]
@@ -476,7 +534,7 @@ def test_a_keyed_criterion_never_falls_back_to_its_name(client, model, keyed):
 def test_a_keyless_criterion_still_matches_by_name(client, model, keyed):
     # The reference criterion HAS a key; a key-less /assess criterion still
     # finds it by name, case-insensitively.
-    job = _assess(client, {"criteria": [_shape(SQUARE.upper())],
+    job = _assess(client, {"criteria": [_shape(SQUARE.upper(), reference={})],
                            "references": [keyed["square"]]})
     ref = _entry(job, SQUARE.upper())["detail"]["reference"]
     assert ref["applied"] is True and ref["examples"][0]["reference_id"] == keyed["square"]
@@ -524,7 +582,8 @@ def test_inherited_criteria_keep_their_keys_and_a_key_conflict_is_a_400(
 
 def test_a_reference_keyed_by_patch_guides_by_key(client, model):
     rid = _reference(client, criteria=[_shape("is it round")], reason="a round table")
-    body = {"criteria": [_shape("is the table circular", "roundness")], "references": [rid]}
+    body = {"criteria": [_shape("is the table circular", "roundness", reference={})],
+            "references": [rid]}
     assert _entry(_assess(client, body), "is the table circular")["detail"]["reference"][
         "applied"] is False
     r = client.patch(f"/references/{rid}", json={"criteria_keys": {"is it round": "Roundness"}})
@@ -539,7 +598,7 @@ def test_a_reference_keyed_by_patch_guides_by_key(client, model):
 
 
 def test_one_example_is_a_two_image_call(client, model, refs):
-    job = _assess(client, {"criteria": [_house()], "references": [refs["pass"]]})
+    job = _assess(client, {"criteria": [_guided()], "references": [refs["pass"]]})
     (prompt,) = model.scoring()
     assert FakeModel.images(prompt) == 2
     content = prompt["messages"][1]["content"]
@@ -554,17 +613,18 @@ def test_one_example_is_a_two_image_call(client, model, refs):
     assert ref["applied"] is True and ref["mode"] == "explicit" and ref["combine"] == "any"
     assert ref["examples"] == [{
         "reference_id": refs["pass"], "criterion": HOUSE,
-        "expected": {"score": 10, "verdict": "PASS"}, "polarity": "pass",
-        "region": "caller", "call": 0,
+        # The stored answer in its type's own fields beside the score (ZT-603 phase 7b).
+        "expected": {"answer": {"type": "rating", "score": 10}, "score": 10, "verdict": "PASS"},
+        "polarity": "pass", "region": "caller", "call": 0,
     }]
     assert ref["calls"][0]["images"] == 2 and ref["calls"][0]["chosen"] is True
-    assert ref["position"] is None and ref["note"] is None
+    assert ref["note"] is None
     # Unit and criterion agree on a one-item job.
     assert entry["items"][0]["detail"]["reference"] == ref
 
 
 def test_pass_and_fail_share_one_contrastive_call(client, model, refs):
-    job = _assess(client, {"criteria": [_house()], "references": [refs["fail"], refs["pass"]]})
+    job = _assess(client, {"criteria": [_guided()], "references": [refs["fail"], refs["pass"]]})
     (prompt,) = model.scoring()
     assert FakeModel.images(prompt) == 3
     texts = FakeModel.texts(prompt)
@@ -581,14 +641,14 @@ def test_a_two_image_model_sends_one_example_per_call(client, model, refs, monke
     from llm.models import get_registry
 
     monkeypatch.setattr(get_registry().default, "max_images_per_prompt", 2)
-    job = _assess(client, {"criteria": [_house()], "references": [refs["pass"], refs["fail"]]})
+    job = _assess(client, {"criteria": [_guided()], "references": [refs["pass"], refs["fail"]]})
     assert sorted(FakeModel.images(p) for p in model.scoring()) == [2, 2]
     ref = _entry(job)["detail"]["reference"]
     assert [e["call"] for e in ref["examples"]] == [0, 1]
 
 
 def test_the_box_loop_still_sends_one_image(client, model, refs):
-    _assess(client, {"criteria": [_house(boxes=True)], "references": [refs["pass"]]})
+    _assess(client, {"criteria": [_guided(boxes=True)], "references": [refs["pass"]]})
     kinds = {}
     for kind, prompt in model.calls:
         kinds.setdefault(kind, set()).add(FakeModel.images(prompt))
@@ -642,7 +702,8 @@ def _record(rid: str, polarity: str) -> dict:
 
 def test_a_guided_locate_job_runs_the_guided_loop(client, model, refs, knobs, monkeypatch):
     """A ZT-526 locate job — `score: false`, presence, boxes — with a PASS and
-    a presence FAIL example: every step carries them, before the candidate."""
+    a presence FAIL example: every step carries them, before the candidate. `score: false`
+    only leaves the overall (ZT-603): the presence call's judgement is reported."""
     from llm import boxes as llm_boxes
     from references.model import composite_name
 
@@ -650,11 +711,12 @@ def test_a_guided_locate_job_runs_the_guided_loop(client, model, refs, knobs, mo
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", True)
     job = _assess(client, {
         "criteria": [{"name": HOUSE, "type": "llm", "score": False,
-                      "options": {"hint": "presence", "boxes": True}}],
+                      "options": {"hint": "presence", "boxes": True, "reference": {}}}],
         "references": [refs["pass"], refs["fail"]],
     })
     entry = _entry(job)
-    assert entry["status"] == "ok" and entry["score"] is None
+    assert entry["status"] == "ok" and entry["scored"] is False
+    assert (entry["score"], entry["verdict"]) == (9, "PASS")
     loc = entry["localization"]
     assert loc["accepted_attempt"] == 1 and loc["calls"] == 3
 
@@ -678,7 +740,7 @@ def test_a_guided_locate_job_runs_the_guided_loop(client, model, refs, knobs, mo
             "(PASS there).")
 
     assert loc["references"] == [{
-        "item": 0, "applied": True, "ask_images": "composite",
+        "item": 0, "applied": True,
         "examples": [_record(refs["pass"], "pass"), _record(refs["fail"], "fail")],
         "ask": True, "refine": True, "verify": True, "note": None,
     }]
@@ -692,7 +754,7 @@ def test_box_calls_are_recorded_with_their_kind_including_a_failed_one(
     model.verify = httpx.ConnectError("verify down")   # every verify call fails
     before = {(k, o): _calls_total(k, o) for k in ("scoring", "box_ask", "box_verify")
               for o in ("ok", "failed")}
-    job = _assess(client, {"criteria": [_house(boxes=True)], "references": [refs["pass"]]})
+    job = _assess(client, {"criteria": [_guided(boxes=True)], "references": [refs["pass"]]})
     entry = _entry(job)
     # Nothing accepted, the score untouched — the loop never moves it.
     assert entry["status"] == "ok" and entry["score"] == 9
@@ -719,7 +781,7 @@ def test_box_calls_are_recorded_with_their_kind_including_a_failed_one(
 def test_a_two_page_criterion_merges_one_entry_per_page(client, model, refs, knobs):
     knobs()
     r = client.post("/assess", json={
-        "documents": [_doc(), _doc()], "criteria": [_house(boxes=True)],
+        "documents": [_doc(), _doc()], "criteria": [_guided(boxes=True)],
         "references": [refs["pass"]],
     })
     assert r.status_code == 202, r.text
@@ -734,24 +796,24 @@ def test_unguided_loops_say_why(client, model, refs, knobs):
     """The loop runs as today — one image — and the entry says why: a
     whole-page-only guide, the knobs off, or a guide that never applied."""
     knobs()
-    job = _assess(client, {"criteria": [_house(boxes=True)], "references": [refs["whole"]]})
+    job = _assess(client, {"criteria": [_guided(boxes=True)], "references": [refs["whole"]]})
     assert {FakeModel.images(p) for k, p in model.calls if k in ("bbox", "verify")} == {1}
     assert _entry(job)["localization"]["references"] == [{
-        "item": 0, "applied": False, "ask_images": None, "examples": [],
+        "item": 0, "applied": False, "examples": [],
         "ask": False, "refine": False, "verify": False,
         "note": "no example has a region to show the box loop (a whole-page example "
                 "teaches no location)",
     }]
 
     knobs(ask=False, refine=False, verify=False)
-    job = _assess(client, {"criteria": [_house(boxes=True)], "references": [refs["pass"]]})
+    job = _assess(client, {"criteria": [_guided(boxes=True)], "references": [refs["pass"]]})
     (entry,) = _entry(job)["localization"]["references"]
     assert entry["applied"] is False
     assert entry["note"] == "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
 
     knobs()
     job = _assess(client, {"criteria": [{"name": "a barn", "type": "llm", "options": {
-        "hint": "presence", "boxes": True}}], "references": [refs["pass"]]})
+        "hint": "presence", "boxes": True, "reference": {}}}], "references": [refs["pass"]]})
     (entry,) = _entry(job, "a barn")["localization"]["references"]
     assert entry["applied"] is False and "no listed reference" in entry["note"]
 
@@ -762,7 +824,7 @@ def test_a_missing_page_jpg_drops_the_example_and_keeps_the_unit(client, model, 
     rid = _reference(client, reason="its page goes missing")
     assert reference_files.delete_file(rid, "page.jpg")
     knobs()
-    job = _assess(client, {"criteria": [_house(boxes=True)], "references": [rid]})
+    job = _assess(client, {"criteria": [_guided(boxes=True)], "references": [rid]})
     entry = _entry(job)
     assert entry["status"] == "ok" and entry["score"] == 9
     assert entry["localization"]["accepted_attempt"] == 1
@@ -787,15 +849,15 @@ def test_a_reference_deleted_before_the_loop_drops_the_example_and_keeps_the_uni
     rid = _reference(client, reason="deleted mid-job")
     request = AssessRequest.model_validate({
         "document": {"type": "text", "data": "x"},
-        "criteria": [_house(boxes=True)], "references": [rid],
+        "criteria": [_guided(boxes=True)], "references": [rid],
     })
     plan = asyncio.run(resolve_references(request, reference_registry)).plan
     original = JobReferences.box_examples
 
-    async def deleted_first(self, guide, spec, *, position_check, **kwargs):
+    async def deleted_first(self, guide, spec, **kwargs):
         reference_files.delete(rid)
         self._images.clear()        # as if the scoring call had never cached it
-        return await original(self, guide, spec, position_check=position_check, **kwargs)
+        return await original(self, guide, spec, **kwargs)
 
     monkeypatch.setattr(JobReferences, "box_examples", deleted_first)
     knobs()
@@ -812,16 +874,11 @@ def test_a_reference_deleted_before_the_loop_drops_the_example_and_keeps_the_uni
 def test_a_fail_is_shown_to_the_loop_only_under_a_presence_hint(
     client, model, refs, knobs
 ):
-    import analysis
-    from api.schemas import AssessRequest
-    from references.resolve import resolve_references
-    from references.store import reference_registry
-
     auto_fail = _reference(client, criteria=[{"name": HOUSE, "type": "llm",
                                               "options": {"hint": "auto"}}],
                            score=2, reason="an auto-hint barn")
     knobs()
-    job = _assess(client, {"criteria": [_house(boxes=True)],
+    job = _assess(client, {"criteria": [_guided(boxes=True)],
                            "references": [refs["pass"], auto_fail]})
     # The scoring call is still contrastive; the loop sees the PASS alone.
     assert [FakeModel.images(p) for p in model.scoring()] == [3]
@@ -830,54 +887,9 @@ def test_a_fail_is_shown_to_the_loop_only_under_a_presence_hint(
     (ref,) = _entry(job)["localization"]["references"]
     assert ref["examples"] == [_record(refs["pass"], "pass")]
 
-    # A plan queued before `hint` existed: its FAIL is not presence either.
-    request = AssessRequest.model_validate({
-        "document": {"type": "text", "data": "x"},
-        "criteria": [_house(boxes=True)], "references": [refs["pass"], refs["fail"]],
-    })
-    plan = asyncio.run(resolve_references(request, reference_registry)).plan
-    for example in plan["criteria"][HOUSE]["examples"]:
-        assert example.pop("hint") == "presence"
-    model.calls.clear()
-    doc = analysis.load_document_bytes(_png(), "p.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, request.criteria, references_plan=plan))
-    (ask,) = _box_prompts(model, "ask")
-    assert FakeModel.images(ask) == 2
-    (ref,) = result["assessment"]["per_criterion_scores"][HOUSE]["localization"]["references"]
-    assert [e["polarity"] for e in ref["examples"]] == ["pass"]
-
-
-def test_the_position_check_shows_the_ask_crops(client, model, refs, knobs):
-    knobs()
-    entry = _entry(_positioned(client, refs))
-    (ask,) = _box_prompts(model, "ask")
-    assert FakeModel.images(ask) == 2
-    assert FakeModel.texts(ask)[0] == (
-        "REFERENCE EXAMPLE (from another document) — a crop showing 'has a house' "
-        "(PASS there).")
-    (ref,) = entry["localization"]["references"]
-    assert ref["ask_images"] == "crop" and ref["applied"] is True
-
-
-def test_the_position_check_is_unchanged_by_what_the_loop_was_shown(
-    client, model, refs, knobs
-):
-    """The check compares the accepted box with the examples' OWN regions;
-    showing the loop those examples changes neither its inputs nor its
-    verdict."""
-    model.bbox = FAR_BOX
-    knobs(ask=False, refine=False, verify=False)
-    unguided = _entry(_positioned(client, refs))
-    knobs()
-    guided = _entry(_positioned(client, refs))
-    assert guided["localization"]["references"][0]["applied"] is True
-    assert guided["detail"]["reference"]["position"] == unguided["detail"]["reference"]["position"]
-    assert guided["detail"]["reference"]["position"]["status"] == "miss"
-    assert (guided["score"], guided["verdict"]) == (unguided["score"], unguided["verdict"])
-
 
 # ---------------------------------------------------------------------------
-# options.reference.boxes / .text — the knobs, per criterion. The knobs are
+# options.reference.boxes (its text too) — the knobs, per criterion. The knobs are
 # their service defaults; the criterion's value wins.
 # ---------------------------------------------------------------------------
 
@@ -893,14 +905,14 @@ def test_reference_boxes_guides_one_criterions_loop_with_the_knobs_off(client, m
     ], "references": [refs["pass"]]})
     guided = _entry(job)
     assert guided["options_used"]["reference"]["boxes"] == {
-        "ask": True, "refine": False, "verify": True}
+        "ask": True, "refine": False, "verify": True, "text": False}
     (entry,) = guided["localization"]["references"]
     assert (entry["applied"], entry["ask"], entry["refine"], entry["verify"]) == (
         True, True, False, True)
     assert entry["examples"] == [_record(refs["pass"], "pass")]
     other = _entry(job, "is there a house")
     assert other["options_used"]["reference"]["boxes"] == {
-        "ask": False, "refine": False, "verify": False}
+        "ask": False, "refine": False, "verify": False, "text": False}
     (unguided,) = other["localization"]["references"]
     assert unguided["applied"] is False
     assert unguided["note"] == "the CLASSIFIER_REFERENCE_BOX_* knobs are off"
@@ -924,7 +936,7 @@ def test_reference_boxes_off_on_a_criterion_beats_the_knobs_on(client, model, re
 def test_reference_text_on_a_criterion_quotes_each_examples_region(
     client, model, refs, monkeypatch
 ):
-    """reference.text reaches box_examples (with_text) with the
+    """reference.boxes.text reaches box_examples (with_text) with the
     CLASSIFIER_REFERENCE_BOX_TEXT default off; unset, no text is read."""
     from analysis.references import JobReferences
 
@@ -936,13 +948,13 @@ def test_reference_text_on_a_criterion_quotes_each_examples_region(
 
     monkeypatch.setattr(JobReferences, "text_of", text_of)
     job = _assess(client, {"criteria": [_house(boxes=True, reference={
-        "boxes": {"ask": True}, "text": True})], "references": [refs["pass"]]})
+        "boxes": {"ask": True, "text": True}})], "references": [refs["pass"]]})
     (ask,) = _box_prompts(model, "ask")
     assert FakeModel.texts(ask)[0].endswith(' The outlined area reads: "Meter #: 4471".')
     (entry,) = _entry(job)["localization"]["references"]
     assert entry["examples"] == [{**_record(refs["pass"], "pass"), "text": "Meter #: 4471"}]
     assert read == [refs["pass"]]
-    assert _entry(job)["options_used"]["reference"]["text"] is True
+    assert _entry(job)["options_used"]["reference"]["boxes"]["text"] is True
 
     model.calls.clear()
     read.clear()
@@ -962,7 +974,10 @@ def test_reference_text_on_a_criterion_quotes_each_examples_region(
 @pytest.mark.parametrize("rule, score, verdict, reason", [
     ("any", 9, "PASS", "scored 9"),
     ("all", 4, "MARGINAL", "scored 4"),
-    ("mean", 6, "MARGINAL", None),   # round(6.5) — banker's rounding — is 6
+    # Rule C (2026-12-04): a guided mean pools its calls as ONE answer — a 9 (PASS) and a 4
+    # (MARGINAL) at the same confidence support their bands equally, a tie: the LOWER band, its
+    # call's score and reason (no longer phase 3b's unrounded mean 6.5, a score no call gave).
+    ("mean", 4, "MARGINAL", "scored 4"),
 ])
 def test_combine(client, model, refs, rule, score, verdict, reason):
     model.scores = {"alpha house": 9, "beta house": 4}
@@ -980,7 +995,7 @@ def test_combine(client, model, refs, rule, score, verdict, reason):
 
 def test_a_partial_failure_combines_the_rest_and_says_so(client, model, refs):
     model.scores = {"beta house": httpx.ConnectError("down")}
-    job = _assess(client, {"criteria": [_house()], "references": [refs["pass"], refs["pass2"]]})
+    job = _assess(client, {"criteria": [_guided()], "references": [refs["pass"], refs["pass2"]]})
     entry = _entry(job)
     assert entry["status"] == "ok" and entry["score"] == 9
     ref = entry["detail"]["reference"]
@@ -991,7 +1006,7 @@ def test_a_partial_failure_combines_the_rest_and_says_so(client, model, refs):
 
 def test_every_call_failing_fails_the_unit(client, model, refs):
     model.scores = {"house": httpx.ConnectError("down")}
-    job = _assess(client, {"criteria": [_house()], "references": [refs["pass"], refs["pass2"]]})
+    job = _assess(client, {"criteria": [_guided()], "references": [refs["pass"], refs["pass2"]]})
     entry = _entry(job)
     assert entry["status"] == "error" and "down" in entry["error"]
 
@@ -1005,7 +1020,7 @@ def test_a_reference_deleted_after_submit_fails_that_criterion(client, model):
     rid = _reference(client, reason="soon gone")
     request = AssessRequest.model_validate({
         "document": {"type": "text", "data": "x"},
-        "criteria": [_house(), {"name": "other", "type": "llm"}],
+        "criteria": [_guided(), {"name": "other", "type": "llm"}],
         "references": [rid],
     })
     plan = asyncio.run(resolve_references(request, reference_registry)).plan
@@ -1017,88 +1032,6 @@ def test_a_reference_deleted_after_submit_fails_that_criterion(client, model):
     assert entries[HOUSE]["status"] == "error"
     assert "was deleted after this job was submitted" in entries[HOUSE]["error"]
     assert entries["other"]["status"] == "ok"
-
-
-# ---------------------------------------------------------------------------
-# The position check
-# ---------------------------------------------------------------------------
-
-
-def _positioned(client, refs, **options):
-    return _assess(client, {
-        "criteria": [_house(boxes=True, reference={"position": "check", **options})],
-        "references": [refs["pass"]],
-    })
-
-
-def test_position_hit_keeps_the_score(client, model, refs):
-    entry = _entry(_positioned(client, refs))
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "hit" and position["iou"] == pytest.approx(1.0)
-    assert position["reference_id"] == refs["pass"] and position["capped_from"] is None
-    assert entry["score"] == 9
-
-
-def test_position_miss_caps_the_score(client, model, refs):
-    from config import REFERENCE_POSITION_CAP
-
-    model.bbox = FAR_BOX
-    entry = _entry(_positioned(client, refs))
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] == 9
-    assert entry["score"] == REFERENCE_POSITION_CAP and entry["verdict"] == "MARGINAL"
-    assert entry["detail"]["value"] == REFERENCE_POSITION_CAP
-    assert "score capped at" in entry["reason"]
-
-
-def test_a_cap_never_raises_a_score(client, model, refs, monkeypatch):
-    from analysis import references as analysis_references
-
-    monkeypatch.setattr(analysis_references, "REFERENCE_POSITION_CAP", 10)
-    model.bbox = FAR_BOX
-    entry = _entry(_positioned(client, refs))
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] is None
-    assert entry["score"] == 9
-
-
-def test_position_unlocated_is_not_capped(client, model, refs):
-    model.verify = 2   # every box is rejected by the crop check
-    entry = _entry(_positioned(client, refs))
-    assert entry["detail"]["reference"]["position"]["status"] == "unlocated"
-    assert entry["score"] == 9
-
-
-def test_min_iou_and_the_offset_decide_a_hit(client, model, refs, monkeypatch):
-    from analysis import references as analysis_references
-
-    # A quarter of the example's box, same corner: IoU 0.25, centres 0.05 apart
-    # (centre distance / sqrt 2, each box a fraction of its own page).
-    model.bbox = [100, 200, 200, 300]
-    near = _entry(_positioned(client, refs, min_iou=0.9))["detail"]["reference"]["position"]
-    assert near["min_iou"] == 0.9 and near["iou"] == pytest.approx(0.25)
-    assert near["center_offset"] == pytest.approx(0.05, abs=1e-3)
-    assert near["status"] == "hit"   # by the offset (<= 0.15), not by the overlap
-
-    monkeypatch.setattr(analysis_references, "REFERENCE_POSITION_MAX_OFFSET", 0.01)
-    by_iou = _entry(_positioned(client, refs, min_iou=0.2))["detail"]["reference"]["position"]
-    assert by_iou["status"] == "hit" and by_iou["max_offset"] == 0.01
-    strict = _entry(_positioned(client, refs, min_iou=0.9))
-    assert strict["detail"]["reference"]["position"]["status"] == "miss"
-    assert strict["score"] == 5
-
-
-def test_position_on_score_false_reports_only(client, model, refs):
-    model.bbox = FAR_BOX
-    job = _assess(client, {
-        "criteria": [{"name": HOUSE, "type": "llm", "score": False, "options": {
-            "hint": "presence", "boxes": True, "reference": {"position": "check"}}}],
-        "references": [refs["pass"]],
-    })
-    entry = _entry(job)
-    assert entry["score"] is None
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["capped_from"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -1119,7 +1052,7 @@ def test_cv_llm_fallback_carries_the_reference(client, model, refs):
 
 
 def test_the_result_blocks_metadata_and_artifact(client, model, refs):
-    job = _assess(client, {"criteria": [_house(), {"name": "Net 30", "type": "text"}],
+    job = _assess(client, {"criteria": [_guided(), {"name": "Net 30", "type": "text"}],
                            "references": [refs["pass"], refs["fail"]]})
     assert job["metadata"]["references"] == [refs["pass"], refs["fail"]]
     block = job["result"]["references"]
@@ -1185,7 +1118,7 @@ def test_the_auto_pool_is_fixed_at_submit(client, monkeypatch):
     def pool(tags, match, criteria=None):
         request = AssessRequest.model_validate({
             "document": {"type": "text", "data": "x"},
-            "criteria": criteria or [_house(), {"name": "Net 30", "type": "text"}],
+            "criteria": criteria or [_guided(), {"name": "Net 30", "type": "text"}],
             "references": {"auto": True, "tags": tags, "tags_match": match},
         })
         refs, truncated = asyncio.run(resolve.auto_pool(request, reference_registry))
@@ -1193,11 +1126,12 @@ def test_the_auto_pool_is_fixed_at_submit(client, monkeypatch):
 
     assert pool(["T-Alpha", "t-beta"], "all") == ([both], False)
     assert pool(["t-alpha"], "any") == ([one, both], False)   # newest first; no chimney
-    assert pool(["t-alpha"], "any", [{"name": "A Chimney", "type": "llm"}]) == ([other], False)
+    assert pool(["t-alpha"], "any", [{"name": "A Chimney", "type": "llm",
+                                  "options": {"reference": {}}}]) == ([other], False)
     monkeypatch.setattr(resolve, "REFERENCE_AUTO_POOL_MAX", 1)
     assert pool(["t-alpha"], "any") == ([one], True)
     resolved = asyncio.run(resolve.resolve_references(AssessRequest.model_validate({
-        "document": {"type": "text", "data": "x"}, "criteria": [_house()],
+        "document": {"type": "text", "data": "x"}, "criteria": [_guided()],
         "references": {"auto": True, "tags": ["t-alpha"]},
     }), reference_registry))
     assert resolved.plan["mode"] == "auto" and resolved.plan["pool_truncated"] is True
@@ -1227,7 +1161,7 @@ def auto_refs(client):
 
 
 def test_auto_selects_and_guides(client, model, auto_refs):
-    job = _assess(client, {"criteria": [_house()], "references": _auto("auto-a")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("auto-a")})
     # Only references with a matching criterion are in the pool: no roof.
     block = job["result"]["references"]
     assert block["mode"] == "auto" and block["pool_truncated"] is False
@@ -1262,7 +1196,7 @@ def test_auto_keeps_only_matches_at_or_above_the_threshold(client, model, auto_r
 
     model.select_conf = {auto_refs["pass"]: REFERENCE_AUTO_MIN_CONFIDENCE - 1,
                          auto_refs["fail"]: REFERENCE_AUTO_MIN_CONFIDENCE}
-    job = _assess(client, {"criteria": [_house()], "references": _auto("auto-a")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("auto-a")})
     ref = _entry(job)["detail"]["reference"]
     assert [e["reference_id"] for e in ref["examples"]] == [auto_refs["fail"]]
     assert [FakeModel.images(p) for p in model.scoring()] == [2]
@@ -1273,14 +1207,14 @@ def test_auto_respects_the_per_criterion_cap(client, model, auto_refs, monkeypat
 
     monkeypatch.setattr(analysis_references, "REFERENCE_MAX_PER_CRITERION", 1)
     model.select_conf = {auto_refs["fail"]: 95, auto_refs["pass"]: 80}
-    job = _assess(client, {"criteria": [_house()], "references": _auto("auto-a")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("auto-a")})
     ref = _entry(job)["detail"]["reference"]
     assert [e["reference_id"] for e in ref["examples"]] == [auto_refs["fail"]]  # best ranked
 
 
 def test_auto_zero_matches_scores_unguided(client, model, auto_refs):
     model.select_default = None   # the model answers {"matches": []}
-    job = _assess(client, {"criteria": [_house()], "references": _auto("auto-a")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("auto-a")})
     ref = _entry(job)["detail"]["reference"]
     assert ref["applied"] is False and "matched no reference" in ref["note"]
     assert [FakeModel.images(p) for p in model.scoring()] == [1]
@@ -1289,7 +1223,7 @@ def test_auto_zero_matches_scores_unguided(client, model, auto_refs):
 
 def test_a_failed_selection_degrades_to_unguided_scoring(client, model, auto_refs):
     model.select_error = httpx.ConnectError("selector down")
-    job = _assess(client, {"criteria": [_house()], "references": _auto("auto-a")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("auto-a")})
     entry = _entry(job)
     assert entry["status"] == "ok" and entry["score"] == 9
     assert entry["detail"]["reference"]["applied"] is False
@@ -1299,7 +1233,7 @@ def test_a_failed_selection_degrades_to_unguided_scoring(client, model, auto_ref
 
 
 def test_an_empty_pool_makes_no_selection_call(client, model, auto_refs):
-    job = _assess(client, {"criteria": [_house()], "references": _auto("no-such-tag")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("no-such-tag")})
     assert model.selections() == []
     assert job["result"]["references"]["pool"] == []
     ref = _entry(job)["detail"]["reference"]
@@ -1309,7 +1243,7 @@ def test_an_empty_pool_makes_no_selection_call(client, model, auto_refs):
 def test_one_selection_call_per_image_item_and_none_for_text(client, model, auto_refs):
     r = client.post("/assess", json={
         "documents": [_doc(), _doc(), {"type": "text", "data": "a house, in words"}],
-        "criteria": [_house(), {"name": "is a house", "type": "llm",
+        "criteria": [_guided(), {"name": "is a house", "type": "llm",
                                 "options": {"reference": {"criterion": HOUSE}}}],
         "references": _auto("auto-a"),
     })
@@ -1331,7 +1265,7 @@ def test_auto_pool_truncation_is_reported(client, model, auto_refs, monkeypatch)
     from references import resolve
 
     monkeypatch.setattr(resolve, "REFERENCE_AUTO_POOL_MAX", 1)
-    job = _assess(client, {"criteria": [_house()], "references": _auto("auto-a")})
+    job = _assess(client, {"criteria": [_guided()], "references": _auto("auto-a")})
     block = job["result"]["references"]
     assert block["pool_truncated"] is True and len(block["pool"]) == 1
     stored = client.get(f"/jobs/{job['job_id']}/artifacts/references.json").json()
@@ -1339,11 +1273,11 @@ def test_auto_pool_truncation_is_reported(client, model, auto_refs, monkeypatch)
 
 
 def test_auto_tags_all_versus_any(client, model, auto_refs):
-    job = _assess(client, {"criteria": [_house()],
+    job = _assess(client, {"criteria": [_guided()],
                            "references": {"auto": True, "tags": ["auto-a", "auto-pos"],
                                           "tags_match": "all"}})
     assert job["result"]["references"]["pool"] == []
-    job = _assess(client, {"criteria": [_house()],
+    job = _assess(client, {"criteria": [_guided()],
                            "references": {"auto": True, "tags": ["auto-a", "auto-pos"],
                                           "tags_match": "any"}})
     assert set(job["result"]["references"]["pool"]) == {
@@ -1358,7 +1292,7 @@ def test_auto_admits_and_picks_by_key(client, model):
     by_name = _reference(client, tags=["auto-key"], criteria=[_shape(RECTANGLE)],
                          reason="auto rectangle, no key")
     job = _assess(client, {
-        "criteria": [_shape(RECTANGLE, "AUTO-SHAPE")], "references": _auto("auto-key"),
+        "criteria": [_shape(RECTANGLE, "AUTO-SHAPE", reference={})], "references": _auto("auto-key"),
     })
     block = job["result"]["references"]
     assert block["pool"] == [by_key]          # by_name matches only the NAME: not admitted
@@ -1372,53 +1306,14 @@ def test_auto_admits_and_picks_by_key(client, model):
     # A key that no pool reference carries scores unguided, and says which key.
     model.calls.clear()
     job = _assess(client, {
-        "criteria": [_shape(RECTANGLE, "auto-shape"), _shape("is this a kite", "kite-key")],
+        "criteria": [_shape(RECTANGLE, "auto-shape", reference={}),
+                     _shape("is this a kite", "kite-key", reference={})],
         "references": _auto("auto-key"),
     })
     ref = _entry(job, "is this a kite")["detail"]["reference"]
     assert ref["applied"] is False
     assert "usable criterion with key 'kite-key' at confidence" in ref["note"]
     assert _entry(job, RECTANGLE)["detail"]["reference"]["applied"] is True
-
-
-def test_an_old_auto_plan_still_guides_by_name(client, model, auto_refs):
-    """A plan queued before keys — no ``matched_by``, no ``examples_by_key`` —
-    picks by name exactly as it always did."""
-    import analysis
-    from api.schemas import AssessRequest
-    from references.resolve import resolve_references
-    from references.store import reference_registry
-
-    request = AssessRequest.model_validate({
-        "document": {"type": "text", "data": "x"},
-        "criteria": [_house()], "references": _auto("auto-a"),
-    })
-    plan = asyncio.run(resolve_references(request, reference_registry)).plan
-    plan.pop("examples_by_key")
-    for entry in plan["criteria"].values():
-        entry.pop("matched_by")
-    assert set(plan["criteria"][HOUSE]) == {"matched", "options"}   # the old shape
-
-    doc = analysis.load_document_bytes(_png(), "p.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, request.criteria, references_plan=plan))
-    ref = result["assessment"]["per_criterion_scores"][HOUSE]["detail"]["reference"]
-    assert ref["applied"] is True
-    assert {e["reference_id"] for e in ref["examples"]} == {auto_refs["pass"], auto_refs["fail"]}
-    assert result["references"]["criteria"][HOUSE]["matched_by"] == "name"
-
-
-def test_auto_position_check_uses_the_selected_pass_example(client, model, auto_refs):
-    from config import REFERENCE_POSITION_CAP
-
-    model.bbox = FAR_BOX
-    job = _assess(client, {
-        "criteria": [_house(boxes=True, reference={"position": "check"})],
-        "references": _auto("auto-pos"),
-    })
-    entry = _entry(job)
-    position = entry["detail"]["reference"]["position"]
-    assert position["status"] == "miss" and position["reference_id"] == auto_refs["pos"]
-    assert entry["score"] == REFERENCE_POSITION_CAP and position["capped_from"] == 9
 
 
 def test_delete_is_refused_while_an_auto_job_is_live(client, auto_refs):
@@ -1428,7 +1323,7 @@ def test_delete_is_refused_while_an_auto_job_is_live(client, auto_refs):
     from references.store import reference_registry
 
     request = AssessRequest.model_validate({
-        "document": {"type": "text", "data": "x"}, "criteria": [_house()],
+        "document": {"type": "text", "data": "x"}, "criteria": [_guided()],
         "references": _auto("auto-pos"),
     })
     resolved = asyncio.run(resolve_references(request, reference_registry))
@@ -1442,3 +1337,204 @@ def test_delete_is_refused_while_an_auto_job_is_live(client, auto_refs):
         assert r.status_code == 409 and job_id in r.json()["detail"]
     finally:
         asyncio.run(jobs_registry.delete(job_id))
+
+
+# ---------------------------------------------------------------------------
+# Guidance only on request (ZT-603 phase 4, B21): a criterion is guided by the
+# request's references only with options.reference
+# ---------------------------------------------------------------------------
+
+_ABSENT = object()
+
+
+def _request_model(criteria, **body):
+    from api.schemas import AssessRequest
+
+    return AssessRequest.model_validate(
+        {"document": {"type": "text", "data": "x"}, "criteria": criteria, **body})
+
+
+def _request_error(criteria, **body) -> str:
+    from pydantic import ValidationError
+
+    from api.schemas import validation_message
+
+    with pytest.raises(ValidationError) as exc:
+        _request_model(criteria, **body)
+    return validation_message(exc.value)
+
+
+@pytest.mark.parametrize("criterion", [
+    _house(), {"name": HOUSE, "type": "cv", "options": {"fallback": "llm"}},
+], ids=["llm", "cv"])
+def test_reference_true_is_the_defaults_and_false_is_absent(criterion):
+    from api.schemas import CriterionInput
+
+    def built(reference):
+        options = dict(criterion["options"])
+        if reference is not _ABSENT:
+            options["reference"] = reference
+        return CriterionInput.model_validate({**criterion, "options": options})
+
+    on, empty, off, null, absent = (built(r) for r in (True, {}, False, None, _ABSENT))
+    assert on.resolved_options() == empty.resolved_options()
+    expected = {"criterion": HOUSE, "combine": "any"}
+    if criterion["type"] == "llm":
+        expected["boxes"] = None            # the loop off
+    assert on.resolved_options()["reference"] == expected
+    assert off.resolved_options() == null.resolved_options() == absent.resolved_options()
+    assert "reference" not in absent.resolved_options()
+    assert on.uses_references() and empty.uses_references()
+    assert not off.uses_references() and not absent.uses_references()
+    # References CAN guide every one of them; only the block asks them to.
+    assert all(c.guided_by_llm() for c in (on, off, absent))
+    # true dumps as the object, and re-validates to the same criterion.
+    assert CriterionInput.model_validate(on.model_dump()).resolved_options() == (
+        on.resolved_options())
+
+
+@pytest.mark.parametrize("criterion", [
+    _house(reference={"use": True}),
+    {"name": HOUSE, "type": "cv", "options": {"fallback": "llm", "reference": {"use": None}}},
+], ids=["llm", "cv"])
+def test_a_key_options_reference_does_not_have_is_an_unknown_key(criterion):
+    """options.reference is {criterion, combine, boxes}: a criterion is guided by having the
+    block, and any other key in it is pydantic's unknown-key 400."""
+    assert _request_error([criterion], references=["r000000000000"]) == (
+        "criteria.0: options.reference.use: Extra inputs are not permitted")
+
+
+@pytest.mark.parametrize("references", [
+    ["r000000000000"], "auto", {"auto": True, "tags": ["t"], "tags_match": "all"},
+], ids=["ids", "auto", "auto-object"])
+def test_references_that_would_guide_nothing_are_refused(references):
+    from config import REFERENCES_UNUSED
+
+    criteria = [
+        _house(),
+        {"name": "a barn", "options": {"hint": "presence", "reference": False}},
+        {"name": "a count", "options": {"answer": {"type": "hits"}}},     # no block: unguided
+        {"name": "a quick one", "options": {"model": "qwen3.8-solo", "mode": "fast"}},
+        {"name": "Net 30", "type": "text"},
+    ]
+    assert _request_error(criteria, references=references) == REFERENCES_UNUSED
+    # One criterion that asks is enough; the rest stay unguided.
+    request = _request_model([*criteria, {"name": "a roof", "options": {"reference": {}}}],
+                             references=references)
+    assert [c.name for c in request.criteria if c.uses_references()] == ["a roof"]
+
+
+def test_the_two_image_rule_fires_only_on_a_guided_criterion(monkeypatch):
+    from config import REFERENCE_NEEDS_PAIR_MODEL
+    from llm.models import get_registry
+
+    registry = get_registry()
+    monkeypatch.setattr(registry.default, "max_images_per_prompt", 1)
+    assert _request_error([_guided()], references=["r000000000000"]) == (
+        REFERENCE_NEEDS_PAIR_MODEL.format(
+            where=f"criterion {HOUSE!r} runs on model {registry.default.id!r}",
+            why="takes 1 image per prompt"))
+    # Beside a guided criterion on a model that carries examples, one without the block
+    # on the one-image model is not checked.
+    _request_model([_house(), {"name": "a roof",
+                               "options": {"model": "qwen3.8-solo", "reference": {}}}],
+                   references=["r000000000000"])
+
+
+def test_auto_selects_only_for_the_criteria_that_use_references(client, model, auto_refs):
+    """The roof reference matches only a criterion without the block: it is not in the pool,
+    the selection is not asked about it, and that criterion gets no detail.reference."""
+    job = _assess(client, {"criteria": [
+        _guided(), {"name": "a roof", "type": "llm", "options": {"hint": "presence"}},
+    ], "references": _auto("auto-a")})
+    block = job["result"]["references"]
+    assert list(block["criteria"]) == [HOUSE]
+    assert set(block["pool"]) == {auto_refs["pass"], auto_refs["fail"]}
+    (selection,) = model.selections()
+    assert "a roof" not in json.dumps(selection)
+    roof = _entry(job, "a roof")
+    assert "reference" not in roof["detail"] and "reference" not in roof["options_used"]
+    assert _entry(job)["detail"]["reference"]["applied"] is True
+    assert sorted(FakeModel.images(p) for p in model.scoring()) == [1, 3]
+
+
+def test_inheriting_only_unguidable_criteria_is_refused(client, model):
+    from config import REFERENCES_UNUSED
+
+    # A text criterion is answered by the text layer: a PDF page that has one.
+    raw = (pathlib.Path(__file__).resolve().parent / "documents" / "invoice_two_page.pdf").read_bytes()
+    rid = _reference(client, criteria=[{"name": "Net 30", "type": "text"}],
+                     reason="a text-only reference", page=1,
+                     document={"type": "base64", "data": base64.b64encode(raw).decode(),
+                               "filename": "two.pdf"})
+    detail = _refuse(client, {"references": [rid]})
+    assert "the criteria inherited from the references are not a valid request" in detail
+    assert REFERENCES_UNUSED in detail
+    assert model.calls == []
+    assert client.delete(f"/references/{rid}").status_code == 204
+
+
+# The whole 400 for inheriting a typed criterion stored on a one-image model (qwen2.5-vl, the
+# only one in models.yaml): config.REFERENCE_INHERITED_REQUEST_INVALID around the request
+# model's REFERENCE_NEEDS_PAIR_MODEL. It names no reference id, so test_assess_validate.py pins
+# the dry run to the same bytes.
+INHERITED_ONE_IMAGE_400 = (
+    "the criteria inherited from the references are not a valid request: criterion "
+    "'has a meter' runs on model 'qwen2.5-vl', which takes 1 image per prompt, so a reference "
+    "example cannot be shown beside the candidate; pick a model with max_images_per_prompt "
+    ">= 2, drop options.reference, or drop `references`; send `criteria` explicitly to choose "
+    "(inheriting adds options.reference to every criterion a model answers)"
+)
+
+
+def test_inheriting_a_typed_criterion_stored_on_a_one_image_model_is_refused(client, model):
+    """A reasoned yes / no stored with ``options.model`` qwen2.5-vl is a valid criterion alone
+    (ZT-603 phase 7a stores it); inheriting gives it ``options.reference: {}`` (7b guides every
+    answer type), which a one-image model cannot carry — the rebuilt request's 400, whose last
+    clause names the fix the inner message cannot: send ``criteria`` explicitly."""
+    rid = _reference(client, criteria=[{"name": "has a meter", "type": "llm", "options": {
+        "model": "qwen2.5-vl", "answer": {"type": "label", "kind": "yesno"}}}])
+    try:
+        entry = client.get(f"/references/{rid}").json()["record"]["criteria"]["has a meter"]
+        assert entry["usable"] is True
+        assert _refuse(client, {"references": [rid]}) == INHERITED_ONE_IMAGE_400
+        assert model.calls == []
+    finally:
+        assert client.delete(f"/references/{rid}").status_code == 204
+
+
+# ---------------------------------------------------------------------------
+# ZT-603 phase 7a: a reference stores every answer type; 7b: an example guides
+# only a criterion it fits — a rating is guided by rating examples only
+# ---------------------------------------------------------------------------
+
+
+def test_a_stored_typed_example_never_guides_a_rating(client, model):
+    """A reference may hold a yes / no example (stored, usable) under a rating criterion's
+    name: it does not fit the rating, so the rating is scored unguided — no example, one
+    image, the skipped note naming the example (``references.criteria[name].skipped`` lists
+    it) — and an explicit ``options.reference.criterion`` naming it is a 400 saying why it does
+    not fit."""
+    from config import REFERENCE_CRITERION_UNFIT, REFERENCE_UNFIT_TYPE
+    rid = _reference(client, criteria=[{"name": HOUSE, "type": "llm", "options": {
+        "answer": {"type": "label", "kind": "yesno"}}}], regions=[])
+    entry = client.get(f"/references/{rid}").json()["record"]["criteria"][HOUSE]
+    assert entry["usable"] is True
+    assert entry["expected"]["answer"] == {"type": "label", "kind": "yesno", "label": "yes"}
+
+    why = REFERENCE_UNFIT_TYPE.format(theirs="a label yesno", ours="a rating")
+    job = _assess(client, {"criteria": [_guided()], "references": [rid]})
+    reference = _entry(job)["detail"]["reference"]
+    assert reference["applied"] is False
+    assert reference["note"] == (
+        f"skipped 1 example(s) that do not fit this criterion: {rid} {HOUSE!r} ({why})")
+    assert [FakeModel.images(p) for p in model.scoring()] == [1]
+    assert job["result"]["references"]["criteria"][HOUSE]["examples"] == []
+    assert job["result"]["references"]["criteria"][HOUSE]["skipped"] == [
+        {"reference_id": rid, "criterion": HOUSE, "why": why}]
+
+    detail = _refuse(client, {"criteria": [_house(reference={"criterion": HOUSE})],
+                              "references": [rid]})
+    assert detail == REFERENCE_CRITERION_UNFIT.format(
+        name=HOUSE, value=HOUSE, reference_id=rid, criterion=HOUSE, why=why)
+    assert client.delete(f"/references/{rid}").status_code == 204

@@ -1,7 +1,7 @@
 """Writing a job's artifact directory: geometry, text, base images, manifest.
 
-One directory per job under CLASSIFIER_ARTIFACT_DIR. EVERY job writes it —
-regions are no longer opt-in — and it holds only what cannot be re-derived.
+One directory per job under CLASSIFIER_ARTIFACT_DIR. EVERY job writes it,
+and it holds only what cannot be re-derived.
 A job has ITEMS (every page of every document), and the GLOBAL item index n
 is the page index everything here uses, so the shared vision code needs no
 notion of documents:

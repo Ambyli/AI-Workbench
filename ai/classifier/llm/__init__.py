@@ -9,14 +9,28 @@
                  and the enforcement loop's two small prompts, which live next
                  to it so they cannot drift from it.
     client.py    the transport: each request holds a slot of ITS model's
-                 limit, ``call_model`` for the scoring call and
-                 ``call_model_json`` for the small ones, the image encoder,
-                 and the Prometheus objects that count both.
+                 limit, ``call_model`` for the scoring call,
+                 ``call_readout`` for the one-token fast readout
+                 (``options.mode: "fast"``) and ``call_model_json`` for the
+                 small ones, the image encoder, and the Prometheus objects
+                 that count them.
     usage.py     what each request cost, durably: the ``llm_calls`` table
                  (one row per request, linked to its job, criterion and
                  item through context vars), written by ``client._post``.
     validate.py  believing the answer only so far: find the criterion's answer,
-                 clamp it, recompute the verdict from the clamped score.
+                 clamp it, recompute the verdict from the clamped score (a
+                 label answer: match its label, ``label_validator``; a hits
+                 answer: a whole-number count, ``hits_validator``; a value
+                 answer: its format's value, ``value_validator``).
+    answers.py   answers (``options.answer`` rating / hits / label + kind / value):
+                 the request models and their checks, the canonical
+                 resolved form, the readout schemes (a label's letters /
+                 digits / number codes; a hits count's one digit or number
+                 with prefilled continuations), the readouts' rating (a value's
+                 written answer read and rated),
+                 aggregation and the ``@answer_spec`` declarations
+                 ``GET /answer-types`` serves — pure, imported by
+                 ``prompts``, ``validate``, ``api`` and ``analysis``.
     boxes.py     not believing it at all: ask -> validate -> refine (on a
                  grid, or by numbered OCR-line marks) -> verify by crop ->
                  retry, the bounding-box enforcement loop.

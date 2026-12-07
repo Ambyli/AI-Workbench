@@ -12,19 +12,57 @@ caller and a multipart caller can never be treated differently:
     JSON body:  {"documents": [{...}, ...], "criteria": [...]}, or
                 {"document": {...}, "criteria": [...]} — a single document is
                 a one-item list; sending both keys is a 400.
-    multipart:  repeated `file` parts (the legacy `image` alias too) and/or
+    multipart:  repeated `file` parts and/or
                 repeated `text` fields, plus a `criteria` field holding the
                 same JSON array. ``api.assess`` turns each upload into a
                 base64 DocumentInput and validates the SAME AssessRequest.
 
+  POST /assess/validate — the dry run: /assess's JSON body without its documents
+    AssessValidateRequest
+      └── criteria, references, model — the same three fields
+
+    Every rule on the criteria, the references and the model lives ONCE, on
+    ``CriteriaRequest``, the base both request models share (its fields are
+    declared once each, as ``RequestCriteria`` / ``RequestReferences`` /
+    ``RequestModel``); AssessRequest adds the documents and their one rule
+    (``_documents_rule``), which runs first, where it always ran.
+
 A criterion's top level is only what every type shares — ``name``, ``type``,
-``weight``, ``depends_on``, ``score``; everything type-specific is in
-``options``, validated per type by ``api.criterion_options``. The optional
+``weight``, ``depends_on``, ``score`` (whether it counts toward the overall
+weighted score and verdict — nothing else; ``analysis.weighting`` is its one
+reader); everything type-specific is in
+``options``, validated per type by ``api.criterion_options`` — ``mode``
+included: a ``mode`` on the request or at a criterion's top level, and
+``options.mode`` / ``options.escalate_below`` on a cv / text / detector
+criterion, are each a named 400, and ``options.mode: "fast"`` /
+``"adaptive"`` on a model without a ``fast:`` block (and adaptive with an
+unavailable escalation model) is ``check_model_rules``'. So is
+``options.answer`` on a cv / detector criterion (``config.ANSWER_FIXED_RATING``,
+their fixed rating). An answer's rules that need the criterion (the labels
+maximum, a choice / levels
+without ``pass.labels`` — no verdict — only with ``score: false``, an ``up_to``
+at or above ``pass.min`` and never with a ``mean`` level, a choice without a
+verdict by ``mean`` only, adaptive on a non-default rating pass block only with
+``escalate_below``) are ``CriterionInput``'s, a hits or label readout's scheme
+on the effective model ``check_model_rules``'. ``options.reference.boxes`` on a cv criterion is a named
+400 on its value (``config.BOX_OPTION_ON_CV``: its llm fallback never runs the box
+loop); any other key a criterion's options model does not have is pydantic's
+unknown-key 400. Seven questions are kept apart:
+``answered_by_model()`` (the model rules apply), ``is_fast()`` /
+``is_adaptive()`` (the one-token readout alone / with escalation;
+``reads_out()`` either), ``reports_answer()`` (an llm hits, label or value answer —
+``detail.answer``), ``has_verdict()`` (it has its OWN verdict — a property of
+its resolved answer, never of ``score``: a rating, a hits count, a yesno and a
+value always, a choice / levels only with ``pass.labels``), ``guided_by_llm()``
+(references CAN guide it — every criterion the model answers, every mode and
+answer type), and ``uses_references()`` (they DO, in this request: it can be
+guided and has ``options.reference`` — a criterion is guided only on request);
+``answer_type()`` is the unit it is judged in. The optional
 ``key`` is a caller's label used ONLY to match reference examples
 (``references.resolve``): never shown to the model, never a file name, and
 results, ``depends_on`` and prompts stay on ``name``. The
-cross-criterion rules (unique names, dependencies that exist and are scored,
-no cycles, ``score: false`` only where there is geometry to return) are
+cross-criterion rules (unique names, dependencies that exist and have a
+verdict, no cycles) are
 checked here, on the request, so every one of them is a 400 at submit. Keys
 may repeat on /assess; ``check_unique_keys`` is the reference-only rule.
 
@@ -39,8 +77,9 @@ imports nothing (a router import there would close the cycle).
 
 from __future__ import annotations
 
+import json
 import re
-from typing import Any, Literal, Optional, Union
+from typing import Annotated, Any, Literal, Optional, TypeVar, Union
 
 from pydantic import (
     BaseModel,
@@ -54,22 +93,61 @@ from pydantic import (
 from common.documents import Document, InvalidPatternError, match_text
 
 from api.criterion_options import (
-    LEGACY_TOP_LEVEL_KEYS,
     NAME_MAX_CHARS,
     NOT_GUIDED,
     OPTIONS_MODELS,
     TextOptions,
+    answer_of,
     answered_by_llm,
-    can_locate,
     check_model_id,
+    guided_by_references,
+    is_adaptive,
+    is_fast,
+    reads_out,
+    reports_answer,
 )
 from config import (
+    ADAPTIVE_ESCALATION_UNAVAILABLE,
+    ADAPTIVE_RATING_PASS_THRESHOLD,
+    # The labels maximum, a module-level name read at CALL time
+    # (CriterionInput._typed_options) so a test can patch it here.
+    ANSWER_MAX_LABELS,
+    ANSWER_CRITERION_TYPES,
+    ANSWER_FIXED_RATING,
+    ANSWER_PASS_EMPTY,
+    ANSWER_PASS_REQUIRED,
+    ANSWER_TOO_MANY_LABELS,
+    ANSWER_UNJUDGED_CHOICE_MEAN_ONLY,
+    BOX_MODE_NO_FAST_BLOCK,
+    BOX_OPTION_ON_CV,
     DEFAULT_CRITERIA,
+    DEFAULT_RATING_PASS,
+    DEPENDS_ON_FIELD_DESCRIPTION,
+    DEPENDS_ON_NO_VERDICT,
+    ESCALATE_BELOW_NOT_LLM,
+    HITS_UP_TO_BELOW_PASS,
+    HITS_UP_TO_MEAN,
+    HITS_UP_TO_REFERENCE_MEAN,
+    MODE_IN_OPTIONS,
+    MODE_NOT_REQUEST_LEVEL,
+    MODE_REFUSED_BY_TYPE,
+    READOUT_ADAPTIVE_STARTS,
+    READOUT_MODEL_SOURCE,
+    READOUT_NO_FAST_BLOCK,
+    READOUT_NONE_CAPABLE,
     REFERENCE_MAX_PER_REQUEST,
     REFERENCE_MAX_TAGS,
+    REFERENCE_ESCALATES_TO,
+    REFERENCE_NEEDS_PAIR_MODEL,
     REFERENCE_TAG_MAX_CHARS,
+    REFERENCES_FIELD_DESCRIPTION,
+    REFERENCES_UNUSED,
+    SCORE_FIELD_DESCRIPTION,
 )
 from cv import get_detector
+import units
+from utils import exact
+from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
 
@@ -80,14 +158,14 @@ class ClassifierMetadata(BaseModel):
     """Per-job metadata for the classifier, stored in ``jobs.metadata``.
 
     ``type`` is "assess" (POST /assess) or "reference" (the creation job
-    POST /references queues); rows written by an older container may still
-    say "compare" or "locate", and the worker refuses those by name.
+    POST /references queues); the worker fails a row of any other type
+    (``config.JOB_TYPE_UNKNOWN``).
 
     ``reference_id`` is set on a "reference" job — the reference it builds.
     ``references`` lists the reference ids an "assess" job reads, which is
     what lets DELETE /references/{id} refuse (409) while one is queued or
-    running. Both are left out of the stored JSON when unset, so an assess
-    job's metadata is exactly ``{type, request_id}`` as before.
+    running. Both are left out of the stored JSON when unset, so a plain
+    assess job's metadata is exactly ``{type, request_id}``.
     """
 
     type: str
@@ -176,23 +254,8 @@ class CriterionInput(BaseModel):
         gt=0.0,
         description="Relative weight in the overall score. Default 1.",
     )
-    depends_on: Optional[str] = Field(
-        default=None,
-        description=(
-            "Name of another SCORED criterion that must PASS first. Until it "
-            "does, this criterion is not evaluated at all; if it does not, this "
-            "one is SKIPPED (no model call spent). Chains propagate."
-        ),
-    )
-    score: bool = Field(
-        default=True,
-        description=(
-            "false = locate without judging: the criterion still produces "
-            "regions but is excluded from the weighted score and the verdict, "
-            "and its score / verdict / confidence are null. Refused for a "
-            "criterion that cannot produce geometry."
-        ),
-    )
+    depends_on: Optional[str] = Field(default=None, description=DEPENDS_ON_FIELD_DESCRIPTION)
+    score: bool = Field(default=True, description=SCORE_FIELD_DESCRIPTION)
     options: Any = Field(
         default=None,
         description="Type-specific options; see GET /criterion-types.",
@@ -200,18 +263,11 @@ class CriterionInput(BaseModel):
 
     @model_validator(mode="before")
     @classmethod
-    def _legacy_keys(cls, data: Any) -> Any:
-        """Name the old top-level keys instead of a bare 'extra inputs' error."""
-        if isinstance(data, dict):
-            stray = [k for k in data if k in LEGACY_TOP_LEVEL_KEYS]
-            if stray:
-                raise ValueError(
-                    "these keys moved into 'options': "
-                    + ", ".join(
-                        f"{k} (options.{k} on a {LEGACY_TOP_LEVEL_KEYS[k]} criterion)"
-                        for k in stray
-                    )
-                )
+    def _mode_in_options(cls, data: Any) -> Any:
+        """``mode`` at a criterion's top level is a named 400 (``config.MODE_IN_OPTIONS``),
+        not a bare "extra inputs": it is per criterion, in ``options``."""
+        if isinstance(data, dict) and "mode" in data:
+            raise ValueError(MODE_IN_OPTIONS)
         return data
 
     @field_validator("key", mode="before")
@@ -231,13 +287,32 @@ class CriterionInput(BaseModel):
             raise ValueError(f"options must be an object, got {type(raw).__name__}")
         if "reference" in raw and self.type in ("text", "detector"):
             raise ValueError(f"options.reference: {NOT_GUIDED} (a {self.type} criterion)")
+        if "mode" in raw and self.type != "llm":
+            # Named per type (config.MODE_REFUSED_BY_TYPE), not a bare
+            # "extra inputs".
+            raise ValueError(f"options.mode: {MODE_REFUSED_BY_TYPE[self.type]}")
+        if "escalate_below" in raw and self.type != "llm":
+            raise ValueError(f"options.escalate_below: {ESCALATE_BELOW_NOT_LLM}")
+        if "answer" in raw and self.type not in ANSWER_CRITERION_TYPES:
+            # cv / detector: their fixed rating (config.ANSWER_FIXED_RATING), not
+            # "extra inputs".
+            raise ValueError(f"options.answer: {ANSWER_FIXED_RATING[self.type]}")
+        if self.type == "cv":
+            reference = raw.get("reference")
+            if isinstance(reference, dict) and reference.get("boxes") is not None:
+                # ReferenceOptions (with its boxes) is shared with llm, and a cv
+                # criterion's llm fallback never runs the box loop. On the VALUE:
+                # every cv dump carries boxes: null.
+                raise ValueError(BOX_OPTION_ON_CV)
         try:
             self.options = model.model_validate(raw)
         except ValidationError as exc:
             raise ValueError(_format_errors(exc, "options.")) from None
+        if self.type in ANSWER_CRITERION_TYPES:
+            self._check_answer()
         if self.type == "text":
             _check_pattern(self.name, self.options)
-        if self.type == "cv" and not self.guided_by_llm():
+        if self.type == "cv" and not self.answered_by_model():
             answered = (
                 "an OpenCV detector" if get_detector(self.name) is not None
                 else "the detector service (options.fallback)"
@@ -253,19 +328,133 @@ class CriterionInput(BaseModel):
                 )
         return self
 
+    def _check_answer(self) -> None:
+        """An ``options.answer``'s rules that need the CRITERION — its name, ``score`` and the
+        other options — on the VALUE (criteria are dumped and validated again). In
+        order: a label lists at most ``ANSWER_MAX_LABELS`` labels; a choice / levels without
+        ``pass.labels`` (``pass`` missing, null or ``{}``) has no verdict, so it cannot count
+        toward the overall — only with ``score: false`` (``score`` is read here for that alone:
+        the overall's question); an EMPTY ``pass.labels`` is refused; an llm hits ``up_to``
+        (any hits answer — the count is always read in full, or up to it) under ``pass.min``
+        would straddle the pass line, and with a ``mean`` level — or a ``mean``
+        ``options.reference.combine``, the same formula over its guided calls — a mean of
+        bucketed counts cannot be read against ``pass.min``; a choice without a verdict
+        aggregates by ``mean`` only (it has no best or worst label); ``mode: "adaptive"`` on a
+        rating whose resolved pass block
+        is not the default needs ``escalate_below`` (every fitted ``escalate_below.rating`` is
+        fitted on the default bands — here, not in ``LLMOptions``, because the wording names
+        the criterion). Every refusal ends with its type's accepted schema
+        (``llm.answers.accepts``); the raise site adds the location (pydantic does not prefix a
+        ``CriterionInput``-level error)."""
+        answer = getattr(self.options, "answer", None)
+        if answer is None:
+            return
+        type_, kind = answer.type, llm_answers.kind_of(answer)
+        accepted = llm_answers.accepts(type_, kind)
+        if kind is not None:
+            n = len(llm_answers.labels_of(llm_answers.resolve(answer, criterion_type=self.type)))
+            if n > ANSWER_MAX_LABELS:
+                raise ValueError("options.answer: " + ANSWER_TOO_MANY_LABELS.format(
+                    name=self.name, n=n, max=ANSWER_MAX_LABELS))
+        block = getattr(answer, "pass_", None)          # a value takes no pass block
+        no_verdict = kind in ("choice", "levels") and (block is None or block.labels is None)
+        if no_verdict and self.score:
+            raise ValueError("options.answer: " + ANSWER_PASS_REQUIRED.format(
+                name=self.name, kind=kind, accepts=accepted))
+        if block is not None and kind is not None and block.labels is not None and not block.labels:
+            raise ValueError("options.answer: " + ANSWER_PASS_EMPTY.format(
+                name=self.name, accepts=accepted))
+        if type_ == "hits" and answer.up_to is not None:
+            line = units.pass_block(self.type, self.resolved_options())["min"]
+            if answer.up_to < line:
+                raise ValueError("options.answer: " + HITS_UP_TO_BELOW_PASS.format(
+                    name=self.name, up_to=answer.up_to, min=line, accepts=accepted))
+            if "mean" in self.aggregate_rules().values():
+                raise ValueError("options.aggregate: " + HITS_UP_TO_MEAN.format(
+                    name=self.name, accepts=accepted))
+            if (self.reference_options() or {}).get("combine") == "mean":
+                raise ValueError("options.reference.combine: " + HITS_UP_TO_REFERENCE_MEAN.format(
+                    name=self.name, accepts=accepted))
+        if no_verdict and kind == "choice":
+            given = self.options._given_rules()
+            if any(rule != "mean" for rule in given.values()):
+                raise ValueError("options.aggregate: " + ANSWER_UNJUDGED_CHOICE_MEAN_ONLY.format(
+                    name=self.name, accepts=accepted))
+        if (type_ == "rating" and getattr(self.options, "mode", None) == "adaptive"
+                and getattr(self.options, "escalate_below", None) is None):
+            block = units.rating_pass(self.type, self.resolved_options())
+            if any(exact(block[k]) != exact(DEFAULT_RATING_PASS[k]) for k in DEFAULT_RATING_PASS):
+                raise ValueError("options.answer: " + ADAPTIVE_RATING_PASS_THRESHOLD.format(
+                    name=self.name, block=json.dumps(block), accepts=accepted))
+
     # ── Resolved values ───────────────────────────────────────────────────
     def resolved_options(self) -> dict[str, Any]:
-        """Options after defaults and caps — echoed as ``options_used``."""
+        """Options after defaults and caps — echoed as ``options_used``. Never reads
+        ``score``: a ``score: false`` criterion resolves exactly as a ``score: true`` one."""
         return self.options.resolve(self.name)
 
-    def can_locate(self) -> bool:
-        """Whether this criterion can produce any geometry at all."""
-        return can_locate(self.type, self.name, self.resolved_options())
+    def answered_by_model(self) -> bool:
+        """Whether a registry model answers it (``llm``, or a ``cv`` name
+        answered by the llm fallback) — the criteria the model rules
+        (``check_model_rules``) apply to, fast ones included."""
+        return answered_by_llm(self.type, self.name, self.resolved_options())
+
+    def is_fast(self) -> bool:
+        """Whether it answers by the one-token readout alone (``options.mode:
+        "fast"``)."""
+        return is_fast(self.type, self.resolved_options())
+
+    def is_adaptive(self) -> bool:
+        """Whether it answers by the readout and, when unsure, the escalation
+        model's reasoned call (``options.mode: "adaptive"``)."""
+        return is_adaptive(self.type, self.resolved_options())
+
+    def reads_out(self) -> bool:
+        """Whether it starts with the one-token readout (fast or adaptive):
+        its model needs a ``fast:`` block."""
+        return reads_out(self.type, self.resolved_options())
+
+    def reports_answer(self) -> bool:
+        """Whether a model answers a hits count, a label or a value (an llm ``options.answer``
+        hits / label / value — ``detail.answer``)."""
+        return reports_answer(self.type, self.resolved_options())
+
+    def has_verdict(self) -> bool:
+        """Whether it has its OWN verdict (``units.has_verdict`` on its resolved options) — a
+        property of its answer, never of ``score``: a rating (llm, text, cv, detector), a hits
+        count and a label yesno always; a label choice / levels only with ``pass.labels``.
+        Every "is it judged" site asks this (the evaluators' ``judged``, the aggregator's rule
+        and shape, ``depends_on``); ``score`` is read by the overall alone
+        (``analysis.weighting``)."""
+        return units.has_verdict(self.type, self.resolved_options())
+
+    def answer_type(self) -> str:
+        """The unit it is judged in — ``rating``, ``hits``, ``label`` or ``value``: its resolved
+        ``options.answer``'s type, else the criterion type's default
+        (``units.answer_type_of``)."""
+        return units.answer_type_of(self.type, self.resolved_options().get("answer"))
+
+    def resolved_answer(self) -> dict[str, Any]:
+        """Its RESOLVED answer (``llm.answers.resolve``'s canonical form): ``options_used.answer``
+        on llm / text, the fixed rating's on cv / detector (``api.criterion_options.answer_of``)
+        — what a reference example must fit (``references.model.fit``)."""
+        return answer_of(self.type, self.resolved_options())
 
     def guided_by_llm(self) -> bool:
-        """Whether the vision model answers it — the only criteria a reference
-        can guide (``llm``, or a ``cv`` name answered by the llm fallback)."""
-        return answered_by_llm(self.type, self.name, self.resolved_options())
+        """Whether references CAN guide it: the model answers it
+        (:meth:`answered_by_model`) — every mode (reasoned, fast, adaptive's readout and
+        escalation) and every answer type (ZT-603 phase 7b), by the stored examples that fit
+        it (``references.model.fit``). Whether it IS guided in this request is
+        :meth:`uses_references`."""
+        return guided_by_references(self.type, self.name, self.resolved_options())
+
+    def uses_references(self) -> bool:
+        """Whether the request's references guide it — it can be guided
+        (:meth:`guided_by_llm`) AND it has ``options.reference`` (ZT-603 phase 4,
+        B21: absent or false = not guided). The test at every "will be guided"
+        site: the plan's entries, the ``auto`` selection, the two-image model
+        rule, ``analysis.references``."""
+        return self.guided_by_llm() and self.reference_options() is not None
 
     def reference_options(self) -> Optional[dict[str, Any]]:
         """The resolved ``options.reference``, or None when it was not sent."""
@@ -274,7 +463,7 @@ class CriterionInput(BaseModel):
     def model_id(self, job_model: Optional[str] = None) -> Optional[str]:
         """The registry id this criterion's model calls go to: its own
         ``options.model``, else ``job_model``; None means the registry
-        default. Only meaningful when :meth:`guided_by_llm`."""
+        default. Only meaningful when :meth:`answered_by_model`."""
         return self.resolved_options().get("model") or job_model
 
     def scope(self) -> str:
@@ -347,56 +536,57 @@ class AutoReferences(BaseModel):
         return out
 
 
-class AssessRequest(BaseModel):
-    """The whole /assess request — JSON and multipart both land here.
+# The three fields /assess and its dry run (POST /assess/validate) share, each declared ONCE —
+# an Annotated type (a default stays outside it: pydantic's rule), so the two request models
+# cannot describe or bound them differently.
+RequestCriteria = Annotated[list[CriterionInput], Field(
+    default_factory=lambda: [CriterionInput.model_validate(c) for c in DEFAULT_CRITERIA],
+    min_length=1,
+    description=(
+        "What to evaluate. Omitted: the criteria of the listed `references`, "
+        "merged by name — or, without references, the four default quality criteria."
+    ),
+)]
+RequestReferences = Annotated[
+    Optional[Union[list[str], Literal["auto"], AutoReferences]],
+    Field(description=REFERENCES_FIELD_DESCRIPTION),
+]
+RequestModel = Annotated[Optional[str], Field(
+    min_length=1,
+    max_length=64,
+    description=(
+        "The job's model — a registry id from GET /models. Used by every llm "
+        "criterion (and cv llm fallback) without its own options.model, and by "
+        "the references \"auto\" selection call. Omitted: the registry default."
+    ),
+)]
 
-    After validation ``documents`` is ALWAYS the list and ``document`` is
-    None: the single-document shorthand is normalised into a one-item list,
-    so nothing downstream has two shapes to handle.
-    """
+
+class CriteriaRequest(BaseModel):
+    """Every rule on a request's ``criteria``, ``references`` and ``model`` — the base of
+    ``AssessRequest`` (POST /assess) and ``AssessValidateRequest`` (POST /assess/validate, its
+    dry run), which declare the fields (``RequestCriteria`` / ``RequestReferences`` /
+    ``RequestModel``) and so can never accept different criteria.
+
+    It holds no field of its own (a base's fields would come first, and the order a request's
+    errors are listed in is its fields'), only the validators, in the order they always ran:
+    a request-level ``mode`` (before), the ``model`` id and the ``references`` shape (field),
+    then — after — the subclass's ``_documents_rule`` (AssessRequest's documents; nothing on the
+    dry run), the cross-criterion rules, the static reference rules and the model rules. An
+    after-validator stops at its first refusal, so each request gets ONE message, the same one
+    on both routes."""
 
     model_config = ConfigDict(extra="forbid")
 
-    documents: Optional[list[DocumentInput]] = Field(
-        default=None,
-        min_length=1,
-        description=(
-            "The documents, in order. Every page of every document is one item; "
-            "the total is capped at CLASSIFIER_MAX_ITEMS."
-        ),
-    )
-    document: Optional[DocumentInput] = Field(
-        default=None,
-        description="Shorthand for a one-item 'documents' list. Not with 'documents'.",
-    )
-    criteria: list[CriterionInput] = Field(
-        default_factory=lambda: [CriterionInput.model_validate(c) for c in DEFAULT_CRITERIA],
-        min_length=1,
-        description=(
-            "What to evaluate. Omitted: the criteria of the listed `references`, "
-            "merged by name — or, without references, the four default quality criteria."
-        ),
-    )
-    references: Optional[Union[list[str], Literal["auto"], AutoReferences]] = Field(
-        default=None,
-        description=(
-            "Stored worked examples (POST /references) to show the vision model beside "
-            "each llm-answered criterion: a list of reference ids, \"auto\", or "
-            "{\"auto\": true, \"tags\": [...], \"tags_match\": \"all\" | \"any\"}."
-        ),
-    )
-    model: Optional[str] = Field(
-        default=None,
-        min_length=1,
-        max_length=64,
-        description=(
-            "The job's model — a registry id from GET /models. Used by every llm "
-            "criterion (and cv llm fallback) without its own options.model, and by "
-            "the references \"auto\" selection call. Omitted: the registry default."
-        ),
-    )
+    @model_validator(mode="before")
+    @classmethod
+    def _no_request_mode(cls, data: Any) -> Any:
+        """A request-level ``mode`` is a named 400, not a bare 'extra inputs'."""
+        if isinstance(data, dict) and "mode" in data:
+            raise ValueError(MODE_NOT_REQUEST_LEVEL)
+        return data
 
-    @field_validator("model")
+    @field_validator("model", check_fields=False)
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
         return check_model_id(value)
@@ -413,7 +603,7 @@ class AssessRequest(BaseModel):
     def auto_references(self) -> Optional[AutoReferences]:
         return self.references if isinstance(self.references, AutoReferences) else None
 
-    @field_validator("references", mode="after")
+    @field_validator("references", mode="after", check_fields=False)
     @classmethod
     def _reference_shape(cls, value: Any) -> Any:
         if value is None:
@@ -437,7 +627,88 @@ class AssessRequest(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _one_document_list(self) -> "AssessRequest":
+    def _documents(self) -> "CriteriaRequest":
+        self._documents_rule()
+        return self
+
+    def _documents_rule(self) -> None:
+        """The request's documents — none on the dry run (AssessValidateRequest has no
+        ``documents`` field: one sent is pydantic's unknown-key 400); AssessRequest's override
+        normalises them. Called by the FIRST after-validator, where it always ran."""
+
+    def inherited_fields(self) -> dict[str, Any]:
+        """What a rebuild of this request keeps beside ``criteria``, ``references`` and
+        ``model`` when its criteria are inherited from the listed references
+        (``references.resolve._inherit``): nothing on the dry run; AssessRequest's override,
+        its documents."""
+        return {}
+
+    @model_validator(mode="after")
+    def _cross_criterion_rules(self) -> "CriteriaRequest":
+        check_criteria_rules(self.criteria)
+        return self
+
+    @model_validator(mode="after")
+    def _reference_rules(self) -> "CriteriaRequest":
+        """The reference rules that need no store lookup (``references.resolve``
+        does the rest, at submit): ``options.reference`` needs ``references``, and
+        ``references`` with ``criteria`` needs a criterion that uses them
+        (``config.REFERENCES_UNUSED`` — a criterion is guided only with
+        ``options.reference``). A request with no ``criteria`` is the inheritance
+        path: ``references.resolve._inherit`` rebuilds it, and this rule runs on the
+        rebuilt request."""
+        guided = [c.name for c in self.criteria if c.reference_options() is not None]
+        if self.references is None:
+            if guided:
+                raise ValueError(
+                    f"options.reference on {guided} but the request lists no `references`"
+                )
+            return self
+        if self.criteria_given() and not any(c.uses_references() for c in self.criteria):
+            raise ValueError(REFERENCES_UNUSED)
+        return self
+
+    @model_validator(mode="after")
+    def _model_rules(self) -> "CriteriaRequest":
+        check_model_rules(
+            self.criteria,
+            self.model,
+            references=self.references is not None,
+            auto=self.auto_references() is not None,
+        )
+        return self
+
+
+# Either request model, kept by what takes one and gives it back (references.resolve._inherit,
+# resolve_references' Resolved, api.assess._resolve): an AssessRequest in, an AssessRequest out.
+RequestT = TypeVar("RequestT", bound=CriteriaRequest)
+
+
+class AssessRequest(CriteriaRequest):
+    """The whole /assess request — JSON and multipart both land here.
+
+    After validation ``documents`` is ALWAYS the list and ``document`` is
+    None: the single-document shorthand is normalised into a one-item list,
+    so nothing downstream has two shapes to handle.
+    """
+
+    documents: Optional[list[DocumentInput]] = Field(
+        default=None,
+        min_length=1,
+        description=(
+            "The documents, in order. Every page of every document is one item; "
+            "the total is capped at CLASSIFIER_MAX_ITEMS."
+        ),
+    )
+    document: Optional[DocumentInput] = Field(
+        default=None,
+        description="Shorthand for a one-item 'documents' list. Not with 'documents'.",
+    )
+    criteria: RequestCriteria
+    references: RequestReferences = None
+    model: RequestModel = None
+
+    def _documents_rule(self) -> None:
         if self.document is not None and self.documents is not None:
             raise ValueError(
                 "send either 'document' (one) or 'documents' (a list), not both"
@@ -449,42 +720,29 @@ class AssessRequest(BaseModel):
         if self.document is not None:
             self.documents = [self.document]
             self.document = None
-        return self
 
-    @model_validator(mode="after")
-    def _cross_criterion_rules(self) -> "AssessRequest":
-        check_criteria_rules(self.criteria)
-        return self
+    def inherited_fields(self) -> dict[str, Any]:
+        return {"documents": [d.model_dump() for d in self.documents or []]}
 
-    @model_validator(mode="after")
-    def _reference_rules(self) -> "AssessRequest":
-        """The reference rules that need no store lookup (``references.resolve``
-        does the rest, at submit)."""
-        guided = [c.name for c in self.criteria if c.reference_options() is not None]
-        if self.references is None:
-            if guided:
-                raise ValueError(
-                    f"options.reference on {guided} but the request lists no `references`"
-                )
-            return self
-        return self
 
-    @model_validator(mode="after")
-    def _model_rules(self) -> "AssessRequest":
-        check_model_rules(
-            self.criteria,
-            self.model,
-            references=self.references is not None,
-            auto=self.auto_references() is not None,
-        )
-        return self
+class AssessValidateRequest(CriteriaRequest):
+    """POST /assess/validate — /assess's JSON body without its documents: ``criteria``,
+    ``references`` and ``model``, each exactly as /assess takes it (``documents`` or
+    ``document`` is an unknown key). Every rule /assess applies to them is checked —
+    ``criteria`` omitted means the default criteria, or with explicit ``references`` theirs —
+    and nothing is queued and no model is called."""
+
+    criteria: RequestCriteria
+    references: RequestReferences = None
+    model: RequestModel = None
 
 
 def check_criteria_rules(criteria: list[CriterionInput]) -> None:
     """The cross-criterion rules, for any request that carries a criteria list.
 
-    Unique names, ``score: false`` only where there is geometry to return,
-    dependencies that exist, are scored and are acyclic. Raises
+    Unique names, dependencies that exist, have a verdict of their own
+    (:meth:`CriterionInput.has_verdict` — a ``score: false`` target is fine) and
+    are acyclic. Raises
     ``ValueError`` (a 400 through the request model that calls it) — shared
     by ``AssessRequest`` and POST /references' request model so the two can
     never accept different lists. Keys are not checked here: they may repeat
@@ -497,12 +755,6 @@ def check_criteria_rules(criteria: list[CriterionInput]) -> None:
         by_name[c.name] = c
 
     for c in criteria:
-        if not c.score and not c.can_locate():
-            raise ValueError(
-                f"criterion {c.name!r} has score: false but cannot produce "
-                "any geometry, so it would return nothing — "
-                + _locate_hint(c)
-            )
         if c.depends_on is None:
             continue
         if c.depends_on == c.name:
@@ -513,12 +765,8 @@ def check_criteria_rules(criteria: list[CriterionInput]) -> None:
                 f"criterion {c.name!r} depends_on {c.depends_on!r}, which is not "
                 f"a criterion in this request (known: {sorted(by_name)})"
             )
-        if not dep.score:
-            raise ValueError(
-                f"criterion {c.name!r} depends_on {c.depends_on!r}, which has "
-                "score: false — it produces no verdict, so nothing could ever "
-                "satisfy the dependency"
-            )
+        if not dep.has_verdict():
+            raise ValueError(DEPENDS_ON_NO_VERDICT.format(name=c.name, target=c.depends_on))
 
     # Cycles: follow each chain; a revisit within one walk is a loop.
     for c in criteria:
@@ -579,12 +827,41 @@ def check_model_rules(
         cv name is a visual question;
       * with ``references`` on the request, a model that cannot carry an
         example beside the candidate (not vision, or ``max_images_per_prompt``
-        < 2) on a criterion that uses them (``options.reference.use`` not
-        false);
+        < 2) on a criterion that uses them (``uses_references``: it has
+        ``options.reference``) — ``config.REFERENCE_NEEDS_PAIR_MODEL``; an
+        adaptive one's escalation model too (its reasoned call is guided by
+        the same examples — ``config.REFERENCE_ESCALATES_TO`` names it);
       * ``references: "auto"`` with a text-only JOB model — its per-item
         selection call sends the page image;
       * ``require_vision`` (POST /references): any text-only model at all —
-        a reference is an image example, and its creation job locates on it.
+        a reference is an image example, and its creation job locates on it;
+      * ``options.mode: "fast"`` or ``"adaptive"`` (both start with the
+        readout) on an effective model with no ``fast:`` block in
+        ``models.yaml`` — named with where the model came from
+        (``options.model``, the request's ``model``, the registry default)
+        and the fast-capable ids;
+      * ``options.boxes.mode: "fast"`` (the box loop with its reasoning off)
+        on an effective model with no ``fast:`` block —
+        ``config.BOX_MODE_NO_FAST_BLOCK``, naming the source and the
+        fast-capable vision ids (``Registry.box_fast_ids()``); a text-only
+        model with a ``fast:`` block is refused by the boxes rule above
+        instead, after it;
+      * a label ``options.answer`` read out (fast / adaptive) whose labels
+        the readout cannot name on the effective model
+        (``llm.answers.readout_scheme``: a label that is a readout letter
+        with over ten labels, a digit label under the digits fallback, a
+        label that is a number a code could be taken for, more labels than
+        the codes number) — ``config.ANSWER_READOUT_*``;
+      * ``options.mode: "adaptive"`` while the escalation model
+        (``CLASSIFIER_ESCALATION_MODEL``, ``Registry.escalation``) is
+        unavailable — ``config.ADAPTIVE_ESCALATION_UNAVAILABLE``. Its other
+        capability rule — a text-only escalation model and a photo with no
+        OCR — needs the documents (``api.assess._check_documents``); the
+        box loop stays on the criterion's own model, and a guided adaptive
+        criterion's escalation model must carry an example (above).
+
+    A criterion without ``options.reference`` is not guided, so the references rule
+    skips it.
 
     The one rule that needs the uploaded documents (a text-only model on an
     image-only document with no OCR) is ``api.assess._check_documents``'s.
@@ -603,11 +880,50 @@ def check_model_rules(
             "to a vision model"
         )
     for c in criteria:
-        if not c.guided_by_llm():
+        if not c.answered_by_model():
             continue
         spec = registry.resolve(c.model_id(job_model))
         opts = c.resolved_options()
         where = f"criterion {c.name!r} runs on model {spec.id!r}"
+        # Where the effective model came from, for the fast-block 400s.
+        source = READOUT_MODEL_SOURCE[
+            "option" if opts.get("model") else "request" if job_model else "default"
+        ]
+        if c.reads_out() and spec.fast is None:
+            raise ValueError(READOUT_NO_FAST_BLOCK.format(
+                name=c.name, mode=opts.get("mode"), model=spec.id, source=source,
+                starts=READOUT_ADAPTIVE_STARTS if c.is_adaptive() else "",
+                capable=registry.fast_ids() or READOUT_NONE_CAPABLE,
+            ))
+        boxes = opts.get("boxes")
+        if boxes is not None and boxes["mode"] == "fast" and spec.fast is None:
+            # The fast box loop turns the criterion's own model's reasoning off.
+            raise ValueError(BOX_MODE_NO_FAST_BLOCK.format(
+                name=c.name, model=spec.id, source=source,
+                capable=registry.box_fast_ids() or READOUT_NONE_CAPABLE,
+            ))
+        if (c.reads_out() and c.reports_answer() and spec.fast is not None
+                and not llm_answers.is_value(opts["answer"])):
+            # How the readout names the labels on THIS model — letters,
+            # digits or number codes — or reads a hits count (one digit, or
+            # the number written out, which needs fast.prefill); the run calls
+            # the same functions on the run-time registry. A value's fast
+            # answer is written out (no scheme): any fast-capable model reads it.
+            if llm_answers.is_hits(opts["answer"]):
+                try:
+                    llm_answers.hits_scheme(opts["answer"], spec.fast)
+                except llm_answers.HitsSchemeError as exc:
+                    raise ValueError(exc.message(c.name, spec.id, registry.prefill_ids())) from None
+            else:
+                try:
+                    llm_answers.readout_scheme(opts["answer"], spec.fast)
+                except llm_answers.AnswerSchemeError as exc:
+                    raise ValueError(exc.message(c.name, spec.id)) from None
+        if c.is_adaptive() and not registry.escalation.available:
+            escalation = registry.escalation
+            raise ValueError(ADAPTIVE_ESCALATION_UNAVAILABLE.format(
+                name=c.name, model=escalation.id, reason=escalation.unavailable_reason,
+            ))
         if not spec.vision:
             if require_vision:
                 raise ValueError(
@@ -625,17 +941,21 @@ def check_model_rules(
                     f"{where}, which is text-only, so it cannot locate (options.boxes "
                     "sends page crops); drop boxes or pick a vision model"
                 )
-        if references and (opts.get("reference") or {}).get("use", True):
-            if not spec.supports_references:
-                why = (
-                    "is text-only" if not spec.vision
-                    else f"takes {spec.max_images_per_prompt} image per prompt"
-                )
-                raise ValueError(
-                    f"{where}, which {why}, so a reference example cannot be shown beside "
-                    "the candidate; pick a model with max_images_per_prompt >= 2, set "
-                    "options.reference.use false, or drop `references`"
-                )
+        if references and c.uses_references():
+            # Every model that answers a guided criterion carries its examples: its own, and
+            # an adaptive one's escalation model (its reasoned call is guided too).
+            models = [(spec, where)]
+            if c.is_adaptive():
+                escalation = registry.escalation
+                models.append((escalation, REFERENCE_ESCALATES_TO.format(
+                    name=c.name, model=escalation.id)))
+            for model, at in models:
+                if not model.supports_references:
+                    why = (
+                        "is text-only" if not model.vision
+                        else f"takes {model.max_images_per_prompt} image per prompt"
+                    )
+                    raise ValueError(REFERENCE_NEEDS_PAIR_MODEL.format(where=at, why=why))
 
 
 def _check_pattern(name: str, options: TextOptions) -> None:
@@ -643,9 +963,13 @@ def _check_pattern(name: str, options: TextOptions) -> None:
 
     Run against an empty document, so the rules (length cap, regex syntax)
     can never drift from ``common.documents.match_text`` — a bad regular
-    expression is a 400 on the POST, not a job that fails in a worker.
+    expression is a 400 on the POST, not a job that fails in a worker. The
+    matcher's ``min_count`` is the hits answer's ``pass.min`` (1 for a
+    rating), as the evaluator passes it.
     """
     resolved = options.resolve(name)
+    block = units.pass_block("text", resolved)
+    need = int(block["min"]) if "marginal_min" not in block else 1
     try:
         match_text(
             Document(kind="txt", pages=[]),
@@ -653,26 +977,10 @@ def _check_pattern(name: str, options: TextOptions) -> None:
             resolved["match"],
             case_sensitive=resolved["case_sensitive"],
             fuzzy_threshold=resolved["fuzzy_threshold"],
-            min_count=resolved["min_count"],
+            min_count=need,
         )
     except InvalidPatternError as exc:
         raise ValueError(f"options.pattern: {exc}") from None
-
-
-def _locate_hint(c: CriterionInput) -> str:
-    """What to change so a ``score: false`` criterion can locate something."""
-    if c.type == "llm":
-        return (
-            'set options.boxes: true with options.hint "presence" or "auto" '
-            "(a quality criterion has no location)"
-        )
-    if c.type == "cv":
-        return (
-            "this cv name is a whole-page measurement or falls back to the llm "
-            "without boxes; use a feature detector name, options.fallback "
-            '"detector", or an llm criterion with options.boxes: true'
-        )
-    return "set score: true"
 
 
 def validation_message(exc: ValidationError) -> str:

@@ -36,9 +36,8 @@ by ``analysis.scheduler``) and step 6 enters "artifacts"; outside a job every
 progress call is a no-op.
 
 Step 6 only reads outcomes and ADDS files and keys, so storing regions can
-never change a score or a verdict. It always runs when there is a job id —
-regions are no longer opt-in; the rendered layers are produced lazily by the
-artifact endpoint.
+never change a score or a verdict. It always runs when there is a job id;
+the rendered layers are produced lazily by the artifact endpoint.
 
 Process flow position: the top of the analysis package. Called by
 ``jobs.runners.run_assess`` after the job is dequeued.

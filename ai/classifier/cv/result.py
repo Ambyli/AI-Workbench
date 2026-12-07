@@ -1,14 +1,12 @@
 """The one shape every OpenCV detector returns.
 
-A detector's measurement used to arrive as a sentence — "Laplacian variance:
-412.3 (threshold: 100.0)" — which a caller could only read, not use. Every
-detector now builds its result here, so the numbers are data and the sentence
-is the ``reason``:
+Every detector builds its result here, so the numbers are data and the
+sentence is the ``reason``:
 
     {
       "score": 1-10, "verdict": "PASS" | "MARGINAL" | "FAIL", "confidence": 0-100,
       "method": "cv",
-      "reason": "the same sentence as before, for a person",
+      "reason": "a sentence, for a person",
       "detail": {
         "detector":     the detector function's name,
         "metric":       the ONE headline number's name,
@@ -21,6 +19,12 @@ is the ``reason``:
       },
       "regions": [...]      # feature detectors only
     }
+
+``score`` is always inside its ``verdict``'s band (ZT-603 phase 3b): a detector's
+curve decides the verdict and the score's place on the scale, and ``cv_result`` clamps the
+score into the default band of the verdict the detector returned (``utils.score_band`` —
+PASS 7-10, MARGINAL 4-6, FAIL 1-3). So a cv score never contradicts its own verdict (an
+exposure PASS at 3, a vegetation MARGINAL at 9 were possible before), and no verdict moves.
 
 ``metric`` / ``value`` are the same two keys on every detector, so a consumer
 comparing pages or jobs never has to know which detector ran. Names carry
@@ -46,6 +50,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from config import DETAIL_FLOAT_DECIMALS
+from utils import score_band
 
 
 @dataclass(frozen=True)
@@ -133,11 +138,16 @@ def cv_result(
 ) -> dict:
     """Assemble a detector result. ``metric`` must be a key of ``measurements``.
 
+    ``score`` is clamped into ``verdict``'s band (``utils.score_band``): the
+    verdict is the detector's, never changed here.
+
     Raises:
         KeyError: ``metric`` is not one of the measurements — a detector that
             names a headline number it did not measure is a bug, caught the
             first time it runs.
+        ValueError: ``verdict`` is not PASS / MARGINAL / FAIL.
     """
+    lo, hi = score_band(verdict)
     measured = _clean(dict(measurements))
     detail: dict[str, Any] = {
         "detector": detector,
@@ -150,7 +160,7 @@ def cv_result(
     if state is not None:
         detail["state"] = state
     result: dict[str, Any] = {
-        "score": int(score),
+        "score": max(lo, min(hi, int(score))),
         "verdict": verdict,
         "confidence": int(confidence),
         "method": "cv",

@@ -14,8 +14,9 @@ What is asserted here, in the order the loop does it:
     still returned, ``accepted_attempt: null``, and the SCORE AND VERDICT
     untouched (the property the whole design rests on);
   * a presence score under the floor skips the loop entirely — no calls at all;
-  * ``options.boxes`` is off by default, ``options.max_attempts`` bounds the
-    loop and can never exceed CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS, and
+  * ``options.boxes`` is off by default (null), ``options.boxes.max_attempts`` bounds
+    the loop and can never exceed CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS, hint quality with
+    the loop is refused, and
     ``score: false`` keeps the geometry while dropping the judgement;
   * the 0-1000 grid converts through a NON-SQUARE page correctly (the axis
     bug that a square fixture would hide);
@@ -44,6 +45,7 @@ import pytest
 from common.vision import PageGeometry, Region
 
 from api.schemas import CriterionInput
+from config import DEFAULT_RATING_PASS
 from llm import boxes as llm_boxes
 from llm import client as llm_client
 from llm.prompts import BoxExample
@@ -261,7 +263,22 @@ def test_model_failure_is_a_rejected_attempt_not_an_exception(monkeypatch, page)
     ],
 )
 def test_wants_boxes(hint, entry, expected):
-    assert llm_boxes.wants_boxes(hint, entry) is expected
+    assert llm_boxes.wants_boxes(hint, entry, DEFAULT_RATING_PASS) is expected
+
+
+@pytest.mark.parametrize(
+    "score, block, expected",
+    [
+        # The gate is the criterion's PASS line (its resolved rating pass block's min).
+        (8, {"min": 7, "marginal_min": 4}, True),
+        (8, {"min": 9, "marginal_min": 4}, False),     # an 8 is MARGINAL under min 9: not located
+        (6, {"min": 5, "marginal_min": 3}, True),      # a 6 PASSes under min 5: located
+        (7.5, {"min": 7.5, "marginal_min": 7.5}, True),
+        (7.4, {"min": 7.5, "marginal_min": 4}, False),
+    ],
+)
+def test_the_box_gate_is_the_criterions_pass_line(score, block, expected):
+    assert llm_boxes.wants_boxes("presence", {"score": score}, block) is expected
 
 
 def test_max_attempts_is_honoured_and_clamped_to_the_cap(monkeypatch, page):
@@ -812,11 +829,11 @@ def _entry(result):
 
 
 def test_boxes_default_off_means_no_loop_calls(monkeypatch):
-    """options.boxes defaults to false: a presence 10 is scored, never boxed."""
+    """options.boxes defaults to off (null): a presence 10 is scored, never boxed."""
     result, model = _analyze(monkeypatch, _criterion(), answers=[{"bbox": GOOD_BOX}])
     entry = _entry(result)
     assert model.calls == []
-    assert entry["options_used"]["boxes"] is False
+    assert entry["options_used"]["boxes"] is None
     assert entry["localization"] == {"attempts": [], "accepted_attempt": None, "calls": 0}
     assert entry["regions"] == []
 
@@ -830,23 +847,42 @@ def test_low_presence_score_never_calls_the_loop(monkeypatch):
     assert _entry(result)["localization"]["calls"] == 0
 
 
-def test_quality_hint_is_never_boxed(monkeypatch):
-    result, model = _analyze(
-        monkeypatch,
+@pytest.mark.parametrize("score, block, located", [
+    (8, None, True),                                   # the default PASS line, 7
+    (8, {"min": 9, "marginal_min": 5}, False),         # MARGINAL under min 9: nothing to locate
+    (9, {"min": 9, "marginal_min": 5}, True),
+    (6, {"min": 6, "marginal_min": 3}, True),          # a 6 PASSes under min 6 (the default line would not)
+])
+def test_the_loop_runs_from_the_criterions_pass_line(monkeypatch, score, block, located):
+    """End to end: the box loop locates when the scoring call's score reaches the
+    criterion's own PASS line (GET /document-kinds regions.llm_boxes.presence_gate)."""
+    answer = {"answer": {"type": "rating", "pass": block}} if block else {}
+    result, model = _analyze(monkeypatch, _criterion(boxes=True, **answer), answers=[{"bbox": GOOD_BOX}],
+                             score=score)
+    assert bool(model.calls) is located
+    assert (_entry(result)["localization"]["calls"] > 0) is located
+
+
+def test_quality_hint_with_the_loop_is_refused():
+    """Quality is not a place: the loop could never run on it, so options.boxes with hint
+    quality is a 400 (config.BOXES_NEED_LOCATABLE_HINT), not a loop silently skipped."""
+    from pydantic import ValidationError
+
+    from config import BOXES_NEED_LOCATABLE_HINT
+
+    with pytest.raises(ValidationError) as exc:
         CriterionInput(name="has solar panels", type="llm",
-                       options={"hint": "quality", "boxes": True}),
-        answers=[{"bbox": GOOD_BOX}],
-    )
-    assert model.calls == []
+                       options={"hint": "quality", "boxes": True})
+    assert BOXES_NEED_LOCATABLE_HINT in str(exc.value)
 
 
 def test_max_attempts_option_bounds_the_pipeline_loop(monkeypatch):
     result, model = _analyze(
-        monkeypatch, _criterion(boxes=True, max_attempts=1),
+        monkeypatch, _criterion(boxes={"max_attempts": 1}),
         answers=[{"bbox": FULL_FRAME}, {"bbox": FULL_FRAME}, {"bbox": FULL_FRAME}],
     )
     entry = _entry(result)
-    assert entry["options_used"]["max_attempts"] == 1
+    assert entry["options_used"]["boxes"]["max_attempts"] == 1
     assert len(entry["localization"]["attempts"]) == 1
     assert len(model.calls) == 1
 
@@ -855,7 +891,7 @@ def test_max_attempts_past_the_cap_is_refused_at_validation():
     from pydantic import ValidationError
 
     with pytest.raises(ValidationError) as exc:
-        _criterion(boxes=True, max_attempts=llm_boxes.LLM_BBOX_MAX_ATTEMPTS + 1)
+        _criterion(boxes={"max_attempts": llm_boxes.LLM_BBOX_MAX_ATTEMPTS + 1})
     assert "exceeds this server's cap" in str(exc.value)
 
 
@@ -883,8 +919,9 @@ def test_pipeline_verdict_is_unchanged_by_an_exhausted_loop(monkeypatch):
     assert entry["regions"] and all(r["attrs"]["accepted"] is False for r in entry["regions"])
 
 
-def test_score_false_locates_without_judging(monkeypatch):
-    """/locate's job: the presence call gates the loop, then is thrown away."""
+def test_score_false_locates_and_keeps_its_judgement(monkeypatch):
+    """/locate's job: the presence call gates the loop, and — score: false only leaving the
+    overall (ZT-603) — its judgement is reported too."""
     scoring = []
     result, model = _analyze(
         monkeypatch,
@@ -895,7 +932,7 @@ def test_score_false_locates_without_judging(monkeypatch):
     )
     entry = _entry(result)
     assert scoring == ["score/has solar panels"]  # the gate still ran
-    assert entry["score"] is None and entry["verdict"] is None and entry["confidence"] is None
+    assert entry["score"] is not None and entry["verdict"] == "PASS" and entry["confidence"] is not None
     assert entry["scored"] is False
     assert entry["localization"]["accepted_attempt"] == 1
     assert entry["regions"][0]["source"] == "llm"

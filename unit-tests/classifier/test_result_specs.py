@@ -11,13 +11,21 @@ criterion AND for each of its per-unit ``items`` entries:
 
   * no key outside the declaration; every always-present key present;
   * ``metric`` / ``value`` follow the declared rule (a detail key for text and
-    detector, a measurement for cv, the score for llm — null under
-    ``score: false``);
-  * an aggregate carries exactly the ``aggregate_detail`` block, and a
-    ``mean`` keeps only the type's stable keys;
+    detector, a measurement for cv, the score for llm — under ``score: false``
+    too; null only for a label without a verdict);
+  * an aggregate carries exactly the ``aggregate_detail`` block; the
+    stable-keys shape -- told from the detail's own keys, as the published
+    schema tells it (``result_shape.whole_only_keys``), never from its rule
+    alone -- keeps only the type's stable and rebuilt keys, and which shape
+    an aggregate gets follows both levels' rules and whether the answer has a
+    verdict -- never ``score`` (a judged ``mean``'s stable keys, kept whole by
+    a documents-level any / worst / all; a label without a verdict keeps its
+    first member whole under ``mean``);
   * the llm ``detail.confidence`` block (``llm.confidence.BLOCK_KEYS``) from
-    a logprob-carrying response and from the fallback, every key named in
-    its declaration, kept per member under ``mean``, and the guided calls'
+    a logprob-carrying response and from the fallback (on the checked-in
+    registry with its default measuring logprobs, ``muse_logprobs``) and on
+    the checked-in default (stated, its headline calibrated), every key named
+    in its declaration, kept per member under ``mean``, and the guided calls'
     ``verdict_probability``.
 
 The model and the detector are scripted; OCR is off (text comes from .txt
@@ -38,6 +46,8 @@ import analysis
 from analysis.result_specs import AGGREGATE_BLOCK, specs
 from api.schemas import CriterionInput
 from llm import client as llm_client
+from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py
+from test_confidence import muse_logprobs  # noqa: F401 -- the fixture
 
 
 def _png(value=128, w=400, h=300) -> bytes:
@@ -86,41 +96,93 @@ def detector(monkeypatch):
     monkeypatch.setattr(detector_client, "detect_page", detect_page)
 
 
-def _check(detail, method: str, *, score=None, scored=True, aggregated=False):
+def _stable_shape(detail, method: str) -> bool:
+    """Whether ``detail`` is in the stable-keys shape a judged ``mean`` keeps
+    -- told from its own keys, as the published schema tells it
+    (``result_shape.whole_only_keys``): an ``aggregate`` block and none of
+    the keys only a whole detail carries. Never from its rule alone (a
+    ``mean`` of a label without a verdict keeps a member's whole detail; a
+    documents-level any / worst / all keeps a pages ``mean``'s stable-keys
+    one)."""
+    return "aggregate" in detail and not set(detail) & set(whole_only_keys(specs()[method]))
+
+
+def _check(detail, method: str, *, score=None, aggregated=False):
     """Assert one ``detail`` matches its type's declaration."""
     spec = specs()[method]
     assert isinstance(detail, dict), detail
     keys = set(detail)
     assert keys <= set(spec.fields), (method, sorted(keys - set(spec.fields)))
     required = spec.required()
-    if aggregated and detail.get("aggregate", {}).get("rule") == "mean":
-        # A mean keeps only the stable keys, plus metric / value / aggregate.
-        assert keys <= spec.stable() | {"metric", "value", "aggregate"}, (method, keys)
+    stable_shape = _stable_shape(detail, method)
+    if stable_shape:
+        # Only the stable keys, plus metric / value / aggregate and the
+        # rebuilt keys (rebuilt from every member under every rule).
+        assert keys <= spec.stable() | spec.rebuilt() | {"metric", "value", "aggregate"}, (
+            method, keys)
     else:
         assert required <= keys, (method, sorted(required - keys))
     if method != "cv":
         assert detail["metric"] == spec.metric
-    if method in ("text", "detector") and "aggregate" not in detail or (
-        method in ("text", "detector") and detail["aggregate"]["rule"] in ("any", "worst", "all", "sum")
-    ):
+    if method in ("text", "detector") and not stable_shape:
+        # A whole detail's value is its metric key: a unit's own, the chosen
+        # or first member's, or sum's rebuilt record.
         assert detail["value"] == detail[spec.metric]
     if method == "cv" and "measurements" in detail:
         assert detail["value"] == detail["measurements"][detail["metric"]]
     if method == "llm" and not aggregated:
-        assert detail["value"] == (score if scored else None)
+        # The score, whatever `score` says (null only for a label without a verdict).
+        assert detail["value"] == score
     if aggregated:
         assert set(detail["aggregate"]) == set(AGGREGATE_BLOCK)
     else:
         assert "aggregate" not in detail
 
 
+def _has_verdict(entry) -> bool:
+    """Whether a criterion entry's answer has a verdict (``CriterionInput.has_verdict``): all but a
+    label choice / levels whose resolved ``pass`` is null — never its ``scored``."""
+    answer = (entry.get("options_used") or {}).get("answer")
+    return not (isinstance(answer, dict) and answer.get("type") == "label" and answer.get("pass") is None)
+
+
+def _check_shape_choice(entry):
+    """Which shape an aggregate's ``detail`` is in follows both levels'
+    rules and whether the answer has a verdict (``analysis.aggregate.aggregate_level``) --
+    what the schema's ``whole_detail_entry`` / ``judged_mean_entry`` and its
+    ``whole_`` / ``mean_detail_aggregate`` blocks admit."""
+    detail = entry["detail"]
+    block = detail["aggregate"]
+    stable = _stable_shape(detail, entry["method"])
+    if entry["method"] == "text" and answer_type_of_entry(entry) == "hits":
+        # A text hits criterion (ZT-603 phase 3b): never the stable-keys shape — mean / sum
+        # build ONE full match record (`from` null), any / worst keep a member whole, judged
+        # or not.
+        assert not stable, (block, sorted(detail))
+        assert (block["from"] is None) is (block["rule"] in ("mean", "sum")), block
+        return
+    if not _has_verdict(entry):
+        # No verdict: the first member's whole detail, under every rule (`mean` too).
+        assert not stable and block["from"] is not None, (block, sorted(detail))
+    elif block["rule"] == "mean":
+        # A judged mean keeps no one member's detail — under score: false too.
+        assert stable and block["from"] is None, (block, sorted(detail))
+    elif stable:
+        # Kept whole by a documents-level any / worst / all: a document whose
+        # pages a judged `mean` aggregated.
+        assert block["rule"] in ("any", "worst", "all") and block["level"] == "documents", block
+        assert entry["aggregate_used"]["pages"] == "mean", entry["aggregate_used"]
+
+
 def _check_criterion(entry, *, scored=True, aggregated=False):
     assert entry["status"] == "ok", entry
-    _check(entry["detail"], entry["method"], score=entry["score"], scored=scored,
-           aggregated=aggregated)
+    assert entry["scored"] is scored, entry["scored"]
+    _check(entry["detail"], entry["method"], score=entry["score"], aggregated=aggregated)
+    if aggregated:
+        _check_shape_choice(entry)
     for unit in entry.get("items") or []:
         if unit["status"] == "ok":
-            _check(unit["detail"], entry["method"], score=unit["score"], scored=scored)
+            _check(unit["detail"], entry["method"], score=unit["score"])
 
 
 # ---------------------------------------------------------------------------
@@ -134,12 +196,13 @@ def test_llm_scored(model):
     assert _entries(r)["has a meter"]["detail"]["value"] == 8
 
 
-def test_llm_score_false_reports_no_value(model):
+def test_llm_score_false_reports_its_value(model):
+    """score: false only leaves the overall (ZT-603): the score and detail.value stay."""
     c = CriterionInput(name="the meter", type="llm", score=False,
                        options={"hint": "presence", "boxes": True})
     entry = _entries(_run([_doc(_png(), "p.png")], [c]))["the meter"]
     _check_criterion(entry, scored=False)
-    assert entry["score"] is None and entry["detail"]["value"] is None
+    assert entry["score"] == 8 and entry["detail"]["value"] == 8
 
 
 def test_text_hit_and_miss():
@@ -207,8 +270,11 @@ def test_text_aggregates_keep_the_shape(rule):
     elif rule in ("worst", "all"):
         assert block["from"] == "document 1" and entry["detail"]["value"] == 0
     elif rule == "mean":
+        # A hits mean (ZT-603 phase 3b): the full match record, the count averaged — 0.5
+        # against pass.min 1 is a FAIL.
         assert block["from"] is None and entry["detail"]["value"] == 0.5
-        assert "snippets" not in entry["detail"]  # per-member: see items[]
+        assert entry["detail"]["count"] == 0.5 and entry["verdict"] == "FAIL"
+        assert entry["detail"]["snippets"][0]["from"] == "document 0"
     else:  # sum
         assert entry["detail"]["value"] == 1 and entry["detail"]["count"] == 1
 
@@ -233,6 +299,43 @@ def test_llm_any_across_documents(model):
     assert entry["detail"]["value"] == 8
 
 
+# Criteria that can locate (the llm loop's boxes, a text search, the detector, a cv feature).
+_LOCATING = {
+    "llm": ("has a meter", {"hint": "presence", "boxes": True}),
+    "text": ("Net 30", {}),
+    "detector": ("has bicycle", {}),
+    "cv": ("has text", {}),
+}
+
+
+@pytest.mark.parametrize("type_", list(_LOCATING))
+@pytest.mark.parametrize("pages, documents, scored, shape", [
+    ("mean", "mean", False, "stable"),  # score: false changes no shape: a judged mean
+    ("any", "mean", False, "stable"),
+    ("mean", "any", True, "stable"),    # a documents `any` keeps a pages mean whole
+], ids=["score_false-mean-mean", "score_false-any-mean", "scored-mean-any"])
+def test_mixed_rules_keep_the_declared_shape(model, detector, type_, pages, documents, scored,
+                                             shape):
+    """The detail's shape follows both levels' rules and whether the answer has a verdict —
+    never ``score`` — not the top-level rule: `_check` tells the shapes apart by their keys, as
+    the schema does, over two two-page documents (both levels combine two)."""
+    from pathlib import Path
+
+    pdf = (Path(__file__).parent / "documents" / "invoice_two_page.pdf").read_bytes()
+    name, options = _LOCATING[type_]
+    c = CriterionInput(name=name, type=type_, score=scored,
+                       options={**options, "aggregate": {"pages": pages, "documents": documents}})
+    entry = _entries(_run([_doc(pdf, "a.pdf"), _doc(pdf, "b.pdf")], [c]))[name]
+    assert len(entry["items"]) == 4 and all(u["status"] == "ok" for u in entry["items"])
+    _check_criterion(entry, scored=scored, aggregated=True)
+    block = entry["detail"]["aggregate"]
+    assert (block["rule"], block["level"]) == (documents, "documents")
+    # A text hits mean is a whole match record (ZT-603 phase 3b), so a documents any keeps
+    # a whole one.
+    expected = "whole" if type_ == "text" else shape
+    assert _stable_shape(entry["detail"], type_) is (expected == "stable")
+
+
 # ---------------------------------------------------------------------------
 # GET /criterion-types serves the declarations
 # ---------------------------------------------------------------------------
@@ -252,7 +355,7 @@ def test_criterion_types_serves_each_result_shape():
             assert {"kind", "description"} <= set(f)
     assert body["types"]["text"]["result"]["fields"]["pattern"]["stable"] is True
     assert body["types"]["text"]["result"]["fields"]["scope"]["when"]
-    assert set(body["aggregate_detail"]) == {"rule", "level", "from", "values"}
+    assert set(body["aggregate_detail"]) == {"rule", "level", "from", "values", "units"}
 
 
 # ---------------------------------------------------------------------------
@@ -278,12 +381,12 @@ def test_each_type_is_declared_by_its_own_evaluator():
 
 
 def test_a_second_different_spec_for_a_type_is_refused():
-    from analysis.result_specs import (AGGREGATE_FIELD, METRIC_FIELD, VALUE_FIELD,
+    from analysis.result_specs import (AGGREGATE_FIELD, METRIC_FIELD, UNIT_FIELD, VALUE_FIELD,
                                        ResultSpec, register)
 
     impostor = ResultSpec(type="text", metric="value", metric_from="detail",
                           fields={"metric": METRIC_FIELD, "value": VALUE_FIELD,
-                                  "aggregate": AGGREGATE_FIELD})
+                                  "unit": UNIT_FIELD, "aggregate": AGGREGATE_FIELD})
     with pytest.raises(ValueError, match="already registered"):
         register(impostor)
     register(specs()["text"])  # the same object again is fine
@@ -311,6 +414,51 @@ def test_a_field_kind_must_be_a_json_kind():
     assert "nullable" not in specs()["text"].as_dict()["fields"]["count"]
 
 
+def test_a_rebuilt_field_is_rebuilt_from_every_member_under_every_rule():
+    """``FieldSpec(rebuild=...)``: served as ``rebuilt: true``, never also
+    stable, and ``aggregated_detail`` replaces the chosen / base / first
+    member's value with the combiner's over ALL the members — while a type
+    without one (or members without the key) aggregates exactly as before."""
+    from analysis.result_specs import FieldSpec, aggregated_detail, rebuilt_keys
+
+    with pytest.raises(ValueError, match="not both"):
+        FieldSpec("x", "object", stable=True, rebuild=lambda values: values)
+    # Today the rebuilt keys are every type's unit (ZT-603 phase 3b: the level's combined
+    # unit), the adaptive llm tally and an llm hits / label answer.
+    assert {t: s.rebuilt() for t, s in specs().items()} == {
+        "llm": {"escalations", "answer", "unit"}, "text": {"unit"}, "detector": {"unit"},
+        "cv": {"unit"}}
+    served = specs()["llm"].as_dict()["fields"]
+    assert served["escalations"]["rebuilt"] is True and served["answer"]["rebuilt"] is True
+    assert served["unit"]["rebuilt"] is True
+    assert all("rebuilt" not in f for k, f in served.items()
+               if k not in ("escalations", "answer", "unit"))
+    # The `$ref` of a nested declaration is the generated schema's, not served.
+    assert "ref" not in served["answer"] and specs()["llm"].fields["answer"].ref == "answer_detail"
+    assert specs()["text"].fields["unit"].ref == "unit_detail"
+
+    def unit(value, escalated):
+        from analysis.llm_eval import _unit_escalations
+
+        tally = _unit_escalations(why="confidence", answered_by="m") if escalated \
+            else _unit_escalations()
+        return {"metric": "score", "value": value, "hint": "auto", "escalations": tally}
+
+    members = [("item 0", unit(9, False)), ("item 1", unit(3, True)), ("item 2", unit(8, False))]
+    expected = rebuilt_keys(specs()["llm"], members)["escalations"]
+    assert (expected["units"], expected["escalated"]) == (3, 1)
+    for chosen in (members[0], members[1], None):          # any, worst, mean
+        detail = aggregated_detail(method="llm", rule="mean" if chosen is None else "any",
+                                   level="pages", members=members, chosen=chosen, value=6.67)
+        assert detail["escalations"] == expected
+        assert list(detail)[-1] == "aggregate"
+    # Members without the key (any non-adaptive criterion): nothing added.
+    plain = [(label, {k: v for k, v in d.items() if k != "escalations"}) for label, d in members]
+    assert rebuilt_keys(specs()["llm"], plain) == {}
+    assert "escalations" not in aggregated_detail(method="llm", rule="mean", level="pages",
+                                                  members=plain, value=6.67)
+
+
 # ---------------------------------------------------------------------------
 # detail.reference — declared once (REFERENCE_FIELD), on the llm type only
 # ---------------------------------------------------------------------------
@@ -326,16 +474,19 @@ def _guided_plan(name: str) -> dict:
     reference_files.write(rid, composite_name(name), _png(90))
     example = {
         "reference_id": rid, "title": None, "criterion": name,
-        "expected": {"score": 10, "verdict": "PASS", "reason": "it", "source": "caller"},
+        # A stored expected answer (record schema 2), as the plan carries it.
+        "expected": {"answer": {"type": "rating", "score": 10}, "verdict": "PASS", "score": 10,
+                     "reason": "it", "reason_source": "caller", "source": "caller"},
         "polarity": "pass", "region_source": "whole_page", "regions": [],
         "composite": composite_name(name), "geometry": None,
     }
     return {
         "mode": "explicit", "requested": [rid], "pool": None, "pool_truncated": False,
         "resolved": [rid], "inherited": False,
-        "criteria": {name: {"matched": name, "examples": [example], "options": {
-            "use": True, "criterion": name, "position": "off", "min_iou": 0.3,
-            "combine": "any"}}},
+        # The plan entry's options: the criterion's resolved options.reference (no loop).
+        "criteria": {name: {"matched": name, "matched_by": "name", "examples": [example],
+                            "skipped": [], "options": {
+            "criterion": name, "combine": "any", "boxes": None}}},
     }
 
 
@@ -351,7 +502,8 @@ def test_reference_is_declared_on_llm_only():
 def test_llm_guided_detail_matches_its_declaration(model):
     from analysis.result_specs import REFERENCE_DETAIL_KEYS
 
-    c = CriterionInput(name="has a meter", type="llm", options={"hint": "presence"})
+    c = CriterionInput(name="has a meter", type="llm",
+                       options={"hint": "presence", "reference": {}})
     result = asyncio.run(analysis.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
@@ -363,7 +515,7 @@ def test_llm_guided_detail_matches_its_declaration(model):
 
 def test_cv_llm_fallback_guided_has_the_llm_shape(model):
     # "has a meter" would fuzzy-match an OpenCV detector; this name matches none.
-    c = CriterionInput(name="has a house", type="cv")
+    c = CriterionInput(name="has a house", type="cv", options={"reference": {}})
     result = asyncio.run(analysis.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a house")))
     entry = _entries(result)["has a house"]
@@ -378,9 +530,11 @@ def test_cv_llm_fallback_guided_has_the_llm_shape(model):
 
 
 @pytest.fixture
-def logprob_model(monkeypatch):
+def logprob_model(monkeypatch, muse_logprobs):
     """The model answering with token logprobs, shaped like muse-glimmer's
-    (``10`` one token; the score's top list has numbers and junk)."""
+    (``10`` one token; the score's top list has numbers and junk), on the
+    checked-in registry with its default measuring logprobs (``muse_logprobs``:
+    models.yaml has muse-glimmer ``method: stated`` since ZT-603 phase 5)."""
     import math
 
     def e(token, top=None):
@@ -389,7 +543,7 @@ def logprob_model(monkeypatch):
                 "top_logprobs": [{"token": t, "logprob": math.log(p)} for t, p in top]}
 
     async def send(prompt):
-        assert prompt.get("logprobs") is True  # the default entry measures logprobs
+        assert prompt.get("logprobs") is True  # the default entry (muse_logprobs) measures logprobs
         tokens = [e('{"'), e("score"), e('":'), e(" "),
                   e("8", [("8", 0.7), ("7", 0.2), (" eight", 0.1)]), e(","),
                   e(' "verdict":'), e(' "PASS",'), e(' "confidence":'), e(" 90,"),
@@ -401,11 +555,11 @@ def logprob_model(monkeypatch):
     monkeypatch.setattr(llm_client, "_send", send)
 
 
-def _check_confidence(block, *, source):
+def _check_confidence(block, *, source, headline="stated"):
     from llm.confidence import BLOCK_KEYS, SAMPLES_KEYS
 
     assert tuple(block) == BLOCK_KEYS
-    assert block["source"] == source and block["headline"] == "stated"
+    assert block["source"] == source and block["headline"] == headline
     # The declaration names every key the producer writes.
     declared = specs()["llm"].fields["confidence"].description
     for key in BLOCK_KEYS + SAMPLES_KEYS:
@@ -419,8 +573,11 @@ def _check_confidence(block, *, source):
 
 
 def test_llm_confidence_is_declared_and_not_stable():
+    # Present for the 1-10 rating only: a typed options.answer reports
+    # detail.answer instead (and no hint).
     field = specs()["llm"].fields["confidence"]
-    assert field.kind == "object" and not field.stable and field.when is None
+    assert field.kind == "object" and not field.stable and "rating" in field.when
+    assert specs()["llm"].fields["hint"].when == field.when
 
 
 def test_llm_confidence_from_logprobs_matches_its_declaration(logprob_model):
@@ -434,12 +591,29 @@ def test_llm_confidence_from_logprobs_matches_its_declaration(logprob_model):
     assert entry["confidence"] == block["stated"] == 90
 
 
-def test_llm_confidence_fallback_matches_its_declaration(model):
+def test_llm_confidence_fallback_matches_its_declaration(model, muse_logprobs):
     # The plain scripted answer has no logprobs: the fallback, with a note.
     entry = _entries(_run([_doc(_png(), "p.png")], [CriterionInput(name="has a meter")]))
     block = entry["has a meter"]["detail"]["confidence"]
     _check_confidence(block, source="stated")
     assert block["method"] == "logprobs" and "no entries" in block["note"]
+
+
+def test_llm_confidence_on_the_checked_in_default_matches_its_declaration(model):
+    # muse-glimmer as checked in (ZT-603 phase 5): method stated, the headline
+    # its stated number through the isotonic fit — the block's calibrated value.
+    from llm.confidence import apply
+    from llm.models import get_registry
+
+    conf = get_registry().default.confidence
+    assert (conf.method, conf.headline, conf.calibration.signal) == ("stated", "calibrated", "stated")
+    entry = _entries(_run([_doc(_png(), "p.png")], [CriterionInput(name="has a meter")]))["has a meter"]
+    _check_criterion(entry)
+    block = entry["detail"]["confidence"]
+    _check_confidence(block, source="stated", headline="calibrated")
+    assert block["method"] == "stated" and block["note"] is None and block["stated"] == 80
+    assert block["calibrated"] == round(apply(conf.calibration.points, 0.80))
+    assert entry["confidence"] == block["calibrated"]
 
 
 def test_llm_confidence_is_dropped_by_mean_and_kept_in_items(logprob_model):
@@ -452,7 +626,8 @@ def test_llm_confidence_is_dropped_by_mean_and_kept_in_items(logprob_model):
 
 
 def test_guided_calls_carry_verdict_probability(logprob_model):
-    c = CriterionInput(name="has a meter", type="llm", options={"hint": "presence"})
+    c = CriterionInput(name="has a meter", type="llm",
+                       options={"hint": "presence", "reference": {}})
     result = asyncio.run(analysis.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
@@ -464,7 +639,7 @@ def test_guided_calls_carry_verdict_probability(logprob_model):
 
 def test_reference_is_dropped_by_mean_and_kept_in_items(model):
     c = CriterionInput(name="has a meter", type="llm",
-                       options={"hint": "presence", "aggregate": "mean"})
+                       options={"hint": "presence", "aggregate": "mean", "reference": {}})
     docs = [_doc(_png(), "a.png"), _doc(_png(), "b.png")]
     result = asyncio.run(analysis.analyze_document(
         docs, [c], references_plan=_guided_plan("has a meter")))

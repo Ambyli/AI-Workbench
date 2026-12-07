@@ -1,0 +1,746 @@
+{
+ "assessment": {
+  "overall_score": 10,
+  "overall_verdict": "PASS",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 2.0,
+   "weighted_sum": 20.0,
+   "unrounded_average": 10.0,
+   "final_score": 10,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "Net 30": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    },
+    "Net 30 twice": {
+     "score": 10,
+     "weight": 1.0,
+     "contribution": 10.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "Net 30": {
+    "status": "ok",
+    "type": "text",
+    "key": null,
+    "method": "text",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "sum over 2 document(s): Found 4x via contains match.",
+    "detail": {
+     "metric": "count",
+     "value": 4,
+     "found": true,
+     "count": 4,
+     "best_ratio": 1.0,
+     "mode": "contains",
+     "pattern": "Net 30",
+     "snippets": [
+      {
+       "from": "item 0",
+       "text": "Payment Terms: Net 30 MARK-8 LBL-0 TOP-0 The quick brown fox…",
+       "ratio": 1.0
+      },
+      {
+       "from": "item 2",
+       "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The…",
+       "ratio": 1.0
+      },
+      {
+       "from": "item 2",
+       "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The quick brow…",
+       "ratio": 1.0
+      },
+      {
+       "from": "item 3",
+       "text": "Terms Net 30 MARK-6 LBL-2 TOP-3 The quick brown fox…",
+       "ratio": 1.0
+      }
+     ],
+     "searched_chars": 331,
+     "case_sensitive": false,
+     "min_count": 3,
+     "fuzzy_threshold": null,
+     "text_source": "native",
+     "aggregate": {
+      "rule": "sum",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 1,
+       "document 1": 3
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        305.62,
+        93.65
+       ],
+       [
+        391.62,
+        133.72
+       ]
+      ],
+      "label": "Net 30",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        146.58,
+        44.95,
+        187.83,
+        64.19
+       ]
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        93.65
+       ],
+       [
+        169.39,
+        133.72
+       ]
+      ],
+      "label": "Net 30",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        40.0,
+        44.95,
+        81.24,
+        64.19
+       ]
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        234.31,
+        93.65
+       ],
+       [
+        320.31,
+        133.72
+       ]
+      ],
+      "label": "Net 30",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        112.38,
+        44.95,
+        153.62,
+        64.19
+       ]
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        174.21,
+        93.65
+       ],
+       [
+        260.2,
+        133.72
+       ]
+      ],
+      "label": "Net 30",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        83.55,
+        44.95,
+        124.8,
+        64.19
+       ]
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "pattern": "Net 30",
+     "match": "contains",
+     "case_sensitive": false,
+     "fuzzy_threshold": 0.85,
+     "min_count": 3,
+     "ocr": "auto",
+     "scope": "page",
+     "aggregate": {
+      "pages": "sum",
+      "documents": "sum"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "sum",
+     "documents": "sum"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 86 characters of document text (contains match, min_count=3).",
+      "detail": {
+       "metric": "count",
+       "value": 1,
+       "found": false,
+       "count": 1,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Payment Terms: Net 30 MARK-8 LBL-0 TOP-0 The quick brown fox…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 86,
+       "case_sensitive": false,
+       "min_count": 3,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 80 characters of document text (contains match, min_count=3).",
+      "detail": {
+       "metric": "count",
+       "value": 0,
+       "found": false,
+       "count": 0,
+       "best_ratio": 0.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [],
+       "searched_chars": 80,
+       "case_sensitive": false,
+       "min_count": 3,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 88 characters of document text (contains match, min_count=3).",
+      "detail": {
+       "metric": "count",
+       "value": 2,
+       "found": false,
+       "count": 2,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The…",
+         "ratio": 1.0
+        },
+        {
+         "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The quick brow…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 88,
+       "case_sensitive": false,
+       "min_count": 3,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 2,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 77 characters of document text (contains match, min_count=3).",
+      "detail": {
+       "metric": "count",
+       "value": 1,
+       "found": false,
+       "count": 1,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Terms Net 30 MARK-6 LBL-2 TOP-3 The quick brown fox…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 77,
+       "case_sensitive": false,
+       "min_count": 3,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      }
+     }
+    ]
+   },
+   "Net 30 twice": {
+    "status": "ok",
+    "type": "text",
+    "key": null,
+    "method": "text",
+    "scored": true,
+    "score": 10,
+    "verdict": "PASS",
+    "confidence": 100,
+    "reason": "sum over 2 document(s): Found 3x via contains match.",
+    "detail": {
+     "metric": "count",
+     "value": 3,
+     "found": true,
+     "count": 3,
+     "best_ratio": 1.0,
+     "mode": "contains",
+     "pattern": "Net 30",
+     "snippets": [
+      {
+       "from": "document 0",
+       "text": "Payment Terms: Net 30 MARK-8 LBL-0 TOP-0 The quick brown fox…",
+       "ratio": 1.0
+      },
+      {
+       "from": "document 1",
+       "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The…",
+       "ratio": 1.0
+      },
+      {
+       "from": "document 1",
+       "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The quick brow…",
+       "ratio": 1.0
+      }
+     ],
+     "searched_chars": 174,
+     "case_sensitive": false,
+     "min_count": 2,
+     "fuzzy_threshold": null,
+     "text_source": "native",
+     "aggregate": {
+      "rule": "sum",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 1,
+       "document 1": 2
+      }
+     }
+    },
+    "regions": [
+     {
+      "page": 0,
+      "kind": "box",
+      "points": [
+       [
+        305.62,
+        93.65
+       ],
+       [
+        391.62,
+        133.72
+       ]
+      ],
+      "label": "Net 30 twice",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        146.58,
+        44.95,
+        187.83,
+        64.19
+       ]
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        83.4,
+        93.65
+       ],
+       [
+        169.39,
+        133.72
+       ]
+      ],
+      "label": "Net 30 twice",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        40.0,
+        44.95,
+        81.24,
+        64.19
+       ]
+      }
+     },
+     {
+      "page": 2,
+      "kind": "box",
+      "points": [
+       [
+        234.31,
+        93.65
+       ],
+       [
+        320.31,
+        133.72
+       ]
+      ],
+      "label": "Net 30 twice",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        112.38,
+        44.95,
+        153.62,
+        64.19
+       ]
+      }
+     },
+     {
+      "page": 3,
+      "kind": "box",
+      "points": [
+       [
+        174.21,
+        93.65
+       ],
+       [
+        260.2,
+        133.72
+       ]
+      ],
+      "label": "Net 30 twice",
+      "score": 1.0,
+      "source": "pdf-text",
+      "attrs": {
+       "text": "Net 30",
+       "ratio": 1.0,
+       "pdf_rect": [
+        83.55,
+        44.95,
+        124.8,
+        64.19
+       ]
+      }
+     }
+    ],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": null,
+    "options_used": {
+     "pattern": "Net 30",
+     "match": "contains",
+     "case_sensitive": false,
+     "fuzzy_threshold": 0.85,
+     "min_count": 2,
+     "ocr": "auto",
+     "scope": "page",
+     "aggregate": {
+      "pages": "any",
+      "documents": "sum"
+     }
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "sum"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 86 characters of document text (contains match, min_count=2).",
+      "detail": {
+       "metric": "count",
+       "value": 1,
+       "found": false,
+       "count": 1,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Payment Terms: Net 30 MARK-8 LBL-0 TOP-0 The quick brown fox…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 86,
+       "case_sensitive": false,
+       "min_count": 2,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 80 characters of document text (contains match, min_count=2).",
+      "detail": {
+       "metric": "count",
+       "value": 0,
+       "found": false,
+       "count": 0,
+       "best_ratio": 0.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [],
+       "searched_chars": 80,
+       "case_sensitive": false,
+       "min_count": 2,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 10,
+      "verdict": "PASS",
+      "confidence": 100,
+      "reason": "Found 2x via contains match.",
+      "detail": {
+       "metric": "count",
+       "value": 2,
+       "found": true,
+       "count": 2,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The…",
+         "ratio": 1.0
+        },
+        {
+         "text": "Net 30 and Net 30 again MARK-9 LBL-0 TOP-2 The quick brow…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 88,
+       "case_sensitive": false,
+       "min_count": 2,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 2,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 1,
+      "verdict": "FAIL",
+      "confidence": 100,
+      "reason": "'Net 30' not found in 77 characters of document text (contains match, min_count=2).",
+      "detail": {
+       "metric": "count",
+       "value": 1,
+       "found": false,
+       "count": 1,
+       "best_ratio": 1.0,
+       "mode": "contains",
+       "pattern": "Net 30",
+       "snippets": [
+        {
+         "text": "Terms Net 30 MARK-6 LBL-2 TOP-3 The quick brown fox…",
+         "ratio": 1.0
+        }
+       ],
+       "searched_chars": 77,
+       "case_sensitive": false,
+       "min_count": 2,
+       "fuzzy_threshold": null,
+       "text_source": "native"
+      },
+      "error": null,
+      "regions": 1,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 6,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 1,
+   "overall_verdict": "FAIL",
+   "complete": true
+  }
+ ],
+ "verdict": "PASS"
+}

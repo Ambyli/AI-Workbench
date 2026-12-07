@@ -10,11 +10,12 @@ than hand-editing a binary:
 uv run --package classifier python unit-tests/classifier/regions/make_fixtures.py
 ```
 
-Regions are no longer opt-in: **every** `/assess` job stores `regions.json`,
+**Every** `/assess` job stores `regions.json`,
 its text layers (`text.p<n>.<key>.json`, one per item and setting), each item's base image and a manifest.
 The SVG / PNG / preview layers are rendered on **first fetch** and cached
-into the job directory. There is no `regions` request option any more, and no
-`/locate` — a criterion with `"score": false` is "locate without judging".
+into the job directory. There is no `regions` request option; a criterion
+with `"score": false` still locates and is judged, and only leaves the
+overall verdict.
 
 The Postman collection mirrors this folder: `ai/classifier/classifier.postman_collection.json`
 has a **Regions** subfolder with one ready-to-run request per fixture and an
@@ -48,9 +49,6 @@ fixture is how two copies drift apart.
 | [`../Neighborhood.jpeg`](../Neighborhood.jpeg) | image | A **real** photo — the only honest input for `has faces`, and a realistic sky/vegetation mix |
 | [`../documents/photo_of_letter.png`](../documents/photo_of_letter.png) | image | `source="ocr"` regions: a photographed letter whose text hits map back to OCR line polygons |
 | [`../documents/invoice_native.pdf`](../documents/invoice_native.pdf) | pdf | `source="pdf-text"` regions: native PDF rectangles via `search_for` (literal modes) and word-span reconstruction (regex/fuzzy), with `attrs.pdf_rect` in points |
-
-The `scene_before.png` / `scene_after.png` change-detection pair was removed
-with `/assess/compare`.
 
 ### Why there is no synthetic face fixture
 
@@ -210,7 +208,7 @@ criterion** (`status: "error"`), and the job reports `complete: false`.
 
 ```json
 [{"name": "solar panels", "type": "llm", "options": {"hint": "presence", "boxes": true}},
- {"name": "a parked car", "type": "llm", "options": {"hint": "presence", "boxes": true, "max_attempts": 2}}]
+ {"name": "a parked car", "type": "llm", "options": {"hint": "presence", "boxes": {"max_attempts": 2}}}]
 ```
 
 This is the one fixture row whose numbers are **not** reproducible — it
@@ -221,15 +219,15 @@ depends on the model. What IS invariant, and worth asserting:
 | The `score` and `verdict` are identical to the same request with `boxes: false` | The loop runs after scoring and only adds keys |
 | `localization.attempts` has ≥ 1 entry, each with `valid`, `accepted`, and a `reject` when rejected | Every attempt comes back, which is the point |
 | `localization.calls` = asks + refines + verifies actually made | The cost is visible |
-| `a parked car` never has more than 2 attempts | `options.max_attempts` bounds it (and may never exceed `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`) |
+| `a parked car` never has more than 2 attempts | `options.boxes.max_attempts` bounds it (and may never exceed `CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS`) |
 | An accepted attempt's box is inside the page and under 95% of its area | Validation actually ran |
 | `artifacts.attempts[n].svg` renders THAT attempt's box, even a rejected one | `?attempt=n` is how a bad box gets looked at |
 | With no `attempt`, `?criterion=<slug>` renders the ACCEPTED box only | The filtered and combined views must agree |
 | A criterion the model scores < 7 produces **no** attempts at all | The presence gate |
 
-Add `"score": false` to either criterion to get the geometry with no
-judgement — the presence call still gates the loop, and its score, verdict
-and confidence come back `null`.
+Add `"score": false` to either criterion to leave it out of the overall
+verdict — nothing else changes: the presence call still gates the loop, and
+its score, verdict and confidence are reported as with `score: true`.
 
 For real numbers on your model, run the experiment rather than guessing:
 
@@ -292,7 +290,7 @@ curl -s -X DELETE http://localhost:8005/jobs/$job/artifacts -i | head -1   # 204
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:8005/jobs/$job/artifacts  # 410
 ```
 
-### Locate without judging — `"score": false`
+### Left out of the overall — `"score": false`
 
 ```bash
 curl -s http://localhost:8005/assess \
@@ -302,13 +300,14 @@ curl -s http://localhost:8005/assess \
                  "options":{"match":"fuzzy","fuzzy_threshold":0.8,"ocr":"always"}}]'
 
 curl -s http://localhost:8005/jobs/$job | jq '.result.assessment | {overall_score, per: [.per_criterion_scores[] | {score, regions: (.regions | length)}]}'
-# → overall_score null; each criterion score null, regions present
+# → overall_score null (no criterion counts toward it); each criterion scored, regions present
 ```
 
-A `score: false` criterion that cannot produce geometry is refused at submit
-(an `llm` criterion without `options.boxes`, the whole-page `sharpness` /
-`exposure` measurements, a `cv` name that falls back to the llm), and so is
-any `score: false` criterion on a .txt / .docx.
+`score: false` only leaves a criterion out of the overall weighted score and
+verdict: it is judged and reported in full (score, verdict, confidence,
+regions), so a criterion that produces no geometry (an `llm` criterion
+without `options.boxes`, `sharpness` / `exposure`) or one on a .txt / .docx
+is accepted with it like any other.
 
 ---
 

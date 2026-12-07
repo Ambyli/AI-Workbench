@@ -24,9 +24,9 @@ without it when off:
 
 and that ``analysis.llm_eval`` hands the loop the criterion's own text layer.
 The prompts themselves are pinned in ``test_reference_prompts.py``. Each
-setting is also a per-criterion option (``options.refine``,
-``options.reference.text``, ``options.verify_partial``,
-``options.verify_min_span``) whose service default is the env var named
+setting is also a per-criterion option (``options.boxes.refine``,
+``options.reference.boxes.text``, ``options.boxes.verify_partial``,
+``options.boxes.verify_min_span``) whose service default is the env var named
 above; the options, their precedence and their plumbing are pinned in
 ``test_box_loop_options.py`` — here the loop takes them as keywords.
 
@@ -839,18 +839,18 @@ def test_box_examples_carry_the_text_only_when_asked(monkeypatch):
     guide = references.CriterionGuide("the meter number", "explicit", {}, [_example("r1")])
     spec = SimpleNamespace(max_images_per_prompt=3)
 
-    off = asyncio.run(refs.box_examples(guide, spec, position_check=False))
+    off = asyncio.run(refs.box_examples(guide, spec))
     assert [e.text for e in off.ask + off.crops] == [None, None]
     assert "text" not in off.records[0]
 
-    on = asyncio.run(refs.box_examples(guide, spec, position_check=False, with_text=True))
+    on = asyncio.run(refs.box_examples(guide, spec, with_text=True))
     assert [e.text for e in on.ask + on.crops] == ["Meter #: 4471"] * 2
     assert on.records[0]["text"] == "Meter #: 4471"
     assert on.ask[0].caption().endswith(' The outlined area reads: "Meter #: 4471".')
     assert on.crops[0].caption().endswith(' The text at its centre reads: "Meter #: 4471".')
 
     monkeypatch.setattr(references, "REFERENCE_BOX_TEXT", True)          # the default
-    assert asyncio.run(refs.box_examples(guide, spec, position_check=False)).records[0][
+    assert asyncio.run(refs.box_examples(guide, spec)).records[0][
         "text"] == "Meter #: 4471"
 
 
@@ -864,7 +864,7 @@ def _analyze_marks(monkeypatch, criterion, *, answers):
     refine pass ON in marks mode, the model scripted. Marks is the SERVICE
     default here (``CLASSIFIER_LLM_BBOX_REFINE_MODE``, patched where the
     service resolves it, ``api.criterion_options``); a criterion's own
-    ``options.refine`` is test_box_loop_options.py's."""
+    ``options.boxes.refine`` is test_box_loop_options.py's."""
     import analysis
     from api import criterion_options
 

@@ -114,6 +114,26 @@ reference_calls_total = Counter(
     #              a box call is `failed` when it returned no usable answer
     ["kind", "outcome"],  # outcome: ok | failed
 )
+# Adaptive criteria (options.mode "adaptive", analysis/llm_eval.py): one per
+# unit whose fast readout escalated to the escalation model's reasoned call
+# (CLASSIFIER_ESCALATION_MODEL). The escalation rate is this over the fast
+# readouts of adaptive units (classifier_llm_call_seconds_count{kind="fast"}
+# counts every readout).
+escalations_total = Counter(
+    "classifier_escalations_total",
+    "Adaptive criteria escalated from the fast readout to the escalation model's "
+    "reasoned call, by escalation model (registry id), why and outcome",
+    # model   — the escalation model's registry id
+    # why     — confidence (the readout's confidence under the threshold) |
+    #           incomplete (its coverage under fast.min_coverage, or no
+    #           logprobs — a hits digit readout that runs past one digit
+    #           included) | cap (the probability cap — unseen labels, or a
+    #           hits count's unresolved digit branches)
+    # outcome — ok (the reasoned answer is the result) | failed (the call
+    #           failed: a complete readout's answer stands; after an
+    #           incomplete / capped readout the unit errors)
+    ["model", "why", "outcome"],
+)
 # Model usage records (llm/usage.py): a row that could not be written. The
 # model call it describes is unaffected — accounting never fails a call — so
 # this counter is the only sign that GET /jobs/{id}/usage is missing calls.
@@ -124,10 +144,15 @@ llm_usage_write_errors = Counter(
 )
 llm_bbox_attempts = Counter(
     "classifier_llm_bbox_attempts_total",
-    "LLM enforcement-loop attempts by outcome",
-    # accepted         — the box validated AND the crop confirmed it
-    # rejected_invalid — the numbers were not a usable box
-    # rejected_verify  — the box was usable but the crop did not show it
-    # exhausted        — counted once per criterion that ran out of attempts
-    ["outcome"],
+    "LLM enforcement-loop attempts by outcome and box mode",
+    # outcome:
+    #   accepted         — the box validated AND the crop confirmed it
+    #   rejected_invalid — the numbers were not a usable box
+    #   rejected_verify  — the box was usable but the crop did not show it (or
+    #                      could not be read — a fast verify readout refused)
+    #   exhausted        — counted once per criterion that ran out of attempts
+    # mode: reasoned | fast — the box mode the attempt ran under
+    #   (config.BOX_MODES; a criterion's options.boxes.mode, unset = reasoned).
+    #   A Prometheus label, separate from the request field.
+    ["outcome", "mode"],
 )

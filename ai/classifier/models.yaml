@@ -10,8 +10,24 @@
 # Precedence: a criterion's options.model, then the request's model, then
 # `default` below. Nothing ever picks an external model on its own: the
 # default is local, and an external entry is only used when a request names
-# it. An external entry sends document pages and text to that provider —
-# GET /models reports each entry's host so a caller can see where data goes.
+# it — except the operator-designated escalation model, for a criterion that
+# asked for options.mode "adaptive". An external entry sends document pages
+# and text to that provider — GET /models reports each entry's host so a
+# caller can see where data goes.
+#
+# The escalation model: the env var CLASSIFIER_ESCALATION_MODEL (not this
+# file) names ONE entry below that an "adaptive" criterion escalates to — the
+# reasoned scoring call that answers when the criterion's fast readout is
+# unsure (its confidence under fast.escalate_below) or could not be read.
+# Unset or empty = `default`. It MAY be an external entry (an https URL with
+# api_key_env — Claude, say): the operator designates it, and GET /models
+# reports it as `escalation: {id, host, authenticated, available}` so a
+# caller sees where adaptive may send pages. An id that is not an entry here
+# stops the container at startup (decided on the file and the env alone —
+# nothing is resolved or contacted at load); an entry whose key is unset
+# loads with a startup WARNING, and "adaptive" is then a 400 at submit. It is
+# the entry itself, so it shares that entry's max_concurrent slots. A change
+# needs `make up classifier` (an env change), not a restart.
 #
 # Editing this file on the box takes effect with `docker restart classifier`
 # (it is bind-mounted read-only; the classifier is recreate-class, so compose
@@ -39,8 +55,10 @@
 #                          it scores from the page's text layer alone, and
 #                          boxes, references and visual cv fallbacks are
 #                          refused at submit
-#   max_images_per_prompt  images one request may carry; must match the
-#                          server's --limit-mm-per-prompt. 3 = contrastive
+#   max_images_per_prompt  images one request may carry; must not exceed the
+#                          server's limit (entry <= server): vLLM's
+#                          --limit-mm-per-prompt, whose default when the flag
+#                          is unset is 999 images, not one. 3 = contrastive
 #                          references (PASS + FAIL example + candidate), 2 =
 #                          one example per call, 1 = no references. 0 (and
 #                          only 0) for a text-only model
@@ -141,6 +159,189 @@
 #                          agreement); points are non-decreasing, x in [0, 1],
 #                          y in [0, 100]. Re-fit after a model, prompt or
 #                          reasoning change
+#   fast                   OPTIONAL — this entry can answer an llm criterion
+#                          with options.mode "fast": reasoning OFF, the
+#                          answer read from the generated tokens'
+#                          probabilities instead of from what the model wrote
+#                          — prefill plus a token or a few, no reason written
+#                          — and the readout of options.mode "adaptive". By
+#                          options.answer type: a RATING (the default) is one
+#                          digit 0-9, score = digit + 1 (common.logprobs
+#                          .option_distribution); a LABEL is one letter per
+#                          label (digits 0-9 when a label is itself a
+#                          letter), and above the entry's label_cap (=
+#                          min(len(alphabet), top_logprobs - 1)) a number
+#                          code (10-99 up to 90 labels, 100-999 up to 900)
+#                          over 2-3 tokens, read digit by digit
+#                          (common.logprobs.code_distribution) — a yesno or
+#                          choice with options.answer.debias reads it twice,
+#                          the labels as listed and reversed (label
+#                          fast_reversed/<name>), and answers from the mean
+#                          of the two, each calibrated first; a HITS count
+#                          is one digit 0-9 ("9 or more" = 9) when every
+#                          count the criterion needs is under 9 and the entry
+#                          has no `prefill`, else — only on an entry WITH
+#                          `prefill` (below), which always takes it — the
+#                          number written out, its unwritten digit branches
+#                          resolved by short prefilled continuation readouts
+#                          (common.logprobs.number_step / NumberTree; call
+#                          kind `resolve`). A hits need over 9 on an entry
+#                          without `prefill` is a 400 at submit.
+#                          No block = mode "fast" / "adaptive" on this entry,
+#                          and options.boxes.mode "fast" (the box loop with
+#                          its reasoning off — on a vision entry only), are a
+#                          400 that names the entries that have one.
+#                          Only for a model whose reasoning can be turned OFF
+#                          (Muse Glimmer's lowest level is `low`, so it has
+#                          none; it can still be the escalation model). The
+#                          response is read at confidence.logprobs
+#                          .entries_path / top_key (where this provider keeps
+#                          the entries). Fields:
+#     chat_template_kwargs merged LAST into a fast body's chat_template_kwargs,
+#                          after the entry's own extra_body ones with the
+#                          entry's `reasoning` key DROPPED: the switch that
+#                          turns reasoning off. The qwen family:
+#                          {enable_thinking: false} — NOT reasoning_effort:
+#                          none, with which vLLM's qwen3 parser files the
+#                          answer under reasoning_content and content comes
+#                          back null (measured 2026-11-12)
+#     extra_body           merged into a fast body after the entry's
+#                          extra_body. Default {temperature: 0}: greedy, so a
+#                          written answer is the most probable path (the
+#                          logprobs read are the raw ones, before
+#                          temperature). May not set model, messages, the
+#                          token field, response_format, chat_template_kwargs
+#                          (the field above), stream, n, logprobs or
+#                          top_logprobs. A fast body never carries
+#                          response_format, the sampling n or the confidence
+#                          request keys, and its token field is 1 (a number
+#                          code's digits + 1; a hits number readout's digits
+#                          + 2, a one-digit hits readout 2)
+#     top_logprobs         alternatives asked for at the answer position
+#                          (default 20, at least 11 so all ten digits fit).
+#                          NEVER above the server's own ceiling: vLLM's
+#                          --max-logprobs (default 20; -1 = no cap) answers a
+#                          request over it with a 400, which the classifier
+#                          reports as "the server refused top_logprobs K".
+#                          To raise it: raise the server's --max-logprobs
+#                          first (ai/vllm/docker-compose.vllm.yml, then `make
+#                          up vllm <service>`), then this value, then `docker
+#                          restart classifier`. More alternatives make the
+#                          probability cap (below) fire less
+#     min_coverage         the share of the answer position's probability
+#                          that must fall on the labels (default 0.5); below
+#                          it the readout is incomplete: in mode "fast" the
+#                          unit fails naming mode "reasoned"; mode "adaptive"
+#                          escalates it
+#     max_unseen_mass      the probability cap (default 0.02; above 0, at most
+#                          1): what labels missing from the top_logprobs list
+#                          hold is ESTIMATED as (labels missing) x (the
+#                          smallest listed probability), at most 1 - coverage
+#                          — one spelling per label, so a heuristic, not a
+#                          guarantee (a label also matches as " 3", "[3", …);
+#                          at or above this the readout is refused, naming
+#                          top_logprobs and --max-logprobs (mode "fast": the
+#                          unit fails; mode "adaptive" escalates it). A
+#                          confident answer whose other labels simply fell
+#                          off the list stays far below it
+#     strip_markers        strings removed from the caller text a fast prompt
+#                          carries (the criterion name, the text layer):
+#                          chat-template markers that would turn reasoning
+#                          back on (ai/jinja/qwen_fixed_chat_template.jinja
+#                          reads <|think_on|>, <|think_low|>, … in any user
+#                          or system text). Default []
+#     alphabet             the readout letters a label answer's labels are
+#                          listed with (default A-Z then a-z, 52; each must
+#                          be ONE token on the model — probed 2026-11-13 on
+#                          both qwen entries). At least 2 characters, each
+#                          once, no digit, whitespace or [ ] ( ) . : (an
+#                          invalid one stops the container). label_cap =
+#                          min(len(alphabet), top_logprobs - 1); above it a
+#                          label answer reads number codes. A label that IS
+#                          a readout letter (energy ratings A-G) makes that
+#                          criterion read digits 0-9 instead (at most 10
+#                          labels). Set it per entry only when a model splits
+#                          a letter or puts mass on a letter's other-case
+#                          twin (e.g. the 26 capitals: label_cap 26)
+#     calibration          {} (default: the raw readout is reported) | keyed
+#                          by options.answer type, then a label's kind:
+#                          {rating, hits, label: {yesno, choice, levels}},
+#                          plus `verify`, each optional, each {temperature,
+#                          n, fitted_on, ground_truth} (label.yesno adds
+#                          `bias`) — p ∝ exp(logprob / temperature) before
+#                          the verdict is read (yesno: Platt, sigmoid(logit(p)
+#                          / temperature + bias); never applied to a label
+#                          number-code readout or a hits number readout —
+#                          only to one-token readouts; a debiased label
+#                          answer's two readouts each). Fitted and printed
+#                          by bin/confidence_calibration.py --mode fast: the
+#                          rating's (a log-loss temperature on labelled
+#                          pages), with --answer yesno label.yesno (Platt on
+#                          presence pairs) and with --answer choice
+#                          label.choice; hits and levels are not fitted (they
+#                          are applied here when set). `verify` is the BOX
+#                          loop's fast verify readout (options.boxes.mode
+#                          fast), not an answer type — no escalate_below: its
+#                          temperature scales the ten digits before the band
+#                          rule reads P(score >= the verify line,
+#                          CLASSIFIER_LLM_BBOX_VERIFY_PASS);
+#                          bin/grounding_experiment.py --fit-verify
+#                          fits it from the box-mode gate's fast-side files,
+#                          and the gate's fast arms are re-run before it
+#                          stays. A value answer has no leaf yet (its fast
+#                          confidence is the raw probability of the whole
+#                          written answer; `value` here is refused). Re-fit
+#                          after a model, prompt or template change
+#     escalate_below       the same nesting plus `value` ({rating, hits,
+#                          label: {yesno, choice, levels}, value} — a value
+#                          answer's written readout), each 0-100: an options.mode
+#                          "adaptive" criterion on this entry escalates to
+#                          the escalation model (above) when the readout's
+#                          confidence — after `calibration`, for its own
+#                          type and kind — is under it (a criterion's
+#                          options.escalate_below wins). One left out is 80
+#                          (the default; GET /models shows every value in
+#                          force). A fitted `rating` threshold holds for the
+#                          DEFAULT bands only (PASS 7, MARGINAL 4): an
+#                          adaptive rating with its own options.answer pass
+#                          block must send options.escalate_below (a 400
+#                          otherwise). Set it from
+#                          bin/confidence_calibration.py --mode fast's
+#                          escalation curve (escalation rate vs accuracy vs
+#                          model-seconds per threshold; --answer yesno /
+#                          choice for label.<kind>), which prints it beside
+#                          the calibration; refit both together
+#     prefill              absent (default) | {extra_body, min_mass,
+#                          max_calls, end_tokens} — this entry's server
+#                          continues a prefilled final assistant message, so
+#                          a fast hits readout writes the number out and
+#                          resolves the digit branches it did not write by
+#                          continuation readouts (the same prompt plus
+#                          {role: assistant, content: <the branch's exact
+#                          text>}; label resolve/<name>#k, call kind
+#                          `resolve`, largest open mass first, never
+#                          retried). Absent = no number path on this entry.
+#                          Set it ONLY after the ZT-603 box probe passed for
+#                          the entry (the server continues the prefix, its
+#                          logprobs agree with the first readout's, the
+#                          number is written bare and its end is visible).
+#                          `prefill: {}` takes every default:
+#       extra_body         merged into a continuation body after the fast
+#                          extra_body. Default {continue_final_message:
+#                          true, add_generation_prompt: false} (vLLM and
+#                          llama.cpp both take them); it may set nothing
+#                          else a fast body reserves
+#       min_mass           an open digit branch under this path probability
+#                          is not followed — it stays unresolved, toward the
+#                          probability cap (default 0.005; above 0 and under
+#                          max_unseen_mass)
+#       max_calls          the most continuation readouts one unit may post
+#                          (default 8, at least 1)
+#       end_tokens         token texts that END a written number besides an
+#                          empty / whitespace-only token — the server's
+#                          end-of-answer entry as its logprobs show it
+#                          (default ["<|im_end|>", "<|endoftext|>"]); a
+#                          text not listed is outside coverage, never an end
 
 default: muse-glimmer
 
@@ -181,14 +382,29 @@ models:
     max_concurrent: 6
     # ~15k tokens: a long contract cannot crowd out the image or the answer.
     text_char_budget: 60000
-    # Probed 2026-10-22 (vLLM 0.29, spec decode, reasoning parser): logprobs
-    # come back, `10` is ONE token, the stream includes the reasoning. Shadow:
-    # the headline stays the stated number until a calibration is fitted.
-    # number_tokens is pinned to what /tokenize showed: under `auto`, when `10`
-    # is not among a position's top tokens a `1` alternative cannot be told
-    # from the start of `10` and is reported unresolved (a lower bound); pinned,
-    # it is score 1 exactly.
-    confidence: {method: logprobs, logprobs: {number_tokens: single}}
+    # Measured on the ZT-603 evaluation set (run 1, 2026-11-16, 427 scored
+    # pairs): muse reasons before it scores, so its score token is near-certain
+    # on every answer (mean 0.9995) and the logprob signals carry nothing
+    # (AUROC 0.50) while costing ~400 KB per response. Its STATED confidence
+    # tracks correctness (AUROC 0.88), so it is the signal: method stated, and
+    # the headline is that number through an isotonic fit (ZT-603 phase 5:
+    # tune 287 scored pairs; holdout 140 Brier 0.057 -> 0.050, ECE 0.080 ->
+    # 0.073; human labels Brier 0.048 -> 0.033). Re-fit after a model, prompt
+    # or reasoning change.
+    confidence:
+      method: stated
+      headline: calibrated
+      calibration:
+        signal: stated
+        points: [[0.35, 0.0], [0.45, 0.0], [0.55, 0.0], [0.61, 25.0], [0.65, 50.0],
+                 [0.7075, 50.0], [0.8239, 80.5556], [0.9422, 91.7431], [0.9794, 97.9592],
+                 [0.99, 100.0]]
+        n: 287
+        fitted_on: "2026-11-30"
+        ground_truth: mixed
+    # No `fast` block: its template's lowest reasoning level is `low` — the
+    # reasoning cannot be turned off, so options.mode "fast" (and the box
+    # loop's options.boxes.mode "fast") is a 400 here.
 
   qwen2.5-vl:
     description: >-
@@ -200,8 +416,9 @@ models:
     served_name: Qwen/Qwen2.5-VL-7B-Instruct
     api_key_env: null
     vision: true
-    # vLLM's default of one image per prompt (the service sets no
-    # --limit-mm-per-prompt).
+    # One image per prompt by choice: the 8192-token context has no room for a
+    # second page. The service sets no --limit-mm-per-prompt, so vLLM's own
+    # limit is its default of 999 — the rule is entry <= server.
     max_images_per_prompt: 1
     reasoning: {style: none}
     extra_body: {}
@@ -255,20 +472,38 @@ models:
     # classifier_llm_call_seconds{kind="score",model="qwen3.5-4b"} p50 grows
     # by more than ~10% with it on, set it back to {method: stated}.
     confidence: {method: logprobs}
+    # Probed 2026-11-12 (llama.cpp): with thinking off and one token the
+    # readout answers in ~0.2 s after a ~2 s first call; digits and letters are
+    # single tokens; a yes / no split A 0.86 + [A 0.12 (the matcher sums the
+    # bracket variant). top_logprobs 20 = what was probed (llama.cpp's
+    # n_probs); thinking is already off in extra_body, said again here so the
+    # fast body never depends on it. label_cap = min(52, 20 - 1) = 19: a
+    # label answer with 20+ labels reads number codes (probed 2026-11-13:
+    # 60 and 120 labels written cleanly; the 52 letters are one token each,
+    # but 0.025 sits on a letter's other-case twin — moot at a cap of 19).
+    fast:
+      chat_template_kwargs: {enable_thinking: false}
+      top_logprobs: 20
 
   qwen3.8-solo:
     description: >-
       Qwen3.8-27B (AWQ INT4) on vLLM, one GPU (the qwen3.8-solo service in
-      ai/vllm) — order 1 of LiteLLM's local-general / -code / -private
-      chains and order 2 of local-reasoning. Text only, low reasoning. A
-      benchmark candidate for route-policy's llm_classifier, not a document
-      model: every call takes one of the 3 sequences chat runs on.
+      ai/vllm) — a vision document model AND a chat model: order 1 of
+      LiteLLM's local-general / -code / -private chains and order 2 of
+      local-reasoning, so chat shares its 3 sequences. Vision, 3 images per
+      prompt (boxes, references, contrastive references), low reasoning.
+      Fast-capable: options.mode "fast" turns reasoning off and reads a
+      one-token answer (~0.2-0.6 s per criterion).
     url: http://qwen3.8-solo:8000/v1/chat/completions
     served_name: qwen3.8-solo
     api_key_env: null
-    # LiteLLM declares no vision for it; the classifier sends it text only.
-    vision: false
-    max_images_per_prompt: 0
+    # Probed 2026-11-12: Qwen3_5ForConditionalGeneration with an unquantised
+    # vision tower; an image (and three in one request) is accepted. LiteLLM
+    # still declares no vision for its chat chains — that is LiteLLM's.
+    vision: true
+    # Three accepted (0a). The service sets no --limit-mm-per-prompt, so
+    # vLLM's limit is its default of 999 — the rule is entry <= server.
+    max_images_per_prompt: 3
     # The shared fixed template (ai/jinja/qwen_fixed_chat_template.jinja)
     # reads reasoning_effort: none | minimal | low | medium | high | xhigh …
     # (unset = medium, what the chains send; local-code sends high). `low`
@@ -283,14 +518,99 @@ models:
     # Reasoning counts against score first, as on muse-glimmer at `low`.
     max_tokens: {score: 8192, box: 1024, select: 2048, describe: 1024}
     timeout_s: 240
-    # --max-num-seqs 3, and all three are chat's (order 1 of three chains).
-    # One here: a classifier call that queues makes vllm:num_requests_waiting
-    # positive, and the LiteLLM overflow hook then spills chat off this
-    # model — to muse-glimmer, and on to Claude.
-    max_concurrent: 1
+    # = --max-num-seqs 3: the classifier may take all three (decision
+    # 2026-11-12 — overflow is not a concern here). Chat shares them: while
+    # the classifier holds all three, a chat turn queues
+    # (vllm:num_requests_waiting > 0) and the LiteLLM overflow hook spills it
+    # to the chain's next order. A fast readout holds its slot for ~0.2-0.6 s.
+    max_concurrent: 3
     # ~15k tokens + the 8192 answer, far inside --max-model-len 131072.
     text_char_budget: 60000
     # Probed 2026-10-22: logprobs come back, digits split (`1`,`0`), and the
     # stream includes the reasoning tokens — the score is read from the
     # answer part only.
     confidence: {method: logprobs}
+    # Probed 2026-11-12 (phase 0a): with enable_thinking false and one token
+    # the answer lands in `content` (0.16 s on a synthetic page; ~0.3-0.6 s
+    # expected on a ~2k-token page), every digit and capital letter is one
+    # token, and `[B`-style variants carry 0.5-12% (summed by the matcher).
+    fast:
+      # Not reasoning_effort: none — vLLM's qwen3 parser then files the one
+      # token under reasoning_content and content is null. The entry's
+      # reasoning_effort (above) is dropped from a fast body.
+      chat_template_kwargs: {enable_thinking: false}
+      # = qwen3.8-solo's --max-logprobs 64 (ai/vllm/docker-compose.vllm.yml);
+      # never above it. Raise both together (the server first). label_cap =
+      # min(52, 64 - 1) = 52 (the 52 letters are one token each, 0.0028 on a
+      # letter's other-case twin — probed 2026-11-13); 53+ labels read codes.
+      top_logprobs: 64
+      # The shared template (ai/jinja/qwen_fixed_chat_template.jinja) turns
+      # thinking back ON when a user or system text contains any of these,
+      # whatever enable_thinking says; <|think_off|> only turns it off.
+      strip_markers:
+        - "<|think_on|>"
+        - "<|think_minimal|>"
+        - "<|think_low|>"
+        - "<|think_medium|>"
+        - "<|think_high|>"
+        - "<|think_xhigh|>"
+        - "<|think_max|>"
+        - "<|think_extreme|>"
+        - "<|think_ultracode|>"
+      # Fitted 2026-11-16 by bin/confidence_calibration.py --mode fast on the
+      # ZT-603 evaluation set (tune 287 scored pairs; muse-glimmer as the
+      # escalation model). The raw readout is overconfident (mean 0.92 at
+      # 0.885 accuracy); T 1.834 cut holdout ECE 0.064 -> 0.049. 50 is the
+      # cheapest threshold within 1 point of muse's accuracy on tune, and
+      # held on the 140-pair holdout (adaptive 88.6% vs muse 89.3%, floor
+      # 88.3%, 9.3% escalated, 1.75 vs 4.53 model-seconds a page). Re-fit
+      # after a model, prompt or template change.
+      # verify: the box loop's fast verify readout (options.boxes.mode fast),
+      # fitted 2026-11-30 by bin/grounding_experiment.py --fit-verify on the
+      # ZT-527 first set's loop-only fast attempts (563), checked on the
+      # holdout's (306): log loss 0.774 -> 0.413, ECE 0.156 -> 0.116, Brier
+      # 0.154 -> 0.125, every holdout accept / reject unchanged (so no re-gate:
+      # the user's call, 2026-11-30). The raw readout is overconfident.
+      # label.yesno: a yes / no label answer's readout, Platt-fitted 2026-11-30
+      # by bin/confidence_calibration.py --mode fast --answer yesno on the
+      # evaluation set's presence pairs (tune 271 labelled: ECE 0.043 -> 0.019,
+      # Brier 0.103 -> 0.083; holdout 129: accuracy 83.0% -> 86.8%, Brier
+      # 0.130 -> 0.099). The positive bias corrects the raw readout's lean to
+      # "no": it favours the SECOND-listed label (lean -0.087; the answer flips
+      # on 13% of pairs when the labels are reversed — options.answer.debias).
+      # escalate_below 80: tune's suggestion (50) missed the holdout check by 5
+      # points (muse 93.0% there); at 80 adaptive reached 90.8% on tune (muse
+      # 88.6%) and 91.5% on holdout, escalating 17-19% (the user's call).
+      # label.choice: a choice label answer's readout, temperature-fitted
+      # 2026-12-01 by bin/confidence_calibration.py --mode fast --answer choice
+      # on the evaluation set's pages (a doc-type question of 8 labels and an
+      # install-photo question of 9; truth = the upload slot, every page where a
+      # readout or muse disagreed reviewed by hand — slot_review). Tune 205:
+      # ECE 0.077 -> 0.029, Brier 0.076 -> 0.069; holdout 116: ECE 0.070 ->
+      # 0.052, Brier 0.094 -> 0.087, accuracy 84.5% (muse 87.9%). The raw
+      # readout is mildly overconfident and favours the FIRST-listed label
+      # (lean 0.19; the answer flips on 8% of pages when the labels are reversed).
+      # escalate_below 75: tune's suggestion (50) missed the holdout check by 2.5
+      # points; 75 is the lowest line within 1 point of muse on both splits
+      # (tune 90.7% vs muse 90.2%, holdout 87.1% vs 87.9%), escalating 15-23%
+      # (the user's call).
+      calibration:
+        rating: {temperature: 1.834, n: 287, fitted_on: "2026-11-16", ground_truth: mixed}
+        verify: {temperature: 3.3636, n: 563, fitted_on: "2026-11-30", ground_truth: zt527}
+        label:
+          yesno: {temperature: 1.2798, bias: 1.1695, n: 271, fitted_on: "2026-11-30", ground_truth: mixed}
+          choice: {temperature: 1.3543, n: 205, fitted_on: "2026-12-01", ground_truth: slot_review}
+      escalate_below: {rating: 50, label: {yesno: 80, choice: 75}}
+      # The number path (a fast hits count written out, every digit branch the
+      # model did not write resolved by a prefilled continuation readout).
+      # Probed on the box 2026-11-17 (zt603_3b_probe.sh, synthetic dot pages):
+      # vLLM v0.27.1 continues the prefill (content = the continuation), its
+      # logprobs match the first readout (max |dp| 0.016, KL 0.0015), numbers
+      # are bare and end on <|im_end|> (a default end token), and the whole
+      # tree settled under max_unseen_mass on 12 / 27 / 104 dots in 0 / 4 / 4
+      # continuations of ~0.27 s each. The defaults hold (min_mass 0.005,
+      # max_calls 8). With it, every fast hits count here takes the number
+      # path: the one-digit prompt read a 12-dot page as `1` (p 0.81). The
+      # CPU-bound qwen3.5-4b failed the probe (llama.cpp echoes the prefill; a
+      # 27-dot page stayed capped after 5 calls) and has none.
+      prefill: {}

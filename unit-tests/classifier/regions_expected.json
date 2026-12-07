@@ -11,7 +11,7 @@
       "ai/classifier/API.md"
     ],
     "adding_a_case": "Add the Postman item, then an entry here. See unit-tests/classifier/REGIONS_REPORT.md.",
-    "status": "A criterion that is not evaluated has `status: \"skipped\"` and a null verdict (it used to be `verdict: \"SKIPPED\"`), so skipped rows assert the status instead. A `score: false` criterion has a null verdict by design.",
+    "status": "A criterion that is not evaluated has `status: \"skipped\"` and a null verdict, so skipped rows assert the status instead. A `score: false` criterion has a null verdict by design.",
     "local_mode": "Under --local, `llm` and `detector` criteria are dropped; a criterion that still reaches the model (a cv name with no OpenCV detector falls back to the llm) comes back status: error, and its checks and the overall verdict are recorded as skipped.",
     "per_item": "A request may carry several documents, and every page is one item. \"item_verdicts\" asserts the criterion's per-unit answers in order (one per item — one per document for a text criterion with options.scope \"document\"): a verdict, or \"skipped\" / \"error\" for a unit that did not answer; null asserts nothing. \"region_pages\" is the sorted set of items its regions landed on. The criterion's own \"verdict\" is the AGGREGATED answer."
   },
@@ -340,7 +340,7 @@
       }
     }
   },
-  "text_blocks.png — locate without judging (score: false)": {
+  "text_blocks.png — left out of the overall (score: false)": {
     "criteria": {
       "has text": {
         "verdict": null,
@@ -536,7 +536,7 @@
       }
     }
   },
-  "photo_of_letter.png — locate without judging, mixed types": {
+  "photo_of_letter.png — left out of the overall, mixed types": {
     "criteria": {
       "Notice to Owner": {
         "verdict": null,

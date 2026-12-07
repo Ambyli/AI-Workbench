@@ -17,8 +17,10 @@ over the model, the spec or the tools.
 * :func:`from_output_spec` -- route-policy's ``OutputSpec``: one evaluator
   type's vote ``detail``. :func:`from_result_spec` -- the classifier's
   ``ResultSpec`` (a criterion type's ``detail``). Both read ``fields``:
-  ``kind`` -> JSON type, ``nullable`` -> ``"null"`` allowed, ``when`` None ->
-  required, ``description`` kept. Closed objects.
+  ``kind`` -> JSON type (``string_or_number`` -> either of the two),
+  ``nullable`` -> ``"null"`` allowed, ``when`` None ->
+  required, ``description`` kept, an optional ``ref`` -> a ``$ref`` to a
+  ``$defs`` entry the caller generates (:func:`field_schema`). Closed objects.
 * :func:`from_detector_spec` -- the classifier's ``DetectorSpec``: a
   detector's ``measurements`` object.
 * :func:`by_discriminator` -- one schema per value of a field (each vote's
@@ -40,7 +42,8 @@ from .schemas import is_object_schema, transform
 
 GENERATED_PREFIX = "generated from "
 
-# A FieldSpec's kind -> its JSON Schema type.
+# A FieldSpec's kind -> its JSON Schema type (a list where the value may be either of two: a
+# value read as a string or as a number, by a sibling's choice the declaration cannot state).
 KIND_TYPES = {
     "string": "string",
     "number": "number",
@@ -48,6 +51,7 @@ KIND_TYPES = {
     "boolean": "boolean",
     "array": "array",
     "object": "object",
+    "string_or_number": ["string", "number"],
 }
 
 
@@ -86,19 +90,36 @@ def from_pydantic(model: Any, *, mode: str = "validation", source: Optional[str]
 
 
 def field_schema(spec: Any) -> Dict[str, Any]:
-    """One declared field (``kind``, ``description``, optional ``nullable``
-    and ``when``) as a schema."""
+    """One declared field (``kind``, ``description``, optional ``nullable``,
+    ``when`` and ``ref``) as a schema.
+
+    ``ref`` names a definition the caller generates beside it (a nested
+    object declared field by field): the field is then ``{"$ref":
+    "#/$defs/<ref>"}`` -- ``{"anyOf": [<that>, {"type": "null"}]}`` when
+    nullable -- instead of an open object; the caller puts ``<ref>`` in the
+    same document's ``$defs``. A spec without the attribute (route-policy's
+    ``FieldSpec``) has none."""
     kind = getattr(spec, "kind", None)
     if kind not in KIND_TYPES:
         raise ValueError(f"unknown kind {kind!r}; expected one of {sorted(KIND_TYPES)}")
-    json_type: Any = KIND_TYPES[kind]
-    if getattr(spec, "nullable", False):
-        json_type = [json_type, "null"]
-    out: Dict[str, Any] = {"type": json_type}
+    nullable = bool(getattr(spec, "nullable", False))
     description = str(getattr(spec, "description", "") or "")
     when = getattr(spec, "when", None)
     if when:
         description = f"{description} (present only when {when})" if description else f"present only when {when}"
+    ref = getattr(spec, "ref", None)
+    if ref:
+        target = {"$ref": f"#/$defs/{ref}"}
+        out: Dict[str, Any] = {"anyOf": [target, {"type": "null"}]} if nullable else dict(target)
+        if description:
+            out["description"] = description
+        return out
+    json_type: Any = KIND_TYPES[kind]
+    if nullable:
+        json_type = [*json_type, "null"] if isinstance(json_type, list) else [json_type, "null"]
+    elif isinstance(json_type, list):
+        json_type = list(json_type)
+    out = {"type": json_type}
     if description:
         out["description"] = description
     if kind == "object":
@@ -156,6 +177,29 @@ def by_discriminator(discriminator: str, target: str, cases: Mapping[str, str], 
     out["allOf"] = [
         {"if": {"properties": {discriminator: {"const": value}}, "required": [discriminator]},
          "then": {"properties": {target: {"$ref": ref}}}}
+        for value, ref in cases.items()
+    ]
+    return out
+
+
+def union_on(key: str, cases: Mapping[str, str], *, source: str,
+             description: Optional[str] = None) -> Dict[str, Any]:
+    """A SELF-discriminated union, for a generated ``$defs`` entry: an object whose own
+    ``key`` must be one of ``cases``' keys and which, for each value, must match the schema
+    ``cases[value]`` references (a ``$ref`` string) — one ``if`` / ``then`` per value, so a
+    validator checks each instance against its own case. Unlike :func:`by_discriminator`
+    (a sibling property picks another property's schema), the case schema applies to the
+    whole object, ``key`` included. Each case closes the object, so the union itself states
+    ``additionalProperties: true`` (stated, as a closed service's every object must be)."""
+    out: Dict[str, Any] = {"$comment": generated_comment(source)}
+    if description:
+        out["description"] = description
+    out["type"] = "object"
+    out["additionalProperties"] = True
+    out["required"] = [key]
+    out["properties"] = {key: {"enum": list(cases)}}
+    out["allOf"] = [
+        {"if": {"properties": {key: {"const": value}}, "required": [key]}, "then": {"$ref": ref}}
         for value, ref in cases.items()
     ]
     return out

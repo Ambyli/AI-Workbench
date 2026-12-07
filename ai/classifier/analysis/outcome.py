@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from common.vision import Region
+from units import Unit
 
 
 class EvaluationError(RuntimeError):
@@ -44,7 +45,9 @@ class Outcome:
         method:       The path that actually answered — "cv", "text", "llm",
                       "detector" — which for a ``cv`` criterion with no
                       OpenCV detector is its fallback's. None when skipped.
-        score / verdict / confidence: The judgement; None when not scored.
+        score / verdict / confidence: The judgement; None when not scored. A
+                      score is a number: a mean's is unrounded (stored on its
+                      verdict's side of each line).
         reason:       One human sentence (or two).
         detail:       Structured diagnostics (match counts, the measurement,
                       what text the model was sent).
@@ -58,11 +61,17 @@ class Outcome:
         complete:     False on an AGGREGATE (``analysis.aggregate``) when any
                       unit under it errored — the answer then ignores part of
                       what was asked. Always True on a single unit.
+        unit:         The exact unit this outcome was judged from (``units.Unit``:
+                      the point and its own distribution — ZT-603 phase 3b), and
+                      at an aggregate the level's result (its rule's); in memory only,
+                      never serialized (the result reports it as
+                      ``detail.unit``). Every evaluator sets it on an ``ok``
+                      outcome (``analysis.scheduler`` refuses one without).
     """
 
     status: str = "ok"
     method: Optional[str] = None
-    score: Optional[int] = None
+    score: Optional[float] = None
     verdict: Optional[str] = None
     confidence: Optional[int] = None
     reason: Optional[str] = None
@@ -72,6 +81,7 @@ class Outcome:
     text_layer: Optional[dict] = None
     error: Optional[str] = None
     complete: bool = True
+    unit: Optional[Unit] = None
 
 
 def skipped(reason: str, method: Optional[str] = None) -> Outcome:

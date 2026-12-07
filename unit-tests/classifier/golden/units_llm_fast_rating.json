@@ -1,0 +1,1183 @@
+{
+ "assessment": {
+  "overall_score": 6,
+  "overall_verdict": "MARGINAL",
+  "complete": true,
+  "weighted_score_breakdown": {
+   "formula": "sum(score * weight) / total_weight",
+   "total_weight": 3.0,
+   "weighted_sum": 17.0,
+   "unrounded_average": 5.6667,
+   "final_score": 6,
+   "partial": false,
+   "excluded": {},
+   "per_criterion": {
+    "has a meter": {
+     "score": 8,
+     "weight": 1.0,
+     "contribution": 8.0
+    },
+    "is legible": {
+     "score": 3,
+     "weight": 1.0,
+     "contribution": 3.0
+    },
+    "mean quality": {
+     "score": 6,
+     "weight": 1.0,
+     "contribution": 6.0
+    }
+   }
+  },
+  "per_criterion_scores": {
+   "has a meter": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 8,
+    "verdict": "PASS",
+    "confidence": 90,
+    "reason": "all of 2 document(s) → document 0: any of 2 item(s) → item 0: Fast readout (no reasoning): PASS 0.90, MARGINAL 0.10, FAIL 0.00.",
+    "detail": {
+     "metric": "score",
+     "value": 8,
+     "hint": "presence",
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 86,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "confidence": {
+      "method": "readout",
+      "source": "readout",
+      "headline": "readout",
+      "stated": null,
+      "stated_defaulted": false,
+      "calibrated": null,
+      "verdict_probability": 0.9,
+      "band": {
+       "PASS": 0.9,
+       "MARGINAL": 0.1,
+       "FAIL": 0.0
+      },
+      "distribution": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.0,
+       "4": 0.0,
+       "5": 0.0,
+       "6": 0.1,
+       "7": 0.0,
+       "8": 0.7,
+       "9": 0.2,
+       "10": 0.0
+      },
+      "expected_score": 8.0,
+      "entropy_bits": 1.1568,
+      "certainty": 0.6518,
+      "coverage": 1.0,
+      "unresolved": [],
+      "samples": null,
+      "note": null,
+      "unseen_bound": 0.0
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "all",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 8,
+       "document 1": 9
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "presence",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "any",
+      "documents": "all"
+     },
+     "mode": "fast"
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "any",
+     "documents": "all"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 8,
+      "verdict": "PASS",
+      "confidence": 90,
+      "reason": "Fast readout (no reasoning): PASS 0.90, MARGINAL 0.10, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 8,
+       "hint": "presence",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.9,
+        "band": {
+         "PASS": 0.9,
+         "MARGINAL": 0.1,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.0,
+         "6": 0.1,
+         "7": 0.0,
+         "8": 0.7,
+         "9": 0.2,
+         "10": 0.0
+        },
+        "expected_score": 8.0,
+        "entropy_bits": 1.1568,
+        "certainty": 0.6518,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 3,
+      "verdict": "FAIL",
+      "confidence": 50,
+      "reason": "Fast readout (no reasoning): PASS 0.20, MARGINAL 0.30, FAIL 0.50.",
+      "detail": {
+       "metric": "score",
+       "value": 3,
+       "hint": "presence",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.5,
+        "band": {
+         "PASS": 0.2,
+         "MARGINAL": 0.3,
+         "FAIL": 0.5
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.5,
+         "4": 0.3,
+         "5": 0.0,
+         "6": 0.0,
+         "7": 0.2,
+         "8": 0.0,
+         "9": 0.0,
+         "10": 0.0
+        },
+        "expected_score": 4.1,
+        "entropy_bits": 1.4855,
+        "certainty": 0.5528,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 9,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "Fast readout (no reasoning): PASS 0.75, MARGINAL 0.25, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 9,
+       "hint": "presence",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.75,
+        "band": {
+         "PASS": 0.75,
+         "MARGINAL": 0.25,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.25,
+         "6": 0.0,
+         "7": 0.0,
+         "8": 0.0,
+         "9": 0.4,
+         "10": 0.35
+        },
+        "expected_score": 8.35,
+        "entropy_bits": 1.5589,
+        "certainty": 0.5307,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 5,
+      "verdict": "MARGINAL",
+      "confidence": 65,
+      "reason": "Fast readout (no reasoning): PASS 0.35, MARGINAL 0.65, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 5,
+       "hint": "presence",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.65,
+        "band": {
+         "PASS": 0.35,
+         "MARGINAL": 0.65,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.45,
+         "6": 0.2,
+         "7": 0.0,
+         "8": 0.35,
+         "9": 0.0,
+         "10": 0.0
+        },
+        "expected_score": 6.25,
+        "entropy_bits": 1.5129,
+        "certainty": 0.5446,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "is legible": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 3,
+    "verdict": "FAIL",
+    "confidence": 50,
+    "reason": "worst of 2 document(s) → document 0: worst of 2 item(s) → item 1: Fast readout (no reasoning): PASS 0.20, MARGINAL 0.30, FAIL 0.50.",
+    "detail": {
+     "metric": "score",
+     "value": 3,
+     "hint": "quality",
+     "model": "quick",
+     "image_sent": true,
+     "text_sent": {
+      "chars": 80,
+      "truncated": false,
+      "budget": 1000,
+      "source": "native"
+     },
+     "confidence": {
+      "method": "readout",
+      "source": "readout",
+      "headline": "readout",
+      "stated": null,
+      "stated_defaulted": false,
+      "calibrated": null,
+      "verdict_probability": 0.5,
+      "band": {
+       "PASS": 0.2,
+       "MARGINAL": 0.3,
+       "FAIL": 0.5
+      },
+      "distribution": {
+       "1": 0.0,
+       "2": 0.0,
+       "3": 0.5,
+       "4": 0.3,
+       "5": 0.0,
+       "6": 0.0,
+       "7": 0.2,
+       "8": 0.0,
+       "9": 0.0,
+       "10": 0.0
+      },
+      "expected_score": 4.1,
+      "entropy_bits": 1.4855,
+      "certainty": 0.5528,
+      "coverage": 1.0,
+      "unresolved": [],
+      "samples": null,
+      "note": null,
+      "unseen_bound": 0.0
+     },
+     "mode": "fast",
+     "aggregate": {
+      "rule": "worst",
+      "level": "documents",
+      "from": "document 0",
+      "values": {
+       "document 0": 3,
+       "document 1": 5
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "quality",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "worst",
+      "documents": "worst"
+     },
+     "mode": "fast"
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "worst",
+     "documents": "worst"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 8,
+      "verdict": "PASS",
+      "confidence": 90,
+      "reason": "Fast readout (no reasoning): PASS 0.90, MARGINAL 0.10, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 8,
+       "hint": "quality",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.9,
+        "band": {
+         "PASS": 0.9,
+         "MARGINAL": 0.1,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.0,
+         "6": 0.1,
+         "7": 0.0,
+         "8": 0.7,
+         "9": 0.2,
+         "10": 0.0
+        },
+        "expected_score": 8.0,
+        "entropy_bits": 1.1568,
+        "certainty": 0.6518,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 3,
+      "verdict": "FAIL",
+      "confidence": 50,
+      "reason": "Fast readout (no reasoning): PASS 0.20, MARGINAL 0.30, FAIL 0.50.",
+      "detail": {
+       "metric": "score",
+       "value": 3,
+       "hint": "quality",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.5,
+        "band": {
+         "PASS": 0.2,
+         "MARGINAL": 0.3,
+         "FAIL": 0.5
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.5,
+         "4": 0.3,
+         "5": 0.0,
+         "6": 0.0,
+         "7": 0.2,
+         "8": 0.0,
+         "9": 0.0,
+         "10": 0.0
+        },
+        "expected_score": 4.1,
+        "entropy_bits": 1.4855,
+        "certainty": 0.5528,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 9,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "Fast readout (no reasoning): PASS 0.75, MARGINAL 0.25, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 9,
+       "hint": "quality",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.75,
+        "band": {
+         "PASS": 0.75,
+         "MARGINAL": 0.25,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.25,
+         "6": 0.0,
+         "7": 0.0,
+         "8": 0.0,
+         "9": 0.4,
+         "10": 0.35
+        },
+        "expected_score": 8.35,
+        "entropy_bits": 1.5589,
+        "certainty": 0.5307,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 5,
+      "verdict": "MARGINAL",
+      "confidence": 65,
+      "reason": "Fast readout (no reasoning): PASS 0.35, MARGINAL 0.65, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 5,
+       "hint": "quality",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.65,
+        "band": {
+         "PASS": 0.35,
+         "MARGINAL": 0.65,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.45,
+         "6": 0.2,
+         "7": 0.0,
+         "8": 0.35,
+         "9": 0.0,
+         "10": 0.0
+        },
+        "expected_score": 6.25,
+        "entropy_bits": 1.5129,
+        "certainty": 0.5446,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   },
+   "mean quality": {
+    "status": "ok",
+    "type": "llm",
+    "key": null,
+    "method": "llm",
+    "scored": true,
+    "score": 6,
+    "verdict": "MARGINAL",
+    "confidence": 70,
+    "reason": "mean of 2 document score(s) = 6.50.",
+    "detail": {
+     "metric": "score",
+     "hint": "auto",
+     "model": "quick",
+     "image_sent": true,
+     "mode": "fast",
+     "value": 6.25,
+     "aggregate": {
+      "rule": "mean",
+      "level": "documents",
+      "from": null,
+      "values": {
+       "document 0": 5.5,
+       "document 1": 7.0
+      }
+     }
+    },
+    "regions": [],
+    "regions_truncated": false,
+    "artifacts": null,
+    "localization": {
+     "attempts": [],
+     "accepted_attempt": null,
+     "accepted": [],
+     "calls": 0
+    },
+    "options_used": {
+     "hint": "auto",
+     "boxes": false,
+     "max_attempts": 3,
+     "refine": "grid",
+     "verify_partial": false,
+     "verify_min_span": 0.0,
+     "ocr": "auto",
+     "aggregate": {
+      "pages": "mean",
+      "documents": "mean"
+     },
+     "mode": "fast"
+    },
+    "error": null,
+    "complete": true,
+    "aggregate_used": {
+     "pages": "mean",
+     "documents": "mean"
+    },
+    "items": [
+     {
+      "item": 0,
+      "document": 0,
+      "page": 0,
+      "status": "ok",
+      "score": 8,
+      "verdict": "PASS",
+      "confidence": 90,
+      "reason": "Fast readout (no reasoning): PASS 0.90, MARGINAL 0.10, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 8,
+       "hint": "auto",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 86,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.9,
+        "band": {
+         "PASS": 0.9,
+         "MARGINAL": 0.1,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.0,
+         "6": 0.1,
+         "7": 0.0,
+         "8": 0.7,
+         "9": 0.2,
+         "10": 0.0
+        },
+        "expected_score": 8.0,
+        "entropy_bits": 1.1568,
+        "certainty": 0.6518,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p0.auto.json",
+       "source": "native",
+       "chars": 86
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 1,
+      "document": 0,
+      "page": 1,
+      "status": "ok",
+      "score": 3,
+      "verdict": "FAIL",
+      "confidence": 50,
+      "reason": "Fast readout (no reasoning): PASS 0.20, MARGINAL 0.30, FAIL 0.50.",
+      "detail": {
+       "metric": "score",
+       "value": 3,
+       "hint": "auto",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 80,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.5,
+        "band": {
+         "PASS": 0.2,
+         "MARGINAL": 0.3,
+         "FAIL": 0.5
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.5,
+         "4": 0.3,
+         "5": 0.0,
+         "6": 0.0,
+         "7": 0.2,
+         "8": 0.0,
+         "9": 0.0,
+         "10": 0.0
+        },
+        "expected_score": 4.1,
+        "entropy_bits": 1.4855,
+        "certainty": 0.5528,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p1.auto.json",
+       "source": "native",
+       "chars": 80
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 2,
+      "document": 1,
+      "page": 0,
+      "status": "ok",
+      "score": 9,
+      "verdict": "PASS",
+      "confidence": 75,
+      "reason": "Fast readout (no reasoning): PASS 0.75, MARGINAL 0.25, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 9,
+       "hint": "auto",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 88,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.75,
+        "band": {
+         "PASS": 0.75,
+         "MARGINAL": 0.25,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.25,
+         "6": 0.0,
+         "7": 0.0,
+         "8": 0.0,
+         "9": 0.4,
+         "10": 0.35
+        },
+        "expected_score": 8.35,
+        "entropy_bits": 1.5589,
+        "certainty": 0.5307,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p2.auto.json",
+       "source": "native",
+       "chars": 88
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     },
+     {
+      "item": 3,
+      "document": 1,
+      "page": 1,
+      "status": "ok",
+      "score": 5,
+      "verdict": "MARGINAL",
+      "confidence": 65,
+      "reason": "Fast readout (no reasoning): PASS 0.35, MARGINAL 0.65, FAIL 0.00.",
+      "detail": {
+       "metric": "score",
+       "value": 5,
+       "hint": "auto",
+       "model": "quick",
+       "image_sent": true,
+       "text_sent": {
+        "chars": 77,
+        "truncated": false,
+        "budget": 1000,
+        "source": "native"
+       },
+       "confidence": {
+        "method": "readout",
+        "source": "readout",
+        "headline": "readout",
+        "stated": null,
+        "stated_defaulted": false,
+        "calibrated": null,
+        "verdict_probability": 0.65,
+        "band": {
+         "PASS": 0.35,
+         "MARGINAL": 0.65,
+         "FAIL": 0.0
+        },
+        "distribution": {
+         "1": 0.0,
+         "2": 0.0,
+         "3": 0.0,
+         "4": 0.0,
+         "5": 0.45,
+         "6": 0.2,
+         "7": 0.0,
+         "8": 0.35,
+         "9": 0.0,
+         "10": 0.0
+        },
+        "expected_score": 6.25,
+        "entropy_bits": 1.5129,
+        "certainty": 0.5446,
+        "coverage": 1.0,
+        "unresolved": [],
+        "samples": null,
+        "note": null,
+        "unseen_bound": 0.0
+       },
+       "mode": "fast"
+      },
+      "error": null,
+      "regions": 0,
+      "text_layer": {
+       "key": "auto",
+       "name": "text.p3.auto.json",
+       "source": "native",
+       "chars": 77
+      },
+      "localization": {
+       "attempts": [],
+       "accepted_attempt": null,
+       "calls": 0
+      }
+     }
+    ]
+   }
+  }
+ },
+ "items": [
+  {
+   "item": 0,
+   "document": 0,
+   "page": 0,
+   "filename": "d0.pdf",
+   "overall_score": 8,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 1,
+   "document": 0,
+   "page": 1,
+   "filename": "d0.pdf",
+   "overall_score": 3,
+   "overall_verdict": "FAIL",
+   "complete": true
+  },
+  {
+   "item": 2,
+   "document": 1,
+   "page": 0,
+   "filename": "d1.pdf",
+   "overall_score": 9,
+   "overall_verdict": "PASS",
+   "complete": true
+  },
+  {
+   "item": 3,
+   "document": 1,
+   "page": 1,
+   "filename": "d1.pdf",
+   "overall_score": 5,
+   "overall_verdict": "MARGINAL",
+   "complete": true
+  }
+ ],
+ "verdict": "MARGINAL"
+}

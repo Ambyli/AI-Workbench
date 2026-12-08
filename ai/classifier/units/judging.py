@@ -26,6 +26,8 @@ import math
 from fractions import Fraction
 from typing import Any, Mapping, Optional, Sequence
 
+from common import exactness
+
 from config import (
     CONFIDENCE_MAX,
     CONFIDENCE_MIN,
@@ -42,7 +44,7 @@ from config import (
 from units.answer_types import _field, rating_lines
 from units.distribution import Bucket, Dist, _index_probs, likeliest
 from units.unit import Unit
-from utils import exact, verdict_from_score
+from utils import verdict_from_score
 
 
 def judge_rating(score: Any, rating_pass_block: Mapping[str, Any]) -> str:
@@ -54,7 +56,8 @@ def judge_rating(score: Any, rating_pass_block: Mapping[str, Any]) -> str:
 def judge_hits_llm(count: Any, hits_pass: Mapping[str, Any]) -> tuple[int, str]:
     """An llm hits answer's ``(score, verdict)``: PASS (``SCORE_HI``) iff ``count >= min``,
     else FAIL (``SCORE_LO``)."""
-    return (SCORE_HI, "PASS") if exact(count) >= exact(hits_pass["min"]) else (SCORE_LO, "FAIL")
+    return ((SCORE_HI, "PASS") if exactness.exact(count) >= exactness.exact(hits_pass["min"])
+            else (SCORE_LO, "FAIL"))
 
 
 def _near_miss(best_ratio: float, threshold: float) -> int:
@@ -77,7 +80,7 @@ def judge_hits_text(count: Any, best_ratio: Any, opts: Mapping[str, Any]) -> tup
     at or over ``FUZZY_CREDIT_FLOOR`` the near-miss score (1-6); else ``SCORE_LO``. The verdict
     is read under the DEFAULT bands — the rubric's scores are the scale's, so a near miss of 4-6
     is MARGINAL."""
-    if exact(count) >= exact(_hits_min(opts)):
+    if exactness.exact(count) >= exactness.exact(_hits_min(opts)):
         score = SCORE_HI
     elif opts.get("match") == "fuzzy" and float(best_ratio or 0) >= FUZZY_CREDIT_FLOOR:
         score = _near_miss(float(best_ratio), float(opts["fuzzy_threshold"]))
@@ -92,10 +95,10 @@ def rate_closeness(best_ratio: Any, opts: Mapping[str, Any]) -> Any:
     ``7 + 3·(r − t)/(1 − t)`` (``SCORE_PASS_MIN`` at the threshold, ``SCORE_HI`` at 1.0 — the
     scale, whatever the pass block says); a near miss, today's 1-6; below
     ``FUZZY_CREDIT_FLOOR``, ``SCORE_LO``. ``r`` and ``t`` as the decimals shown / sent."""
-    r = exact(best_ratio or 0)
+    r = exactness.exact(best_ratio or 0)
     if opts.get("match") != "fuzzy":
         return SCORE_HI if r >= 1 else SCORE_LO
-    t = exact(opts["fuzzy_threshold"])
+    t = exactness.exact(opts["fuzzy_threshold"])
     if r >= t:
         return SCORE_HI if t >= 1 else SCORE_PASS_MIN + (SCORE_HI - SCORE_PASS_MIN) * (r - t) / (1 - t)
     if float(r) >= FUZZY_CREDIT_FLOOR:
@@ -121,8 +124,9 @@ def normalised_score(score: Any, rating_pass_block: Mapping[str, Any]) -> Fracti
     PASS ``[min, 10] → [7, 10]``, MARGINAL ``[marginal_min, min) → [4, 7)`` (skipped when the
     lines are equal), FAIL ``[1, marginal_min) → [1, 4)`` (none when ``marginal_min`` is 1);
     the identity at the default block; monotone."""
-    s = exact(score)
-    m, mm = exact(rating_pass_block["min"]), exact(rating_pass_block["marginal_min"])
+    s = exactness.exact(score)
+    m, mm = (exactness.exact(rating_pass_block["min"]),
+             exactness.exact(rating_pass_block["marginal_min"]))
     if s >= m:
         if m >= SCORE_HI:
             return Fraction(SCORE_HI)
@@ -218,7 +222,7 @@ def bands(unit: Optional[Unit], block: Optional[Mapping[str, Any]], *,
             raise ValueError("bands: a text hits unit needs its options")
         _, verdict = judge_hits_text(unit.point, unit.best_ratio, options)
         return {v: (1.0 if v == verdict else 0.0) for v in ("PASS", "MARGINAL", "FAIL")}
-    got = _band_masses(unit.dist, [exact(block["min"])], ["FAIL", "PASS"])
+    got = _band_masses(unit.dist, [exactness.exact(block["min"])], ["FAIL", "PASS"])
     return {k: got[k] for k in ("PASS", "FAIL", "unsettled")}
 
 

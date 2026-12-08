@@ -58,14 +58,13 @@ nested), so every unit of every level stays in the result (ZT-603 phase 3b).
 
 Process flow position: imported by the evaluators (to declare), by
 ``analysis.aggregate`` and ``analysis.scheduler`` (to look up), and by
-``api.introspection`` for ``GET /criterion-types``. It imports no evaluator at
-module level — they import it — so the lookups load them on first use
-(``specs()``).
+``api.introspection`` for ``GET /criterion-types``. It imports no evaluator —
+they import it — and its lookup (``spec_for``) reads only what the evaluators
+registered; ``api.criterion_specs.specs()`` imports all four.
 """
 
 from __future__ import annotations
 
-import importlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
@@ -289,17 +288,6 @@ AGGREGATE_BLOCK: dict[str, str] = {
 
 _REGISTRY: dict[str, ResultSpec] = {}
 
-# The modules that declare a type. Imported on first lookup, so a caller that
-# reaches for a spec before anything imported the evaluators still gets all
-# four — and a new type's module only has to be listed here once.
-_DECLARING_MODULES = (
-    "analysis.llm_eval",
-    "analysis.text_eval",
-    "analysis.detector_eval",
-    "analysis.cv_eval",
-)
-_loaded = False
-
 
 def register(spec: ResultSpec) -> ResultSpec:
     """Register ``spec`` under its type. The same object twice is fine; a
@@ -326,21 +314,18 @@ def result_spec(spec: ResultSpec) -> Callable[[Callable], Callable]:
     return attach
 
 
-def specs() -> dict[str, ResultSpec]:
-    """Every registered type's spec, loading the declaring modules once."""
-    global _loaded
-    if not _loaded:
-        for module in _DECLARING_MODULES:
-            importlib.import_module(module)
-        _loaded = True
+def registered() -> dict[str, ResultSpec]:
+    """Every spec registered so far, by type (a copy) — what ``api.criterion_specs.specs()``
+    returns once it has imported every evaluator."""
     return dict(_REGISTRY)
 
 
 def spec_for(method: Optional[str]) -> Optional[ResultSpec]:
-    """The result spec for the path that answered (``Outcome.method``)."""
+    """The result spec for the path that answered (``Outcome.method``), as its evaluator
+    registered it (``api.criterion_specs.specs()`` imports every evaluator)."""
     if not method:
         return None
-    return _REGISTRY.get(method) or specs().get(method)
+    return _REGISTRY.get(method)
 
 
 # ---------------------------------------------------------------------------

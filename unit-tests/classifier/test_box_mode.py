@@ -107,13 +107,14 @@ from prometheus_client import REGISTRY as PROMETHEUS
 from pydantic import ValidationError
 
 from common.logprobs import OptionReadout
+from common import validation
 from common.vision import PageGeometry
 
 import config
 import units
 from api import criterion_options
 from api.criterion_options import box_loop_settings, identity
-from api.schemas import AssessRequest, CriterionInput, validation_message
+from api.schemas import AssessRequest, CriterionInput
 from llm import answers as llm_answers
 from llm import boxes as llm_boxes
 from llm import client as llm_client
@@ -1530,7 +1531,7 @@ def _assess_request(*criteria, **body) -> AssessRequest:
 def _assess_error(*criteria, **body) -> str:
     with pytest.raises(ValidationError) as exc:
         _assess_request(*criteria, **body)
-    return validation_message(exc.value)
+    return validation.validation_message(exc.value)
 
 
 def test_the_box_mode_literal_is_the_config_tuple():
@@ -1720,7 +1721,7 @@ def test_post_references_takes_a_fast_loop_on_a_fast_capable_model():
     assert request.criteria[0].resolved_options()["boxes"]["mode"] == "fast"
     with pytest.raises(ValidationError) as exc:
         _reference_request([_box_criterion({"mode": "fast"})])
-    assert validation_message(exc.value) == config.BOX_MODE_NO_FAST_BLOCK.format(
+    assert validation.validation_message(exc.value) == config.BOX_MODE_NO_FAST_BLOCK.format(
         name=NAME, model="muse-glimmer", source=config.READOUT_MODEL_SOURCE["default"],
         capable=[SOLO])
 

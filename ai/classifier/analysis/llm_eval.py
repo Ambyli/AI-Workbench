@@ -56,7 +56,7 @@ measured, so no ``llm.confidence`` block); fast, ``_answer_readout`` — a hits
 count read one digit (``9`` = 9 or more) or as the number written out with
 its unwritten digit branches resolved by prefilled continuations
 (``llm.answers.hits_scheme``, the same function the submit check calls;
-``llm.client.call_readout(hits=…)``; label ``resolve/<name>#k`` for each
+``llm.client.call_hits_readout``; label ``resolve/<name>#k`` for each
 continuation) and rated by ``llm.answers.rate_hits``; a label one letter /
 digit per label, or a number code above the model's ``label_cap``
 (``llm.answers.readout_scheme``) rated by ``llm.answers.rate_label`` — a
@@ -222,6 +222,7 @@ from dataclasses import dataclass
 from typing import Any, Optional
 
 from common.jobs import progress
+from common import phrasing
 
 from analysis.context import DocumentContext
 from analysis.outcome import Outcome, empty_localization
@@ -309,10 +310,6 @@ ESCALATIONS_KEYS: tuple[str, ...] = (
 ESCALATIONS_WHY_KEYS: tuple[str, ...] = ("confidence", "incomplete", "cap")
 
 
-def _plural(nouns: tuple[str, str], count: int) -> str:
-    return nouns[0] if count == 1 else nouns[1]
-
-
 def _escalations(
     *, units: int, escalated: int, failed: int, readout_failed: int,
     why: dict[str, int], models: list[str],
@@ -320,11 +317,11 @@ def _escalations(
     """``detail.escalations`` from its counts, the summary written from them
     (``config.ESCALATIONS_SUMMARY``, its failed tail only when one failed)."""
     summary = ESCALATIONS_SUMMARY.format(
-        escalated=escalated, units=units, unit_noun=_plural(ESCALATIONS_UNIT_NOUNS, units),
+        escalated=escalated, units=units, unit_noun=phrasing.plural(ESCALATIONS_UNIT_NOUNS, units),
     )
     if failed:
         summary += ESCALATIONS_SUMMARY_FAILED.format(
-            failed=failed, failed_noun=_plural(ESCALATIONS_FAILED_NOUNS, failed),
+            failed=failed, failed_noun=phrasing.plural(ESCALATIONS_FAILED_NOUNS, failed),
         )
     return {
         "units": units,
@@ -1050,7 +1047,7 @@ async def _answer_readout(
 
       * hits — ``llm.answers.hits_scheme`` (one digit, or the number written out with its
         unwritten digit branches resolved by prefilled continuations on an entry with
-        ``fast.prefill``): ``llm.client.call_readout(hits=…)`` (label ``fast/<name>``, its
+        ``fast.prefill``): ``llm.client.call_hits_readout`` (label ``fast/<name>``, its
         continuations ``resolve/<name>#k``), then ``llm.answers.rate_hits`` — after the entry's
         ``fast.calibration.hits`` on the one-digit path. ``rated`` is ``{score, verdict,
         confidence, reason, count, signal, unit, detail}``;
@@ -1113,8 +1110,8 @@ async def _answer_readout(
             document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
             answer=answer, scheme=scheme, references=references,
         )
-        readout = await llm_client.call_readout(prompt, label=f"fast/{name}{label_suffix}",
-                                                model=spec, hits=scheme)
+        readout = await llm_client.call_hits_readout(
+            prompt, scheme, label=f"fast/{name}{label_suffix}", model=spec)
         rated = llm_answers.rate_hits(readout, scheme, answer,
                                       calibration=spec.fast.calibration_for("hits"))
         logger.info(

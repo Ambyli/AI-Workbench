@@ -56,6 +56,8 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Any, Mapping, Optional, Sequence
 
+from common import exactness
+
 from config import CONFIDENCE_MAX, CONFIDENCE_MIN
 from units.answer_types import rating_lines
 from units.combining import combine
@@ -71,7 +73,6 @@ from units.judging import (
     readout_rating,
 )
 from units.unit import Unit, hits_unit, label_unit, rating_unit
-from utils import exact
 
 
 @dataclass(frozen=True)
@@ -165,7 +166,7 @@ def pooled_support(values: Sequence[Any], calls: Sequence[int], n: int) -> int:
     """A reasoned pool's band support as reported: the ``values`` (each call's 0-100 number)
     of ``calls`` summed and averaged over ALL ``n`` calls (the other calls give this band 0),
     exact, then rounded (``round``: half to even) and clamped to 0-100."""
-    total = sum((exact(values[i]) for i in calls), Fraction(0)) / n
+    total = sum((exactness.exact(values[i]) for i in calls), Fraction(0)) / n
     return max(CONFIDENCE_MIN, min(CONFIDENCE_MAX, int(round(total))))
 
 
@@ -189,7 +190,7 @@ def pool_stated(members: Sequence[Unit], support: Sequence[Any], block: Optional
     n = len(members)
     if len(support) != n:
         raise ValueError(f"pool: {len(support)} supports for {n} calls")
-    weight = [exact(s) for s in support]
+    weight = [exactness.exact(s) for s in support]
     if type_ == "label":
         stated = [int(u.point) for u in members]
         per_label: dict[int, Fraction] = {}
@@ -230,8 +231,8 @@ def pool_stated(members: Sequence[Unit], support: Sequence[Any], block: Optional
         per_band[band] = per_band.get(band, Fraction(0)) + weight[i]
     verdict = _winner(names, per_band)
     calls = tuple(i for i in range(n) if band_of[i] == verdict)
-    point = sum((exact(members[i].point) for i in calls), Fraction(0)) / len(calls)
-    reason_call = min(calls, key=lambda i: (abs(exact(members[i].point) - point), i))
+    point = sum((exactness.exact(members[i].point) for i in calls), Fraction(0)) / len(calls)
+    reason_call = min(calls, key=lambda i: (abs(exactness.exact(members[i].point) - point), i))
     unit = (rating_unit(point) if type_ == "rating"
             else hits_unit(point, censored=any(members[i].censored for i in calls)))
     return Pool(unit, verdict, pooled_support(weight, calls, n), calls, reason_call)

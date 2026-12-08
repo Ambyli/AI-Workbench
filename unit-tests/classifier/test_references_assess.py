@@ -1357,11 +1357,11 @@ def _request_model(criteria, **body):
 def _request_error(criteria, **body) -> str:
     from pydantic import ValidationError
 
-    from api.schemas import validation_message
+    from common import validation
 
     with pytest.raises(ValidationError) as exc:
         _request_model(criteria, **body)
-    return validation_message(exc.value)
+    return validation.validation_message(exc.value)
 
 
 @pytest.mark.parametrize("criterion", [

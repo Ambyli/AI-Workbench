@@ -223,6 +223,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Optional
 
+from common import exactness
 from common.logprobs import TRIM_CHARS
 from common.vision import (
     PageGeometry,
@@ -233,6 +234,7 @@ from common.vision import (
     iou,
     pixels_to_grid,
 )
+from common.vision import codec
 
 from config import (
     BOX_ASK_NO_ANSWER,
@@ -290,7 +292,6 @@ from llm.models import ModelSpec
 from logger import logger
 from metrics import llm_bbox_attempts
 import units
-from utils import exact
 
 # The marks pass's window OCR, injected by the service (``analysis.context
 # .DocumentContext.window_lines``): a rect ``(left, top, right, bottom)`` in
@@ -618,7 +619,7 @@ def wants_boxes(hint: str, entry: Any, rating_pass: Mapping[str, Any]) -> bool:
     score = entry.get("score")
     if isinstance(score, bool) or not isinstance(score, (int, float)):
         return False
-    return exact(score) >= exact(rating_pass["min"])
+    return exactness.exact(score) >= exactness.exact(rating_pass["min"])
 
 
 # ---------------------------------------------------------------------------
@@ -1085,7 +1086,7 @@ async def locate_criterion(
             attempt.reject = BOX_VERIFY_NO_CROP
             llm_bbox_attempts.labels(outcome="rejected_verify", mode=box_mode).inc()
             break
-        crop_b64 = client.encode_image_to_base64(crop)
+        crop_b64 = codec.encode_image_to_base64(crop)
         if fast:
             await _verify_fast(
                 attempt, loc, name, number, crop_b64=crop_b64, model=model,
@@ -1160,7 +1161,7 @@ def ask_image_b64(image_b64: str, working_image: Any, *, gridlines: bool) -> str
     itself (identity, so a caller can tell which happened with ``is``)."""
     if not gridlines or working_image is None or getattr(working_image, "size", 0) == 0:
         return image_b64
-    return client.encode_image_to_base64(_with_grid(working_image))
+    return codec.encode_image_to_base64(_with_grid(working_image))
 
 
 def _with_grid(image_bgr: Any) -> Any:
@@ -1293,7 +1294,7 @@ async def _refine_by_grid(
     loc.calls += 1
     fine = await client.call_model_json(
         prompts.build_bbox_prompt(
-            client.encode_image_to_base64(_with_grid(crop) if gridlines else crop),
+            codec.encode_image_to_base64(_with_grid(crop) if gridlines else crop),
             name, gridlines=gridlines, grid_step=LLM_BBOX_GRID_STEP,
             zoomed=True, references=shown, model=model, style=style,
         ),
@@ -1382,7 +1383,7 @@ async def _refine_by_marks(
         attempt.marks_shown = len(inside)
         attempt.marks_lines = tier
         prompt = prompts.build_marks_prompt(
-            client.encode_image_to_base64(
+            codec.encode_image_to_base64(
                 _with_marks(crop, to_crop_px(inside, rect, crop.shape))
             ),
             name, marks=len(inside), feedback=feedback, references=shown,

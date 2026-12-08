@@ -186,7 +186,8 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
 
 
 def generated_schemas() -> Dict[tuple, Any]:
-    from analysis.result_specs import AGGREGATE_FIELD, specs
+    from analysis.result_specs import AGGREGATE_FIELD
+    from api.criterion_specs import specs
     from api.reference_schemas import ReferencePatch, ReferenceRequest
     from api.schemas import AssessRequest, AssessValidateRequest, CriterionInput
     from common.jobs.model import JobBase, JobsListResponse
@@ -1281,7 +1282,7 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
     built with `from` null; a type that adds: its `sum` too) -- then changed
     into what the producer never emits: why -> the changed result. A value answer (no mean:
     one shape) has its own (``_wrong_value_details``)."""
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
     if _answer_type(type_) == "value":
         return _wrong_value_details(schema_file, type_)
@@ -1586,7 +1587,7 @@ def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model
     the schema, and the shape against the document `from` names; which
     document a rule chooses depends on the scores, so the full shape is
     required somewhere across the three rules, not under each."""
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
     name = _AGGREGATE_TYPES[type_][0]
     whole_only = set(whole_only_keys(specs()[_ctype(type_)]))
@@ -1746,7 +1747,8 @@ def test_every_postman_body_is_a_request_this_build_accepts():
     from pydantic import ValidationError
 
     from api.reference_schemas import ReferencePatch, ReferenceRequest
-    from api.schemas import AssessRequest, AssessValidateRequest, validation_message
+    from api.schemas import AssessRequest, AssessValidateRequest
+    from common import validation
 
     options = []
     for name, method, path, body in _postman_requests():
@@ -1756,7 +1758,7 @@ def test_every_postman_body_is_a_request_this_build_accepts():
         try:
             model.model_validate(body)
         except ValidationError as exc:
-            pytest.fail(f"{name}: {validation_message(exc)}")
+            pytest.fail(f"{name}: {validation.validation_message(exc)}")
         options += [c.get("options") or {} for c in body.get("criteria") or []]
     assert len(options) >= 50
     # The box loop's object shape is exercised: the fast item, a loop setting, a reference

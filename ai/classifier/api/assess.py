@@ -109,6 +109,7 @@ from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
 from common.documents import UnsupportedDocumentError, detect_kind, pdf_page_count
+from common import validation
 
 from analysis import load_input_bytes, resolve_svg_images, validate_content_type
 from analysis.references import JobReferences
@@ -119,8 +120,6 @@ from api.schemas import (
     CriteriaRequest,
     CriterionInput,
     DocumentInput,
-    RequestT,
-    validation_message,
 )
 # A module, not names: SVG_FETCH_IMAGES is read at call time, so a test (or a
 # future live-reload) can flip it without re-importing this module.
@@ -146,7 +145,7 @@ from llm.models import ModelSpec
 from logger import logger
 from metrics import jobs_total
 from middleware import request_id_var
-from references.resolve import ReferenceResolutionError, Resolved, resolve_references
+from references.resolve import ReferenceResolutionError, RequestT, Resolved, resolve_references
 from references.store import reference_registry
 
 router = APIRouter(tags=["assess"])
@@ -234,7 +233,7 @@ def _validate(body: Any, model: type[CriteriaRequest] = AssessRequest) -> Criter
     try:
         return model.model_validate(body)
     except ValidationError as exc:
-        raise _bad(f"Invalid request: {validation_message(exc)}")
+        raise _bad(f"Invalid request: {validation.validation_message(exc)}")
 
 
 def _json_filename(doc: DocumentInput) -> str:

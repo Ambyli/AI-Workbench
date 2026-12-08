@@ -133,6 +133,7 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from common.vision import Region
+from common.vision import codec
 
 from analysis.context import OCR_PASSES
 from analysis.ocr import get_ocr_engine
@@ -762,7 +763,7 @@ class JobReferences:
             if page is None:
                 return None
             crop = llm_boxes.example_crop(page, bounds)
-            return None if crop is None else llm_client.encode_image_to_base64(crop)
+            return None if crop is None else codec.encode_image_to_base64(crop)
 
         encoded = await asyncio.to_thread(cut)
         if encoded is not None:

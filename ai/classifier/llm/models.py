@@ -118,6 +118,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from common.jobs.limits import ConcurrencyLimit
 from common.logprobs import TRIM_CHARS
+from common import validation
 
 from config import (
     CONFIDENCE_DEFAULT_HEADLINE,
@@ -1252,17 +1253,6 @@ def _dotted_host(host: str) -> bool:
         return "." in host
 
 
-def _format(exc: ValidationError) -> str:
-    parts = []
-    for err in exc.errors():
-        loc = ".".join(str(p) for p in err.get("loc", ()))
-        msg = str(err.get("msg", "invalid"))
-        if msg.startswith("Value error, "):
-            msg = msg[len("Value error, "):]
-        parts.append(f"{loc}: {msg}" if loc else msg)
-    return "; ".join(parts)
-
-
 def _build(model_id: str, entry: ModelEntry, env: Mapping[str, str]) -> ModelSpec:
     reasoning = (entry.reasoning or ReasoningConfig()).model_dump(exclude_none=True)
     looks_muse = "muse" in model_id.lower() or "muse" in entry.served_name.lower()
@@ -1338,7 +1328,9 @@ def parse_registry(
     try:
         parsed = RegistryFile.model_validate(data)
     except ValidationError as exc:
-        raise RegistryError(f"{where} is not a valid model registry: {_format(exc)}") from None
+        raise RegistryError(
+            f"{where} is not a valid model registry: {validation.format_errors_raw(exc)}"
+        ) from None
     specs = {mid: _build(mid, entry, env) for mid, entry in parsed.models.items()}
     escalation = (env.get(ESCALATION_MODEL_ENV) or "").strip() or None
     if escalation is not None and escalation not in specs:

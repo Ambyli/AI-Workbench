@@ -7,15 +7,16 @@ or ``config.DEFAULT_RATING_PASS`` for a site with none of its own); read by
 ``bin/confidence_calibration.py``. :func:`score_band` — the integer scores
 each verdict spans under the default bands; read by ``cv.result``.
 
-Imports the standard library, ``config``, ``logger`` and ``utils.exactness``
+Imports the standard library, ``config``, ``logger`` and ``common.exactness``
 only.
 """
 
 from typing import Any, Mapping
 
+from common import exactness
+
 from config import DEFAULT_RATING_PASS, SCORE_HI, SCORE_LO
 from logger import logger
-from utils.exactness import exact
 
 
 def verdict_from_score(score: Any, rating_pass: Mapping[str, Any]) -> str:
@@ -24,9 +25,9 @@ def verdict_from_score(score: Any, rating_pass: Mapping[str, Any]) -> str:
     from ``marginal_min``, FAIL below; ``min == marginal_min`` has no MARGINAL band. The
     comparison is exact, on the unrounded score, with the lines as the decimals sent (``exact``).
     A site with no criterion of its own passes ``config.DEFAULT_RATING_PASS`` (7 / 4)."""
-    value = exact(score)
-    pass_min = exact(rating_pass["min"])
-    marginal_min = exact(rating_pass["marginal_min"])
+    value = exactness.exact(score)
+    pass_min = exactness.exact(rating_pass["min"])
+    marginal_min = exactness.exact(rating_pass["marginal_min"])
     verdict = "PASS" if value >= pass_min else ("MARGINAL" if value >= marginal_min else "FAIL")
     logger.debug("verdict_from_score: score=%s lines=%s/%s -> %s", score, pass_min, marginal_min, verdict)
     return verdict

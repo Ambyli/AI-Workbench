@@ -103,6 +103,7 @@ from test_fast_mode import (
     is_readout,
     readout_response,
 )
+from test_hits_answers import END, _stream
 
 ENV = config.ESCALATION_MODEL_ENV
 UNSURE = {"9": 0.6, "1": 0.4}          # PASS 0.60 → confidence 60
@@ -930,7 +931,7 @@ def test_an_unreadable_readout_with_an_unparseable_escalation_under_score_false(
 
 
 def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
     spec = specs()["llm"]
     for top in (CONFIDENT_9, UNSURE):
@@ -1436,6 +1437,7 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     monkeypatch.setattr(llm_client, "_send", model)
     # The tool installs its meter and readout capture process-wide; restored here.
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
     out = tmp_path / "out.json"
     args = argparse.Namespace(
@@ -1538,6 +1540,7 @@ def test_the_calibration_tool_times_each_file_on_its_own(use, monkeypatch, tmp_p
     monkeypatch.setattr(cc, "time", argparse.Namespace(monotonic=lambda: clock[0]))
     monkeypatch.setattr(llm_client, "_send", send)
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
     out = tmp_path / "out.json"
     asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out)))
@@ -1641,6 +1644,7 @@ def _three_units(tmp_path, monkeypatch, **extra) -> tuple[dict, dict]:
                               DOOR: (8, "PASS", 85, "y")})
     monkeypatch.setattr(llm_client, "_send", model)
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
     out = tmp_path / "out.json"
     summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out, **extra)))
@@ -1851,6 +1855,7 @@ def test_a_capped_readout_keeps_its_probabilities_and_the_cap_is_a_flag(
     labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
     monkeypatch.setattr(llm_client, "_send", Scripted(SPREAD, answer=(9, "PASS", 90, "y")))
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
     out = tmp_path / "out.json"
     extra = {} if cap is None else {"max_unseen_mass": cap}
@@ -1897,9 +1902,11 @@ def test_a_run_puts_back_the_registry_and_the_service_so_its_cap_ends_with_it(
     scripted = Scripted(SPREAD, answer=(9, "PASS", 90, "y"))
     monkeypatch.setattr(llm_client, "_send", scripted)
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
     monkeypatch.setattr(scheduler, "_evaluate", scheduler._evaluate)
-    service = (llm_client.call_readout, llm_usage.usage_store, scheduler._evaluate)
+    service = (llm_client.call_readout, llm_client.call_hits_readout, llm_usage.usage_store,
+               scheduler._evaluate)
 
     seen = []
     for run, extra in enumerate(({"max_unseen_mass": 0.3}, {})):
@@ -1912,10 +1919,54 @@ def test_a_run_puts_back_the_registry_and_the_service_so_its_cap_ends_with_it(
         assert llm_models.get_registry() is reg
         assert llm_client._send is scripted
         assert all(a is b for a, b in zip(
-            (llm_client.call_readout, llm_usage.usage_store, scheduler._evaluate), service))
+            (llm_client.call_readout, llm_client.call_hits_readout, llm_usage.usage_store,
+             scheduler._evaluate), service))
     # The SPREAD readout's unseen_bound 0.25: under 0.3 it stands; the entry's 0.02 caps it.
     assert seen == [("ok", 0.3, "given"),
                     ("cap", config.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")]
+
+
+COUNT = "how many doors"
+
+
+def test_the_calibration_tool_captures_a_hits_readout(use, monkeypatch, tmp_path):
+    """A hits answer's readout is posted through ``llm.client.call_hits_readout``, not
+    ``call_readout``: the tool captures it all the same, so its unit is a readout that was
+    read — ``incomplete``, as the tool fits rating readouts only — never ``error`` (a request
+    that failed, which the curve counts wrong and never escalates)."""
+    use("reasoner")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "p.png").write_bytes(_png())
+    criteria = tmp_path / "criteria.json"
+    criteria.write_text(json.dumps([{"name": COUNT, "options": {
+        "answer": {"type": "hits", "pass": {"min": 3}, "up_to": 9}}}]), encoding="utf-8")
+    labels = tmp_path / "labels.json"
+    labels.write_text(json.dumps({"p.png": {COUNT: "PASS"}}), encoding="utf-8")
+    scripted = Scripted(answer=(9, "PASS", 90, "y"))
+    hits_readouts = []
+
+    async def send(prompt):
+        # quick has no fast.prefill: the one-digit path, with its own max_tokens.
+        if prompt.get("logprobs") is True and prompt.get("max_tokens") == config.HITS_DIGIT_MAX_TOKENS:
+            hits_readouts.append(prompt)
+            return _stream([("3", 0.8), ("2", 0.15), ("4", 0.05)], [(END, 1.0)])
+        return await scripted(prompt)
+
+    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
+    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    service = llm_client.call_hits_readout
+    out = tmp_path / "out.json"
+    summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out)))
+    [record] = json.loads(out.read_text(encoding="utf-8"))["records"]
+
+    assert len(hits_readouts) == 1
+    assert record["criterion"] == COUNT and record["fast"]["verdict"] == "PASS"
+    assert record["readout"] == "incomplete"
+    assert summary["unreadable"] == {"incomplete": 1}
+    assert llm_client.call_hits_readout is service
 
 
 def test_a_fixed_temperature_with_no_complete_readout_prints_no_block(capsys):
@@ -2326,6 +2377,7 @@ def test_no_criterion_text_in_any_printed_or_recorded_error(use, monkeypatch, tm
     monkeypatch.setattr(analysis, "load_document_bytes", load_or_fail)
     monkeypatch.setattr(llm_client, "_send", _failing_send([]))
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
     out = tmp_path / "out.json"
     summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out, mode=mode)))

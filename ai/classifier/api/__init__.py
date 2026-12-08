@@ -5,6 +5,8 @@
                          on their shared base CriteriaRequest, CriterionInput,
                          DocumentInput).
     criterion_options.py the per-type options models, their defaults and caps.
+    criterion_specs.py   specs(): every criterion type's result spec, the four
+                         declaring evaluators imported.
     assess.py            POST /assess — JSON or multipart, one model; POST
                          /assess/validate, its dry run (no document, no job).
     introspection.py     GET /models, /criterion-types, /hints, /answer-types,

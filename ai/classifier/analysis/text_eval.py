@@ -57,6 +57,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Optional
 
+from common import exactness
 from common.documents import (
     Document,
     Page,
@@ -99,7 +100,6 @@ from config import (
     TEXT_REGION_MAX_HITS,
 )
 from logger import logger
-from utils import exact
 
 
 # The detail a `text` result carries — the match record — declared here,
@@ -214,7 +214,7 @@ def hits_reason(count, best_ratio: float, opts: dict, searched_chars: int) -> st
         has no hits line to name, ``TEXT_REASON_ABSENT_NO_MIN``.
     """
     need = hits_need(opts)
-    value = exact(count)
+    value = exactness.exact(count)
     ratio = TEXT_REASON_RATIO.format(best=best_ratio) if opts["match"] == "fuzzy" else ""
     shown = units.count_text(value, [need])
     if value >= need:

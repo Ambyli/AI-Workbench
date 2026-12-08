@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from common.vision import PageGeometry, Region, rescale_region
+from common.vision import codec
 
 from config import (
     DETECTOR_MAX_LABELS_PER_CALL,
@@ -122,21 +123,6 @@ def status() -> dict:
     }
 
 
-def _encode_png(working_image) -> bytes:
-    """Working BGR page image → PNG bytes.
-
-    PNG, not JPEG: the image is already ≤1000 px so the size difference is
-    small, and JPEG ringing around a thin object is exactly the artefact that
-    moves a borderline detection score.
-    """
-    import cv2
-
-    ok, buffer = cv2.imencode(".png", working_image)
-    if not ok:
-        raise DetectorUnavailable("Could not encode the page image for the detector.")
-    return buffer.tobytes()
-
-
 async def detect_page(
     working_image,
     labels: list[str],
@@ -181,7 +167,9 @@ async def detect_page(
         return {}
 
     # Step 1 — encode once.
-    image_b64 = base64.b64encode(_encode_png(working_image)).decode("ascii")
+    png = codec.encode_png(working_image, error=DetectorUnavailable,
+                           message="Could not encode the page image for the detector.")
+    image_b64 = base64.b64encode(png).decode("ascii")
     timeout = httpx.Timeout(DETECTOR_TIMEOUT_S, connect=min(10.0, DETECTOR_TIMEOUT_S))
     regions: dict[str, list[Region]] = {label: [] for label in labels}
 

@@ -193,6 +193,8 @@ import json
 from dataclasses import dataclass
 from typing import Optional, Union
 
+from common import exactness
+
 from config import (
     BOX_ANSWER_CAPTIONS,
     BOX_CANDIDATE_HEADING,
@@ -276,7 +278,7 @@ from logger import logger
 # prompt shows them, and llm.answers cannot import this module); re-exported
 # here as llm.prompts.strip_markers.
 import units
-from utils import exact, strip_markers
+from utils import strip_markers
 
 # The answer the scoring call is asked for, verbatim in the prompt. NOT
 # wording, and deliberately not in config.py with the prompt text: it is the
@@ -396,7 +398,7 @@ class ReferenceExample:
                 text = REFERENCE_CAPTIONS["value"]["not_found"].format(
                     criterion=self.criterion, why=why, where=where)
         else:
-            score = exact(self.score) - FAST_SCORE_OFFSET if fast else self.score
+            score = exactness.exact(self.score) - FAST_SCORE_OFFSET if fast else self.score
             ratings = REFERENCE_CAPTIONS["rating"]
             text = (ratings.get(self.verdict) or ratings["PASS"]).format(
                 criterion=self.criterion, score=units.score_text(score), why=why, where=where)

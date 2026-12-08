@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from utils import exact
+from common import exactness
 
 
 @dataclass(frozen=True)
@@ -59,8 +59,8 @@ def from_buckets(rows: Sequence[tuple[Any, Any, float]]) -> Dist:
             raise ValueError(f"a negative mass {p!r}")
         if p == 0:
             continue
-        lo_ = exact(lo)
-        hi_ = None if hi is None else exact(hi)
+        lo_ = exactness.exact(lo)
+        hi_ = None if hi is None else exactness.exact(hi)
         if hi_ is not None and hi_ < lo_:
             raise ValueError(f"a bucket whose hi {hi!r} is below its lo {lo!r}")
         merged[(lo_, hi_)] = merged.get((lo_, hi_), 0.0) + p
@@ -77,7 +77,7 @@ def from_probs(probs: Mapping[Any, float]) -> Dist:
 
 def point_dist(value: Any) -> Dist:
     """One point: all the mass on ``value``."""
-    v = exact(value)
+    v = exactness.exact(value)
     return (Bucket(v, v, 1.0),)
 
 

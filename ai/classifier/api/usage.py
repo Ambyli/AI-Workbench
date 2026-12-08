@@ -42,7 +42,7 @@ def _bound(value: Optional[str], name: str) -> Optional[str]:
     """An ISO date or datetime query value → the UTC string the rows store.
 
     A date (``2026-10-08``) means its midnight UTC; a datetime without an
-    offset is taken as UTC. Normalised to :func:`llm.usage.now_iso`'s exact
+    offset is taken as UTC. Normalised to :func:`common.jobs.progress.now_iso`'s exact
     format (UTC, microseconds) so it compares correctly as a string.
 
     Raises:

@@ -261,11 +261,12 @@ TXT_DOC = {"type": "text", "data": "Meter 12345678"}
 
 
 def _request_error(*criteria, **request) -> str:
-    from api.schemas import AssessRequest, validation_message
+    from api.schemas import AssessRequest
+    from common import validation
 
     with pytest.raises(ValidationError) as info:
         AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": list(criteria), **request})
-    return validation_message(info.value)
+    return validation.validation_message(info.value)
 
 
 def _c(name="q", score=True, **options) -> dict:

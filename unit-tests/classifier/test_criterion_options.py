@@ -15,6 +15,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from common import validation
+
 import config
 from api import criterion_options
 from api.criterion_options import (
@@ -24,7 +26,7 @@ from api.criterion_options import (
     TextOptions,
     criterion_types,
 )
-from api.schemas import AssessRequest, CriterionInput, check_unique_keys, validation_message
+from api.schemas import AssessRequest, CriterionInput, check_unique_keys
 from config import (
     ANSWER_ACCEPTS,
     ANSWER_FIXED_RATING,
@@ -45,7 +47,7 @@ def _request(*criteria):
 def _error(*criteria) -> str:
     with pytest.raises(ValidationError) as exc:
         _request(*criteria)
-    return validation_message(exc.value)
+    return validation.validation_message(exc.value)
 
 
 # ── Typed options per type ─────────────────────────────────────────────────
@@ -273,7 +275,7 @@ def test_a_single_document_is_a_one_item_list():
 def test_document_list_refusals(body, fragment):
     with pytest.raises(ValidationError) as exc:
         AssessRequest.model_validate(body)
-    assert fragment in validation_message(exc.value)
+    assert fragment in validation.validation_message(exc.value)
 
 
 # ── options.aggregate and options.scope ────────────────────────────────────
@@ -573,7 +575,7 @@ def test_adaptive_on_a_custom_rating_block_needs_its_own_threshold():
     with pytest.raises(ValidationError) as exc:
         CriterionInput.model_validate({"name": "has a roof", "options": {
             "mode": "adaptive", "answer": {"type": "rating", "pass": {"min": 9}}}})
-    message = validation_message(exc.value)
+    message = validation.validation_message(exc.value)
     assert "criterion 'has a roof': mode 'adaptive' escalates" in message
     assert '{"min": 9, "marginal_min": 4}' in message and ANSWER_ACCEPTS["rating"] in message
     # Its own threshold, or the default block, is fine.
@@ -692,7 +694,7 @@ def test_reference_resolves_only_when_sent():
 def test_bad_references_are_refused(criterion, fragment):
     with pytest.raises(ValidationError) as exc:
         CriterionInput.model_validate(criterion)
-    assert fragment in validation_message(exc.value)
+    assert fragment in validation.validation_message(exc.value)
 
 
 def test_criterion_types_has_a_reference_block():

@@ -57,12 +57,13 @@ Process flow position: called by ``analysis.pipeline.analyze_document`` after
 
 from __future__ import annotations
 
+from common import exactness
+
 from analysis.outcome import Outcome
 from api.schemas import CriterionInput
 from config import DEFAULT_RATING_PASS, WEIGHTED_SCORE_FORMULA
 from logger import logger
 import units
-from utils import exact
 
 
 def _criterion_score(c: CriterionInput, o: Outcome):
@@ -70,8 +71,8 @@ def _criterion_score(c: CriterionInput, o: Outcome):
     the clamped cv score), else its stored score (a hits / label 10 / 1, a text near miss)."""
     unit = o.unit
     if unit is not None and unit.type == "rating":
-        return exact(unit.point)
-    return exact(o.score)
+        return exactness.exact(unit.point)
+    return exactness.exact(o.score)
 
 
 def compute_weighted_score(
@@ -122,10 +123,10 @@ def compute_weighted_score(
             score = _criterion_score(c, o)
             normalised = (units.normalised_score(score, units.rating_pass(c.type, c.resolved_options()))
                           if c.answer_type() == "rating" else score)
-            weight = exact(c.weight)
+            weight = exactness.exact(c.weight)
             rows[c.name] = (c, o, score, normalised, weight)
-        total_weight = sum((w for *_, w in rows.values()), exact(0))
-        weighted_sum = sum((n * w for *_, n, w in rows.values()), exact(0))
+        total_weight = sum((w for *_, w in rows.values()), exactness.exact(0))
+        weighted_sum = sum((n * w for *_, n, w in rows.values()), exactness.exact(0))
         mean = weighted_sum / total_weight
         final = units.as_number(mean, lines)
         breakdown = {

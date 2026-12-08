@@ -502,7 +502,9 @@ from typing import Any
 # WORKDIR). Running this from `bin/` needs the parent on the path.
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
+from common.chat import completion  # noqa: E402
 from common.vision import PageGeometry, Region  # noqa: E402
+from common.vision import codec  # noqa: E402
 
 from detector import client as detector_client  # noqa: E402
 from llm import boxes as llm_boxes  # noqa: E402
@@ -542,7 +544,6 @@ from config import (  # noqa: E402
     MAX_WORKING_DIMENSION,
     REFERENCE_BOX_TEXT,
 )
-from llm.client import encode_image_to_base64  # noqa: E402
 from llm.models import ModelSpec, get_registry  # noqa: E402
 from llm.prompts import BoxExample  # noqa: E402
 
@@ -792,7 +793,7 @@ def _image_examples(
         region = Region(page=0, kind="box", points=[(x1, y1), (x2, y2)], label=criterion,
                         source="manual")
         drawn = base64.b64encode(composite(working, geometry, [region])).decode("ascii")
-        crop = encode_image_to_base64(llm_boxes.example_crop(original, [x1, y1, x2, y2]))
+        crop = codec.encode_image_to_base64(llm_boxes.example_crop(original, [x1, y1, x2, y2]))
         text = _box_text(original, [x1, y1, x2, y2]) if with_text else None
         if with_text:
             print(f"    example text {path.name} / {criterion} ({verdict}): {text!r}")
@@ -1291,7 +1292,7 @@ def _content(data) -> str | None:
 
 def _answer(fields: dict) -> dict:
     """One request's answer: parsed the way ``llm.client`` parses it
-    (``_parse_content``), else its raw content — or the error — cut to 400
+    (``common.chat.completion.parse_content``), else its raw content — or the error — cut to 400
     characters. A fast marks call (``refine_marks_fast/``) keeps its written
     content (``text``, 80 characters) and a fast verify readout
     (``fast_verify``) its written token (``token``, 8): neither is JSON, and
@@ -1315,7 +1316,7 @@ def _answer(fields: dict) -> dict:
             return {**out, "token": written[:_TOKEN_CHARS], "reason": None, "ok": True}
         return {**out, "text": written[:_MARKS_TEXT_CHARS], "reason": None, "ok": True}
     try:
-        parsed = llm_client._parse_content(data)
+        parsed = completion.parse_content(data)
     except Exception:  # noqa: BLE001 — the raw text is the evidence
         parsed = None
     if parsed is None:
@@ -1522,7 +1523,7 @@ async def run(args) -> dict:
             print(f"{path.name}: unreadable — skipped", file=sys.stderr)
             continue
 
-        image_b64 = encode_image_to_base64(working)
+        image_b64 = codec.encode_image_to_base64(working)
         detector = await _detector_boxes(working, labels, geometry)
         boxes: Truth = truth.get(path.name) or {"criteria": {}, "decoys": {}, "absent": []}
         print(f"{path.name} ({geometry.width}x{geometry.height})")

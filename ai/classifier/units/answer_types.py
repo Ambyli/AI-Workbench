@@ -23,6 +23,8 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any, Mapping, Optional
 
+from common import exactness
+
 from config import (
     ANSWER_TYPES_BY_CRITERION,
     DEFAULT_ANSWER_TYPE_BY_CRITERION,
@@ -32,7 +34,6 @@ from config import (
     YESNO_DEFAULT_PASS,
     YESNO_LABELS,
 )
-from utils import exact
 
 
 def _field(answer: Any, key: str) -> Any:
@@ -111,7 +112,8 @@ def rating_pass(criterion_type: str, resolved_options: Optional[Mapping]) -> dic
 
 def rating_lines(rating_pass_block: Mapping[str, Any]) -> list[Fraction]:
     """A rating pass block's lines, low to high, as exact values (one when they are equal)."""
-    marginal_min, pass_min = exact(rating_pass_block["marginal_min"]), exact(rating_pass_block["min"])
+    marginal_min, pass_min = (exactness.exact(rating_pass_block["marginal_min"]),
+                              exactness.exact(rating_pass_block["min"]))
     return [pass_min] if marginal_min == pass_min else [marginal_min, pass_min]
 
 
@@ -158,7 +160,7 @@ def _lines(unit_type: str, block: Optional[Mapping]) -> list[Fraction]:
     if unit_type == "rating":
         return rating_lines(block)
     if unit_type == "hits":
-        return [exact(block["min"])]
+        return [exactness.exact(block["min"])]
     return []
 
 

@@ -78,9 +78,11 @@ import base64
 import pytest
 from pydantic import ValidationError
 
+from common import validation
+
 from api import criterion_options
 from api.criterion_options import box_loop_settings, criterion_types
-from api.schemas import AssessRequest, CriterionInput, validation_message
+from api.schemas import AssessRequest, CriterionInput
 from config import (
     BOX_OPTION_ON_CV,
     BOXES_NEED_LOCATABLE_HINT,
@@ -118,7 +120,7 @@ def _request(*criteria, references=None) -> AssessRequest:
 def _error(*criteria, references=None) -> str:
     with pytest.raises(ValidationError) as exc:
         _request(*criteria, references=references)
-    return validation_message(exc.value)
+    return validation.validation_message(exc.value)
 
 
 @pytest.fixture
@@ -322,7 +324,7 @@ def test_bad_loop_options_are_refused_with_the_field_named(criterion, fragment):
 def test_boxes_at_the_request_level_is_an_unknown_key():
     with pytest.raises(ValidationError) as exc:
         AssessRequest.model_validate({"document": DOC, "criteria": [_criterion()], "boxes": True})
-    assert validation_message(exc.value) == "boxes: Extra inputs are not permitted"
+    assert validation.validation_message(exc.value) == "boxes: Extra inputs are not permitted"
 
 
 def test_reference_boxes_without_references_are_refused():
@@ -362,7 +364,7 @@ def test_a_reference_criterion_takes_no_reference_boxes():
             "document": {"type": "base64", "data": "ZmFrZQ=="},
             "criteria": [_criterion(boxes=True, reference={"boxes": {"ask": False}})]})
     assert "a reference's own criteria are not guided by other references" in (
-        validation_message(exc.value))
+        validation.validation_message(exc.value))
 
 
 # ---------------------------------------------------------------------------

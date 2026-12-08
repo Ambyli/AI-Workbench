@@ -1030,7 +1030,8 @@ def _validate_criteria(criteria: list[dict], references: bool,
     try:
         from pydantic import ValidationError
 
-        from api.schemas import AssessRequest, validation_message
+        from api.schemas import AssessRequest
+        from common import validation
     except Exception:  # noqa: BLE001 — not in the container: the service checks
         return
     body: dict[str, Any] = {"document": {"type": "text", "data": "x"}, "criteria": criteria}
@@ -1042,7 +1043,7 @@ def _validate_criteria(criteria: list[dict], references: bool,
         AssessRequest.model_validate(body)
     except ValidationError as exc:
         raise SystemExit(f"--options / --key: the locate criteria are not a valid request: "
-                         f"{validation_message(exc)}")
+                         f"{validation.validation_message(exc)}")
 
 
 def pdf_pages(pdf_dir: pathlib.Path, pages: list[str]) -> dict[str, pathlib.Path]:

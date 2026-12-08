@@ -5,7 +5,6 @@ from ``models.yaml``): its URL, its headers (the API key, when it has one),
 its timeout and its own concurrency limit. A caller passes the spec it built
 the prompt with; ``None`` means the registry's default.
 
-    encode_image_to_base64() — BGR numpy array -> base64 JPEG for a data URI.
     aclose()                 — close the shared HTTP client (app shutdown).
     _post()                  — ONE HTTP request (``_send``) to the spec's URL,
                                holding a slot of that MODEL's limit
@@ -32,8 +31,6 @@ the prompt with; ``None`` means the registry's default.
                                ``fast_*`` the box loop's calls under
                                ``options.boxes.mode: "fast"`` — never
                                measured).
-    usage_counts()           — a response's prompt / cached / completion /
-                               reasoning token counts, None where absent.
     call_model()              — the SCORING call. Retries a parse failure up to
                                MAX_LLM_RETRIES; raises ``LLMCallError`` on an
                                HTTP failure or when every attempt was
@@ -63,10 +60,7 @@ the prompt with; ``None`` means the registry's default.
                                ``classifier_readout_incomplete_total{model,
                                kind, reason}``; a server's 4xx about
                                logprobs becomes the named ``LLMCallError``
-                               "the server refused top_logprobs K". With
-                               ``hits=`` (a hits answer's
-                               ``llm.answers.HitsScheme``) it is
-                               :func:`call_hits_readout`.
+                               "the server refused top_logprobs K".
     call_hits_readout()       — a hits answer's readout: the first readout
                                (one digit, or the number written out —
                                ``common.logprobs.number_step``), then — on
@@ -144,18 +138,18 @@ marks.
 """
 
 import asyncio
-import base64
 import json
-import re
 import time
 import weakref
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
 import httpx
 from prometheus_client import Counter, Histogram
 
+from common.chat import completion
+from common.jobs import progress
 from common.logprobs import (
     CodeReadout,
     NumberReadout,
@@ -194,9 +188,6 @@ from llm import confidence as llm_confidence
 from llm import usage as llm_usage
 from llm.models import ModelSpec, get_registry
 from logger import logger
-
-if TYPE_CHECKING:  # llm.answers imports nothing from here; the scheme is only a type
-    from llm import answers as llm_answers
 
 # One pooled client per event loop, so a model call reuses a kept-alive
 # connection instead of opening a new one. Per loop because an AsyncClient's
@@ -365,41 +356,6 @@ def call_kind(label: str) -> str:
     return "other"
 
 
-def _count(value) -> int | None:
-    """A non-negative int token count, or None for anything else."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value) if value >= 0 else None
-
-
-def usage_counts(data) -> dict[str, int | None]:
-    """Token counts from a completion's ``usage``; None for each one missing.
-
-    An OpenAI-compatible server reports ``prompt_tokens`` and
-    ``completion_tokens`` always; vLLM adds
-    ``completion_tokens_details.reasoning_tokens`` when a reasoning parser is
-    on, and ``prompt_tokens_details.cached_tokens`` only with
-    ``--enable-prompt-tokens-details``. Never raises: a response with no or
-    odd ``usage`` simply reports nothing.
-    """
-    usage = data.get("usage") if isinstance(data, dict) else None
-    if not isinstance(usage, dict):
-        usage = {}
-    prompt_details = usage.get("prompt_tokens_details")
-    completion_details = usage.get("completion_tokens_details")
-    return {
-        "prompt": _count(usage.get("prompt_tokens")),
-        "cached": _count(
-            prompt_details.get("cached_tokens") if isinstance(prompt_details, dict) else None
-        ),
-        "completion": _count(usage.get("completion_tokens")),
-        "reasoning": _count(
-            completion_details.get("reasoning_tokens")
-            if isinstance(completion_details, dict) else None
-        ),
-    }
-
-
 def _record_usage(kind: str, model: str, counts: dict[str, int | None]) -> None:
     """Add one response's token counts to the per-kind, per-model counters."""
     for key, counter in (
@@ -462,27 +418,6 @@ class ReadoutCapped(ReadoutIncomplete):
     report."""
 
     reason = "cap"
-
-
-def encode_image_to_base64(image) -> str:
-    """JPEG-encode a BGR numpy array and return a base64 string.
-
-    The image is re-encoded as JPEG (lossy but compact) before being embedded
-    in the LLM prompt.  This keeps the prompt size manageable for large images.
-
-    Args:
-        image: BGR numpy array, already resized to ≤1000px on the long side.
-
-    Returns:
-        Base64-encoded JPEG string suitable for a data URI.
-    """
-    import cv2
-
-    logger.debug("encode_image_to_base64: image shape=%s", image.shape)
-    _, buf = cv2.imencode(".jpg", image)
-    result = base64.b64encode(buf).decode("utf-8")
-    logger.debug("encode_image_to_base64: returning base64[%d chars]", len(result))
-    return result
 
 
 async def _send(prompt: dict) -> dict:
@@ -553,7 +488,7 @@ async def _post(
     failure: Exception | None = None
     data = None
     async with spec.limit.hold(slots):
-        started_at = llm_usage.now_iso()
+        started_at = progress.now_iso()
         t0 = time.monotonic()
         token = _target.set(spec)
         try:
@@ -576,11 +511,11 @@ async def _post(
         await llm_usage.record_call(
             label=label, kind=kind, attempt=attempt, prompt=prompt, data=None,
             error=failure, seconds=elapsed, started_at=started_at,
-            counts=usage_counts(None), model_id=spec.id, api_url=spec.url,
+            counts=completion.usage_counts(None), model_id=spec.id, api_url=spec.url,
         )
         raise failure
     llm_call_seconds.labels(kind=kind, outcome="ok", model=spec.id).observe(elapsed)
-    counts = usage_counts(data)
+    counts = completion.usage_counts(data)
     _record_usage(kind, spec.id, counts)
     logger.info(
         "llm call job=%s model=%s kind=%s label=%s attempt=%d %.2fs prompt=%s cached=%s "
@@ -594,33 +529,6 @@ async def _post(
         model_id=spec.id, api_url=spec.url,
     )
     return data
-
-
-def _parse_content(data: dict, index: int = 0) -> dict:
-    """The JSON object in a completion's ``content`` (choice ``index``; a
-    sampling call with ``n`` has several).
-
-    With a reasoning parser the model's thinking lands in
-    ``reasoning_content``; ``content`` is the answer and can be None if the
-    budget ran out mid-reasoning — treated as a parse failure so the retry
-    fires. The regex fallback survives a model that wraps its JSON in
-    markdown fences despite ``json_object`` mode.
-
-    Raises:
-        KeyError / IndexError: The response is not a chat completion.
-        ValueError: No JSON object in the content.
-    """
-    content = data["choices"][index]["message"].get("content") or ""
-    try:
-        parsed = json.loads(content)
-    except json.JSONDecodeError:
-        match = re.search(r"\{[\s\S]*\}", content)
-        if not match:
-            raise ValueError(f"no JSON in response: {content[:200]}")
-        parsed = json.loads(match.group())
-    if not isinstance(parsed, dict):
-        raise ValueError(f"expected a JSON object, got {type(parsed).__name__}")
-    return parsed
 
 
 async def call_model(
@@ -767,16 +675,6 @@ def _logprob_distribution(data: dict, spec: ModelSpec):
     return dist, None
 
 
-def _drop_logprobs(data: dict) -> None:
-    """Forget a response's logprob payload (tens of KB with reasoning) once it
-    has been read. ``llm.usage.record_call`` already stored only ``usage`` and
-    ``finish_reason``; nothing else keeps the body."""
-    choices = data.get("choices") if isinstance(data, dict) else None
-    for choice in choices if isinstance(choices, list) else []:
-        if isinstance(choice, dict):
-            choice.pop("logprobs", None)
-
-
 def _measure(responses: list[dict], validator, measure: Optional[str], spec: ModelSpec):
     """The answer of a scoring call, with its measured confidence attached.
 
@@ -791,12 +689,12 @@ def _measure(responses: list[dict], validator, measure: Optional[str], spec: Mod
     """
     if measure != "sampling":
         data = responses[0]
-        result = _parse_content(data)
+        result = completion.parse_content(data)
         if validator is not None:
             result = validator(result)
         if measure == "logprobs":
             dist, note = _logprob_distribution(data, spec)
-            _drop_logprobs(data)
+            completion.drop_logprobs(data)
             if isinstance(result, dict):
                 result = {**result, llm_confidence.DIST_KEY: dist,
                           llm_confidence.NOTE_KEY: note}
@@ -809,7 +707,7 @@ def _measure(responses: list[dict], validator, measure: Optional[str], spec: Mod
         count = len(choices) if isinstance(choices, list) and choices else 1
         for index in range(count):
             try:
-                parsed = _parse_content(data, index)
+                parsed = completion.parse_content(data, index)
                 answers.append(validator(parsed) if validator is not None else parsed)
             except (json.JSONDecodeError, ValueError, KeyError, IndexError) as exc:
                 first_exc = first_exc or exc
@@ -849,20 +747,6 @@ def _beside(value: float, threshold: float, *, below: bool) -> str:
     return repr(value)
 
 
-def _refused_top_logprobs(exc: httpx.HTTPError) -> bool:
-    """Whether an HTTP error is the server refusing the logprobs request: a
-    4xx whose body mentions ``logprobs`` (vLLM's 400 for a ``top_logprobs``
-    over its ``--max-logprobs``)."""
-    response = getattr(exc, "response", None)
-    if response is None or not 400 <= response.status_code < 500:
-        return False
-    try:
-        text = response.text
-    except Exception:  # noqa: BLE001 — an unreadable body is not this case
-        return False
-    return "logprobs" in (text or "").lower()
-
-
 async def _readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
     """A readout's request (``call_readout``'s, ``call_hits_readout``'s first readout and each
     continuation, and ``call_written``'s greedy answer): ONE ``_post``, never retried; the
@@ -879,7 +763,7 @@ async def _readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
     except httpx.HTTPError as exc:
         llm_calls_total.labels(status="failed", model=spec.id).inc()
         logger.error("call_readout(%s): HTTP error: %s", label, exc)
-        if _refused_top_logprobs(exc):
+        if completion.refused_top_logprobs(exc):
             raise LLMCallError(
                 f"the server refused top_logprobs {fast.top_logprobs} — its --max-logprobs is "
                 "lower: raise it (ai/vllm) or lower models.yaml fast.top_logprobs "
@@ -904,14 +788,10 @@ async def _readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
 
 async def call_readout(
     prompt: dict, *, labels: tuple[str, ...] = (), label: str = "", model: Optional[ModelSpec] = None,
-    codes: Optional[tuple[int, int]] = None, hits: Optional["llm_answers.HitsScheme"] = None,
-) -> OptionReadout | CodeReadout | NumberReadout:
+    codes: Optional[tuple[int, int]] = None,
+) -> OptionReadout | CodeReadout:
     """A ONE-TOKEN readout: post ``prompt`` (built by ``ModelSpec.fast_body``)
     ONCE and read the answer position's distribution over ``labels``.
-
-    With ``hits`` (a hits answer's ``llm.answers.HitsScheme``) it is
-    :func:`call_hits_readout` — the count read digit by digit, its open
-    branches resolved by continuations on the number path.
 
     With ``codes=(lo, hi)`` (a label answer over more labels than the
     entry's label_cap — ``llm.answers.ReadoutScheme``) the answer is a
@@ -954,8 +834,6 @@ async def call_readout(
             counted ``llm_calls_total{status="failed"}``, and none is
             retried.
     """
-    if hits is not None:
-        return await call_hits_readout(prompt, hits, label=label, model=model)
     spec = _spec(model)
     if spec.fast is None:
         raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
@@ -975,7 +853,7 @@ async def call_readout(
         logger.warning("call_readout(%s): could not read the entries: %s", label, exc)
         readout = None
     finally:
-        _drop_logprobs(data)
+        completion.drop_logprobs(data)
     llm_calls_total.labels(status="success", model=spec.id).inc()
 
     if readout is None:
@@ -1043,7 +921,7 @@ def _number_step(data: dict, spec: ModelSpec, scheme: Any, branch: Any = None) -
         logger.warning("call_hits_readout: could not read the entries: %s", exc)
         return None
     finally:
-        _drop_logprobs(data)
+        completion.drop_logprobs(data)
 
 
 def _hits_cap_summary(readout: NumberReadout, fast: Any, calls: int) -> str:
@@ -1244,7 +1122,7 @@ async def call_written(
         logger.warning("call_written(%s): could not read the entries: %s", label, exc)
         tokens = None
     finally:
-        _drop_logprobs(data)
+        completion.drop_logprobs(data)
     llm_calls_total.labels(status="success", model=spec.id).inc()
     written = Written(
         text=content if isinstance(content, str) else None,
@@ -1286,7 +1164,7 @@ async def call_model_json(
     spec = _spec(model)
     for attempt in range(MAX_LLM_RETRIES):
         try:
-            parsed = _parse_content(
+            parsed = completion.parse_content(
                 await _post(prompt, label=label, attempt=attempt + 1, model=spec)
             )
             llm_calls_total.labels(status="success", model=spec.id).inc()

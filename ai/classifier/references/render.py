@@ -51,25 +51,17 @@ from __future__ import annotations
 from typing import Any
 
 from common.vision import PageGeometry, Region, annotate_to_jpeg, to_working
+from common.vision import codec
 
 from config import (
     CATALOGUE_LINES,
     REFERENCE_CAPTION_CENSORED,
     REFERENCE_DESCRIPTION_MAX_CHARS,
+    REFERENCE_JPEG_ENCODE_FAILED,
     REFERENCE_JPEG_QUALITY,
 )
 from references.model import PAGE_FILE, WORKING_FILE, Reference
 import units
-
-
-def encode_jpeg(image_bgr: Any, quality: int = REFERENCE_JPEG_QUALITY) -> bytes:
-    """A BGR array as JPEG bytes."""
-    import cv2
-
-    ok, buf = cv2.imencode(".jpg", image_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
-    if not ok:  # pragma: no cover - cv2 only fails on an empty array
-        raise ValueError("could not encode the reference image as JPEG")
-    return buf.tobytes()
 
 
 def composite(working_bgr: Any, geometry: PageGeometry, regions: list[Region]) -> bytes:
@@ -105,7 +97,12 @@ def render_files(
                          ``composite`` name (None for criteria that do not
                          guide the llm) and ``regions``.
     """
-    files = {PAGE_FILE: encode_jpeg(page_bgr), WORKING_FILE: encode_jpeg(working_bgr)}
+    files = {
+        PAGE_FILE: codec.encode_jpeg(page_bgr, REFERENCE_JPEG_QUALITY,
+                                     message=REFERENCE_JPEG_ENCODE_FAILED),
+        WORKING_FILE: codec.encode_jpeg(working_bgr, REFERENCE_JPEG_QUALITY,
+                                        message=REFERENCE_JPEG_ENCODE_FAILED),
+    }
     for entry in criteria_record.values():
         name = entry.get("composite")
         if not name:

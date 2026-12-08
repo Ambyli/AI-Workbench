@@ -921,16 +921,16 @@ def _holds(c, verdict, score, point, *, best_ratio=None, stored=False) -> bool:
     """The invariant for one scored unit or aggregate: its verdict is its type's judgement
     of its point (in memory the exact point, a label's index; stored detail.unit.point, a
     label's text)."""
-    from utils import exact
+    from common import exactness
 
     how = units.reporting(c.type, c.resolved_options())
     answer_type = c.answer_type()
     if answer_type == "rating":
-        return verdict == units.judge_rating(exact(point), units.rating_pass(c.type, c.resolved_options()))
+        return verdict == units.judge_rating(exactness.exact(point), units.rating_pass(c.type, c.resolved_options()))
     if answer_type == "hits" and c.type == "llm":
-        return verdict == ("PASS" if exact(point) >= exact(how["block"]["min"]) else "FAIL")
+        return verdict == ("PASS" if exactness.exact(point) >= exactness.exact(how["block"]["min"]) else "FAIL")
     if answer_type == "hits":
-        return (score, verdict) == units.judge_hits_text(exact(point), exact(best_ratio or 0), how["options"])
+        return (score, verdict) == units.judge_hits_text(exactness.exact(point), exactness.exact(best_ratio or 0), how["options"])
     passes = how["block"]["labels"] if stored else how["pass_indexes"]
     return (point in passes) == (verdict == "PASS")
 

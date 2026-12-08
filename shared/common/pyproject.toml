@@ -46,6 +46,14 @@ signals = [
 apidocs = [
     "jsonschema>=4.23",
 ]
+# common.vision.codec — encode_image_to_base64 / encode_png / encode_jpeg, which
+# import OpenCV at call time. The rest of common.vision needs nothing (its two
+# raster renderers take Pillow, from the `documents` extra). The headless build:
+# the workspace override (root pyproject.toml) keeps the GUI `opencv-python` out.
+# ai/classifier lists the same package itself.
+vision = [
+    "opencv-python-headless>=4.10,<5",
+]
 
 [dependency-groups]
 dev = [
@@ -63,6 +71,7 @@ dev = [
     "pillow-heif>=1.8.1,<2",  # for tests/test_documents_*.py (HEIC decode + fixture encoder)
     "numpy>=1.26",       # for tests/test_documents_*.py
     "jsonschema>=4.23",  # for tests/test_apidocs.py (the `apidocs` extra) and unit-tests/apidocs
+    "opencv-python-headless>=4.10,<5",  # for tests/test_vision_codec.py (the `vision` extra)
 ]
 
 [project.scripts]

@@ -101,6 +101,7 @@ from common.documents import (
 )
 from common.jobs.limits import ConcurrencyLimit
 from common.vision import PageGeometry
+from common.vision import codec
 
 from analysis.geometry import page_geometry, working_image_of
 from analysis.ocr import get_ocr_engine
@@ -239,9 +240,7 @@ class DocumentContext:
         if self.working_image is None:
             return None
         if self._image_b64 is None:
-            from llm.client import encode_image_to_base64
-
-            self._image_b64 = encode_image_to_base64(self.working_image)
+            self._image_b64 = codec.encode_image_to_base64(self.working_image)
         return self._image_b64
 
     async def ask_image_b64(self) -> Optional[str]:

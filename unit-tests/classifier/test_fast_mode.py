@@ -1023,7 +1023,7 @@ def test_a_fast_criterion_end_to_end(registry, monkeypatch):
 
 
 def test_the_fast_detail_matches_its_declaration(registry, monkeypatch):
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
     monkeypatch.setattr(llm_client, "_send", Model())
     result = _analyze(_png(), "p.png", [_c(model="quick", mode="fast")])

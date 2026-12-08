@@ -43,7 +43,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 import analysis
-from analysis.result_specs import AGGREGATE_BLOCK, specs
+from analysis.result_specs import AGGREGATE_BLOCK
+from api.criterion_specs import specs
 from api.schemas import CriterionInput
 from llm import client as llm_client
 from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py

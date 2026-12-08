@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Mapping, Optional
 
+from common import exactness
+
 from config import LABEL_KINDS, VALUE_FORMATS
 from units.distribution import Dist, from_probs, point_dist
-from utils import exact
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class Unit:
 def rating_unit(score: Any, dist: Optional[Dist] = None) -> Unit:
     """A rating unit: ``score`` (exact) and its measured distribution (a fast readout's, a
     logprobs / sampling one), or a point when nothing was measured."""
-    value = exact(score)
+    value = exactness.exact(score)
     return Unit(type="rating", point=value, dist=dist if dist is not None else point_dist(value))
 
 
@@ -73,9 +74,10 @@ def hits_unit(count: Any, dist: Optional[Dist] = None, *, censored: bool = False
               best_ratio: Any = None) -> Unit:
     """A hits unit: the count (exact; a lower bound when ``censored``), its distribution or a
     point, and — text — the best ratio the rubric reads."""
-    value = exact(count)
+    value = exactness.exact(count)
     return Unit(type="hits", point=value, dist=dist if dist is not None else point_dist(value),
-                censored=bool(censored), best_ratio=None if best_ratio is None else exact(best_ratio))
+                censored=bool(censored),
+                best_ratio=None if best_ratio is None else exactness.exact(best_ratio))
 
 
 def label_unit(index: int, probs: Any, *, kind: str, passed: Optional[bool] = None,

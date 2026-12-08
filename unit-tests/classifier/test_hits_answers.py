@@ -220,7 +220,8 @@ def test_the_scheme_error_sentence():
 
 # ── at submit (api/schemas.check_model_rules) ──────────────────────────────
 
-from api.schemas import AssessRequest, validation_message  # noqa: E402
+from api.schemas import AssessRequest  # noqa: E402
+from common import validation  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
 TXT_DOC = {"type": "text", "data": "Total due $5"}
@@ -233,7 +234,7 @@ def _hits_criterion(answer, *, score=True, model="qwen3.8-solo", mode="fast", **
 def _request_error(*criteria) -> str:
     with pytest.raises(ValidationError) as info:
         AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": list(criteria)})
-    return validation_message(info.value)
+    return validation.validation_message(info.value)
 
 
 @pytest.mark.parametrize("mode", ["fast", "adaptive"])
@@ -670,7 +671,7 @@ def _run(spec, scheme, tree, monkeypatch, label="fast/q") -> tuple:
     """``tree``: a dict (a new ``_Tree``) or a ``_Tree`` the caller keeps."""
     send = tree if isinstance(tree, _Tree) else _Tree(tree)
     monkeypatch.setattr(llm_client, "_send", send)
-    readout = asyncio.run(llm_client.call_readout(_first_prompt(spec, scheme), label=label, model=spec, hits=scheme))
+    readout = asyncio.run(llm_client.call_hits_readout(_first_prompt(spec, scheme), scheme, label=label, model=spec))
     return readout, send
 
 

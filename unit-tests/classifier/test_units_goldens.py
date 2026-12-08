@@ -52,6 +52,8 @@ import re
 
 import pytest
 
+from common import exactness
+
 import analysis
 import config
 import units
@@ -61,7 +63,6 @@ from api.schemas import CriterionInput
 from llm import client as llm_client
 from llm import models as llm_models
 from llm.models import parse_registry
-from utils import exact
 
 HERE = pathlib.Path(__file__).resolve().parent
 GOLDEN_DIR = HERE / "golden"
@@ -509,7 +510,7 @@ def _apply_unrounded_means(result: dict) -> dict:
                     or "aggregate" not in detail or "answer" in detail or "text_sent" in detail
                     or e.get("score") is None or detail.get("value") is None):
                 continue
-            mean = exact(detail["value"])
+            mean = exactness.exact(detail["value"])
             e["score"] = units.as_number(mean, units.rating_lines(config.DEFAULT_RATING_PASS))
             e["verdict"] = units.judge_rating(mean, config.DEFAULT_RATING_PASS)
             e["reason"] = _MEAN_NUMBER.sub(f"score(s) = {units.score_text(mean)}", e["reason"])

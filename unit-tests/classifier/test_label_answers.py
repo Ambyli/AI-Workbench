@@ -1216,7 +1216,8 @@ def test_the_typed_prompt_refusals(checked_in):
 
 from api import schemas as api_schemas  # noqa: E402 — the module whose ANSWER_MAX_LABELS a test patches
 from api.criterion_options import default_aggregate, identity  # noqa: E402
-from api.schemas import AssessRequest, CriterionInput, check_model_rules, validation_message  # noqa: E402
+from api.schemas import AssessRequest, CriterionInput, check_model_rules  # noqa: E402
+from common import validation  # noqa: E402
 
 TXT_DOC = {"type": "text", "data": "Total due $5"}
 
@@ -1225,7 +1226,7 @@ def _request_error(*criteria, **request) -> str:
     """The 400 a request with ``criteria`` gets (``validation_message``)."""
     with pytest.raises(ValidationError) as info:
         AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": list(criteria), **request})
-    return validation_message(info.value)
+    return validation.validation_message(info.value)
 
 
 def _c(name="q", score=True, **options) -> dict:

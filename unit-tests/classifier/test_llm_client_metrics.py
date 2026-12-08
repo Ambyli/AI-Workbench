@@ -23,6 +23,8 @@ import httpx
 import pytest
 from prometheus_client import REGISTRY
 
+from common.chat import completion
+
 import llm.client as llm_client
 from llm.models import get_registry
 
@@ -86,7 +88,7 @@ def test_call_kind(label, kind):
 
 
 def test_usage_counts_reads_every_field():
-    assert llm_client.usage_counts({"usage": FULL_USAGE}) == {
+    assert completion.usage_counts({"usage": FULL_USAGE}) == {
         "prompt": 1200, "cached": 1024, "completion": 300, "reasoning": 250,
     }
 
@@ -102,13 +104,13 @@ def test_usage_counts_reads_every_field():
     [],
 ])
 def test_usage_counts_never_raises_on_odd_usage(data):
-    assert llm_client.usage_counts(data) == {
+    assert completion.usage_counts(data) == {
         "prompt": None, "cached": None, "completion": None, "reasoning": None,
     }
 
 
 def test_usage_counts_partial():
-    counts = llm_client.usage_counts({"usage": {"prompt_tokens": 10, "completion_tokens": 0}})
+    counts = completion.usage_counts({"usage": {"prompt_tokens": 10, "completion_tokens": 0}})
     assert counts == {"prompt": 10, "cached": None, "completion": 0, "reasoning": None}
 
 

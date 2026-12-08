@@ -79,7 +79,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Annotated, Any, Literal, Optional, TypeVar, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import (
     BaseModel,
@@ -90,7 +90,9 @@ from pydantic import (
     model_validator,
 )
 
+from common import exactness
 from common.documents import Document, InvalidPatternError, match_text
+from common import validation
 
 from api.criterion_options import (
     NAME_MAX_CHARS,
@@ -146,7 +148,6 @@ from config import (
 )
 from cv import get_detector
 import units
-from utils import exact
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
@@ -180,20 +181,6 @@ class ClassifierMetadata(BaseModel):
     def model_dump_json(self, **kwargs: Any) -> str:
         kwargs.setdefault("exclude_none", True)
         return super().model_dump_json(**kwargs)
-
-
-def _format_errors(exc: ValidationError, prefix: str = "") -> str:
-    """A pydantic ValidationError as one readable sentence per problem."""
-    parts = []
-    for err in exc.errors():
-        loc = ".".join(str(p) for p in err.get("loc", ()) if p != "__root__")
-        where = f"{prefix}{loc}" if loc else prefix.rstrip(".")
-        msg = err.get("msg", "invalid")
-        # "Value error, x" → "x": the prefix is pydantic's, not ours.
-        if msg.startswith("Value error, "):
-            msg = msg[len("Value error, "):]
-        parts.append(f"{where}: {msg}" if where else msg)
-    return "; ".join(parts)
 
 
 def clean_key(value: Any, where: str = "a key", unset: str = "omit it") -> Any:
@@ -307,7 +294,7 @@ class CriterionInput(BaseModel):
         try:
             self.options = model.model_validate(raw)
         except ValidationError as exc:
-            raise ValueError(_format_errors(exc, "options.")) from None
+            raise ValueError(validation.format_errors(exc, "options.")) from None
         if self.type in ANSWER_CRITERION_TYPES:
             self._check_answer()
         if self.type == "text":
@@ -383,7 +370,8 @@ class CriterionInput(BaseModel):
         if (type_ == "rating" and getattr(self.options, "mode", None) == "adaptive"
                 and getattr(self.options, "escalate_below", None) is None):
             block = units.rating_pass(self.type, self.resolved_options())
-            if any(exact(block[k]) != exact(DEFAULT_RATING_PASS[k]) for k in DEFAULT_RATING_PASS):
+            if any(exactness.exact(block[k]) != exactness.exact(DEFAULT_RATING_PASS[k])
+                   for k in DEFAULT_RATING_PASS):
                 raise ValueError("options.answer: " + ADAPTIVE_RATING_PASS_THRESHOLD.format(
                     name=self.name, block=json.dumps(block), accepts=accepted))
 
@@ -677,11 +665,6 @@ class CriteriaRequest(BaseModel):
             auto=self.auto_references() is not None,
         )
         return self
-
-
-# Either request model, kept by what takes one and gives it back (references.resolve._inherit,
-# resolve_references' Resolved, api.assess._resolve): an AssessRequest in, an AssessRequest out.
-RequestT = TypeVar("RequestT", bound=CriteriaRequest)
 
 
 class AssessRequest(CriteriaRequest):
@@ -982,7 +965,3 @@ def _check_pattern(name: str, options: TextOptions) -> None:
     except InvalidPatternError as exc:
         raise ValueError(f"options.pattern: {exc}") from None
 
-
-def validation_message(exc: ValidationError) -> str:
-    """The 400 body for a request that failed ``AssessRequest`` validation."""
-    return _format_errors(exc)

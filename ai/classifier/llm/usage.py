@@ -82,6 +82,8 @@ from typing import Any, Iterator, Optional
 import asyncpg
 import httpx
 
+from common.chat import completion
+
 from config import LLM_CALL_ERROR_MAX_CHARS
 from db import Database, create_schema, database
 from logger import logger
@@ -119,13 +121,6 @@ def unit_scope(
         unit_var.reset(token)
 
 
-def now_iso() -> str:
-    """UTC, always with microseconds — the format every timestamp this module
-    hands out has, and the format ``api.usage`` normalises a ``since`` /
-    ``until`` bound to."""
-    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
-
-
 def _ts(value: Any) -> Optional[datetime]:
     """An ISO-8601 string (or a datetime) → an aware UTC datetime for a
     ``TIMESTAMPTZ`` parameter; a naive value is read as UTC. ``None`` passes
@@ -146,7 +141,7 @@ def _ts(value: Any) -> Optional[datetime]:
 
 
 def _iso(value: Any) -> Optional[str]:
-    """A ``TIMESTAMPTZ`` as asyncpg returns it → :func:`now_iso`'s format."""
+    """A ``TIMESTAMPTZ`` as asyncpg returns it → ``common.jobs.progress.now_iso``'s format."""
     if value is None:
         return None
     if isinstance(value, datetime):
@@ -232,13 +227,6 @@ _AGGREGATES = (
 _DAY = "to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
 
 
-def _count(value: Any) -> Optional[int]:
-    """A non-negative int token count, or None for anything else."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return int(value) if value >= 0 else None
-
-
 def _block(row: asyncpg.Record) -> dict[str, Any]:
     """One aggregate row → the totals dict every view returns."""
     out: dict[str, Any] = {
@@ -289,8 +277,8 @@ def build_row(
         data:       The response body, or None when the request failed.
         error:      The exception the request raised, or None.
         seconds:    Time inside the slot — the model, not the wait for one.
-        started_at: When the request went out (:func:`now_iso`).
-        counts:     ``llm.client.usage_counts(data)``.
+        started_at: When the request went out (``common.jobs.progress.now_iso``).
+        counts:     ``common.chat.completion.usage_counts(data)``.
         model_id:   The registry id the request was addressed to.
         api_url:    The URL it was actually posted to.
 
@@ -335,7 +323,7 @@ def build_row(
         "model_requested": body.get("model") if isinstance(body.get("model"), str) else None,
         "model_reported": model_reported if isinstance(model_reported, str) else None,
         "api_url": api_url,
-        "max_tokens": _count(max_tokens),
+        "max_tokens": completion.count(max_tokens),
         "outcome": "error" if error is not None else "ok",
         "http_status": http_status,
         "error": error_text,
@@ -345,7 +333,7 @@ def build_row(
         "cached_tokens": counts.get("cached"),
         "completion_tokens": counts.get("completion"),
         "reasoning_tokens": counts.get("reasoning"),
-        "total_tokens": _count(usage.get("total_tokens")) if isinstance(usage, dict) else None,
+        "total_tokens": completion.count(usage.get("total_tokens")) if isinstance(usage, dict) else None,
         "usage": usage if isinstance(usage, dict) else None,
         "model_id": model_id,
     }
@@ -539,7 +527,7 @@ class UsageStore:
 
         Args:
             since:    Inclusive lower bound on ``started_at`` (an ISO string,
-                      as :func:`now_iso` writes it, or a datetime).
+                      as ``common.jobs.progress.now_iso`` writes it, or a datetime).
             until:    Exclusive upper bound.
             job_type: Only calls made by jobs of this type.
             model:    Only calls addressed to this registry id.

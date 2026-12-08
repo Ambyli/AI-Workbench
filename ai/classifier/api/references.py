@@ -121,6 +121,7 @@ from common.documents import (
     pdf_page_size,
     svg_page_size,
 )
+from common import validation
 from common.vision import PageGeometry, content_type_for
 
 from analysis import load_input_bytes, resolve_svg_images, validate_content_type
@@ -134,7 +135,6 @@ from api.schemas import (
     check_criteria_rules,
     check_model_rules,
     check_unique_keys,
-    validation_message,
 )
 # A module, not names: SVG_FETCH_IMAGES is read at call time (see api.assess).
 import config
@@ -234,7 +234,7 @@ def _validate(body: Any) -> ReferenceRequest:
     try:
         return ReferenceRequest.model_validate(body)
     except ValidationError as exc:
-        raise _bad(f"Invalid reference: {validation_message(exc)}")
+        raise _bad(f"Invalid reference: {validation.validation_message(exc)}")
 
 
 @dataclass
@@ -489,7 +489,7 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
         raise HTTPException(
             status_code=409,
             detail=f"job {job_id!r}'s criteria do not validate on this container "
-                   f"({validation_message(exc)}); send 'criteria' explicitly",
+                   f"({validation.validation_message(exc)}); send 'criteria' explicitly",
         )
     # A guided job's criteria carry options.reference; a reference's own
     # criteria are never guided, so it is dropped (the answer still stands).
@@ -851,7 +851,7 @@ def _edited(ref, patch: ReferencePatch) -> tuple[dict[str, Any], dict[str, dict[
             criteria[name] = CriterionInput.model_validate(entry.get("input") or {})
         except ValidationError as exc:
             raise HTTPException(status_code=409, detail=REFERENCE_PATCH_STALE_CRITERION.format(
-                id=ref.id, name=name, why=validation_message(exc)))
+                id=ref.id, name=name, why=validation.validation_message(exc)))
     if patch.criteria_keys:
         try:
             check_unique_keys(list(criteria.values()))
@@ -877,7 +877,7 @@ def _edited(ref, patch: ReferencePatch) -> tuple[dict[str, Any], dict[str, dict[
 def _patch_refused(exc: ValidationError) -> str:
     """A refused ``ReferencePatch`` as its 400 detail — an unknown TOP-LEVEL key names the
     editable fields (an unknown key inside an ``answers`` entry is that entry's own)."""
-    message = validation_message(exc)
+    message = validation.validation_message(exc)
     if any(e.get("type") == "extra_forbidden" and len(e.get("loc") or ()) == 1
            for e in exc.errors()):
         message += REFERENCE_PATCH_UNKNOWN_KEY

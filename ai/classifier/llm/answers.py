@@ -95,7 +95,9 @@ from typing import Annotated, Any, Callable, Literal, Mapping, Optional, Sequenc
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 import config
+from common import exactness
 from common.logprobs import TRIM_CHARS, platt, softmax_temperature
+from common import phrasing
 from config import (
     ANSWER_ACCEPTS,
     ANSWER_ACCEPTS_KIND,
@@ -215,7 +217,7 @@ from config import (
     YESNO_LABELS,
 )
 import units
-from utils import exact, strip_markers
+from utils import strip_markers
 
 # ---------------------------------------------------------------------------------------------
 # The request models
@@ -550,11 +552,6 @@ def _describe(value: Any) -> str:
     return type(value).__name__
 
 
-def _or_list(items: Sequence[str]) -> str:
-    items = list(items)
-    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " or " + items[-1]
-
-
 # The Unicode categories a label or a meaning may not contain: Cc (control —
 # a newline would fake a line of the readout list) and Cf (invisible format
 # characters — a zero-width space or a bidi override makes labels that
@@ -632,7 +629,7 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
             accepts_rating=ANSWER_ACCEPTS["rating"]))
     if not isinstance(type_, str) or type_ not in types:
         raise ValueError(ANSWER_TYPE_UNKNOWN.format(
-            types=_or_list(types), criterion_accepts=CRITERION_ACCEPTS[criterion_type],
+            types=phrasing.or_list(types), criterion_accepts=CRITERION_ACCEPTS[criterion_type],
             got=ANSWER_GOT["no_type"] if "type" not in value else _describe(type_)))
     kind = None
     if type_ == "label":
@@ -772,7 +769,7 @@ def check_answer(model: Any, *, criterion_type: str) -> Any:
         if sent is not None:
             line = SCORE_PASS_MIN if sent.min is None else sent.min
             marginal = SCORE_MARGINAL_MIN if sent.marginal_min is None else sent.marginal_min
-            if exact(marginal) > exact(line):
+            if exactness.exact(marginal) > exactness.exact(line):
                 raise ValueError(RATING_PASS_ORDER.format(
                     marginal_min=_describe(marginal),
                     marginal_default=RATING_PASS_DEFAULT_MARK if sent.marginal_min is None else "",

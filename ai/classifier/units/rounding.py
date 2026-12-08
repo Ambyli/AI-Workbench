@@ -20,8 +20,9 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, Sequence
 
+from common import exactness
+
 from config import DETAIL_FLOAT_DECIMALS
-from utils import exact
 
 
 def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
@@ -30,13 +31,13 @@ def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
     nearest such value — a mean of 6.99996 under a line at 7 stores 6.9999, never 7.0)."""
     if x is None:
         return None
-    value = exact(x)
+    value = exactness.exact(x)
     if value.denominator == 1:
         return int(value)
     unit = Fraction(1, 10 ** DETAIL_FLOAT_DECIMALS)
     c = round(value, DETAIL_FLOAT_DECIMALS)
     for line in lines:
-        t = exact(line)
+        t = exactness.exact(line)
         if value < t <= c:
             c = math.ceil(t / unit) * unit - unit          # the largest stored value under the line
         elif c < t <= value:

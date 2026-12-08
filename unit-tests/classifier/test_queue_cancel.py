@@ -49,6 +49,7 @@ import pytest
 from prometheus_client import REGISTRY
 
 from common.jobs.postgres import PostgresRegistry
+from common.jobs import progress
 
 import config
 from api.schemas import AssessRequest, ClassifierMetadata
@@ -416,7 +417,7 @@ async def test_a_running_job_deleted_loses_what_it_wrote_after_the_delete(monkey
             # A unit that finished as the job was deleted: its model call
             # recorded, its artifact directory written.
             await llm_usage.usage_store.record({
-                "job_id": job_id, "job_type": "assess", "started_at": llm_usage.now_iso(),
+                "job_id": job_id, "job_type": "assess", "started_at": progress.now_iso(),
                 "label": "score/late", "kind": "score", "outcome": "ok", "seconds": 0.1,
             })
             artifact_store.write_json(job_id, "regions.json", {"regions": []})

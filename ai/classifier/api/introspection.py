@@ -152,7 +152,8 @@ def list_criterion_types():
     # Merged here rather than in api.criterion_options, which the analysis
     # package imports (through api.schemas): importing analysis there would
     # close a cycle. This module is the top of the stack.
-    from analysis.result_specs import AGGREGATE_BLOCK, specs
+    from analysis.result_specs import AGGREGATE_BLOCK
+    from api.criterion_specs import specs
 
     declared = specs()  # each type's spec, declared beside its evaluator
     payload = criterion_types()

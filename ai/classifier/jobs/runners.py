@@ -85,6 +85,7 @@ from typing import Any, Optional
 
 from common.jobs import progress
 from common.vision import PageGeometry, Region
+from common.vision import codec
 
 from analysis import analyze_document, load_document_bytes, load_document_page
 from analysis.geometry import page_geometry, working_image_of
@@ -238,7 +239,7 @@ async def _build(payload: dict[str, Any], ref: Any, job_id: Optional[str]) -> di
     if ref.description is None and REFERENCE_DESCRIBE:
         try:
             description = await describe_page(
-                llm_client.encode_image_to_base64(working), document_kind=doc.kind,
+                codec.encode_image_to_base64(working), document_kind=doc.kind,
                 model=get_registry().resolve(job_model),
             )
             description_source = "model"

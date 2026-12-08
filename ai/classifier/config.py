@@ -29,12 +29,8 @@ import os
 from typing import Optional
 from urllib.parse import quote
 
+from common import env
 from common.net import DEFAULT_BLOCKED_NETWORKS
-
-
-def _env_flag(name: str, default: str) -> bool:
-    """A boolean environment knob: 1 / true / yes / on (any case) is True."""
-    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +267,7 @@ OCR_MIN_NATIVE_CHARS: int = max(
 # OFF by default because every fetch is a beacon: it tells whoever wrote the
 # SVG when, and from where, the document was processed. On customer
 # documents that is a privacy cost the deployment should choose to pay.
-SVG_FETCH_IMAGES: bool = _env_flag("CLASSIFIER_SVG_FETCH_IMAGES", "false")
+SVG_FETCH_IMAGES: bool = env.env_flag("CLASSIFIER_SVG_FETCH_IMAGES", "false")
 SVG_FETCH_MAX_IMAGES: int = max(0, int(os.environ.get("CLASSIFIER_SVG_FETCH_MAX_IMAGES", "10")))
 SVG_FETCH_MAX_BYTES: int = max(1, int(os.environ.get("CLASSIFIER_SVG_FETCH_MAX_BYTES", "5000000")))
 SVG_FETCH_TIMEOUT_S: float = max(
@@ -1526,7 +1522,7 @@ MODE_BOX_LOOP_POINTER: str = (
 # The prompt wording is § Prompt wording, "Label answers" / "Hits answers"; the
 # caps are § Criterion input caps. Every named 400 an answer can get, then the
 # run-time wording. Where a 400 READS "options.answer: …" the location is
-# added by pydantic (_format_errors writes the field path: the `answer` field
+# added by pydantic (common.validation.format_errors writes the field path: the `answer` field
 # validators' text — llm/answers.check_shape / check_answer — starts at
 # "answer…", an options model validator's at the option name) or by the
 # CriterionInput raise site — the constant holds only the text after it; the
@@ -2820,11 +2816,11 @@ LLM_BBOX_CROP_PAD: float = max(
 # 2.4. Costs one extra call per attempt whose coarse box validated; the
 # coarse box is kept when the second answer is unusable, and both are
 # recorded on the attempt (`coarse_bbox_grid`, `refined`).
-LLM_BBOX_GRIDLINES: bool = _env_flag("CLASSIFIER_LLM_BBOX_GRIDLINES", "true")
+LLM_BBOX_GRIDLINES: bool = env.env_flag("CLASSIFIER_LLM_BBOX_GRIDLINES", "true")
 LLM_BBOX_GRID_STEP: int = max(
     10, int(os.environ.get("CLASSIFIER_LLM_BBOX_GRID_STEP", "100"))
 )
-LLM_BBOX_REFINE: bool = _env_flag("CLASSIFIER_LLM_BBOX_REFINE", "true")
+LLM_BBOX_REFINE: bool = env.env_flag("CLASSIFIER_LLM_BBOX_REFINE", "true")
 LLM_BBOX_REFINE_ZOOM: float = max(
     1.0, float(os.environ.get("CLASSIFIER_LLM_BBOX_REFINE_ZOOM", "2.5"))
 )
@@ -2906,7 +2902,7 @@ LLM_BBOX_FAST_MARKS_MAX_TOKENS: int = max(
 # EACH axis — so the crop of a one-line field keeps its label beside it. The
 # box, and everything recorded, are unchanged; only what the verify sees
 # grows. 0 is the crop as it always was.
-LLM_BBOX_VERIFY_PARTIAL: bool = _env_flag("CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL", "false")
+LLM_BBOX_VERIFY_PARTIAL: bool = env.env_flag("CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL", "false")
 LLM_BBOX_VERIFY_MIN_SPAN: float = min(
     1.0, max(0.0, float(os.environ.get("CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN", "0")))
 )
@@ -2931,9 +2927,9 @@ LLM_BBOX_VERIFY_MIN_SPAN: float = min(
 # refine,verify}). Never applied under options.boxes.mode "fast" (a sent step
 # is a 400; a default resolves false). Numbers: API.md § The LLM enforcement
 # loop.
-REFERENCE_BOX_ASK: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_ASK", "false")
-REFERENCE_BOX_REFINE: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_REFINE", "false")
-REFERENCE_BOX_VERIFY: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_VERIFY", "false")
+REFERENCE_BOX_ASK: bool = env.env_flag("CLASSIFIER_REFERENCE_BOX_ASK", "false")
+REFERENCE_BOX_REFINE: bool = env.env_flag("CLASSIFIER_REFERENCE_BOX_REFINE", "false")
+REFERENCE_BOX_VERIFY: bool = env.env_flag("CLASSIFIER_REFERENCE_BOX_VERIFY", "false")
 
 # REFERENCE_BOX_TEXT describes each box-loop example in words as well: its
 # caption adds what the text inside its region says (BOX_CAPTION_TEXT, e.g.
@@ -2949,7 +2945,7 @@ REFERENCE_BOX_VERIFY: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_VERIFY", "false
 # crop was 5% of the page tall. A region with no legible text (a logo) gets
 # no sentence; a failure never fails the unit. Only matters with a
 # REFERENCE_BOX_* knob on.
-REFERENCE_BOX_TEXT: bool = _env_flag("CLASSIFIER_REFERENCE_BOX_TEXT", "false")
+REFERENCE_BOX_TEXT: bool = env.env_flag("CLASSIFIER_REFERENCE_BOX_TEXT", "false")
 REFERENCE_BOX_TEXT_MAX_CHARS: int = 80
 REFERENCE_BOX_TEXT_PAD: float = 0.1
 REFERENCE_BOX_TEXT_MIN_SPAN: float = 0.05
@@ -3270,7 +3266,7 @@ REFERENCE_AUTO_POOL_MAX: int = max(
 REFERENCE_AUTO_MIN_CONFIDENCE: int = max(
     0, min(100, int(os.environ.get("CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE", "60")))
 )
-REFERENCE_DESCRIBE: bool = _env_flag("CLASSIFIER_REFERENCE_DESCRIBE", "true")
+REFERENCE_DESCRIBE: bool = env.env_flag("CLASSIFIER_REFERENCE_DESCRIBE", "true")
 REFERENCE_DESCRIPTION_MAX_CHARS: int = max(
     1, int(os.environ.get("CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS", "500"))
 )
@@ -3283,12 +3279,15 @@ REFERENCE_DESCRIPTION_MAX_CHARS: int = max(
 # pasted into the example's caption, so it is kept to a few sentences.
 # REFERENCE_JPEG_QUALITY is for page.jpg / working.jpg / the composites: a
 # composite is what the model will SEE as the example, so it is kept higher
-# than a preview.
+# than a preview. REFERENCE_JPEG_ENCODE_FAILED is the ValueError
+# common.vision.codec.encode_jpeg raises when page.jpg / working.jpg cannot be
+# encoded (references/render.py render_files passes both).
 REFERENCE_TITLE_MAX_CHARS: int = 120
 REFERENCE_MAX_TAGS: int = 20
 REFERENCE_TAG_MAX_CHARS: int = 40
 REFERENCE_REASON_MAX_CHARS: int = 1000
 REFERENCE_JPEG_QUALITY: int = 90
+REFERENCE_JPEG_ENCODE_FAILED: str = "could not encode the reference image as JPEG"
 
 # ── How a reference guides a criterion (ZT-603 phase 7b: references/model.py fit,
 #    references/resolve.py, analysis/references.py, analysis/llm_eval.py) ───────

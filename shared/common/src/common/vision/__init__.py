@@ -41,6 +41,10 @@ them in.
                               coordinate grid, or numbered outlines on boxes
                               something measured (OCR lines) for it to pick.
 
+    encode_image_to_base64 /  an image as bytes for a model message or an
+    encode_png / encode_jpeg  upload: base64 JPEG, PNG, JPEG at a quality
+                              (``codec``; OpenCV, imported at call time).
+
     draw_regions              a SECOND opinion on the same geometry: regions
                               re-drawn onto the original page with a caption
                               per region (score, verdict, attempt, source).
@@ -66,7 +70,9 @@ Typical flow::
 Dependencies: the model, geometry, palette and store modules are pure stdlib.
 ``render_png_layer`` / ``render_preview`` need Pillow (already in the
 ``documents`` extra) and import it at call time, so a consumer that only wants
-regions and SVG pays nothing for it. Nothing here imports OpenCV or numpy.
+regions and SVG pays nothing for it. Nothing here imports OpenCV or numpy,
+except the ``codec`` encoders, which import OpenCV at call time (the ``vision``
+extra).
 """
 
 from .annotate import (
@@ -77,6 +83,11 @@ from .annotate import (
     is_rejected,
     regions_from_json,
     safe_text,
+)
+from .codec import (
+    encode_image_to_base64,
+    encode_jpeg,
+    encode_png,
 )
 from .grid_overlay import (
     DEFAULT_GRID_STEP,
@@ -140,6 +151,10 @@ __all__ = [
     "RegionKind",
     "RegionSource",
     "REGION_SOURCES",
+    # codec
+    "encode_image_to_base64",
+    "encode_jpeg",
+    "encode_png",
     # grid overlay
     "DEFAULT_GRID_STEP",
     "draw_grid_overlay",

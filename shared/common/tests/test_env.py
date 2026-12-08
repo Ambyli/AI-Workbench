@@ -1,13 +1,16 @@
-"""Tests for common.env.load_env.
+"""Tests for common.env.load_env and common.env.env_flag.
 
-Verifies the walk-up behavior and the no-override semantics.
+Verifies the walk-up behavior and the no-override semantics, and how a boolean
+knob is read.
 """
 
 import os
 import textwrap
 from pathlib import Path
 
-from common.env import load_env
+import pytest
+
+from common.env import env_flag, load_env
 
 
 def test_finds_env_in_parent_directory(tmp_path, monkeypatch):
@@ -57,3 +60,23 @@ def test_returns_none_when_no_env_found(tmp_path, monkeypatch):
     result = load_env()
 
     assert result is None or isinstance(result, str)
+
+
+@pytest.mark.parametrize("value", ["1", "true", "TRUE", "yes", "Yes", "on", " on ", "True\n"])
+def test_env_flag_true_spellings(monkeypatch, value):
+    """1 / true / yes / on, any case, surrounding whitespace ignored, is True."""
+    monkeypatch.setenv("ZEO_TEST_FLAG", value)
+    assert env_flag("ZEO_TEST_FLAG", "false") is True
+
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", "", "2", "enabled", "y"])
+def test_env_flag_anything_else_is_false(monkeypatch, value):
+    monkeypatch.setenv("ZEO_TEST_FLAG", value)
+    assert env_flag("ZEO_TEST_FLAG", "true") is False
+
+
+def test_env_flag_unset_reads_the_default(monkeypatch):
+    monkeypatch.delenv("ZEO_TEST_FLAG", raising=False)
+    assert env_flag("ZEO_TEST_FLAG", "true") is True
+    assert env_flag("ZEO_TEST_FLAG", "false") is False
+    assert env_flag("ZEO_TEST_FLAG", " YES ") is True

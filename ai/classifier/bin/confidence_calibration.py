@@ -457,15 +457,15 @@ def _service_patched() -> Iterator[None]:
     """For the run: the scheduler's ``_evaluate`` item-scoped
     (``_item_scoped``). Afterwards everything a run swaps process-wide is put
     back — the registry (the run's copy, which holds any
-    ``--max-unseen-mass``), ``llm.client._send`` / ``call_readout``,
-    ``llm.usage.usage_store`` and ``_evaluate`` — so a later run in the same
-    process (a direct caller; the CLI is one run per process) starts from the
-    service's own, never from an earlier run's cap."""
+    ``--max-unseen-mass``), ``llm.client._send`` / ``call_readout`` /
+    ``call_hits_readout``, ``llm.usage.usage_store`` and ``_evaluate`` — so a
+    later run in the same process (a direct caller; the CLI is one run per
+    process) starts from the service's own, never from an earlier run's cap."""
     registry = use_registry(None)        # read without loading: None stays None
     use_registry(registry)
     saved = [(owner, name, getattr(owner, name)) for owner, name in (
-        (llm_client, "_send"), (llm_client, "call_readout"), (llm_usage, "usage_store"),
-        (analysis_scheduler, "_evaluate"),
+        (llm_client, "_send"), (llm_client, "call_readout"), (llm_client, "call_hits_readout"),
+        (llm_usage, "usage_store"), (analysis_scheduler, "_evaluate"),
     )]
     analysis_scheduler._evaluate = _item_scoped(analysis_scheduler._evaluate)
     try:
@@ -1022,7 +1022,9 @@ class _ReadoutCapture:
     readout (label ``fast_reversed/…``) in ``reversed``, each call's seconds in
     ``seconds[(criterion, item, order)]`` (a debiased pass posts two readouts per unit, and
     production without debias posts the given one alone). A call that failed outright (an
-    ``LLMCallError``) leaves no entry: its record says ``error``."""
+    ``LLMCallError``) leaves no entry: its record says ``error``. :meth:`also` wraps
+    ``llm.client.call_hits_readout`` into the same entries (a hits answer's readout — a
+    ``NumberReadout``, which ``analysis.llm_eval`` posts through it, not ``call_readout``)."""
 
     def __init__(self, call):
         self._call = call
@@ -1035,14 +1037,27 @@ class _ReadoutCapture:
         self.reversed.clear()
         self.seconds.clear()
 
+    def also(self, call):
+        """``call`` (another readout call: ``llm.client.call_hits_readout``) captured as
+        :meth:`__call__` captures its own, into the same ``seen`` / ``reversed`` /
+        ``seconds``."""
+
+        async def captured(*args, **kwargs):
+            return await self._capture(call, args, kwargs)
+
+        return captured
+
     async def __call__(self, *args, **kwargs):
+        return await self._capture(self._call, args, kwargs)
+
+    async def _capture(self, call, args, kwargs):
         unit = llm_usage.unit_var.get() or {}
         key = (unit.get("criterion"), unit.get("item"))
         reversed_ = str(kwargs.get("label") or "").startswith("fast_reversed/")
         into = self.reversed if reversed_ else self.seen
         t0 = time.monotonic()
         try:
-            readout = await self._call(*args, **kwargs)
+            readout = await call(*args, **kwargs)
         except llm_client.ReadoutIncomplete as exc:
             into[key] = exc
             raise
@@ -1632,6 +1647,7 @@ async def run_fast(args) -> dict:
     llm_client._send = meter
     capture = _ReadoutCapture(llm_client.call_readout)
     llm_client.call_readout = capture
+    llm_client.call_hits_readout = capture.also(llm_client.call_hits_readout)
 
     cap = ""
     if getattr(args, "max_unseen_mass", None) is not None:
@@ -2379,6 +2395,7 @@ async def run_fast_label(args) -> dict:
     llm_client._send = meter
     capture = _ReadoutCapture(llm_client.call_readout)
     llm_client.call_readout = capture
+    llm_client.call_hits_readout = capture.also(llm_client.call_hits_readout)
 
     cap = ""
     if getattr(args, "max_unseen_mass", None) is not None:

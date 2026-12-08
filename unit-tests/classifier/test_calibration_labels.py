@@ -67,6 +67,7 @@ def _args(tmp_path, docs, criteria, labels, **extra) -> argparse.Namespace:
 def _restore(monkeypatch):
     # The tool installs its meter and readout capture process-wide; restored here.
     monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
     monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
 
 

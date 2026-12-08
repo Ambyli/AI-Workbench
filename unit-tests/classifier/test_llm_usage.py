@@ -49,6 +49,8 @@ import pytest
 from fastapi.testclient import TestClient
 from prometheus_client import REGISTRY
 
+from common.jobs import progress
+
 import llm.client as llm_client
 from db import database
 from llm import usage as llm_usage
@@ -355,7 +357,7 @@ def _row(job_id, *, kind="score", criterion="c", outcome="ok", seconds=1.0, prom
          cached=None, completion=5, reasoning=None, started_at=None, job_type="assess",
          model="muse-glimmer"):
     return {
-        "job_id": job_id, "job_type": job_type, "started_at": started_at or llm_usage.now_iso(),
+        "job_id": job_id, "job_type": job_type, "started_at": started_at or progress.now_iso(),
         "label": f"{kind}/{criterion}", "kind": kind, "criterion": criterion, "item": 0,
         "document": 0, "attempt": 1, "model_requested": model, "model_reported": model,
         "outcome": outcome, "seconds": seconds, "prompt_tokens": prompt,
@@ -516,7 +518,7 @@ def test_end_to_end_result_usage_endpoints_and_delete(store, monkeypatch):
 
     model = Model()
     monkeypatch.setattr(llm_client, "_send", model)
-    since = llm_usage.now_iso()
+    since = progress.now_iso()
 
     with TestClient(main.app) as client:
         r = client.post("/assess", json={

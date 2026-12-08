@@ -42,12 +42,12 @@ by :func:`handed_up`), so a stored result keeps what a corrected formula would n
 
 Numbers are exact (``fractions.Fraction``) end to end: a mean is never rounded before it is
 judged; a caller-sent float (a pass line, a fuzzy threshold, a weight) and a ``best_ratio`` enter
-as the decimal they were written as (``utils.exact``); a number is rounded only to be stored
-or printed, and then on the same side of each of its criterion's lines (:func:`as_number`).
+as the decimal they were written as (``common.exactness.exact``); a number is rounded only to be
+stored or printed, and then on the same side of each of its criterion's lines (:func:`as_number`).
 
-Imports the standard library, ``config`` and ``utils`` only, so ``llm/``, ``api/`` and
-``analysis/`` all import it. Inside, a submodule imports only those listed above it, so the
-package has no cycle.
+Imports the standard library, ``config``, ``utils`` and ``common.exactness`` only, so ``llm/``,
+``api/`` and ``analysis/`` all import it. Inside, a submodule imports only those listed above it,
+so the package has no cycle.
 
 Every public name is re-exported here, so a caller writes ``units.combine`` / ``from units
 import Unit`` and never has to know which submodule a name lives in: ``__all__`` is every

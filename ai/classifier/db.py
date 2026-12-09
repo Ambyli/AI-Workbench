@@ -48,7 +48,7 @@ from typing import Any, AsyncIterator, Optional
 import asyncpg
 
 from config import DB_DSN, DB_POOL_CLOSE_TIMEOUT_S, DB_POOL_HEADROOM, MAX_CONCURRENT
-from logger import logger
+from service.log import logger
 
 
 def pool_max() -> int:

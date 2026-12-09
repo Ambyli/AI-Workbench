@@ -1,34 +1,34 @@
 """Answer types and pass blocks: what a criterion is judged on, read off its RESOLVED options
 (ZT-603 phase 3b).
 
-:func:`answer_type_of` (rating / hits / label / value, against ``config.ANSWER_TYPES_BY_CRITERION`` and
-``DEFAULT_ANSWER_TYPE_BY_CRITERION``), :func:`kind_of`, :func:`pass_block` (the resolved pass
+:func:`answer_type_of` (rating / hits / label / value, against
+``vocabulary.taxonomy.ANSWER_TYPES_BY_CRITERION`` and ``DEFAULT_ANSWER_TYPE_BY_CRITERION``),
+:func:`type_of` / :func:`is_label` / :func:`is_hits` / :func:`is_value` (the same read off an
+answer), :func:`kind_of`, :func:`pass_block` (the resolved pass
 block, every key filled in — None when the answer has no verdict), :func:`has_verdict` (THE test
 for "does this criterion have its own verdict": a property of its resolved answer, never of its
 ``score``, which only says whether it counts toward the overall — ``analysis.weighting``),
-:func:`rating_pass` / :func:`rating_lines` (the block a rating verdict is computed under, and its
-lines), :func:`labels_of` / :func:`pass_indexes` (a label answer's labels and its pass labels'
-indexes), :func:`reporting` (what reporting and combining a criterion's units needs) and
+:func:`rating_pass` (the block a rating verdict is computed under; its lines are
+``scoring.banding.rating_lines``), :func:`labels_of` / :func:`pass_indexes` (a label answer's
+labels and its pass labels' indexes) and
 :func:`hits_need` (the count from which on every value is one answer, "C or more").
 
 Read at submit (``api.schemas``, ``api.criterion_options``, ``api.reference_schemas``), by
-``llm.answers`` / ``llm.validate``, the evaluators, the scheduler, the aggregator, the weighting
-and ``references.resolve`` (``llm.boxes`` is handed a :func:`rating_pass` block, never imports
-it) — and by ``units.judging`` (``_field``, :func:`rating_lines`) and ``units.detail``
-(``_lines``, :func:`reporting`). Imports the standard library, ``config`` and ``utils`` only.
+``llm.answers`` / ``llm.validate``, the evaluators, the weighting and ``references.resolve``
+(``llm.boxes`` is handed a :func:`rating_pass` block, never imports
+it) — and by ``units.judging`` (``_field``) and ``units.detail`` (:func:`pass_block`,
+:func:`labels_of`, :func:`pass_indexes`: its ``reporting``). Imports the standard library,
+``vocabulary.taxonomy`` and ``scoring.settings`` only.
 """
 
 from __future__ import annotations
 
-from fractions import Fraction
 from typing import Any, Mapping, Optional
 
-from common import exactness
-
-from config import (
+from scoring.settings import DEFAULT_RATING_PASS
+from vocabulary.taxonomy import (
     ANSWER_TYPES_BY_CRITERION,
     DEFAULT_ANSWER_TYPE_BY_CRITERION,
-    DEFAULT_RATING_PASS,
     FIXED_ANSWER_TYPE,
     HITS_DEFAULT_PASS_MIN,
     YESNO_DEFAULT_PASS,
@@ -62,9 +62,30 @@ def answer_type_of(criterion_type: str, answer: Any) -> str:
     return type_
 
 
+def type_of(answer: Any, criterion_type: str) -> str:
+    """An answer's type (a model, a resolved dict, or None → the criterion type's default:
+    ``answer_type_of``)."""
+    return answer_type_of(criterion_type, answer)
+
+
 def kind_of(answer: Any) -> Optional[str]:
     """A label answer's kind (yesno / choice / levels); None off a label."""
     return _field(answer, "kind") if _field(answer, "type") == "label" else None
+
+
+def is_label(answer: Any) -> bool:
+    """Whether ``answer`` (a model, a resolved dict or None) is a label answer."""
+    return _field(answer, "type") == "label"
+
+
+def is_hits(answer: Any) -> bool:
+    """Whether ``answer`` (a model, a resolved dict or None) is a hits answer."""
+    return _field(answer, "type") == "hits"
+
+
+def is_value(answer: Any) -> bool:
+    """Whether ``answer`` (a model, a resolved dict or None) is a value answer."""
+    return _field(answer, "type") == "value"
 
 
 def pass_block(criterion_type: str, resolved_options: Optional[Mapping]) -> Optional[dict]:
@@ -110,13 +131,6 @@ def rating_pass(criterion_type: str, resolved_options: Optional[Mapping]) -> dic
     return block
 
 
-def rating_lines(rating_pass_block: Mapping[str, Any]) -> list[Fraction]:
-    """A rating pass block's lines, low to high, as exact values (one when they are equal)."""
-    marginal_min, pass_min = (exactness.exact(rating_pass_block["marginal_min"]),
-                              exactness.exact(rating_pass_block["min"]))
-    return [pass_min] if marginal_min == pass_min else [marginal_min, pass_min]
-
-
 def labels_of(answer: Any) -> Optional[list[str]]:
     """A RESOLVED label answer's label texts in order (yesno: yes, no); None off a label."""
     kind = kind_of(answer)
@@ -136,32 +150,6 @@ def pass_indexes(answer: Any, block: Optional[Mapping]) -> Optional[list[int]]:
         return None
     wanted = set(block["labels"])
     return [i for i, label in enumerate(labels) if label in wanted]
-
-
-def reporting(criterion_type: str, resolved_options: Optional[Mapping]) -> dict:
-    """What reporting and combining a criterion's units needs, from its RESOLVED options:
-    ``{"block", "labels", "options", "pass_indexes"}`` — the pass block (:func:`pass_block`;
-    None without a verdict), a label answer's labels (None otherwise), the text options a text
-    hits verdict reads (:func:`judge_hits_text`; None off text) and a label's pass indexes."""
-    resolved_options = resolved_options or {}
-    answer = resolved_options.get("answer") if criterion_type in ANSWER_TYPES_BY_CRITERION else None
-    block = pass_block(criterion_type, resolved_options)
-    return {
-        "block": block,
-        "labels": labels_of(answer),
-        "options": dict(resolved_options) if criterion_type == "text" else None,
-        "pass_indexes": pass_indexes(answer, block),
-    }
-
-
-def _lines(unit_type: str, block: Optional[Mapping]) -> list[Fraction]:
-    if block is None:
-        return []
-    if unit_type == "rating":
-        return rating_lines(block)
-    if unit_type == "hits":
-        return [exactness.exact(block["min"])]
-    return []
 
 
 def hits_need(resolved_answer: Optional[Mapping]) -> Optional[int]:

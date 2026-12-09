@@ -46,15 +46,15 @@ RUN uv run --no-dev --package classifier python -c "from common.documents import
 RUN uv run --no-dev --package classifier python -c "from rapidocr import RapidOCR; RapidOCR()" \
     && uv run --no-dev --package classifier python -c "import pathlib, rapidocr; m=list((pathlib.Path(rapidocr.__file__).parent / 'models').glob('*.onnx')); assert m, 'OCR warm-up produced no .onnx models'; print('OCR models baked in:', [f.name for f in m])"
 
-# Service code: the six top-level modules, then one line per subpackage.
+# Service code: the five top-level modules, then one line per subpackage.
 #
 # One COPY per subpackage rather than `COPY ai/classifier/ ./ai/classifier/`
 # plus a repo-root .dockerignore: there is no .dockerignore in this repo today,
 # and every service under ai/ builds with `context: ../..`, so adding one would
 # silently change the build context of fifteen other images to fix one. Listing
-# the packages instead ships exactly the Python the service imports — no *.md,
-# no postman collection, no compose file, no host __pycache__ — and touches
-# nothing outside this file.
+# the packages instead ships exactly the Python the service imports (with each
+# package's README.md) — no top-level *.md, no postman collection, no compose
+# file, no host __pycache__ — and touches nothing outside this file.
 #
 # ADDING A SUBPACKAGE MEANS ADDING A LINE HERE. The import smoke below is what
 # makes forgetting it a build failure rather than a crash-looping container.
@@ -73,8 +73,12 @@ COPY ai/classifier/jobs ./ai/classifier/jobs
 COPY ai/classifier/llm ./ai/classifier/llm
 COPY ai/classifier/references ./ai/classifier/references
 COPY ai/classifier/regions ./ai/classifier/regions
+COPY ai/classifier/results ./ai/classifier/results
+COPY ai/classifier/scoring ./ai/classifier/scoring
+COPY ai/classifier/service ./ai/classifier/service
 COPY ai/classifier/units ./ai/classifier/units
 COPY ai/classifier/utils ./ai/classifier/utils
+COPY ai/classifier/vocabulary ./ai/classifier/vocabulary
 
 # The operator tools. `bin/` is not imported by the service — it holds scripts
 # that have to run WHERE THE MODEL IS (grounding_experiment.py talks to a
@@ -91,8 +95,8 @@ COPY ai/classifier/bin ./ai/classifier/bin
 # the build too — a non-default entry whose API key variable is unset here
 # just loads as unavailable, as it would at runtime (a DEFAULT that needs a
 # key would fail here; keep the default local). The paths are throwaway:
-# config.py freezes CLASSIFIER_DATA_DIR (and the PAYLOAD_DIR / artifact / reference dirs
-# under it) at import time, and /data is a volume mount at runtime. Importing
+# service/settings.py freezes CLASSIFIER_DATA_DIR (and config.py the PAYLOAD_DIR / artifact /
+# reference dirs under it) at import time, and /data is a volume mount at runtime. Importing
 # needs no database: the Postgres pool (db.py) is only opened by the lifespan,
 # and CLASSIFIER_DB_HOST is deliberately unset here.
 RUN CLASSIFIER_DATA_DIR=/tmp/build-check \

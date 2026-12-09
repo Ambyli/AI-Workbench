@@ -383,7 +383,7 @@ Response `200` (`application/json`):
             },
             "result": {
               "type": "object",
-              "description": "A type's `detail` declaration (`analysis.result_specs.ResultSpec.as_dict`)",
+              "description": "A type's `detail` declaration (`results.specification.ResultSpec.as_dict`)",
               "additionalProperties": false,
               "required": ["metric", "metric_from", "fields", "notes"],
               "properties": {
@@ -448,7 +448,7 @@ Response `200` (`application/json`):
             },
             "result": {
               "type": "object",
-              "description": "A type's `detail` declaration (`analysis.result_specs.ResultSpec.as_dict`)",
+              "description": "A type's `detail` declaration (`results.specification.ResultSpec.as_dict`)",
               "additionalProperties": false,
               "required": ["metric", "metric_from", "fields", "notes"],
               "properties": {
@@ -513,7 +513,7 @@ Response `200` (`application/json`):
             },
             "result": {
               "type": "object",
-              "description": "A type's `detail` declaration (`analysis.result_specs.ResultSpec.as_dict`)",
+              "description": "A type's `detail` declaration (`results.specification.ResultSpec.as_dict`)",
               "additionalProperties": false,
               "required": ["metric", "metric_from", "fields", "notes"],
               "properties": {
@@ -578,7 +578,7 @@ Response `200` (`application/json`):
             },
             "result": {
               "type": "object",
-              "description": "A type's `detail` declaration (`analysis.result_specs.ResultSpec.as_dict`)",
+              "description": "A type's `detail` declaration (`results.specification.ResultSpec.as_dict`)",
               "additionalProperties": false,
               "required": ["metric", "metric_from", "fields", "notes"],
               "properties": {
@@ -985,7 +985,7 @@ Response `200` (`application/json`):
         },
         "unit": {
           "type": "string",
-          "description": "What detail.unit / aggregate.units report (config.UNIT_NOTE)"
+          "description": "What detail.unit / aggregate.units report (units.wording.UNIT_NOTE)"
         }
       }
     },
@@ -1162,7 +1162,7 @@ Response `200` (`application/json`):
     },
     "unit": {
       "type": "string",
-      "description": "What detail.unit / aggregate.units report (config.UNIT_NOTE)"
+      "description": "What detail.unit / aggregate.units report (units.wording.UNIT_NOTE)"
     },
     "result": {
       "type": "object",
@@ -1171,7 +1171,7 @@ Response `200` (`application/json`):
       "properties": {
         "unit": {
           "type": "object",
-          "description": "detail.unit's keys per answer type (units.UNIT_DETAIL)",
+          "description": "detail.unit's keys per answer type (units.detail.UNIT_DETAIL)",
           "additionalProperties": false,
           "required": ["rating", "hits", "label", "value"],
           "properties": {
@@ -1179,7 +1179,7 @@ Response `200` (`application/json`):
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "description": "One `detail.unit` key as GET /answer-types serves it (`units.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
+                "description": "One `detail.unit` key as GET /answer-types serves it (`units.detail.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
@@ -1207,7 +1207,7 @@ Response `200` (`application/json`):
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "description": "One `detail.unit` key as GET /answer-types serves it (`units.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
+                "description": "One `detail.unit` key as GET /answer-types serves it (`units.detail.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
@@ -1235,7 +1235,7 @@ Response `200` (`application/json`):
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "description": "One `detail.unit` key as GET /answer-types serves it (`units.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
+                "description": "One `detail.unit` key as GET /answer-types serves it (`units.detail.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
@@ -1263,7 +1263,7 @@ Response `200` (`application/json`):
               "type": "object",
               "additionalProperties": {
                 "type": "object",
-                "description": "One `detail.unit` key as GET /answer-types serves it (`units.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
+                "description": "One `detail.unit` key as GET /answer-types serves it (`units.detail.UNIT_DETAIL`): its JSON kind, what it holds, whether it may be null, and when it is present",
                 "additionalProperties": false,
                 "required": ["kind", "description"],
                 "properties": {
@@ -1427,7 +1427,7 @@ Response `200` (`application/json`):
               "type": "array",
               "items": {"enum": ["any", "worst", "all", "mean", "sum"]},
               "minItems": 1,
-              "description": "The aggregate rules the type combines with (config.ANSWER_RULES)"
+              "description": "The aggregate rules the type combines with (vocabulary.ruleset.ANSWER_RULES)"
             },
             "aggregate": {
               "type": "object",
@@ -1681,7 +1681,7 @@ Response `200` (`application/json`):
               "type": "array",
               "items": {"enum": ["any", "worst", "all", "mean", "sum"]},
               "minItems": 1,
-              "description": "The aggregate rules the type combines with (config.ANSWER_RULES)"
+              "description": "The aggregate rules the type combines with (vocabulary.ruleset.ANSWER_RULES)"
             },
             "aggregate": {
               "type": "object",
@@ -1935,7 +1935,7 @@ Response `200` (`application/json`):
               "type": "array",
               "items": {"enum": ["any", "worst", "all", "mean", "sum"]},
               "minItems": 1,
-              "description": "The aggregate rules the type combines with (config.ANSWER_RULES)"
+              "description": "The aggregate rules the type combines with (vocabulary.ruleset.ANSWER_RULES)"
             },
             "aggregate": {
               "type": "object",
@@ -2189,7 +2189,7 @@ Response `200` (`application/json`):
               "type": "array",
               "items": {"enum": ["any", "worst", "all", "mean", "sum"]},
               "minItems": 1,
-              "description": "The aggregate rules the type combines with (config.ANSWER_RULES)"
+              "description": "The aggregate rules the type combines with (vocabulary.ruleset.ANSWER_RULES)"
             },
             "aggregate": {
               "type": "object",
@@ -6959,7 +6959,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from units.UNIT_DETAIL['hits'] — do not edit",
+  "$comment": "generated from units.detail.UNIT_DETAIL['hits'] — do not edit",
   "type": "object",
   "description": "`detail.unit` of a hits unit or level",
   "additionalProperties": false,
@@ -6989,7 +6989,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "rule": {
       "type": "string",
-      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
+      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pooling.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
     },
     "units": {
       "type": "object",
@@ -7354,7 +7354,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from units.UNIT_DETAIL['label'] — do not edit",
+  "$comment": "generated from units.detail.UNIT_DETAIL['label'] — do not edit",
   "type": "object",
   "description": "`detail.unit` of a label unit or level",
   "additionalProperties": false,
@@ -7378,7 +7378,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "rule": {
       "type": "string",
-      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A label mean mixed the members' distributions. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
+      "description": "The level's rule (any, worst — all is its alias —, mean, sum): any / worst kept a member, whose unit is in detail.aggregate.units; mean averaged the members' points, sum added them. A label mean mixed the members' distributions. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pooling.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
     },
     "units": {
       "type": "object",
@@ -8484,7 +8484,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from units.UNIT_DETAIL['rating'] — do not edit",
+  "$comment": "generated from units.detail.UNIT_DETAIL['rating'] — do not edit",
   "type": "object",
   "description": "`detail.unit` of a rating unit or level",
   "additionalProperties": false,
@@ -9433,7 +9433,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from units.UNIT_DETAIL — do not edit",
+  "$comment": "generated from units.detail.UNIT_DETAIL — do not edit",
   "description": "`detail.unit` — the unit the verdict was judged from: a unit's point, its own distribution and bands; an aggregate level's rule and its result (handed up, its members' units under `units`) — its shape picked by its `type` (rating / hits / label / value)",
   "type": "object",
   "additionalProperties": true,
@@ -9486,7 +9486,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "The values `detail.unit` (`unit_detail`, generated from units.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level — and a guided hits, label or value answer combined by options.reference.combine any / all (a guided `mean` pools its calls into one answer: a unit, no rule) — carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.report / units.handed_up). A value unit or level (no distribution, no bands, no point): its `format` text | number | date, its `value` (null iff not `found`; a number a JSON number, a date YYYY-MM-DD) and `found`; a level's `rule` any | worst, its members' units of the same type and format",
+  "description": "The values `detail.unit` (`unit_detail`, generated from units.detail.UNIT_DETAIL) may take beyond their JSON kinds. A unit (no `rule`) carries its own `distribution` (every bucket {lo, hi, p}, closed) and `bands` — rating PASS / MARGINAL (absent with no MARGINAL band) / FAIL / unsettled, hits PASS and FAIL (llm: + unsettled; text: + MARGINAL, one-hot), label PASS / FAIL (null for a choice / levels without pass.labels, which has no verdict) — and never `units`. An aggregate level — and a guided hits, label or value answer combined by options.reference.combine any / all (a guided `mean` pools its calls into one answer: a unit, no rule) — carries its `rule` and that rule's point (rating 1-10, hits >= 0 with `censored`, a text hits one its `best_ratio` 0-1 too); a rating / hits level no distribution or bands, a label level the distribution and P(pass) its rule read; handed up to the next level, its members' units under `units`, each of the same type and kind (units.detail.report / units.detail.handed_up). A value unit or level (no distribution, no bands, no point): its `format` text | number | date, its `value` (null iff not `found`; a number a JSON number, a date YYYY-MM-DD) and `found`; a level's `rule` any | worst, its members' units of the same type and format",
   "allOf": [
     {
       "if": {
@@ -9976,7 +9976,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) a label's `kind` the option's kind and a value's `format` the option's format; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `units`; no `rule` either, unless the item is a guided hits, label or value answer — `detail.reference.applied` — combined by options.reference.combine any / all, whose unit is the kept call's tagged with that rule (all reads as worst) as a level's unit is; a guided `mean` POOLS its calls into one answer judged as one is — the user's rule C, units.pool_readouts / pool_stated — so its unit is one answer's, untagged; the calls' units in `detail.reference.calls[].unit` / `escalation_calls[].unit`) — units.report / units.handed_up",
+  "description": "Holds for every criterion entry: every `detail.unit` in it — the entry's, each member's in `detail.aggregate.units` (nested), every item's — is a unit (`unit_detail`, its values `unit_detail_values`), its `type` is `options_used.answer.type` (llm, text) or `rating` (cv, detector; a cv criterion's llm fallback) a label's `kind` the option's kind and a value's `format` the option's format; the entry's own detail.unit carries no `units` (its members' are the aggregate block's) and an item's is the unit's own (no `units`; no `rule` either, unless the item is a guided hits, label or value answer — `detail.reference.applied` — combined by options.reference.combine any / all, whose unit is the kept call's tagged with that rule (all reads as worst) as a level's unit is; a guided `mean` POOLS its calls into one answer judged as one is — the user's rule C, units.pooling.pool_readouts / pool_stated — so its unit is one answer's, untagged; the calls' units in `detail.reference.calls[].unit` / `escalation_calls[].unit`) — units.detail.report / units.detail.handed_up",
   "allOf": [
     {
       "properties": {
@@ -10926,7 +10926,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from units.UNIT_DETAIL['value'] — do not edit",
+  "$comment": "generated from units.detail.UNIT_DETAIL['value'] — do not edit",
   "type": "object",
   "description": "`detail.unit` of a value unit or level",
   "additionalProperties": false,
@@ -10944,7 +10944,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "rule": {
       "type": "string",
-      "description": "The level's rule (any, worst — all is its alias): it kept a member, whose unit is in detail.aggregate.units. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
+      "description": "The level's rule (any, worst — all is its alias): it kept a member, whose unit is in detail.aggregate.units. A guided answer's rule is options.reference.combine's any / worst (all reads as worst): its calls' own units are in detail.reference.calls[].unit (an adaptive escalation's in detail.reference.escalation_calls[].unit). A guided mean pools its calls into ONE answer judged as one is (units.pooling.pool_readouts / pool_stated): its unit carries no rule. (present only when an aggregate level, or a guided hits / label / value answer (detail.reference applied) combined by options.reference.combine any / all, an item's unit included)"
     },
     "units": {
       "type": "object",

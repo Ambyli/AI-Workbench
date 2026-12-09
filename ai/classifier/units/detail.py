@@ -3,14 +3,18 @@
 :data:`UNIT_DETAIL` declares ``detail.unit`` per answer type (a :class:`UnitField` per key — the
 generated ``$defs.unit_detail``; ``GET /answer-types`` serves it as ``result.unit``);
 :func:`report` writes it — a unit's point, its own distribution and bands, a level's rule and its
-result only; :func:`report_for` reports a criterion's unit or level from its resolved options;
+result only; :func:`report_for` reports a criterion's unit or level from its resolved options,
+through :func:`reporting` (the pass block, a label's labels and pass indexes, the text
+options);
 :func:`handed_up` is a member's unit as its level hands it up (``detail.aggregate.units``, nested),
 so a stored result keeps what a corrected formula would need; :func:`attach` is the one writer of
 a unit's ``detail.unit``.
 
-Read by the scheduler (:func:`attach`), ``analysis.result_specs`` (:func:`report_for`,
-:func:`handed_up`) and ``llm.answers`` (:data:`UNIT_DETAIL`, served by ``GET /answer-types``).
-Imports the standard library, ``config`` and the rest of ``units`` only.
+Read by the scheduler (:func:`attach`, :func:`reporting`), the aggregator (:func:`reporting`),
+``results.specification`` and ``analysis.llm_eval`` (:func:`report_for`),
+``analysis.result_specs`` (:func:`handed_up`) and ``llm.answers`` (:data:`UNIT_DETAIL`, served
+by ``GET /answer-types``). Imports the standard library, ``common.exactness``,
+``scoring.banding``, ``vocabulary.taxonomy`` and the rest of ``units`` only.
 """
 
 from __future__ import annotations
@@ -19,12 +23,16 @@ from dataclasses import dataclass, replace
 from fractions import Fraction
 from typing import Any, Mapping, Optional, Sequence
 
-from config import DETAIL_FLOAT_DECIMALS, FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
-from units.answer_types import _lines, reporting
+from common import exactness
+
+from scoring import banding
+from units import answering
 from units.distribution import Dist, _index_probs
 from units.judging import bands
 from units.rounding import _outward, as_number
+from units.settings import DETAIL_FLOAT_DECIMALS, FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
 from units.unit import Unit
+from vocabulary.taxonomy import ANSWER_TYPES_BY_CRITERION
 
 
 @dataclass(frozen=True)
@@ -48,7 +56,8 @@ _A_LEVEL = "an aggregate level"
 # A guided hits, label or value answer combined by options.reference.combine any / all keeps the
 # picked call — the type's own aggregate formula — so it carries the rule as a level's unit does,
 # on an item too. A guided MEAN pools its calls into one answer judged as one is (the user's rule
-# C, units.pool_readouts / pool_stated): a unit, untagged — as a guided rating's unit always is.
+# C, units.pooling.pool_readouts / pool_stated): a unit, untagged — as a guided rating's unit
+# always is.
 _A_LEVEL_OR_GUIDED = ("an aggregate level, or a guided hits / label / value answer (detail.reference "
                       "applied) combined by options.reference.combine any / all, an item's unit "
                       "included")
@@ -63,7 +72,7 @@ _RULE = ("The level's rule (any, worst — all is its alias —, mean, sum): any
 _GUIDED_RULE = (" A guided answer's rule is options.reference.combine's any / worst (all reads "
                 "as worst): its calls' own units are in detail.reference.calls[].unit (an "
                 "adaptive escalation's in detail.reference.escalation_calls[].unit). A guided "
-                "mean pools its calls into ONE answer judged as one is (units.pool_readouts / "
+                "mean pools its calls into ONE answer judged as one is (units.pooling.pool_readouts / "
                 "pool_stated): its unit carries no rule.")
 _UNITS = ("This level's members' units, by member label, each as its level handed it up (nested the "
           "same way) — every member's own data, for a formula to be computed again.")
@@ -233,3 +242,30 @@ def attach(outcome: Any, block: Optional[Mapping[str, Any]], *, labels: Optional
     unit = getattr(outcome, "unit", None)
     detail["unit"] = None if unit is None else report(unit, block, labels=labels, options=options)
     return replace(outcome, detail=detail)
+
+
+def reporting(criterion_type: str, resolved_options: Optional[Mapping]) -> dict:
+    """What reporting and combining a criterion's units needs, from its RESOLVED options:
+    ``{"block", "labels", "options", "pass_indexes"}`` — the pass block
+    (``units.answering.pass_block``; None without a verdict), a label answer's labels (None
+    otherwise), the text options a text hits verdict reads (``units.judging.judge_hits_text``;
+    None off text) and a label's pass indexes."""
+    resolved_options = resolved_options or {}
+    answer = resolved_options.get("answer") if criterion_type in ANSWER_TYPES_BY_CRITERION else None
+    block = answering.pass_block(criterion_type, resolved_options)
+    return {
+        "block": block,
+        "labels": answering.labels_of(answer),
+        "options": dict(resolved_options) if criterion_type == "text" else None,
+        "pass_indexes": answering.pass_indexes(answer, block),
+    }
+
+
+def _lines(unit_type: str, block: Optional[Mapping]) -> list[Fraction]:
+    if block is None:
+        return []
+    if unit_type == "rating":
+        return banding.rating_lines(block)
+    if unit_type == "hits":
+        return [exactness.exact(block["min"])]
+    return []

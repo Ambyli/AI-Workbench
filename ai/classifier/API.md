@@ -323,6 +323,8 @@ left out of the overall verdict is `"score": false` on a criterion of `/assess` 
 
 ## Module layout
 
+> **Out of date while the feature-first restructure is in progress** (the full rewrite is its docs step): `logger.py` is now `service/log.py`, `utils/verdicts.py` is `scoring/banding.py`, `units/answer_types.py` is `units/answering.py` (its `reporting` is `units/detail.py`); `analysis/outcome.py`'s `Outcome` is `results/evaluation.py`, and the result-spec registry and `FieldSpec` / `ResultSpec` / `KINDS` are `results/registry.py` / `results/specification.py` (`analysis/result_specs.py` keeps `REFERENCE_FIELD` and `aggregated_detail`); `units/` and `utils/` re-export nothing; the core constants moved to `service/`, `scoring/`, `vocabulary/` and `units/`. Each package's `README.md` is current.
+
 One level of subpackages, imported by bare name — the container sets
 `PYTHONPATH=/app/ai/classifier` and runs `uvicorn main:app`, so a module reads
 `from analysis.pipeline import analyze_document`, never `from classifier.…`.

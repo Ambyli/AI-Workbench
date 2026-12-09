@@ -58,6 +58,7 @@ from llm import client as llm_client
 from llm import models as llm_models
 from llm.answers import rate_label, readout_scheme, resolve
 from llm.models import parse_registry
+from units import settings as units_settings
 
 from test_fast_mode import _png, readout_response
 from test_label_answers import (
@@ -226,7 +227,7 @@ def test_a_debiased_yesno_is_the_raw_mean_even_with_a_platt_leaf():
     assert detail["calibrated"] is False and detail["label"] == "yes" and rated["verdict"] == "PASS"
     assert rated["confidence"] == detail["confidence"] == 70
     assert rated["reason"] == config.FAST_LABEL_REASON.format(
-        top="'yes' 0.7000, 'no' 0.3000", p=0.7, decimals=config.DETAIL_FLOAT_DECIMALS)
+        top="'yes' 0.7000, 'no' 0.3000", p=0.7, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     # NOT the mean of the calibrated readouts (how debias was first built): by hand, logit(0.8) =
     # 1.3863 → /2 - 0.5 = 0.1931 → 0.5481; logit(0.6) = 0.4055 → -0.2973 → 0.4262; their mean 0.4872
     # would have FAILED this unit.
@@ -362,7 +363,7 @@ def test_a_first_position_lean_is_cancelled_and_the_box_gate_reads_the_mean(e2e,
     assert (debiased["verdict"], debiased["detail"]["answer"]["label"]) == ("FAIL", "no")
     assert debiased["localization"]["calls"] == 0                # the gate read the mean: no
     assert debiased["reason"] == config.FAST_LABEL_REASON.format(
-        top="'yes' 0.5000, 'no' 0.5000", p=0.5, decimals=config.DETAIL_FLOAT_DECIMALS)
+        top="'yes' 0.5000, 'no' 0.5000", p=0.5, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
 
 
 def _refusing(order_to_refuse: str):

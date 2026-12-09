@@ -104,6 +104,7 @@ from test_fast_mode import (
     readout_response,
 )
 from test_hits_answers import END, _stream
+from vocabulary import taxonomy
 
 ENV = config.ESCALATION_MODEL_ENV
 UNSURE = {"9": 0.6, "1": 0.4}          # PASS 0.60 → confidence 60
@@ -307,7 +308,7 @@ def _thresholds(rating=None, hits=None, value=None, **label):
     (a value answer's leaf too, last)."""
     d = config.FAST_DEFAULT_ESCALATE_BELOW
     return {"rating": d if rating is None else rating, "hits": d if hits is None else hits,
-            "label": {k: label.get(k, d) for k in config.LABEL_KINDS},
+            "label": {k: label.get(k, d) for k in taxonomy.LABEL_KINDS},
             "value": d if value is None else value}
 
 
@@ -594,11 +595,11 @@ def test_the_escalate_label_is_its_own_scoring_call_kind():
 def test_the_literal_mode_spells_out_its_config_tuple():
     import typing
 
-    from api import criterion_options
+    from vocabulary import modality
 
-    assert typing.get_args(criterion_options.Mode) == config.MODES
-    assert "adaptive" in config.MODES and config.READOUT_MODES == ("fast", "adaptive")
-    assert config.PROMPT_STYLES == ("reasoned", "fast")      # adaptive has no prompt of its own
+    assert typing.get_args(modality.Mode) == modality.MODES
+    assert "adaptive" in modality.MODES and modality.READOUT_MODES == ("fast", "adaptive")
+    assert modality.PROMPT_STYLES == ("reasoned", "fast")      # adaptive has no prompt of its own
 
 
 # ---------------------------------------------------------------------------
@@ -953,7 +954,7 @@ def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
     assert tally.kind == "object" and tally.when == field.when and not tally.stable
     assert tally.rebuild is llm_eval.combine_escalations
     # ... beside a hits / label answer's detail.answer (llm_eval.combine_answers) and every
-    # type's detail.unit (result_specs.combine_unit).
+    # type's detail.unit (results.specification.combine_unit).
     assert spec.rebuilt() == {"escalations", "answer", "unit"}
     assert spec.as_dict()["fields"]["escalations"]["rebuilt"] is True
     for key in llm_eval.ESCALATIONS_KEYS + llm_eval.ESCALATIONS_WHY_KEYS:

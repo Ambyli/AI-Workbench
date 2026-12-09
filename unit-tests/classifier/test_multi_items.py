@@ -44,11 +44,11 @@ from fastapi.testclient import TestClient
 import analysis
 from analysis import aggregate, scheduler
 from analysis.aggregate import Member, aggregate_criterion, aggregate_level
-from analysis.outcome import Outcome, skipped
 from api.schemas import CriterionInput
 from common.vision import Region
 from llm import client as llm_client
 from llm.models import get_registry
+from results.evaluation import Outcome, skipped
 
 HERE = pathlib.Path(__file__).resolve().parent
 DOCS = HERE / "documents"
@@ -314,10 +314,10 @@ def _ok(score, *, regions=0, item=0, count=None, confidence=70):
     (metric score) by default, a text match record when ``count`` is given —
     with the unit it was judged from (ZT-603 phase 3b: ``hits_unit(count)`` for
     text, carrying its best ratio; ``rating_unit(score)`` otherwise)."""
-    import units
-    from analysis.result_specs import with_metric
-    from config import DEFAULT_RATING_PASS
-    from utils import verdict_from_score
+    from results.specification import with_metric
+    from scoring.banding import verdict_from_score
+    from scoring.settings import DEFAULT_RATING_PASS
+    from units import unit as units_unit
 
     if count is not None:
         detail = with_metric({"count": count, "best_ratio": 1.0 if count else 0.0,
@@ -334,8 +334,8 @@ def _ok(score, *, regions=0, item=0, count=None, confidence=70):
         confidence=confidence, reason=f"s{score}", detail=detail,
         regions=[Region(page=item, kind="box", points=[(0, 0), (5, 5)], label="x", source="cv")
                  for _ in range(regions)],
-        unit=(units.hits_unit(count, best_ratio=1.0 if count else 0.0) if count is not None
-              else units.rating_unit(score)),
+        unit=(units_unit.hits_unit(count, best_ratio=1.0 if count else 0.0) if count is not None
+              else units_unit.rating_unit(score)),
     )
 
 
@@ -357,7 +357,7 @@ C_LLM = CriterionInput(name="x", type="llm")
         ("worst", [3, 9, 5], 3),
         ("all", [3, 9, 5], 3),     # alias of worst
         # A mean is unrounded and judged unrounded, stored on its verdict's side of
-        # each line (units.as_number) — 17/3 is 5.6667 MARGINAL, never 6.
+        # each line (units.rounding.as_number) — 17/3 is 5.6667 MARGINAL, never 6.
         ("mean", [3, 9, 5], 5.6667),
         ("mean", [7, 8], 7.5),
         ("mean", [9, 10, 10], 9.6667),
@@ -380,7 +380,7 @@ def test_mean_reports_its_arithmetic():
     # Only the llm type's stable keys survive a mean; what each page was sent
     # (text_sent) differs per member and is in items[] instead.
     assert set(out.detail) == {"metric", "value", "hint", "image_sent", "aggregate"}
-    # The exact mean, as units.score_text prints it.
+    # The exact mean, as units.rounding.score_text prints it.
     assert out.reason.startswith("mean of 2 item score(s) = 6.")
     out = aggregate_level(C_LLM, "mean", _members(_ok(3), _ok(8)), "item")
     assert out.score == 5.5 and out.reason.startswith("mean of 2 item score(s) = 5.5.")

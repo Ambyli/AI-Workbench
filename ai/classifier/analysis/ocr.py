@@ -19,7 +19,7 @@ recognising; ``ocr_engine_status`` by ``api.introspection``.
 from common.documents import RapidOCREngine
 
 from config import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
-from logger import logger
+from service.log import logger
 
 # Process-wide OCR engine. Built on first use because loading three ONNX
 # models costs ~1s and a deployment that only scores native PDFs never needs

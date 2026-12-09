@@ -1,22 +1,29 @@
 """A score's verdict under a rating pass block, and the default bands' integer spans.
 
+:data:`BANDS` — the three verdicts, PASS / MARGINAL / FAIL.
 :func:`verdict_from_score` — the PASS / MARGINAL / FAIL verdict of a 1-10
 score under a rating pass block, which every caller passes (its criterion's,
-or ``config.DEFAULT_RATING_PASS`` for a site with none of its own); read by
-``units.judge_rating``, ``llm.validate``, ``analysis.detector_eval`` and
+or ``scoring.settings.DEFAULT_RATING_PASS`` for a site with none of its own); read by
+``units.judging.judge_rating``, ``llm.validate``, ``analysis.detector_eval`` and
 ``bin/confidence_calibration.py``. :func:`score_band` — the integer scores
 each verdict spans under the default bands; read by ``cv.result``.
+:func:`rating_lines` — a rating pass block's lines, low to high, as exact values.
 
-Imports the standard library, ``config``, ``logger`` and ``common.exactness``
+Imports the standard library, ``scoring.settings``, ``service.log`` and ``common.exactness``
 only.
 """
 
+from __future__ import annotations
+
+from fractions import Fraction
 from typing import Any, Mapping
 
 from common import exactness
 
-from config import DEFAULT_RATING_PASS, SCORE_HI, SCORE_LO
-from logger import logger
+from scoring.settings import DEFAULT_RATING_PASS, SCORE_HI, SCORE_LO
+from service.log import logger
+
+BANDS: tuple[str, ...] = ("PASS", "MARGINAL", "FAIL")
 
 
 def verdict_from_score(score: Any, rating_pass: Mapping[str, Any]) -> str:
@@ -24,7 +31,7 @@ def verdict_from_score(score: Any, rating_pass: Mapping[str, Any]) -> str:
     ``{"min", "marginal_min"}`` — REQUIRED (ZT-603 phase 3b): PASS from ``min``, MARGINAL
     from ``marginal_min``, FAIL below; ``min == marginal_min`` has no MARGINAL band. The
     comparison is exact, on the unrounded score, with the lines as the decimals sent (``exact``).
-    A site with no criterion of its own passes ``config.DEFAULT_RATING_PASS`` (7 / 4)."""
+    A site with no criterion of its own passes ``scoring.settings.DEFAULT_RATING_PASS`` (7 / 4)."""
     value = exactness.exact(score)
     pass_min = exactness.exact(rating_pass["min"])
     marginal_min = exactness.exact(rating_pass["marginal_min"])
@@ -35,7 +42,7 @@ def verdict_from_score(score: Any, rating_pass: Mapping[str, Any]) -> str:
 
 def score_band(verdict: str) -> tuple[int, int]:
     """``(lo, hi)``: the INTEGER scores (``SCORE_LO``..``SCORE_HI``) whose verdict under
-    the default bands (``config.DEFAULT_RATING_PASS``) is ``verdict`` — PASS 7-10,
+    the default bands (``scoring.settings.DEFAULT_RATING_PASS``) is ``verdict`` — PASS 7-10,
     MARGINAL 4-6, FAIL 1-3. A cv detector's score is clamped into its verdict's band
     (``cv.result.cv_result``; cv scores are integers).
 
@@ -52,3 +59,10 @@ def score_band(verdict: str) -> tuple[int, int]:
     if verdict not in bands:
         raise ValueError(f"score_band: {verdict!r} is not PASS, MARGINAL or FAIL")
     return bands[verdict]
+
+
+def rating_lines(rating_pass_block: Mapping[str, Any]) -> list[Fraction]:
+    """A rating pass block's lines, low to high, as exact values (one when they are equal)."""
+    marginal_min, pass_min = (exactness.exact(rating_pass_block["marginal_min"]),
+                              exactness.exact(rating_pass_block["min"]))
+    return [pass_min] if marginal_min == pass_min else [marginal_min, pass_min]

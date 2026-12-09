@@ -167,7 +167,6 @@ from common.logprobs import (
 from config import (
     CODES_CAP_KNOBS,
     CODES_CAP_SUMMARY,
-    DETAIL_FLOAT_DECIMALS,
     FAST_CODES_EXTRA_TOKENS,
     HITS_CAP_ENV,
     HITS_CAP_KNOBS,
@@ -179,15 +178,16 @@ from config import (
     HITS_READOUT_MAX_DIGITS,
     HITS_READOUT_RESOLVED_OUTSIDE,
     HITS_READOUT_RUN_PAST,
-    HTTP_CONNECT_TIMEOUT,
     MAX_LLM_RETRIES,
-    SCORE_HI,
-    SCORE_LO,
 )
 from llm import confidence as llm_confidence
 from llm import usage as llm_usage
 from llm.models import ModelSpec, get_registry
-from logger import logger
+from scoring.headline import SCORE_KEY
+from scoring.settings import SCORE_HI, SCORE_LO
+from service.log import logger
+from service.settings import HTTP_CONNECT_TIMEOUT
+from units.settings import DETAIL_FLOAT_DECIMALS
 
 # One pooled client per event loop, so a model call reuses a kept-alive
 # connection instead of opening a new one. Per loop because an AsyncClient's
@@ -664,7 +664,7 @@ def _logprob_distribution(data: dict, spec: ModelSpec):
         if isinstance(message, dict) and isinstance(message.get("content"), str):
             content = message["content"]
         dist = int_field_distribution(
-            entries, llm_confidence.SCORE_KEY, SCORE_LO, SCORE_HI,
+            entries, SCORE_KEY, SCORE_LO, SCORE_HI,
             content=content, top_key=cfg.top_key, number_tokens=cfg.number_tokens,
         )
     except Exception as exc:  # noqa: BLE001 — a measurement never fails the call

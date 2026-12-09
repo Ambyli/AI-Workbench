@@ -160,7 +160,6 @@ from config import (
 from jobs.payloads import SubmittedDocument, build_reference_payload
 from jobs.queue import jobs_registry, queue
 from llm import answers as llm_answers
-from logger import logger
 from metrics import jobs_total
 from middleware import request_id_var
 from references.finalize import observed_on, stored_regions
@@ -178,7 +177,10 @@ from references.render import redraw_composites, regions_document
 from references.store import UNSET, reference_files, reference_registry, refresh_gauges
 from regions.artifacts import base_image_name
 from regions.store import store as artifact_store
-import units
+from scoring import banding
+from service.log import logger
+from units import answering, rounding
+from units import judging as units_judging
 
 router = APIRouter(tags=["references"])
 
@@ -776,29 +778,31 @@ def _caller_expected(name: str, c: CriterionInput, answer: AnswerPatch) -> dict[
             accepts=REFERENCE_PATCH_ACCEPTS[type_], field=sent,
         ))
     if type_ == "rating":
-        block = units.rating_pass(c.type, opts)
-        score = units.as_number(answer.score, units.rating_lines(block))
-        verdict = units.judge_rating(answer.score, block)
+        block = answering.rating_pass(c.type, opts)
+        score = rounding.as_number(answer.score, banding.rating_lines(block))
+        verdict = units_judging.judge_rating(answer.score, block)
         stated: dict[str, Any] = {"type": "rating", "score": score}
     elif type_ == "hits":
         if c.type == "text":
             # The text rubric — no match ratio was stated, so a count under pass.min is a miss.
-            score, verdict = units.judge_hits_text(answer.count, None, opts)
+            score, verdict = units_judging.judge_hits_text(answer.count, None, opts)
         else:
-            score, verdict = units.judge_hits_llm(answer.count, units.pass_block(c.type, opts))
+            score, verdict = units_judging.judge_hits_llm(
+                answer.count, answering.pass_block(c.type, opts),
+            )
         stated = {"type": "hits", "count": answer.count, "censored": False}
     elif type_ == "label":
-        labels = units.labels_of(resolved) or []
+        labels = answering.labels_of(resolved) or []
         wanted = llm_answers.label_key(answer.label)
         label = next((x for x in labels if llm_answers.label_key(x) == wanted), None)
         if label is None:
             raise _bad("Invalid patch: " + REFERENCE_PATCH_LABEL_UNKNOWN.format(
                 name=name, label=answer.label, labels=labels))
-        block = units.pass_block(c.type, opts)
+        block = answering.pass_block(c.type, opts)
         if block is None:
             score, verdict = None, None
         else:
-            score, verdict = units.judge_label(1.0 if label in block["labels"] else 0.0)
+            score, verdict = units_judging.judge_label(1.0 if label in block["labels"] else 0.0)
         stated = {"type": "label", "kind": resolved.get("kind"), "label": label}
     else:
         fmt = resolved.get("format")
@@ -807,7 +811,7 @@ def _caller_expected(name: str, c: CriterionInput, answer: AnswerPatch) -> dict[
         except llm_answers.ValueUnparsed as exc:
             raise _bad("Invalid patch: " + REFERENCE_PATCH_VALUE_UNPARSED.format(
                 name=name, format=fmt, why=exc))
-        score, verdict = units.judge_value(found)
+        score, verdict = units_judging.judge_value(found)
         stated = {"type": "value", "format": fmt, "value": value, "found": found}
     return {
         "answer": stated,

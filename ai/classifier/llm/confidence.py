@@ -77,7 +77,7 @@ that signal's value x, and the stated number stays in this block.
 
 Combining reference-guided calls: ``any`` / ``all`` keep the chosen call's
 block; ``mean`` POOLS the calls and judges the pool as ONE answer (the user's
-rule C, ``units.pool_readouts`` / ``units.pool_stated``): fast readouts
+rule C, ``units.pooling.pool_readouts`` / ``units.pooling.pool_stated``): fast readouts
 (:func:`mean_readouts`) average their score distributions and read the
 verdict, score, confidence and reason off that average as one readout's are;
 reasoned calls (:func:`mean_stated`) give their headline confidence as support
@@ -103,27 +103,24 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 from common.logprobs import Distribution, OptionReadout, Unresolved, softmax_temperature
 
 # The score scale (SCORE_LO..SCORE_HI; the verdict bands are the criterion's
-# rating pass block — units.rating_bands, the one P(band)), the fast readout's
-# scale (FAST_DIGITS, score = digit + FAST_SCORE_OFFSET) and the reason it
-# reports (it writes none: decision 2, 2026-11-12) are config.py's — § The
-# score scale and the verdict bands, § Prompt wording and § Fast mode.
+# rating pass block — units.judging.rating_bands, the one P(band)) and the fast readout's
+# scale (FAST_DIGITS, score = digit + FAST_SCORE_OFFSET) are scoring.settings'; the reason
+# it reports (it writes none: decision 2, 2026-11-12) is config.py's — § Prompt wording
+# and § Fast mode.
 from config import (
     CONFIDENCE_POOLED_STATED_NOTE,
-    DETAIL_FLOAT_DECIMALS,
-    FAST_DIGITS,
     FAST_REASON,
     FAST_REASON_TWO_BANDS,
-    FAST_SCORE_OFFSET,
-    SCORE_HI,
-    SCORE_LO,
 )
 from llm.models import ConfidenceConfig
-import units
-
-# The scoring field, as the prompt asks for it (llm.prompts) and
-# llm.validate.clamp_answer clamps it to config's SCORE_LO..SCORE_HI.
-SCORE_KEY = "score"
-BANDS: tuple[str, ...] = ("PASS", "MARGINAL", "FAIL")
+from scoring.banding import BANDS, rating_lines
+from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET, SCORE_HI, SCORE_LO
+from units import distribution as units_distribution
+from units import judging as units_judging
+from units import pooling, rounding
+from units import unit as units_unit
+from units.settings import DETAIL_FLOAT_DECIMALS
+from units.unit import Unit
 
 # The private keys llm.client puts on a scoring answer for this module. They
 # never reach a result: analysis.llm_eval builds the Outcome from named keys.
@@ -156,32 +153,20 @@ SAMPLES_KEYS: tuple[str, ...] = ("asked", "answered", "agreement", "stated_mean"
 READOUT_BLOCK_KEYS: tuple[str, ...] = BLOCK_KEYS + ("unseen_bound",)
 
 
-def _r(value: Optional[float]) -> Optional[float]:
-    return None if value is None else round(float(value), DETAIL_FLOAT_DECIMALS)
-
-
 # ---------------------------------------------------------------------------
 # Distribution → signals
 # ---------------------------------------------------------------------------
 
 
-def as_dist(dist: Distribution) -> units.Dist:
-    """A measured score distribution as a unit's buckets (``units.Dist``): each value a point,
-    each unresolved group the interval of its values (the mass is somewhere inside)."""
-    rows = [(v, v, p) for v, p in dist.probs.items() if p > 0.0]
-    rows += [(min(u.values), max(u.values), u.mass) for u in dist.unresolved if u.values and u.mass > 0.0]
-    return units.from_buckets(rows)
-
-
 def band_mass(dist: Distribution, rating_pass: Mapping[str, Any]) -> dict[str, float]:
     """The probability of each verdict band under the criterion's rating pass block
-    (``units.rating_bands`` — the one P(band)): PASS, MARGINAL (0.0 when the block has no
+    (``units.judging.rating_bands`` — the one P(band)): PASS, MARGINAL (0.0 when the block has no
     MARGINAL band), FAIL.
 
     A LOWER bound per band: unresolved mass whose possible values straddle a line
     ({1, 10}: FAIL or PASS) counts in neither — it is ``unsettled``.
     """
-    got = units.rating_bands(as_dist(dist), rating_pass)
+    got = units_judging.rating_bands(units_distribution.as_dist(dist), rating_pass)
     return {band: got.get(band, 0.0) for band in BANDS}
 
 
@@ -226,8 +211,8 @@ def _samples_block(samples: Optional[dict]) -> Optional[dict]:
     return {
         "asked": int(samples.get("asked") or answered),
         "answered": answered,
-        "agreement": _r(agreement),
-        "stated_mean": _r(sum(stated) / len(stated)) if stated else None,
+        "agreement": rounding._r(agreement),
+        "stated_mean": rounding._r(sum(stated) / len(stated)) if stated else None,
     }
 
 
@@ -262,14 +247,18 @@ def signals(
         return block
     bands = band_mass(dist, rating_pass)
     block.update(
-        verdict_probability=_r(bands.get(verdict, 0.0)),
-        band={b: _r(p) for b, p in bands.items()},
-        distribution={str(v): _r(dist.probs.get(v, 0.0)) for v in range(SCORE_LO, SCORE_HI + 1)},
-        expected_score=_r(dist.expected()),
-        entropy_bits=_r(dist.entropy_bits()),
-        certainty=_r(dist.certainty()),
-        coverage=_r(dist.coverage),
-        unresolved=[{"values": list(u.values), "mass": _r(u.mass)} for u in dist.unresolved],
+        verdict_probability=rounding._r(bands.get(verdict, 0.0)),
+        band={b: rounding._r(p) for b, p in bands.items()},
+        distribution={
+            str(v): rounding._r(dist.probs.get(v, 0.0)) for v in range(SCORE_LO, SCORE_HI + 1)
+        },
+        expected_score=rounding._r(dist.expected()),
+        entropy_bits=rounding._r(dist.entropy_bits()),
+        certainty=rounding._r(dist.certainty()),
+        coverage=rounding._r(dist.coverage),
+        unresolved=[
+            {"values": list(u.values), "mass": rounding._r(u.mass)} for u in dist.unresolved
+        ],
     )
     return block
 
@@ -314,18 +303,18 @@ def _measured(answer: dict[str, Any], conf: ConfidenceConfig) -> tuple[Optional[
     return dist, note
 
 
-def rating_unit(answer: dict[str, Any], conf: ConfidenceConfig) -> units.Unit:
+def rating_unit(answer: dict[str, Any], conf: ConfidenceConfig) -> Unit:
     """A reasoned rating answer's unit (ZT-603 phase 3b): its score, and the distribution
     :func:`assess` reports when one was measured (logprobs / sampling; ``unresolved`` groups as
-    intervals, :func:`as_dist`) — a point otherwise. A guided ``combine: mean`` answer's point
-    is its EXACT mean (``EXACT_SCORE_KEY`` — its winning band's calls' scores, :func:`mean_stated`)
-    and its distribution the :func:`mixture` of its calls' measured ones that
+    intervals, :func:`units.distribution.as_dist`) — a point otherwise. A guided ``combine: mean``
+    answer's point is its EXACT mean (``EXACT_SCORE_KEY`` — its winning band's calls' scores,
+    :func:`mean_stated`) and its distribution the :func:`mixture` of its calls' measured ones that
     :func:`combined_answer` put on it."""
     dist, _ = _measured(answer, conf)
     measured = dist is not None and (any(p > 0.0 for p in dist.probs.values())
                                      or any(u.values and u.mass > 0.0 for u in dist.unresolved))
     point = answer.get(EXACT_SCORE_KEY, answer["score"])
-    return units.rating_unit(point, as_dist(dist) if measured else None)
+    return units_unit.rating_unit(point, units_distribution.as_dist(dist) if measured else None)
 
 
 def assess(answer: dict[str, Any], conf: ConfidenceConfig,
@@ -411,8 +400,8 @@ def combined_answer(answer: dict[str, Any], members: Iterable[dict[str, Any]]) -
 
 def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
                  calibration: Optional[Any] = None) -> dict[str, Any]:
-    """A 1-10 rating from a digit readout (``config.FAST_DIGITS``; score =
-    digit + ``config.FAST_SCORE_OFFSET``, i.e. digit + 1).
+    """A 1-10 rating from a digit readout (``scoring.settings.FAST_DIGITS``; score =
+    digit + ``scoring.settings.FAST_SCORE_OFFSET``, i.e. digit + 1).
 
     ``calibration`` is the entry's ``fast.calibration["rating"]`` (a
     ``llm.models.FastCalibration``) or None. When given, the digits' raw
@@ -431,11 +420,11 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
         ``readout``, ``stated`` null, ``headline`` ``readout`` (or
         ``calibrated``, with ``calibrated`` = the headline), the readout's
         raw ``coverage``, plus ``unseen_bound`` (``READOUT_BLOCK_KEYS``);
-      * ``unit`` — the score and the score distribution (``units.Unit``);
+      * ``unit`` — the score and the score distribution (``units.unit.Unit``);
       * ``DIST_KEY`` — the score distribution itself (private; a guided
         criterion's ``combine: mean`` pools its readouts' units — :func:`mean_readouts`).
 
-    The verdict and the score are ``units.readout_rating``'s — one readout's rule, which a
+    The verdict and the score are ``units.judging.readout_rating``'s — one readout's rule, which a
     guided mean's pool reads too.
     """
     if calibration is not None:
@@ -445,9 +434,9 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
         probs = {d: float(readout.probs.get(d, 0.0)) for d in FAST_DIGITS}
     by_score = {int(d) + FAST_SCORE_OFFSET: p for d, p in probs.items()}
     # One readout's rule, in units (a guided mean's pool of readouts reads it too).
-    score_dist = units.from_probs(by_score)
-    bands = units.rating_bands(score_dist, rating_pass)
-    score, verdict = units.readout_rating(score_dist, rating_pass)
+    score_dist = units_distribution.from_probs(by_score)
+    bands = units_judging.rating_bands(score_dist, rating_pass)
+    score, verdict = units_judging.readout_rating(score_dist, rating_pass)
     # The probabilities sum to 1 (the readout and softmax_temperature both
     # renormalise); the clamp keeps the declared 0-100 whatever arrives.
     confidence = max(0, min(100, int(round(100 * bands[verdict]))))
@@ -463,7 +452,7 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
     calibrated = calibration is not None
     block["headline"] = "calibrated" if calibrated else "readout"
     block["calibrated"] = confidence if calibrated else None
-    block["unseen_bound"] = _r(readout.unseen_bound)
+    block["unseen_bound"] = rounding._r(readout.unseen_bound)
     return {
         "score": score,
         "verdict": verdict,
@@ -472,7 +461,7 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
         "block": block,
         # The unit (ZT-603 phase 3b): the score and the readout's score distribution (after
         # calibration).
-        "unit": units.rating_unit(score, score_dist),
+        "unit": units_unit.rating_unit(score, score_dist),
         DIST_KEY: dist,
     }
 
@@ -488,20 +477,20 @@ def _readout_reason(bands: Mapping[str, float]) -> str:
 def mean_readouts(rated: Sequence[dict[str, Any]], rating_pass: Mapping[str, Any]) -> dict[str, Any]:
     """Several rated readouts (:func:`rate_readout` — a guided fast / adaptive rating's calls,
     each calibrated as an unguided readout first, decision A) under ``combine: mean``, POOLED
-    and judged as ONE readout (ZT-603 phase 7b, the user's rule C — ``units.pool_readouts``):
-    each score's probability averaged across the readouts, then :func:`rate_readout`'s own rule
-    on that averaged distribution — the verdict the band with the most probability (a tie to
-    the LOWER band), the score the most probable score inside it (a tie to the lower), the
-    confidence ``round(100 ×`` that band's probability``)`` and the reason
-    ``config.FAST_REASON`` over the pooled bands; the unit the score and the pooled
-    distribution. So two sure readouts that disagree ("9" and "2", each 0.95) pool to PASS 0.5 /
-    FAIL 0.5 — a tie, FAIL, score 2, confidence 50, which adaptive escalates — and never to a
-    verdict no readout supports. The block is :func:`signals` over the pooled distribution (its
-    coverage the readouts' mean) — ``headline`` ``calibrated`` (and ``calibrated`` the
-    confidence) when every readout was calibrated (the entry's ``fast.calibration.rating``,
-    fitted on unguided readouts), ``unseen_bound`` the highest. Returns :func:`rate_readout`'s
-    keys."""
-    pool = units.pool_readouts([r["unit"] for r in rated], rating_pass)
+    and judged as ONE readout (ZT-603 phase 7b, the user's rule C —
+    ``units.pooling.pool_readouts``): each score's probability averaged across the readouts,
+    then :func:`rate_readout`'s own rule on that averaged distribution — the verdict the band
+    with the most probability (a tie to the LOWER band), the score the most probable score
+    inside it (a tie to the lower), the confidence ``round(100 ×`` that band's probability``)``
+    and the reason ``config.FAST_REASON`` over the pooled bands; the unit the score and the
+    pooled distribution. So two sure readouts that disagree ("9" and "2", each 0.95) pool to
+    PASS 0.5 / FAIL 0.5 — a tie, FAIL, score 2, confidence 50, which adaptive escalates — and
+    never to a verdict no readout supports. The block is :func:`signals` over the pooled
+    distribution (its coverage the readouts' mean) — ``headline`` ``calibrated`` (and
+    ``calibrated`` the confidence) when every readout was calibrated (the entry's
+    ``fast.calibration.rating``, fitted on unguided readouts), ``unseen_bound`` the highest.
+    Returns :func:`rate_readout`'s keys."""
+    pool = pooling.pool_readouts([r["unit"] for r in rated], rating_pass)
     score = int(pool.unit.point)
     probs = {int(b.lo): b.p for b in pool.unit.dist}
     dist = Distribution(
@@ -522,7 +511,7 @@ def mean_readouts(rated: Sequence[dict[str, Any]], rating_pass: Mapping[str, Any
         "score": score,
         "verdict": pool.verdict,
         "confidence": pool.confidence,
-        "reason": _readout_reason(units.rating_bands(pool.unit.dist, rating_pass)),
+        "reason": _readout_reason(units_judging.rating_bands(pool.unit.dist, rating_pass)),
         "block": block,
         "unit": pool.unit,
         DIST_KEY: dist,
@@ -534,35 +523,35 @@ def mean_stated(answers: Sequence[dict[str, Any]], conf: ConfidenceConfig,
     """Several REASONED rating answers (a guided rating's calls on one model — the criterion's,
     or adaptive's escalation model, ``conf`` its ``confidence`` block) under ``combine: mean``,
     POOLED and judged as ONE answer (ZT-603 phase 7b, the user's rule C —
-    ``units.pool_stated``): each call's HEADLINE confidence (:func:`assess` — calibrated when
-    every call's headline is; else every call's stated number, the one scale they all have, never
-    the two mixed: under ``headline: calibrated`` on a signal one call lacks the pool's
+    ``units.pooling.pool_stated``): each call's HEADLINE confidence (:func:`assess` — calibrated
+    when every call's headline is; else every call's stated number, the one scale they all have,
+    never the two mixed: under ``headline: calibrated`` on a signal one call lacks the pool's
     ``calibrated`` is then None, its headline the pooled stated number, its note
-    ``config.CONFIDENCE_POOLED_STATED_NOTE``) is
-    support for its own verdict band and 0 for the others, each band's support averaged across
-    the calls; the band with the most support wins (a tie to the LOWER band, FAIL < MARGINAL <
-    PASS), its score the EXACT mean of that band's calls' scores (stored on its side of each
-    line, ``units.as_number``; ``EXACT_SCORE_KEY`` the unit's point), its reason the model's own
-    from the band's call nearest that mean (the first on a tie). The answer's stated
-    ``confidence`` is the winning band's support in the calls' STATED numbers and
-    ``POOLED_CALIBRATED_KEY`` the same in their calibrated ones (None unless every call has
-    one), both on that band, so :func:`assess` reports the pooled headline — never the curve
-    applied twice. "PASS 9 at 95" + "FAIL 2 at 95": support 47.5 each, a tie, FAIL 2 at 48;
-    "PASS 9 at 95" + "PASS 8 at 90": PASS 8.5 at 92. The calls' measured distributions are
-    mixed into ``DIST_KEY`` (:func:`combined_answer` — the block's shadow signals)."""
+    ``config.CONFIDENCE_POOLED_STATED_NOTE``) is support for its own verdict band and 0 for the
+    others, each band's support averaged across the calls; the band with the most support wins (a
+    tie to the LOWER band, FAIL < MARGINAL < PASS), its score the EXACT mean of that band's
+    calls' scores (stored on its side of each line, ``units.rounding.as_number``;
+    ``EXACT_SCORE_KEY`` the unit's point), its reason the model's own from the band's call
+    nearest that mean (the first on a tie). The answer's stated ``confidence`` is the winning
+    band's support in the calls' STATED numbers and ``POOLED_CALIBRATED_KEY`` the same in their
+    calibrated ones (None unless every call has one), both on that band, so :func:`assess`
+    reports the pooled headline — never the curve applied twice. "PASS 9 at 95" + "FAIL 2 at 95":
+    support 47.5 each, a tie, FAIL 2 at 48; "PASS 9 at 95" + "PASS 8 at 90": PASS 8.5 at 92. The
+    calls' measured distributions are mixed into ``DIST_KEY`` (:func:`combined_answer` — the
+    block's shadow signals)."""
     blocks = [assess(a, conf, rating_pass)[0] for a in answers]
     scale = "calibrated" if all(b["headline"] == "calibrated" for b in blocks) else "stated"
-    pool = units.pool_stated([rating_unit(a, conf) for a in answers],
-                             [b[scale] for b in blocks], rating_pass)
+    pool = pooling.pool_stated([rating_unit(a, conf) for a in answers],
+                               [b[scale] for b in blocks], rating_pass)
     n = len(answers)
     pooled = {
-        "score": units.as_number(pool.unit.point, units.rating_lines(rating_pass)),
+        "score": rounding.as_number(pool.unit.point, rating_lines(rating_pass)),
         "verdict": pool.verdict,
-        "confidence": units.pooled_support([b["stated"] for b in blocks], pool.calls, n),
+        "confidence": pooling.pooled_support([b["stated"] for b in blocks], pool.calls, n),
         "reason": answers[pool.reason_call]["reason"],
         EXACT_SCORE_KEY: pool.unit.point,
         POOLED_CALIBRATED_KEY: (
-            units.pooled_support([b["calibrated"] for b in blocks], pool.calls, n)
+            pooling.pooled_support([b["calibrated"] for b in blocks], pool.calls, n)
             if all(b["calibrated"] is not None for b in blocks) else None),
     }
     return combined_answer(pooled, answers)

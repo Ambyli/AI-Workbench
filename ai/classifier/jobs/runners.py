@@ -97,13 +97,13 @@ from jobs.payloads import PAYLOAD_SCHEMA
 # A module, not names: tests script the model at `llm.client._send`.
 from llm import client as llm_client
 from llm.models import get_registry
-from logger import logger
 from metrics import reference_describe_total, references_created_total
 from references.finalize import could_locate, merge, observed_expected, observed_on
 from references.model import RECORD_FILE, RECORD_SCHEMA, REGIONS_FILE, file_url
 from references.render import regions_document, render_files
 from references.store import UNSET, reference_files, reference_registry, refresh_gauges
 from regions.store import store as artifact_store
+from service.log import logger
 
 
 class StalePayloadError(RuntimeError):

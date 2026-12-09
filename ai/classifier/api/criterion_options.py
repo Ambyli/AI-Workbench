@@ -80,7 +80,7 @@ both appear in ``resolve()`` only when sent, and neither is part of a
 criterion's identity. Every check is on the VALUE (no ``model_fields_set``):
 criteria are ``model_dump()``ed into payloads and validated again.
 
-``answer`` (``llm`` and ``text`` — ``config.ANSWER_CRITERION_TYPES``; on cv /
+``answer`` (``llm`` and ``text`` — ``vocabulary.taxonomy.ANSWER_CRITERION_TYPES``; on cv /
 detector a named 400, ``config.ANSWER_FIXED_RATING``) is the UNIT the criterion
 answers and is judged in (ZT-603 phase 3b): ``rating`` (a 1-10 score, its
 pass block ``{min, marginal_min}``), ``hits`` (a count, ``{min}``), ``label``
@@ -89,11 +89,11 @@ read off the page, ``format`` text / number / date; no pass block — PASS when
 found) — ``llm.answers``: the models,
 the shape checks the two ``answer`` field validators delegate to, the
 canonical form, ``GET /answer-types``. Null is the criterion type's default:
-llm ``rating``, text ``hits`` (``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``). An
+llm ``rating``, text ``hits`` (``vocabulary.taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION``). An
 answer is JUDGED by its ``pass`` block (every key optional, its default when
 unset) — a rating, a hits count and a yesno always, a choice / levels only
 with ``pass.labels`` (without it the answer has no verdict:
-``units.has_verdict``). The criterion's ``score`` plays no part here: it only
+``units.answering.has_verdict``). The criterion's ``score`` plays no part here: it only
 says whether the criterion counts toward the overall. ``hint`` belongs to the
 rating alone: it defaults to unset (null) and ``resolve()`` fills ``auto`` for
 a rating only; ANY hint on an llm hits, label or value answer is a 400
@@ -140,7 +140,7 @@ answer, then documents into the request's. A string applies to both levels;
     sum          hits only (text, and an llm hits answer): the counts added,
                  judged against ``answer.pass.min``
 
-Each answer type takes its own rules (``config.ANSWER_RULES``; another is
+Each answer type takes its own rules (``vocabulary.ruleset.ANSWER_RULES``; another is
 ``config.AGGREGATE_RULE_REFUSED``, describing the type's accepted schema —
 ``_Options._rules_fit_the_type``). Omitted levels default from the criterion
 type and its answer type (and an llm rating's hint, whether a label has a
@@ -187,15 +187,12 @@ from config import (
     ANSWER_APPLIES_TO,
     ANSWER_BOXES_REFUSED,
     ANSWER_CATALOG,
-    ANSWER_CRITERION_TYPES,
     ANSWER_DEBIAS_NEEDS_READOUT,
     ANSWER_FIELD_DESCRIPTION,
     ANSWER_HINT_REFUSED,
     ANSWER_FIXED_RATING,
     ANSWER_IDENTITY_NOTE,
     ANSWER_RULE_WHY,
-    ANSWER_RULES,
-    ANSWER_TYPES_BY_CRITERION,
     BOX_LOOP_APPLIES_TO,
     BOX_LOOP_OPTION_SUMMARIES,
     BOX_LOOP_PRECEDENCE,
@@ -209,11 +206,8 @@ from config import (
     BOX_REFINE_FIELD_DESCRIPTION,
     BOX_VERIFY_MIN_SPAN_FIELD_DESCRIPTION,
     BOXES_NEED_LOCATABLE_HINT,
-    CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS,
-    DEFAULT_ANSWER_TYPE_BY_CRITERION,
     DEFAULT_BOX_MODE,
     DEFAULT_HINT,
-    DEFAULT_MODE,
     DETECTOR_MIN_SCORE,
     ESCALATE_BELOW_MAX,
     ESCALATE_BELOW_MIN,
@@ -222,9 +216,7 @@ from config import (
     ESCALATION_CATALOG,
     ESCALATION_MODEL_ENV,
     FAST_DEFAULT_ESCALATE_BELOW,
-    HITS_AGGREGATE,
     HITS_CAP,
-    LABEL_KINDS,
     LLM_BOXES_FIELD_DESCRIPTION,
     LLM_MODE_FIELD_DESCRIPTION,
     LLM_BBOX_FAST_MARKS_MAX_TOKENS,
@@ -238,8 +230,6 @@ from config import (
     MODE_BOX_LOOP_POINTER,
     MODE_FAST_SUMMARY,
     MODE_IDENTITY_NOTE,
-    MODES,
-    READOUT_MODES,
     REFERENCE_BOX_ASK,
     REFERENCE_BOX_ASK_DESCRIPTION,
     REFERENCE_BOX_REFINE,
@@ -270,14 +260,8 @@ from config import (
     REFERENCE_OPTIONS_DOC,
     REFERENCE_OPTIONS_INTRO,
     REFERENCE_REQUIRES_MODEL,
-    SCORE_HI,
-    SCORE_LO,
     TEXT_ANSWER_FIELD_DESCRIPTION,
-    TEXT_RATING_AGGREGATE,
-    VALUE_AGGREGATE,
     LABEL_AGGREGATE_NOTE,
-    LABEL_AGGREGATE,
-    UNIT_NOTE,
     VERIFY_PARTIAL_FIELD_DESCRIPTION,
 )
 # config.ANSWER_MAX_LABELS read at call time (caps(), the `answer` block), as
@@ -287,31 +271,42 @@ from cv import get_detector
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
-import units
 # A module, not names: `detector_client.is_configured()` reads DETECTOR_URL at
 # call time, which is what lets a test point it at a stub.
 from detector import client as detector_client
+from scoring.settings import SCORE_HI, SCORE_LO
+from units import answering
+from units import judging as units_judging
+from units.wording import UNIT_NOTE
+from vocabulary.modality import DEFAULT_MODE, MODES, READOUT_MODES, Mode
+from vocabulary.ruleset import (
+    AGGREGATE_LEVELS,
+    AGGREGATE_RULES,
+    ANSWER_RULES,
+    HITS_AGGREGATE,
+    LABEL_AGGREGATE,
+    TEXT_RATING_AGGREGATE,
+    VALUE_AGGREGATE,
+    AggregateRule,
+)
+from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
+from vocabulary.taxonomy import (
+    ANSWER_CRITERION_TYPES,
+    ANSWER_TYPES_BY_CRITERION,
+    DEFAULT_ANSWER_TYPE_BY_CRITERION,
+    LABEL_KINDS,
+)
 
 OcrMode = Literal["auto", "always", "never"]
 RefineMode = Literal["grid", "marks"]
-# How an llm criterion's model answers (options.mode), null = config.DEFAULT_MODE.
-# Written out for type checkers (a Literal cannot take a variable); a test
-# pins typing.get_args(Mode) == config.MODES.
-Mode = Literal["reasoned", "fast", "adaptive"]
 # How the box loop's calls answer (options.boxes.mode), null = config.DEFAULT_BOX_MODE —
-# written out like Mode; a test pins typing.get_args(BoxMode) == config.BOX_MODES.
+# written out like vocabulary.modality.Mode; a test pins typing.get_args(BoxMode)
+# == config.BOX_MODES.
 BoxMode = Literal["reasoned", "fast"]
 # How several guided calls combine (options.reference.combine), null = the answer type's default
-# (reference_combine) — written out like Mode; a test pins typing.get_args(Combine) ==
-# config.REFERENCE_COMBINES.
+# (reference_combine) — written out like vocabulary.modality.Mode; a test pins
+# typing.get_args(Combine) == config.REFERENCE_COMBINES.
 Combine = Literal["any", "all", "mean"]
-
-# Server caps a caller cannot exceed — NAME_MAX_CHARS is the config env knob
-# under its local name (api.schemas imports it here).
-
-AggregateRule = Literal["any", "worst", "all", "mean", "sum"]
-AGGREGATE_RULES: tuple[str, ...] = ("any", "worst", "all", "mean", "sum")
-AGGREGATE_LEVELS: tuple[str, ...] = ("pages", "documents")
 
 
 class AggregateSplit(BaseModel):
@@ -335,8 +330,9 @@ def default_aggregate(
 ) -> dict[str, str]:
     """The default rules per level (API.md § Aggregation), from the criterion type and its ANSWER type
     (``answer_type`` None = the criterion type's default,
-    ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``) — and an llm rating's hint, or whether a label
-    has a verdict (``judged``: ``units.has_verdict``, never the criterion's ``score``):
+    ``vocabulary.taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION``) — and an llm rating's hint, or
+    whether a label has a verdict (``judged``: ``units.answering.has_verdict``, never the
+    criterion's ``score``):
 
         llm rating, hint presence; detector     pages any    documents all
         llm rating, hint quality / auto; cv     pages worst  documents worst
@@ -349,7 +345,7 @@ def default_aggregate(
 
     A presence question asks "is it on SOME page" of each document, and then
     wants every document to have it; a quality question wants every page good.
-    The hits, label and value rows are ``config.HITS_AGGREGATE`` / ``LABEL_AGGREGATE`` /
+    The hits, label and value rows are ``vocabulary.ruleset.HITS_AGGREGATE`` / ``LABEL_AGGREGATE`` /
     ``VALUE_AGGREGATE`` and the text rating's ``TEXT_RATING_AGGREGATE`` — the homes
     ``GET /answer-types`` (``llm.answers``' specs) serves too, so the two cannot drift; a hint
     is ignored off an llm rating.
@@ -374,7 +370,7 @@ class _Options(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     # The criterion type these options are for: the answer type a rule must fit is read from it
-    # (``units.answer_type_of``) and its accepted schema closes the refusal.
+    # (``units.answering.answer_type_of``) and its accepted schema closes the refusal.
     _CRITERION_TYPE: ClassVar[str] = ""
 
     aggregate: Optional[Union[AggregateRule, AggregateSplit]] = Field(
@@ -408,16 +404,16 @@ class _Options(BaseModel):
     @model_validator(mode="after")
     def _rules_fit_the_type(self) -> "_Options":
         """Every rule the caller gave is one its answer type combines with
-        (``config.ANSWER_RULES``: ``sum`` is hits only — scores and labels do not add);
+        (``vocabulary.ruleset.ANSWER_RULES``: ``sum`` is hits only — scores and labels do not add);
         else ``config.AGGREGATE_RULE_REFUSED``, ending with the type's accepted schema
         (``ANSWER_FIXED_RATING`` on cv / detector, which take no answer)."""
         answer = getattr(self, "answer", None)
-        type_ = units.answer_type_of(self._CRITERION_TYPE, answer)
+        type_ = answering.answer_type_of(self._CRITERION_TYPE, answer)
         for rule in self._given_rules().values():
             if rule not in ANSWER_RULES[type_]:
                 accepted = (ANSWER_FIXED_RATING[self._CRITERION_TYPE]
                             if self._CRITERION_TYPE not in ANSWER_TYPES_BY_CRITERION
-                            else llm_answers.accepts(type_, llm_answers.kind_of(answer)))
+                            else llm_answers.accepts(type_, answering.kind_of(answer)))
                 raise ValueError(AGGREGATE_RULE_REFUSED.format(
                     rule=rule, type=type_, why=ANSWER_RULE_WHY.get(type_, ""), accepts=accepted))
         return self
@@ -596,8 +592,8 @@ def reference_combine(answer: Optional[dict[str, Any]]) -> tuple[tuple[str, ...]
     where it does not take that (ZT-603 phase 7b)."""
     type_ = (answer or {}).get("type", "rating")
     rules = REFERENCE_COMBINE_RULES[type_]
-    if (type_ == "label" and llm_answers.kind_of(answer) == "choice"
-            and not units.has_verdict("llm", {"answer": answer})):
+    if (type_ == "label" and answering.kind_of(answer) == "choice"
+            and not answering.has_verdict("llm", {"answer": answer})):
         rules = REFERENCE_COMBINE_UNJUDGED_CHOICE
     return rules, (REFERENCE_COMBINE_DEFAULT if REFERENCE_COMBINE_DEFAULT in rules else rules[0])
 
@@ -721,14 +717,14 @@ class LLMOptions(_Options):
         refused (``config.ANSWER_HINT_REFUSED``: hint picks a rating's 1-10 rubric) — and only a
         label yesno or a value locates (``boxes``); a rating takes both, as always — on the
         VALUE (unset is null, so a dump re-validates)."""
-        if not (llm_answers.is_label(self.answer) or llm_answers.is_hits(self.answer)
-                or llm_answers.is_value(self.answer)):
+        if not (answering.is_label(self.answer) or answering.is_hits(self.answer)
+                or answering.is_value(self.answer)):
             return self
-        kind = llm_answers.kind_of(self.answer)
+        kind = answering.kind_of(self.answer)
         what = self.answer.type if kind is None else f"{self.answer.type} {kind}"
         if self.hint is not None:
             raise ValueError(ANSWER_HINT_REFUSED.format(hint=self.hint, type=what))
-        if self.boxes is not None and kind != "yesno" and not llm_answers.is_value(self.answer):
+        if self.boxes is not None and kind != "yesno" and not answering.is_value(self.answer):
             raise ValueError(ANSWER_BOXES_REFUSED.format(type=what))
         return self
 
@@ -762,7 +758,7 @@ class LLMOptions(_Options):
         if self.reference.combine in rules:
             return self
         what = REFERENCE_ANSWER_WHAT[answer["type"]].format(
-            kind=llm_answers.kind_of(answer), format=answer.get("format"))
+            kind=answering.kind_of(answer), format=answer.get("format"))
         raise ValueError(REFERENCE_COMBINE_REFUSED.format(
             combine=self.reference.combine, what=what, rules=", ".join(rules),
             why=REFERENCE_COMBINE_WHY["value" if answer["type"] == "value" else "choice"]))
@@ -775,7 +771,7 @@ class LLMOptions(_Options):
         if llm_answers.is_debiased(self.answer) and self.mode not in READOUT_MODES:
             raise ValueError(ANSWER_DEBIAS_NEEDS_READOUT.format(
                 mode=self.mode or DEFAULT_MODE,
-                accepts=llm_answers.accepts("label", llm_answers.kind_of(self.answer))))
+                accepts=llm_answers.accepts("label", answering.kind_of(self.answer))))
         return self
 
     @model_validator(mode="after")
@@ -801,17 +797,18 @@ class LLMOptions(_Options):
 
     def resolve(self, name: str) -> dict[str, Any]:
         """The options as they will run. The answer's canonical form comes first: whether it
-        has a verdict (``units.has_verdict`` — a choice / levels without ``pass.labels`` has
-        none) picks a label's default aggregate. The criterion's ``score`` plays no part.
-        ``hint`` is a rating's alone: filled (``config.DEFAULT_HINT`` when unset) and carried
-        first for a rating, absent for a hits, label or value answer (which refused one).
-        Every fill-in happens HERE, never in the model."""
+        has a verdict (``units.answering.has_verdict`` — a choice / levels without
+        ``pass.labels`` has none) picks a label's default aggregate. The criterion's
+        ``score`` plays no part. ``hint`` is a rating's alone: filled
+        (``config.DEFAULT_HINT`` when unset) and carried first for a rating, absent for a
+        hits, label or value answer (which refused one). Every fill-in happens HERE, never in
+        the model."""
         answer = llm_answers.resolve(self.answer, criterion_type="llm")
         rating = answer["type"] == "rating"
         hint = (self.hint or DEFAULT_HINT) if rating else None
         defaults = default_aggregate(
             "llm", hint, answer_type=answer["type"],
-            judged=units.has_verdict("llm", {"answer": answer}),
+            judged=answering.has_verdict("llm", {"answer": answer}),
         )
         resolved = {
             **({"hint": hint} if rating else {}),
@@ -916,7 +913,7 @@ class TextOptions(_Options):
     def resolve(self, name: str) -> dict[str, Any]:
         """The options as they will run (a text answer — hits or rating — always has a
         verdict). ``answer`` is ALWAYS there, last."""
-        defaults = default_aggregate("text", answer_type=llm_answers.type_of(self.answer, "text"))
+        defaults = default_aggregate("text", answer_type=answering.type_of(self.answer, "text"))
         return {
             "pattern": self.pattern or name,
             "match": self.match,
@@ -1124,15 +1121,15 @@ def is_adaptive(type_: str, resolved: dict[str, Any]) -> bool:
 
 def reads_out(type_: str, resolved: dict[str, Any]) -> bool:
     """Whether an llm criterion starts with the one-token readout
-    (``config.READOUT_MODES``: fast, adaptive) — so its model needs a
+    (``vocabulary.modality.READOUT_MODES``: fast, adaptive) — so its model needs a
     ``fast:`` block."""
     return type_ == "llm" and resolved.get("mode") in READOUT_MODES
 
 
 def reports_answer(type_: str, resolved: dict[str, Any]) -> bool:
     """Whether a criterion's answer is reported as ``detail.answer`` — a model answered a hits
-    count, a label or a value (``llm.answers.reports_answer``, ``config.ANSWER_DETAIL_TYPES``)
-    rather than the 1-10 rating."""
+    count, a label or a value (``llm.answers.reports_answer``,
+    ``vocabulary.taxonomy.ANSWER_DETAIL_TYPES``) rather than the 1-10 rating."""
     return type_ in ANSWER_CRITERION_TYPES and llm_answers.reports_answer(type_, resolved.get("answer"))
 
 
@@ -1176,7 +1173,7 @@ def answer_what(answer: dict[str, Any]) -> str:
     """What a resolved answer is, in a caller's words (``config.REFERENCE_ANSWER_WHAT``): "a
     rating", "a hits count", "a label choice", "a number value"."""
     return REFERENCE_ANSWER_WHAT[answer["type"]].format(
-        kind=llm_answers.kind_of(answer), format=answer.get("format"))
+        kind=answering.kind_of(answer), format=answer.get("format"))
 
 
 def example_verdict(answer: dict[str, Any], expected_answer: dict[str, Any],
@@ -1184,25 +1181,25 @@ def example_verdict(answer: dict[str, Any], expected_answer: dict[str, Any],
     """An example's verdict RE-JUDGED under the pass block of the criterion it guides — the
     RESOLVED ``answer`` it fits (:func:`answer_unfit`) — from its stored ``expected_answer``
     (``expected.answer``), per answer type: a rating's score under ``answer.pass``
-    (``units.judge_rating``), a hits count against ``pass.min`` (``units.judge_hits_llm``) — a
-    CENSORED count ("5 or more", a lower bound) PASS at or above it and None below it (the
-    true count may be on either side: no verdict under that line) —, a label in
-    ``pass.labels`` by ``llm.answers.label_key`` (PASS) or not (FAIL) — None when the
-    criterion has no verdict (a choice / levels without ``pass.labels``) —, a value found (PASS)
-    or not (FAIL). A rating score that is not a number keeps ``stored`` (the stored verdict). The
-    one re-judging rule: every verdict an example SHOWS — a caption, a pairing side, the box
-    loop's selection, an ``auto`` catalogue line — is this one."""
+    (``units.judging.judge_rating``), a hits count against ``pass.min``
+    (``units.judging.judge_hits_llm``) — a CENSORED count ("5 or more", a lower bound) PASS at or
+    above it and None below it (the true count may be on either side: no verdict under that line)
+    —, a label in ``pass.labels`` by ``llm.answers.label_key`` (PASS) or not (FAIL) — None when
+    the criterion has no verdict (a choice / levels without ``pass.labels``) —, a value found
+    (PASS) or not (FAIL). A rating score that is not a number keeps ``stored`` (the stored
+    verdict). The one re-judging rule: every verdict an example SHOWS — a caption, a pairing
+    side, the box loop's selection, an ``auto`` catalogue line — is this one."""
     type_ = answer["type"]
     if type_ == "rating":
         score = expected_answer.get("score")
         if isinstance(score, bool) or not isinstance(score, (int, float)):
             return stored
-        return units.judge_rating(score, units.rating_pass("llm", {"answer": answer}))
+        return units_judging.judge_rating(score, answering.rating_pass("llm", {"answer": answer}))
     if type_ == "hits":
-        verdict = units.judge_hits_llm(expected_answer["count"], answer["pass"])[1]
+        verdict = units_judging.judge_hits_llm(expected_answer["count"], answer["pass"])[1]
         return None if verdict == "FAIL" and expected_answer.get("censored") else verdict
     if type_ == "value":
-        return units.judge_value(bool(expected_answer.get("found")))[1]
+        return units_judging.judge_value(bool(expected_answer.get("found")))[1]
     pass_labels = llm_answers.pass_of(answer)
     if not pass_labels:
         return None
@@ -1233,11 +1230,11 @@ def answer_unfit(ours: dict[str, Any], theirs: dict[str, Any]) -> Optional[str]:
     and ``pass.labels`` may differ), a value the same ``format``. The sentences are
     ``config.REFERENCE_UNFIT_TYPE`` / ``REFERENCE_UNFIT_LABELS``."""
     same = (ours["type"] == theirs["type"]
-            and llm_answers.kind_of(ours) == llm_answers.kind_of(theirs)
+            and answering.kind_of(ours) == answering.kind_of(theirs)
             and ours.get("format") == theirs.get("format"))
     if not same:
         return REFERENCE_UNFIT_TYPE.format(theirs=answer_what(theirs), ours=answer_what(ours))
-    if llm_answers.kind_of(ours) in ("choice", "levels"):
+    if answering.kind_of(ours) in ("choice", "levels"):
         keys_ours, keys_theirs = llm_answers.label_set(ours), llm_answers.label_set(theirs)
         if keys_ours != keys_theirs:
 

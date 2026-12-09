@@ -75,6 +75,7 @@ from llm import confidence as llm_confidence
 from llm import models as llm_models
 from llm.models import RegistryError, load_registry, parse_registry
 from llm.prompts import build_llm_prompt
+from scoring import settings as scoring_settings
 
 DIGITS = tuple("0123456789")
 
@@ -937,19 +938,25 @@ def _readout(top):
 
 
 def test_rate_readout_picks_the_band_then_the_score_inside_it():
-    rated = llm_confidence.rate_readout(_readout(
-        {"9": 0.50, "8": 0.10, "6": 0.33, "2": 0.02, "1": 0.05}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"9": 0.50, "8": 0.10, "6": 0.33, "2": 0.02, "1": 0.05}),
+        scoring_settings.DEFAULT_RATING_PASS,
+    )
     # PASS (7-10) = digits 6-9 = 0.93, MARGINAL 0.00, FAIL 0.07 ...
     assert rated["verdict"] == "PASS" and rated["score"] == 10 and rated["confidence"] == 93
     assert rated["reason"] == "Fast readout (no reasoning): PASS 0.93, MARGINAL 0.00, FAIL 0.07."
     # ... and the band beats the single digit: MARGINAL wins on mass here.
-    rated = llm_confidence.rate_readout(_readout({"9": 0.40, "5": 0.30, "4": 0.30}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"9": 0.40, "5": 0.30, "4": 0.30}), scoring_settings.DEFAULT_RATING_PASS,
+    )
     assert rated["verdict"] == "MARGINAL" and rated["score"] == 5 and rated["confidence"] == 60
 
 
 def test_an_over_counted_stream_still_rates_within_0_100():
     # "9" and "[9" each near their own ceiling: the matched rows add past 1.
-    rated = llm_confidence.rate_readout(_readout({"9": 0.7, "[9": 0.5}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"9": 0.7, "[9": 0.5}), scoring_settings.DEFAULT_RATING_PASS,
+    )
     assert rated["verdict"] == "PASS" and rated["score"] == 10
     assert rated["confidence"] == 100
     assert rated["reason"] == "Fast readout (no reasoning): PASS 1.00, MARGINAL 0.00, FAIL 0.00."
@@ -957,13 +964,15 @@ def test_an_over_counted_stream_still_rates_within_0_100():
 
 
 def test_rate_readout_ties_go_to_the_lower_band_and_score():
-    rated = llm_confidence.rate_readout(_readout({"8": 0.5, "1": 0.25, "2": 0.25}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"8": 0.5, "1": 0.25, "2": 0.25}), scoring_settings.DEFAULT_RATING_PASS,
+    )
     assert rated["verdict"] == "FAIL" and rated["score"] == 2
 
 
 def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
     readout = _readout(CONFIDENT_9)
-    rated = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(readout, scoring_settings.DEFAULT_RATING_PASS)
     block = rated["block"]
     assert tuple(block) == llm_confidence.READOUT_BLOCK_KEYS
     assert block["method"] == block["source"] == "readout" and block["headline"] == "readout"
@@ -978,15 +987,21 @@ def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
 
 def test_a_fitted_temperature_moves_the_headline_and_says_so(registry):
     readout = _readout({"9": 0.7, "1": 0.3})
-    raw = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS)
-    cal = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS, registry.get("calibrated").fast.calibration_for("rating"))
+    raw = llm_confidence.rate_readout(readout, scoring_settings.DEFAULT_RATING_PASS)
+    cal = llm_confidence.rate_readout(
+        readout, scoring_settings.DEFAULT_RATING_PASS,
+        registry.get("calibrated").fast.calibration_for("rating"),
+    )
     assert raw["confidence"] == 70 and cal["confidence"] < 70 and cal["verdict"] == "PASS"
     assert cal["block"]["headline"] == "calibrated"
     assert cal["block"]["calibrated"] == cal["confidence"]
 
 
 def test_signals_accepts_no_stated_number():
-    block = llm_confidence.signals(None, "PASS", None, False, rating_pass=config.DEFAULT_RATING_PASS, method="readout", source="readout")
+    block = llm_confidence.signals(
+        None, "PASS", None, False, rating_pass=scoring_settings.DEFAULT_RATING_PASS,
+        method="readout", source="readout",
+    )
     assert block["stated"] is None
     assert llm_confidence.signal_value(block, "stated") is None
 
@@ -1584,8 +1599,7 @@ def test_the_literal_types_spell_out_their_config_tuples():
     one source."""
     import typing
 
-    from api import criterion_options
-    from llm import answers as llm_answers
+    from vocabulary import modality, taxonomy
 
-    assert typing.get_args(criterion_options.Mode) == config.MODES
-    assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES
+    assert typing.get_args(modality.Mode) == modality.MODES
+    assert typing.get_args(taxonomy.AnswerType) == taxonomy.ANSWER_TYPES

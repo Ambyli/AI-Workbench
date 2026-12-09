@@ -51,7 +51,7 @@ from config import (
     DETECTOR_TIMEOUT_S,
     DETECTOR_URL,
 )
-from logger import logger
+from service.log import logger
 
 
 class DetectorUnavailable(RuntimeError):

@@ -11,7 +11,8 @@ Read by the rest of ``units`` (``units.unit`` builds every unit's distribution h
 ``_index_probs``, ``units.combining`` builds a label mean's mixture with
 :func:`from_probs`, and ``units.pooling`` averages a guided mean's calls' buckets, sorted by
 ``_order``), ``llm.confidence`` (a measured score distribution as buckets) and
-``llm.answers`` (a hits or label readout's). Imports the standard library and ``utils`` only.
+``llm.answers`` (a hits or label readout's). Imports the standard library and ``common``
+(``exactness``, ``logprobs``) only.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from fractions import Fraction
 from typing import Any, Callable, Mapping, Optional, Sequence
 
 from common import exactness
+from common.logprobs import Distribution
 
 
 @dataclass(frozen=True)
@@ -96,3 +98,11 @@ def _index_probs(dist: Dist) -> dict[int, float]:
     for b in dist:
         probs[int(b.lo)] = probs.get(int(b.lo), 0.0) + b.p
     return probs
+
+
+def as_dist(dist: Distribution) -> Dist:
+    """A measured score distribution as a unit's buckets (``Dist``): each value a point,
+    each unresolved group the interval of its values (the mass is somewhere inside)."""
+    rows = [(v, v, p) for v, p in dist.probs.items() if p > 0.0]
+    rows += [(min(u.values), max(u.values), u.mass) for u in dist.unresolved if u.values and u.mass > 0.0]
+    return from_buckets(rows)

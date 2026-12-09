@@ -61,7 +61,7 @@ from config import (
     REFERENCE_WHOLE_PAGE,
 )
 from references.model import composite_name, guides
-import units
+from units import rounding
 
 
 class ReferenceIncomplete(ValueError):
@@ -92,7 +92,7 @@ def _observed_answer(c: CriterionInput, obs: dict[str, Any]) -> Optional[dict[st
     detail = obs.get("detail") or {}
     if type_ == "rating":
         score = obs.get("score")
-        return None if score is None else {"type": "rating", "score": units.as_number(score)}
+        return None if score is None else {"type": "rating", "score": rounding.as_number(score)}
     answer = detail.get("answer")
     if type_ == "hits":
         if isinstance(answer, dict) and answer.get("count") is not None:
@@ -131,7 +131,7 @@ def observed_expected(c: CriterionInput, obs: Optional[dict[str, Any]]) -> Optio
     return {
         "answer": answer,
         "verdict": obs.get("verdict"),
-        "score": units.as_number(obs.get("score")),
+        "score": rounding.as_number(obs.get("score")),
         "reason": reason if by_model else None,
         "reason_source": "model" if by_model else None,
         "source": "pipeline",

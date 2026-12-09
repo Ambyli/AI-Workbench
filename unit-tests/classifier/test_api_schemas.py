@@ -186,13 +186,13 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
 
 
 def generated_schemas() -> Dict[tuple, Any]:
-    from analysis.result_specs import AGGREGATE_FIELD
     from api.criterion_specs import specs
     from api.reference_schemas import ReferencePatch, ReferenceRequest
     from api.schemas import AssessRequest, AssessValidateRequest, CriterionInput
     from common.jobs.model import JobBase, JobsListResponse
     from cv import REGISTRY
     from cv.result import spec_of
+    from results.specification import AGGREGATE_FIELD
 
     out: Dict[tuple, Any] = {
         # The JSON spelling of the two endpoints that also take multipart (their
@@ -270,16 +270,18 @@ def generated_schemas() -> Dict[tuple, Any]:
         source="analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS / VALUE_DETAIL_FIELDS",
         description="`detail.answer` — an llm hits, label or value answer, its shape picked by its `type`")
     # detail.unit (every type) and each member's in aggregate.units: the union on `type` of the
-    # three shapes declared in units.UNIT_DETAIL (rating / hits / label). Their values beyond the
-    # JSON kinds (bounds, band keys, bucket items) are the hand-written `unit_detail_values`.
-    from units import UNIT_DETAIL
+    # three shapes declared in units.detail.UNIT_DETAIL (rating / hits / label). Their values
+    # beyond the JSON kinds (bounds, band keys, bucket items) are the hand-written
+    # `unit_detail_values`.
+    from units.detail import UNIT_DETAIL
     for unit_type, fields in UNIT_DETAIL.items():
         out[("$defs", f"{unit_type}_unit_detail")] = {
-            "$comment": generate.generated_comment(f"units.UNIT_DETAIL[{unit_type!r}]"),
+            "$comment": generate.generated_comment(f"units.detail.UNIT_DETAIL[{unit_type!r}]"),
             **generate.fields_object(fields, description=f"`detail.unit` of a {unit_type} unit or level"),
         }
     out[("$defs", "unit_detail")] = generate.union_on(
-        "type", {t: f"#/$defs/{t}_unit_detail" for t in UNIT_DETAIL}, source="units.UNIT_DETAIL",
+        "type", {t: f"#/$defs/{t}_unit_detail" for t in UNIT_DETAIL},
+        source="units.detail.UNIT_DETAIL",
         description=("`detail.unit` — the unit the verdict was judged from: a unit's point, its own "
                      "distribution and bands; an aggregate level's rule and its result (handed up, its "
                      "members' units under `units`) — its shape picked by its `type` (rating / hits / "
@@ -782,10 +784,10 @@ def _typed_plan(name: str, options: dict, examples: list) -> dict:
 def test_guided_typed_answers(schema_file, monkeypatch):
     """A guided hits, label or value answer combined by options.reference.combine any / all keeps a
     call, tagged with the rule — on each item's ``detail.unit`` too (``$defs.unit_type_entry``,
-    ``units.UNIT_DETAIL``); under ``mean`` its calls POOL into one answer (the user's rule C), a
-    unit with no rule, its distribution and bands: reasoned hits under ``mean`` (one page, and two
-    documents under an aggregate), a fast yes / no under ``mean``, a reasoned yes / no under
-    ``all``, a fast yes / no, a value under ``any`` and an adaptive value that escalates to
+    ``units.detail.UNIT_DETAIL``); under ``mean`` its calls POOL into one answer (the user's rule
+    C), a unit with no rule, its distribution and bands: reasoned hits under ``mean`` (one page,
+    and two documents under an aggregate), a fast yes / no under ``mean``, a reasoned yes / no
+    under ``all``, a fast yes / no, a value under ``any`` and an adaptive value that escalates to
     guided reasoned calls."""
     from api.schemas import CriterionInput as C
     from llm import client as llm_client
@@ -999,7 +1001,8 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
 # and each completed result is checked against the published schema.
 
 _RULES = ("any", "worst", "all", "mean")
-# A value answer's rules (config.ANSWER_RULES["value"]): it keeps a member, never averages.
+# A value answer's rules (vocabulary.ruleset.ANSWER_RULES["value"]): it keeps a member,
+# never averages.
 _PICK_RULES = ("any", "worst", "all")
 # key -> (criterion name, its options, the rules it takes). `score: false` only leaves the
 # overall (ZT-603), so the score: false runs use the same criteria — except a choice / levels,
@@ -1045,11 +1048,13 @@ def _ctype(key: str) -> str:
 
 def _answer_type(key: str) -> str:
     """The answer type an _AGGREGATE_TYPES key resolves to: its options.answer's, else its
-    criterion type's default (config.DEFAULT_ANSWER_TYPE_BY_CRITERION)."""
-    import config
+    criterion type's default (vocabulary.taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION)."""
+    from vocabulary import taxonomy
 
     answer = _AGGREGATE_TYPES[key][1].get("answer")
-    return answer["type"] if answer is not None else config.DEFAULT_ANSWER_TYPE_BY_CRITERION[_ctype(key)]
+    return (
+        answer["type"] if answer is not None
+        else taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION[_ctype(key)])
 
 
 def _reports_answer(key: str) -> bool:
@@ -1134,7 +1139,7 @@ def _check_buckets(entry: dict) -> None:
     """What JSON Schema cannot state (it compares no two keys): every bucket list in a
     `detail.unit` -- a unit's own, every bucket kept -- runs upward by `lo`, each bucket's `hi`
     null or >= its `lo` (an interval may straddle the points beside it: a measured group), and
-    holds the whole mass (rounded to config.DETAIL_FLOAT_DECIMALS)."""
+    holds the whole mass (rounded to units.settings.DETAIL_FLOAT_DECIMALS)."""
     for unit in _units_of(entry):
         buckets = unit.get("distribution")
         if not isinstance(buckets, list):

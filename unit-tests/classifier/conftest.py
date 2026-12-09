@@ -5,10 +5,10 @@ throwaway Postgres database.
 (``from config import ...``), which is what the container's WORKDIR gives
 them. A test run from the repo root has neither, so this file supplies both —
 and it has to do it at IMPORT time, before any test module runs, because
-``config.py`` reads ``CLASSIFIER_DATA_DIR`` / ``PAYLOAD_DIR`` /
-``CLASSIFIER_ARTIFACT_DIR`` / ``CLASSIFIER_REFERENCE_DIR`` and the
-``CLASSIFIER_DB_*`` connection settings once at import and every other
-module reads config.
+``service/settings.py`` reads ``CLASSIFIER_DATA_DIR`` and ``config.py`` the
+``PAYLOAD_DIR`` / ``CLASSIFIER_ARTIFACT_DIR`` / ``CLASSIFIER_REFERENCE_DIR``
+under it and the ``CLASSIFIER_DB_*`` connection settings, once at import,
+and every other module reads them there.
 
 **Files.** The defaults are absolute container paths (``/data/...``). Left
 alone, a test that touched the store would try to create ``/data`` on the

@@ -125,7 +125,6 @@ from api.schemas import (
 # future live-reload) can flip it without re-importing this module.
 import config
 from config import (
-    FAST_DIGITS,
     MAX_ITEMS,
     MODE_NOT_REQUEST_LEVEL,
     TEXT_ONLY_MODEL_ROLES,
@@ -142,11 +141,13 @@ from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
 from llm.models import ModelSpec
-from logger import logger
 from metrics import jobs_total
 from middleware import request_id_var
 from references.resolve import ReferenceResolutionError, RequestT, Resolved, resolve_references
 from references.store import reference_registry
+from scoring.settings import FAST_DIGITS
+from service.log import logger
+from units import answering
 
 router = APIRouter(tags=["assess"])
 
@@ -557,7 +558,7 @@ def _readout(c: CriterionInput, spec: Optional[ModelSpec]) -> Optional[dict[str,
     (``analysis.llm_eval``'s ``_readout`` / ``_answer_readout``) — None for a reasoned
     criterion and for one no model answers:
 
-      * a rating — one digit, ``config.FAST_DIGITS`` (score = digit + FAST_SCORE_OFFSET);
+      * a rating — one digit, ``scoring.settings.FAST_DIGITS`` (score = digit + FAST_SCORE_OFFSET);
       * a label — ``llm.answers.readout_scheme``: letters, digits when a label is itself a
         readout letter, number codes (``code_lo`` / ``code_hi``) above the entry's label_cap;
       * a hits count — ``llm.answers.hits_scheme``: one digit, or the number written out;
@@ -568,12 +569,12 @@ def _readout(c: CriterionInput, spec: Optional[ModelSpec]) -> Optional[dict[str,
     if spec is None or not c.reads_out():
         return None
     answer = c.resolved_options()["answer"]
-    if llm_answers.is_value(answer):
+    if answering.is_value(answer):
         return {"kind": "written", "max_tokens": VALUE_FAST_MAX_TOKENS}
-    if llm_answers.is_hits(answer):
+    if answering.is_hits(answer):
         hits = llm_answers.hits_scheme(answer, spec.fast)
         return {"kind": hits.kind, "cap": hits.cap, "need": hits.need}
-    if llm_answers.is_label(answer):
+    if answering.is_label(answer):
         scheme = llm_answers.readout_scheme(answer, spec.fast)
         out: dict[str, Any] = {"kind": scheme.kind, "symbols": list(scheme.symbols)}
         if scheme.code_lo is not None:

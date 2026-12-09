@@ -60,7 +60,6 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from common.vision import PageGeometry, Region, content_type_for
 
 from config import JOB_TTL_HOURS, LAYER_FILE_SUFFIXES
-from logger import logger
 from regions.artifacts import (
     FileLabeler,
     artifact_url,
@@ -72,6 +71,7 @@ from regions.artifacts import (
 from regions.collect import visible_regions
 from regions.store import store
 from regions.sweeper import _refresh_gauges
+from service.log import logger
 
 # p{n}.svg | p{n}.layer.png | p{n}.preview.jpg, optionally with a criterion
 # slug in the middle: p{n}.<slug>.svg. Slugs are lowercase [a-z0-9-]

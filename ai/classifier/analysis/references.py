@@ -76,7 +76,7 @@ reference up by id.
                      the calls and judges them as one answer instead (the
                      user's rule C: ``llm.confidence.mean_stated`` /
                      ``mean_readouts``); a hits, label or value answer
-                     combines by ``units.combine`` / ``llm.answers.combine``,
+                     combines by ``units.combining.combine`` / ``llm.answers.combine``,
                      its mean by ``llm.answers.guided_mean`` —
                      ``analysis.llm_eval``.
     rejudged()       an example's verdict and polarity re-judged under the
@@ -137,8 +137,6 @@ from common.vision import codec
 
 from analysis.context import OCR_PASSES
 from analysis.ocr import get_ocr_engine
-from analysis.outcome import EvaluationError
-import units
 from api.schemas import CriterionInput
 from api.criterion_options import rejudged_expected
 from config import (
@@ -165,7 +163,6 @@ from config import (
     REFERENCE_NOT_IN_PLAN_NOTE,
     REFERENCE_UNFIT_ITEM,
     REFERENCE_UNFIT_NOTE,
-    YESNO_LABELS,
 )
 # A module, not names: tests script the model at `llm.client._send`, under
 # the limit, and every call must reach the one object they replaced.
@@ -180,12 +177,15 @@ from llm.prompts import (
     example_text,
 )
 from llm.validate import description_validator, selection_validator
-from logger import logger
 from metrics import reference_calls_total
 from references.model import PAGE_FILE
 from references.render import catalogue_text
 from references.resolve import polarity_of
 from references.store import reference_files
+from results.evaluation import EvaluationError
+from service.log import logger
+from units import answering, rounding
+from vocabulary.taxonomy import YESNO_LABELS
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +301,7 @@ def box_polarity(example: dict[str, Any], answer: Optional[dict[str, Any]]) -> O
     stored = (example.get("expected") or {}).get("answer") or {}
     if type_ == "rating":
         return example["polarity"]
-    if type_ == "label" and llm_answers.kind_of(answer) == "yesno":
+    if type_ == "label" and answering.kind_of(answer) == "yesno":
         yes = llm_answers.label_key(YESNO_LABELS[0])
         return "pass" if llm_answers.label_key(stored.get("label") or "") == yes else None
     if type_ == "value":
@@ -313,15 +313,15 @@ def box_answer(example: dict[str, Any], answer: Optional[dict[str, Any]]) -> Opt
     """What a TYPED box-loop example's caption says it shows (``llm.prompts.BoxExample.answer``,
     ``config.BOX_ANSWER_CAPTIONS`` — no verdict word, so it never contradicts the scoring
     caption's re-judged verdict): a label yesno's label in the REQUEST criterion's spelling
-    (``llm.answers.spelled_as``), a found value as printed (``units.value_text``); None for a
-    rating (its caption is by its verdict). Only a yes / a found value reaches the loop
-    (:func:`box_selection`)."""
+    (``llm.answers.spelled_as``), a found value as printed (``units.rounding.value_text``);
+    None for a rating (its caption is by its verdict). Only a yes / a found value reaches the
+    loop (:func:`box_selection`)."""
     type_ = (answer or {}).get("type", "rating")
     stored = (example.get("expected") or {}).get("answer") or {}
     if type_ == "label":
         return llm_answers.spelled_as(stored["label"], answer)
     if type_ == "value":
-        return units.value_text(stored["value"])
+        return rounding.value_text(stored["value"])
     return None
 
 

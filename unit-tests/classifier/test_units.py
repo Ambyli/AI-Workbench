@@ -18,9 +18,23 @@ from types import SimpleNamespace
 import pytest
 
 import config
-import units
-from config import DEFAULT_RATING_PASS, FUZZY_CREDIT_FLOOR, SCORE_HI, SCORE_LO, SCORE_PASS_MIN
-from utils import verdict_from_score
+from scoring.banding import verdict_from_score
+from scoring.settings import (
+    DEFAULT_RATING_PASS,
+    FAST_DIGITS,
+    FAST_SCORE_OFFSET,
+    SCORE_HI,
+    SCORE_LO,
+    SCORE_PASS_MIN,
+)
+from units import answering, rounding
+from units import combining as units_combining
+from units import detail as units_detail
+from units import distribution as units_distribution
+from units import judging as units_judging
+from units import unit as units_unit
+from units.settings import FUZZY_CREDIT_FLOOR
+from vocabulary import ruleset, taxonomy
 
 # ---------------------------------------------------------------------------------------------
 # Answer types and pass blocks
@@ -28,17 +42,19 @@ from utils import verdict_from_score
 
 
 def test_the_type_tables_agree():
-    for criterion_type, types in config.ANSWER_TYPES_BY_CRITERION.items():
-        assert types[0] == config.DEFAULT_ANSWER_TYPE_BY_CRITERION[criterion_type]
-    assert config.DEFAULT_ANSWER_TYPE_BY_CRITERION["cv"] == config.FIXED_ANSWER_TYPE
-    assert config.DEFAULT_ANSWER_TYPE_BY_CRITERION["detector"] == config.FIXED_ANSWER_TYPE
-    assert not set(config.LABEL_KINDS) & set(config.ANSWER_RULES)
-    assert set(units.UNIT_DETAIL) == set(config.ANSWER_RULES) == {"rating", "hits", "label", "value"}
-    assert config.ANSWER_DETAIL_TYPES == {"llm": ("hits", "label", "value")}
+    for criterion_type, types in taxonomy.ANSWER_TYPES_BY_CRITERION.items():
+        assert types[0] == taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION[criterion_type]
+    assert taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION["cv"] == taxonomy.FIXED_ANSWER_TYPE
+    assert taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION["detector"] == taxonomy.FIXED_ANSWER_TYPE
+    assert not set(taxonomy.LABEL_KINDS) & set(ruleset.ANSWER_RULES)
+    assert (
+        set(units_detail.UNIT_DETAIL) == set(ruleset.ANSWER_RULES)
+        == {"rating", "hits", "label", "value"})
+    assert taxonomy.ANSWER_DETAIL_TYPES == {"llm": ("hits", "label", "value")}
     # A value is llm only, and adds no other rule than a pick (no mean, no sum).
-    assert "value" in config.ANSWER_TYPES_BY_CRITERION["llm"]
-    assert "value" not in config.ANSWER_TYPES_BY_CRITERION["text"]
-    assert config.ANSWER_RULES["value"] == ("any", "worst", "all")
+    assert "value" in taxonomy.ANSWER_TYPES_BY_CRITERION["llm"]
+    assert "value" not in taxonomy.ANSWER_TYPES_BY_CRITERION["text"]
+    assert ruleset.ANSWER_RULES["value"] == ("any", "worst", "all")
 
 
 @pytest.mark.parametrize("criterion_type, answer, want", [
@@ -47,7 +63,7 @@ def test_the_type_tables_agree():
     ("llm", SimpleNamespace(type="label", kind="yesno"), "label"),
 ])
 def test_answer_type_of(criterion_type, answer, want):
-    assert units.answer_type_of(criterion_type, answer) == want
+    assert answering.answer_type_of(criterion_type, answer) == want
 
 
 @pytest.mark.parametrize("criterion_type, answer", [
@@ -55,12 +71,12 @@ def test_answer_type_of(criterion_type, answer, want):
 ])
 def test_answer_type_of_refuses(criterion_type, answer):
     with pytest.raises(ValueError):
-        units.answer_type_of(criterion_type, answer)
+        answering.answer_type_of(criterion_type, answer)
 
 
 def test_kind_of():
-    assert units.kind_of({"type": "label", "kind": "levels"}) == "levels"
-    assert units.kind_of({"type": "hits"}) is None and units.kind_of(None) is None
+    assert answering.kind_of({"type": "label", "kind": "levels"}) == "levels"
+    assert answering.kind_of({"type": "hits"}) is None and answering.kind_of(None) is None
 
 
 @pytest.mark.parametrize("criterion_type, options, want", [
@@ -82,16 +98,16 @@ def test_kind_of():
 def test_pass_block(criterion_type, options, want):
     """The resolved pass block — read off the answer alone, never the criterion's score (ZT-603:
     score only leaves the overall). None exactly when the answer has no verdict
-    (units.has_verdict)."""
-    assert units.pass_block(criterion_type, options) == want
-    assert units.has_verdict(criterion_type, options) is (want is not None)
+    (units.answering.has_verdict)."""
+    assert answering.pass_block(criterion_type, options) == want
+    assert answering.has_verdict(criterion_type, options) is (want is not None)
 
 
 def test_rating_pass_defaults_where_no_rating_judges():
-    assert units.rating_pass("llm", {"answer": {"type": "rating", "pass": {"min": 9}}}) == {
+    assert answering.rating_pass("llm", {"answer": {"type": "rating", "pass": {"min": 9}}}) == {
         "min": 9, "marginal_min": 4}
-    assert units.rating_pass("llm", {"answer": {"type": "rating"}}) == DEFAULT_RATING_PASS
-    assert units.rating_pass("llm", {"answer": {"type": "hits"}}) == DEFAULT_RATING_PASS
+    assert answering.rating_pass("llm", {"answer": {"type": "rating"}}) == DEFAULT_RATING_PASS
+    assert answering.rating_pass("llm", {"answer": {"type": "hits"}}) == DEFAULT_RATING_PASS
 
 
 @pytest.mark.parametrize("answer, want", [
@@ -103,7 +119,7 @@ def test_rating_pass_defaults_where_no_rating_judges():
     ({"type": "hits", "pass": None, "up_to": None}, None),
 ])
 def test_hits_need(answer, want):
-    assert units.hits_need(answer) == want
+    assert answering.hits_need(answer) == want
 
 
 # ---------------------------------------------------------------------------------------------
@@ -120,14 +136,14 @@ def test_hits_need(answer, want):
     (7.4, {"min": 7.5, "marginal_min": 7.5}, "FAIL"), (7.4, {"min": 7.4, "marginal_min": 4}, "PASS"),
 ])
 def test_judge_rating(score, block, want):
-    assert units.judge_rating(score, block) == want
+    assert units_judging.judge_rating(score, block) == want
 
 
 def test_a_decimal_line_is_the_decimal_sent():
     """At threshold 0.85 a ratio of 0.87 is exactly 7.4, so a line sent as 7.4 PASSes it."""
-    closeness = units.rate_closeness(0.87, {"match": "fuzzy", "fuzzy_threshold": 0.85})
+    closeness = units_judging.rate_closeness(0.87, {"match": "fuzzy", "fuzzy_threshold": 0.85})
     assert closeness == F(37, 5)
-    assert units.judge_rating(closeness, {"min": 7.4, "marginal_min": 4}) == "PASS"
+    assert units_judging.judge_rating(closeness, {"min": 7.4, "marginal_min": 4}) == "PASS"
 
 
 def test_verdict_from_score_requires_a_block():
@@ -139,7 +155,7 @@ def test_verdict_from_score_requires_a_block():
 
 def test_normalised_score_is_the_identity_at_the_default_block():
     for s in [F(n, 4) for n in range(4, 41)]:
-        assert units.normalised_score(s, DEFAULT_RATING_PASS) == s
+        assert units_judging.normalised_score(s, DEFAULT_RATING_PASS) == s
 
 
 @pytest.mark.parametrize("block", [
@@ -148,13 +164,14 @@ def test_normalised_score_is_the_identity_at_the_default_block():
 ])
 def test_normalised_score_maps_each_band_onto_its_default_band(block):
     grid = [F(n, 8) for n in range(8, 81)]
-    mapped = [units.normalised_score(s, block) for s in grid]
+    mapped = [units_judging.normalised_score(s, block) for s in grid]
     assert mapped == sorted(mapped)                                  # monotone
     for s, m in zip(grid, mapped):
-        assert units.judge_rating(m, DEFAULT_RATING_PASS) == units.judge_rating(s, block)
+        assert units_judging.judge_rating(m, DEFAULT_RATING_PASS) == units_judging.judge_rating(
+            s, block)
         assert SCORE_LO <= m <= SCORE_HI
     if block["min"] == 10:
-        assert units.normalised_score(10, block) == 10
+        assert units_judging.normalised_score(10, block) == 10
 
 
 def _head_score_text(count, best_ratio, opts):
@@ -177,10 +194,12 @@ def _text_opts(match, need, threshold=0.85):
 def test_judge_hits_text_equals_the_head_rubric(match):
     for need, count, ratio, threshold in itertools.product(
             (1, 2, 3), (0, 1, 2, 3, 4), [r / 100 for r in range(0, 101, 3)], (0.7, 0.85, 1.0)):
-        score, verdict = units.judge_hits_text(count, ratio, _text_opts(match, need, threshold))
+        score, verdict = units_judging.judge_hits_text(
+            count, ratio, _text_opts(match, need, threshold))
         want = _head_score_text(count, ratio, {"match": match, "min_count": need, "fuzzy_threshold": threshold})
         assert (score, verdict) == (want, verdict_from_score(want, DEFAULT_RATING_PASS))
-    assert units.judge_hits_text(0, 0.8, _text_opts("fuzzy", 1)) == (5, "MARGINAL")   # a near miss: MARGINAL
+    assert units_judging.judge_hits_text(0, 0.8, _text_opts("fuzzy", 1)) == (
+        5, "MARGINAL")   # a near miss: MARGINAL
 
 
 def test_the_text_rubric_is_monotone_and_any_worst_pick_the_max_min_score():
@@ -195,13 +214,18 @@ def test_the_text_rubric_is_monotone_and_any_worst_pick_the_max_min_score():
               if (c > 0) == (F(r, 100) >= t)]
     for (c1, r1), (c2, r2) in itertools.product(states, repeat=2):
         if c1 <= c2 and r1 <= r2:
-            assert units.judge_hits_text(c1, r1, opts)[0] <= units.judge_hits_text(c2, r2, opts)[0]
+            assert (
+                units_judging.judge_hits_text(c1, r1, opts)[0]
+                <= units_judging.judge_hits_text(c2, r2, opts)[0])
     for _ in range(2000):
-        members = [units.hits_unit(c, best_ratio=r) for c, r in (rng.choice(states) for _ in range(rng.randint(2, 5)))]
-        scores = [units.judge_hits_text(m.point, m.best_ratio, opts)[0] for m in members]
+        members = [
+            units_unit.hits_unit(c, best_ratio=r)
+            for c, r in (rng.choice(states) for _ in range(rng.randint(2, 5)))]
+        scores = [units_judging.judge_hits_text(m.point, m.best_ratio, opts)[0] for m in members]
         for rule, pick in (("any", max), ("worst", min)):
-            k = units.pick_hits(members, rule)
-            assert units.judge_hits_text(members[k].point, members[k].best_ratio, opts)[0] == pick(scores)
+            k = units_combining.pick_hits(members, rule)
+            assert units_judging.judge_hits_text(
+                members[k].point, members[k].best_ratio, opts)[0] == pick(scores)
 
 
 @pytest.mark.parametrize("ratio, threshold, want", [
@@ -209,24 +233,26 @@ def test_the_text_rubric_is_monotone_and_any_worst_pick_the_max_min_score():
     (0.84, 0.85, 6), (0.70, 0.85, 4), (0.3, 0.85, 1), (1.0, 1.0, 10), (0.99, 1.0, 6),
 ])
 def test_rate_closeness_fuzzy(ratio, threshold, want):
-    assert units.rate_closeness(ratio, {"match": "fuzzy", "fuzzy_threshold": threshold}) == want
+    assert (
+        units_judging.rate_closeness(ratio, {"match": "fuzzy", "fuzzy_threshold": threshold})
+        == want)
 
 
 @pytest.mark.parametrize("match", ["contains", "exact", "regex"])
 def test_rate_closeness_exact_modes(match):
-    assert units.rate_closeness(1.0, {"match": match, "fuzzy_threshold": 0.85}) == SCORE_HI
-    assert units.rate_closeness(0.0, {"match": match, "fuzzy_threshold": 0.85}) == SCORE_LO
+    assert units_judging.rate_closeness(1.0, {"match": match, "fuzzy_threshold": 0.85}) == SCORE_HI
+    assert units_judging.rate_closeness(0.0, {"match": match, "fuzzy_threshold": 0.85}) == SCORE_LO
 
 
 @pytest.mark.parametrize("p, want", [(0.5, "FAIL"), (0.50004, "FAIL"), (0.50006, "PASS"), (0.9, "PASS"), (0.1, "FAIL")])
 def test_judge_label_reads_the_rounded_probability(p, want):
-    score, verdict = units.judge_label(p)
+    score, verdict = units_judging.judge_label(p)
     assert verdict == want and score == (SCORE_HI if want == "PASS" else SCORE_LO)
 
 
 def test_judge_hits_llm():
-    assert units.judge_hits_llm(3, {"min": 3}) == (SCORE_HI, "PASS")
-    assert units.judge_hits_llm(2, {"min": 3}) == (SCORE_LO, "FAIL")
+    assert units_judging.judge_hits_llm(3, {"min": 3}) == (SCORE_HI, "PASS")
+    assert units_judging.judge_hits_llm(2, {"min": 3}) == (SCORE_LO, "FAIL")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -235,8 +261,9 @@ def test_judge_hits_llm():
 
 
 def _random_rating(rng):
-    return units.rating_unit(rng.randint(1, 10),
-                             units.from_probs({s: rng.random() for s in rng.sample(range(1, 11), 3)}))
+    return units_unit.rating_unit(rng.randint(1, 10),
+                                  units_distribution.from_probs(
+                                      {s: rng.random() for s in rng.sample(range(1, 11), 3)}))
 
 
 @pytest.mark.parametrize("rule", ["any", "worst", "all", "mean"])
@@ -248,10 +275,11 @@ def test_a_rating_level_is_its_rule(rule):
     norm = "worst" if rule == "all" else rule
     for _ in range(30):
         members = [_random_rating(rng) for _ in range(rng.randint(2, 4))]
-        got = units.combine(members, rule, judged=True)
+        got = units_combining.combine(members, rule, judged=True)
         points = [m.point for m in members]
         if norm == "mean":
-            assert got == units.Unit(type="rating", point=F(sum(points), len(points)), rule="mean")
+            assert got == units_unit.Unit(
+                type="rating", point=F(sum(points), len(points)), rule="mean")
         else:
             k = points.index(max(points) if norm == "any" else min(points))
             assert got == replace(members[k], rule=norm)
@@ -269,9 +297,10 @@ def test_a_hits_level_is_its_rule(rule):
         members = []
         for _ in range(rng.randint(2, 4)):
             c = rng.randint(0, 9)
-            members.append(units.hits_unit(c, units.from_probs({c: 0.8, rng.randint(0, 9): 0.2}),
-                                           censored=rng.random() < 0.3))
-        got = units.combine(members, rule, judged=True)
+            members.append(units_unit.hits_unit(
+                c, units_distribution.from_probs({c: 0.8, rng.randint(0, 9): 0.2}),
+                censored=rng.random() < 0.3))
+        got = units_combining.combine(members, rule, judged=True)
         points = [m.point for m in members]
         if norm in ("sum", "mean"):
             total = sum(points, F(0))
@@ -287,21 +316,21 @@ def test_a_hits_level_is_its_rule(rule):
 
 
 def test_text_hits_combine_keeps_the_best_ratio():
-    a = units.hits_unit(1, best_ratio=0.9)
-    b = units.hits_unit(1, best_ratio=0.95)
-    c = units.hits_unit(0, best_ratio=0.7)
-    assert units.combine([a, b, c], "any", judged=True).best_ratio == F("0.95")
-    assert units.combine([a, b, c], "worst", judged=True).best_ratio == F("0.7")
-    summed = units.combine([a, b, c], "sum", judged=True)
+    a = units_unit.hits_unit(1, best_ratio=0.9)
+    b = units_unit.hits_unit(1, best_ratio=0.95)
+    c = units_unit.hits_unit(0, best_ratio=0.7)
+    assert units_combining.combine([a, b, c], "any", judged=True).best_ratio == F("0.95")
+    assert units_combining.combine([a, b, c], "worst", judged=True).best_ratio == F("0.7")
+    summed = units_combining.combine([a, b, c], "sum", judged=True)
     assert summed.point == 2 and summed.best_ratio == F("0.95")
-    assert units.combine([a, c], "mean", judged=True).point == F(1, 2)
+    assert units_combining.combine([a, c], "mean", judged=True).point == F(1, 2)
 
 
 def _label(p_pass, *, kind="yesno", index=None):
-    passed = units.judge_label(p_pass)[1] == "PASS"
+    passed = units_judging.judge_label(p_pass)[1] == "PASS"
     probs = [p_pass, 1 - p_pass] if kind == "yesno" else [p_pass, (1 - p_pass) / 2, (1 - p_pass) / 2]
-    return units.label_unit(0 if passed else 1 if index is None else index, probs, kind=kind,
-                            passed=passed, p_pass=p_pass)
+    return units_unit.label_unit(0 if passed else 1 if index is None else index, probs, kind=kind,
+                                 passed=passed, p_pass=p_pass)
 
 
 @pytest.mark.parametrize("ps", [[0.6, 0.6], [0.2, 0.9, 0.55], [0.4, 0.3]])
@@ -310,14 +339,14 @@ def test_label_any_and_worst_keep_the_picked_members_own_probability(ps):
     the first), WHOLE — its own distribution, P(pass) and confidence; no P(at least one / all
     pass) is computed."""
     members = [_label(p) for p in ps]
-    passed = [units.judge_label(p)[1] == "PASS" for p in ps]
+    passed = [units_judging.judge_label(p)[1] == "PASS" for p in ps]
     for rule, side in (("any", True), ("worst", False)):
-        got = units.combine(members, rule, judged=True)
+        got = units_combining.combine(members, rule, judged=True)
         k = next((i for i, ok in enumerate(passed) if ok == side), 0)
         assert got == replace(members[k], rule=rule)
         assert got.passed == (any(passed) if rule == "any" else all(passed))
-        assert units.bands(got, {"labels": ["yes"]})["PASS"] == round(ps[k], 4)
-        assert units.label_confidence(got) == units.label_confidence(members[k])
+        assert units_judging.bands(got, {"labels": ["yes"]})["PASS"] == round(ps[k], 4)
+        assert units_judging.label_confidence(got) == units_judging.label_confidence(members[k])
 
 
 def test_a_judged_label_mean_is_the_mixture():
@@ -326,70 +355,87 @@ def test_a_judged_label_mean_is_the_mixture():
     confidence 100 × the mixture's P(the verdict's side) — two members at 0.6: PASS at 0.6,
     confidence 60."""
     yes = {"labels": ["yes"]}
-    got = units.combine([_label(0.6), _label(0.6)], "mean", judged=True, pass_indexes=[0])
+    got = units_combining.combine([_label(0.6), _label(0.6)], "mean", judged=True, pass_indexes=[0])
     assert (got.passed, got.point, got.rule) == (True, 0, "mean")
-    assert got.p_pass == pytest.approx(0.6) and units.label_confidence(got) == 60
-    assert units.bands(got, yes) == {"PASS": 0.6, "FAIL": 0.4}
-    stated_no = units.label_unit(1, [0, 1], kind="yesno", passed=False, p_pass=0.0)
-    mixed = units.combine([_label(0.9), stated_no], "mean", judged=True, pass_indexes=[0])
+    assert got.p_pass == pytest.approx(0.6) and units_judging.label_confidence(got) == 60
+    assert units_judging.bands(got, yes) == {"PASS": 0.6, "FAIL": 0.4}
+    stated_no = units_unit.label_unit(1, [0, 1], kind="yesno", passed=False, p_pass=0.0)
+    mixed = units_combining.combine([_label(0.9), stated_no], "mean", judged=True, pass_indexes=[0])
     assert mixed.p_pass == pytest.approx(0.45) and (mixed.passed, mixed.point) == (False, 1)
-    assert units.label_confidence(mixed) == 55
+    assert units_judging.label_confidence(mixed) == 55
     with pytest.raises(ValueError):
-        units.combine([_label(0.6), _label(0.6)], "mean", judged=True)
+        units_combining.combine([_label(0.6), _label(0.6)], "mean", judged=True)
 
 
 def test_unjudged_labels():
-    levels = [units.label_unit(i, [1 if j == i else 0 for j in range(3)], kind="levels") for i in (1, 2, 0)]
-    assert units.combine(levels, "any", judged=False).point == 2
-    assert units.combine(levels, "worst", judged=False).point == 0
-    yesno = [units.label_unit(1, [0.2, 0.8], kind="yesno"), units.label_unit(0, [0.7, 0.3], kind="yesno")]
-    assert units.combine(yesno, "any", judged=False).point == 0       # yes
-    assert units.combine(yesno, "worst", judged=False).point == 1     # no
-    choice = [units.label_unit(0, [0.6, 0.3, 0.1], kind="choice"), units.label_unit(1, [0.1, 0.8, 0.1], kind="choice")]
-    mean = units.combine(choice, "mean", judged=False)
+    levels = [
+        units_unit.label_unit(i, [1 if j == i else 0 for j in range(3)], kind="levels")
+        for i in (1, 2, 0)]
+    assert units_combining.combine(levels, "any", judged=False).point == 2
+    assert units_combining.combine(levels, "worst", judged=False).point == 0
+    yesno = [
+        units_unit.label_unit(1, [0.2, 0.8], kind="yesno"),
+        units_unit.label_unit(0, [0.7, 0.3], kind="yesno")]
+    assert units_combining.combine(yesno, "any", judged=False).point == 0       # yes
+    assert units_combining.combine(yesno, "worst", judged=False).point == 1     # no
+    choice = [
+        units_unit.label_unit(0, [0.6, 0.3, 0.1], kind="choice"),
+        units_unit.label_unit(1, [0.1, 0.8, 0.1], kind="choice")]
+    mean = units_combining.combine(choice, "mean", judged=False)
     assert mean.point == 1 and {int(b.lo): round(b.p, 12) for b in mean.dist} == {0: 0.35, 1: 0.55, 2: 0.1}
-    assert units.label_confidence(mean) == 55
+    assert units_judging.label_confidence(mean) == 55
     with pytest.raises(ValueError):
-        units.combine(choice, "any", judged=False)
+        units_combining.combine(choice, "any", judged=False)
 
 
 def test_a_mean_over_kept_members_mixes_their_own_distributions():
     """An unjudged documents mean over pages any mixes each document's KEPT page's own
     distribution (phase 3) — never a max / min distribution, so the label cannot move."""
-    pages0 = [units.label_unit(1, [0.1, 0.6, 0.3], kind="levels"), units.label_unit(2, [0.0, 0.2, 0.8], kind="levels")]
-    pages1 = [units.label_unit(0, [0.7, 0.2, 0.1], kind="levels"), units.label_unit(1, [0.2, 0.5, 0.3], kind="levels")]
-    doc0, doc1 = units.combine(pages0, "any", judged=False), units.combine(pages1, "any", judged=False)
+    pages0 = [
+        units_unit.label_unit(1, [0.1, 0.6, 0.3], kind="levels"),
+        units_unit.label_unit(2, [0.0, 0.2, 0.8], kind="levels")]
+    pages1 = [
+        units_unit.label_unit(0, [0.7, 0.2, 0.1], kind="levels"),
+        units_unit.label_unit(1, [0.2, 0.5, 0.3], kind="levels")]
+    doc0, doc1 = (
+        units_combining.combine(pages0, "any", judged=False),
+        units_combining.combine(pages1, "any", judged=False))
     assert (doc0.dist, doc1.dist) == (pages0[1].dist, pages1[1].dist)
-    mean = units.combine([doc0, doc1], "mean", judged=False)
+    mean = units_combining.combine([doc0, doc1], "mean", judged=False)
     assert {int(b.lo): round(b.p, 12) for b in mean.dist} == {0: 0.1, 1: 0.35, 2: 0.55} and mean.point == 2
 
 
 def test_combine_refuses_a_rule_the_type_does_not_take():
     with pytest.raises(ValueError):
-        units.combine([units.rating_unit(5), units.rating_unit(6)], "sum", judged=True)
+        units_combining.combine(
+            [units_unit.rating_unit(5), units_unit.rating_unit(6)], "sum", judged=True)
     with pytest.raises(ValueError):
-        units.combine([], "any", judged=True)
+        units_combining.combine([], "any", judged=True)
     with pytest.raises(ValueError):
-        units.combine([units.rating_unit(5), units.hits_unit(1)], "any", judged=True)
+        units_combining.combine(
+            [units_unit.rating_unit(5), units_unit.hits_unit(1)], "any", judged=True)
     # One member left (the others errored) is still a level: the rule's result, tagged.
-    one = units.rating_unit(5)
-    assert units.combine([one], "mean", judged=True) == units.Unit(type="rating", point=5, rule="mean")
-    assert units.combine([one], "any", judged=True) == replace(one, rule="any")
+    one = units_unit.rating_unit(5)
+    assert units_combining.combine([one], "mean", judged=True) == units_unit.Unit(
+        type="rating", point=5, rule="mean")
+    assert units_combining.combine([one], "any", judged=True) == replace(one, rule="any")
 
 
 def test_a_units_distribution():
     """A unit's own buckets: sorted by lo (a point before an interval at the same lo, an open
     bucket last), merged, renormalised; likeliest the most mass, the lowest on a tie."""
-    dist = units.from_buckets([(9, None, 0.1), (3, 3, 0.4), (1, 10, 0.1), (3, 3, 0.2), (2, 2, 0.2), (0, 0, 0.0)])
+    dist = units_distribution.from_buckets(
+        [(9, None, 0.1), (3, 3, 0.4), (1, 10, 0.1), (3, 3, 0.2), (2, 2, 0.2), (0, 0, 0.0)])
     assert [(b.lo, b.hi, round(b.p, 12)) for b in dist] == [
         (1, 10, 0.1), (2, 2, 0.2), (3, 3, 0.6), (9, None, 0.1)]
-    assert units.likeliest(dist).lo == 3
-    assert units.likeliest(dist, among=lambda b: b.hi is None).lo == 9
-    assert units.likeliest(dist, among=lambda b: False) is None
-    assert units.point_dist(F(13, 2)) == (units.Bucket(F(13, 2), F(13, 2), 1.0),)
+    assert units_distribution.likeliest(dist).lo == 3
+    assert units_distribution.likeliest(dist, among=lambda b: b.hi is None).lo == 9
+    assert units_distribution.likeliest(dist, among=lambda b: False) is None
+    assert units_distribution.point_dist(F(13, 2)) == (
+        units_distribution.Bucket(F(13, 2), F(13, 2), 1.0),)
     for bad in ([(3, 2, 1.0)], [(1, 1, -0.1)], [(1, 1, 0.0)]):
         with pytest.raises(ValueError):
-            units.from_buckets(bad)
+            units_distribution.from_buckets(bad)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -398,70 +444,88 @@ def test_a_units_distribution():
 
 
 def test_rating_bands_and_report():
-    unit = units.rating_unit(8, units.from_probs({8: 0.5, 6: 0.3, 2: 0.2}))
-    assert units.bands(unit, DEFAULT_RATING_PASS) == {"PASS": 0.5, "MARGINAL": 0.3, "FAIL": 0.2, "unsettled": 0.0}
-    assert units.bands(unit, {"min": 6, "marginal_min": 6}) == {"PASS": 0.8, "FAIL": 0.2, "unsettled": 0.0}
-    rep = units.report(unit, DEFAULT_RATING_PASS)
+    unit = units_unit.rating_unit(8, units_distribution.from_probs({8: 0.5, 6: 0.3, 2: 0.2}))
+    assert units_judging.bands(unit, DEFAULT_RATING_PASS) == {
+        "PASS": 0.5, "MARGINAL": 0.3, "FAIL": 0.2, "unsettled": 0.0}
+    assert units_judging.bands(unit, {"min": 6, "marginal_min": 6}) == {
+        "PASS": 0.8, "FAIL": 0.2, "unsettled": 0.0}
+    rep = units_detail.report(unit, DEFAULT_RATING_PASS)
     assert rep == {"type": "rating", "point": 8,
                    "distribution": [{"lo": 2, "hi": 2, "p": 0.2}, {"lo": 6, "hi": 6, "p": 0.3}, {"lo": 8, "hi": 8, "p": 0.5}],
                    "bands": {"PASS": 0.5, "MARGINAL": 0.3, "FAIL": 0.2, "unsettled": 0.0}}
-    assert units.bands(unit, None) is None
+    assert units_judging.bands(unit, None) is None
     _check_declared(rep)
     # An interval that straddles a line is unsettled; its ends are stored outward.
-    wide = units.rating_unit(7, units.from_buckets([(7, 7, 0.6), (F(13, 3), F(22, 3), 0.4)]))
-    assert units.bands(wide, DEFAULT_RATING_PASS) == {"PASS": 0.6, "MARGINAL": 0.0, "FAIL": 0.0, "unsettled": 0.4}
-    assert units.report(wide, DEFAULT_RATING_PASS)["distribution"] == [
+    wide = units_unit.rating_unit(
+        7, units_distribution.from_buckets([(7, 7, 0.6), (F(13, 3), F(22, 3), 0.4)]))
+    assert units_judging.bands(wide, DEFAULT_RATING_PASS) == {
+        "PASS": 0.6, "MARGINAL": 0.0, "FAIL": 0.0, "unsettled": 0.4}
+    assert units_detail.report(wide, DEFAULT_RATING_PASS)["distribution"] == [
         {"lo": 4.3333, "hi": 7.3334, "p": 0.4}, {"lo": 7, "hi": 7, "p": 0.6}]
 
 
 def test_a_rating_or_hits_level_reports_its_rule_and_point_only():
     """A level reports its rule's result — a mean's or a sum's point, the kept member's under
     any / worst — never a combined distribution or bands; the members' own are handed up."""
-    members = [units.rating_unit(s, units.from_probs({s: 0.6, max(1, s - 3): 0.4})) for s in (8, 7, 9, 5)]
-    mean = units.combine(members, "mean", judged=True)
-    assert units.report(mean, DEFAULT_RATING_PASS) == {"type": "rating", "point": 7.25, "rule": "mean"}
-    assert units.bands(mean, DEFAULT_RATING_PASS) is None
-    worst = units.combine(members, "all", judged=True)
-    assert units.report(worst, DEFAULT_RATING_PASS) == {"type": "rating", "point": 5, "rule": "worst"}
-    counts = [units.hits_unit(2, units.from_buckets([(2, 2, 0.9), (9, None, 0.1)])),
-              units.hits_unit(9, units.from_buckets([(9, None, 1.0)]), censored=True)]
-    assert units.report(units.combine(counts, "sum", judged=True), {"min": 3}) == {
+    members = [
+        units_unit.rating_unit(s, units_distribution.from_probs({s: 0.6, max(1, s - 3): 0.4}))
+        for s in (8, 7, 9, 5)]
+    mean = units_combining.combine(members, "mean", judged=True)
+    assert units_detail.report(mean, DEFAULT_RATING_PASS) == {
+        "type": "rating", "point": 7.25, "rule": "mean"}
+    assert units_judging.bands(mean, DEFAULT_RATING_PASS) is None
+    worst = units_combining.combine(members, "all", judged=True)
+    assert units_detail.report(worst, DEFAULT_RATING_PASS) == {
+        "type": "rating", "point": 5, "rule": "worst"}
+    counts = [
+        units_unit.hits_unit(2, units_distribution.from_buckets([(2, 2, 0.9), (9, None, 0.1)])),
+        units_unit.hits_unit(9, units_distribution.from_buckets([(9, None, 1.0)]), censored=True)]
+    assert units_detail.report(units_combining.combine(counts, "sum", judged=True), {"min": 3}) == {
         "type": "hits", "point": 11, "censored": True, "rule": "sum"}
-    assert units.report(units.combine(counts, "any", judged=True), {"min": 3}) == {
+    assert units_detail.report(units_combining.combine(counts, "any", judged=True), {"min": 3}) == {
         "type": "hits", "point": 9, "censored": True, "rule": "any"}
-    for rep in (units.report(mean, DEFAULT_RATING_PASS),
-                units.report(units.combine(counts, "mean", judged=True), {"min": 3})):
+    for rep in (units_detail.report(mean, DEFAULT_RATING_PASS),
+                units_detail.report(
+                    units_combining.combine(counts, "mean", judged=True), {"min": 3})):
         _check_declared(rep)
 
 
 def test_hits_bands_and_report():
-    unit = units.hits_unit(3, units.from_buckets([(2, 2, 0.1), (3, 3, 0.82), (9, None, 0.08)]))
-    assert units.bands(unit, {"min": 3}) == {"PASS": pytest.approx(0.9), "FAIL": pytest.approx(0.1), "unsettled": 0.0}
-    assert units.bands(units.hits_unit(4, units.from_buckets([(4, 4, 0.7), (2, None, 0.3)])), {"min": 3}) == {
+    unit = units_unit.hits_unit(
+        3, units_distribution.from_buckets([(2, 2, 0.1), (3, 3, 0.82), (9, None, 0.08)]))
+    assert units_judging.bands(unit, {"min": 3}) == {
+        "PASS": pytest.approx(0.9), "FAIL": pytest.approx(0.1), "unsettled": 0.0}
+    assert units_judging.bands(
+        units_unit.hits_unit(4, units_distribution.from_buckets([(4, 4, 0.7), (2, None, 0.3)])),
+        {"min": 3}) == {
         "PASS": pytest.approx(0.7), "FAIL": 0.0, "unsettled": pytest.approx(0.3)}
-    rep = units.report(unit, {"min": 3})
+    rep = units_detail.report(unit, {"min": 3})
     assert rep["type"] == "hits" and rep["point"] == 3 and rep["censored"] is False
     assert rep["distribution"][-1] == {"lo": 9, "hi": None, "p": 0.08}
-    text = units.hits_unit(0, best_ratio=0.8)
+    text = units_unit.hits_unit(0, best_ratio=0.8)
     opts = _text_opts("fuzzy", 1)
-    assert units.bands(text, {"min": 1}, options=opts) == {"PASS": 0.0, "MARGINAL": 1.0, "FAIL": 0.0}
+    assert units_judging.bands(text, {"min": 1}, options=opts) == {
+        "PASS": 0.0, "MARGINAL": 1.0, "FAIL": 0.0}
     with pytest.raises(ValueError):
-        units.bands(text, {"min": 1})
+        units_judging.bands(text, {"min": 1})
 
 
 def test_label_report():
     yes = {"labels": ["yes"]}
-    rep = units.report(_label(0.6), yes, labels=["yes", "no"])
+    rep = units_detail.report(_label(0.6), yes, labels=["yes", "no"])
     assert rep == {"type": "label", "kind": "yesno", "point": "yes", "distribution": {"yes": 0.6, "no": 0.4},
                    "bands": {"PASS": 0.6, "FAIL": 0.4}}
     # A level: the kept member's own distribution and P(pass) (any / worst), tagged with the rule.
-    worst = units.combine([_label(0.6), _label(0.3)], "worst", judged=True)
-    assert units.report(worst, yes, labels=["yes", "no"]) == {
+    worst = units_combining.combine([_label(0.6), _label(0.3)], "worst", judged=True)
+    assert units_detail.report(worst, yes, labels=["yes", "no"]) == {
         "type": "label", "kind": "yesno", "point": "no", "distribution": {"yes": 0.3, "no": 0.7},
         "bands": {"PASS": 0.3, "FAIL": 0.7}, "rule": "worst"}
-    unjudged = units.combine([units.label_unit(0, [0.6, 0.4], kind="yesno"),
-                              units.label_unit(1, [0.2, 0.8], kind="yesno")], "mean", judged=False)
-    assert units.report(unjudged, None, labels=["yes", "no"]) == {
+    unjudged = units_combining.combine(
+        [
+            units_unit.label_unit(0, [0.6, 0.4], kind="yesno"),
+            units_unit.label_unit(1, [0.2, 0.8], kind="yesno")],
+        "mean", judged=False)
+    assert units_detail.report(unjudged, None, labels=["yes", "no"]) == {
         "type": "label", "kind": "yesno", "point": "no", "distribution": {"yes": 0.4, "no": 0.6},
         "bands": None, "rule": "mean"}
 
@@ -473,7 +537,7 @@ _JSON_KINDS = {"string": str, "number": (int, float), "boolean": bool, "array": 
 def _check_declared(rep: dict) -> None:
     """A reported detail.unit against UNIT_DETAIL[its type]: the declared keys in order (a
     ``when`` key only where present), each value of its declared kind or a declared null."""
-    declared = units.UNIT_DETAIL[rep["type"]]
+    declared = units_detail.UNIT_DETAIL[rep["type"]]
     assert list(rep) == [k for k in declared if declared[k].when is None or k in rep], rep
     for key, value in rep.items():
         field = declared[key]
@@ -487,32 +551,52 @@ def _check_declared(rep: dict) -> None:
 def test_every_report_matches_its_declaration():
     yes = {"labels": ["yes"]}
     two = [_label(0.6), _label(0.3)]
-    level = units.report(units.combine([units.rating_unit(8), units.rating_unit(5)], "mean", judged=True),
-                         DEFAULT_RATING_PASS)
+    level = units_detail.report(
+        units_combining.combine(
+            [units_unit.rating_unit(8), units_unit.rating_unit(5)], "mean", judged=True),
+        DEFAULT_RATING_PASS)
     reps = [
-        units.report(units.rating_unit(F(27, 4)), DEFAULT_RATING_PASS),
+        units_detail.report(units_unit.rating_unit(F(27, 4)), DEFAULT_RATING_PASS),
         # A rating / hits unit always has its block (score: false withholds none, ZT-603).
-        units.report(units.rating_unit(8), {"min": 9, "marginal_min": 5}),
+        units_detail.report(units_unit.rating_unit(8), {"min": 9, "marginal_min": 5}),
         level,
-        units.handed_up({"unit": level, "aggregate": {"units": {"item 0": None, "item 1": None}}}),
-        units.report(units.hits_unit(3, units.from_buckets([(3, 3, 0.9), (9, None, 0.1)])), {"min": 3}),
-        units.report(units.hits_unit(F(1, 2), best_ratio=0.9), {"min": 1}, options=_text_opts("fuzzy", 1)),
-        units.report(units.hits_unit(4), {"min": 5}),
-        units.report(units.combine([units.hits_unit(4), units.hits_unit(2)], "sum", judged=True), {"min": 3}),
-        units.report(_label(0.6), yes, labels=["yes", "no"]),
-        units.report(units.combine(two, "any", judged=True), yes, labels=["yes", "no"]),
-        units.report(units.combine(two, "mean", judged=True, pass_indexes=[0]), yes, labels=["yes", "no"]),
-        units.report(units.label_unit(1, [0.2, 0.5, 0.3], kind="levels"), None, labels=["a", "b", "c"]),
+        units_detail.handed_up(
+            {"unit": level, "aggregate": {"units": {"item 0": None, "item 1": None}}}),
+        units_detail.report(
+            units_unit.hits_unit(3, units_distribution.from_buckets([(3, 3, 0.9), (9, None, 0.1)])),
+            {"min": 3}),
+        units_detail.report(
+            units_unit.hits_unit(F(1, 2), best_ratio=0.9), {"min": 1},
+            options=_text_opts("fuzzy", 1)),
+        units_detail.report(units_unit.hits_unit(4), {"min": 5}),
+        units_detail.report(
+            units_combining.combine(
+                [units_unit.hits_unit(4), units_unit.hits_unit(2)], "sum", judged=True),
+            {"min": 3}),
+        units_detail.report(_label(0.6), yes, labels=["yes", "no"]),
+        units_detail.report(
+            units_combining.combine(two, "any", judged=True), yes, labels=["yes", "no"]),
+        units_detail.report(
+            units_combining.combine(two, "mean", judged=True, pass_indexes=[0]), yes,
+            labels=["yes", "no"]),
+        units_detail.report(
+            units_unit.label_unit(1, [0.2, 0.5, 0.3], kind="levels"), None, labels=["a", "b", "c"]),
         # A value: its format, the value (a string, a JSON number, a date; null when not found).
-        units.report(units.value_unit("12345678", found=True, format="text"), {}),
-        units.report(units.value_unit(7.6, found=True, format="number"), {}),
-        units.report(units.value_unit(None, found=False, format="date"), {}),
-        units.report(units.combine([units.value_unit(None, found=False, format="text"),
-                                    units.value_unit("A", found=True, format="text")], "any", judged=True), {}),
+        units_detail.report(units_unit.value_unit("12345678", found=True, format="text"), {}),
+        units_detail.report(units_unit.value_unit(7.6, found=True, format="number"), {}),
+        units_detail.report(units_unit.value_unit(None, found=False, format="date"), {}),
+        units_detail.report(
+            units_combining.combine(
+                [
+                    units_unit.value_unit(None, found=False, format="text"),
+                    units_unit.value_unit("A", found=True, format="text")],
+                "any", judged=True),
+            {}),
     ]
     for rep in reps:
         _check_declared(rep)
-    assert {rep["type"] for rep in reps} == set(units.UNIT_DETAIL) == set(config.ANSWER_RULES)
+    assert (
+        {rep["type"] for rep in reps} == set(units_detail.UNIT_DETAIL) == set(ruleset.ANSWER_RULES))
     assert "rule" not in reps[0] and reps[2]["rule"] == "mean" and "units" in reps[3]
     assert not any("passing" in rep for rep in reps)
 
@@ -521,14 +605,14 @@ def test_handed_up_nests_a_levels_members():
     """A member's unit as its level hands it up: its detail.unit unchanged, and a member that is
     itself a level its own members' units under ``units`` — so every unit of every level reaches
     the result; a member with no unit hands up null."""
-    page = units.report(units.rating_unit(8), DEFAULT_RATING_PASS)
-    assert units.handed_up({"unit": page, "metric": "score"}) == page
+    page = units_detail.report(units_unit.rating_unit(8), DEFAULT_RATING_PASS)
+    assert units_detail.handed_up({"unit": page, "metric": "score"}) == page
     level = {"unit": {"type": "rating", "point": 7.5, "rule": "mean"},
              "aggregate": {"rule": "mean", "units": {"item 0": page, "item 1": page}}}
-    assert units.handed_up(level) == {"type": "rating", "point": 7.5, "rule": "mean",
-                                      "units": {"item 0": page, "item 1": page}}
-    assert units.handed_up({"unit": None, "aggregate": {"units": {"item 0": None}}}) is None
-    assert units.handed_up(None) is None
+    assert units_detail.handed_up(level) == {"type": "rating", "point": 7.5, "rule": "mean",
+                                             "units": {"item 0": page, "item 1": page}}
+    assert units_detail.handed_up({"unit": None, "aggregate": {"units": {"item 0": None}}}) is None
+    assert units_detail.handed_up(None) is None
 
 
 @pytest.mark.parametrize("block", [DEFAULT_RATING_PASS, {"min": 9, "marginal_min": 5},
@@ -536,7 +620,7 @@ def test_handed_up_nests_a_levels_members():
 def test_a_fast_ratings_confidence_is_its_verdicts_band(block):
     """A fast rating reads its bands under the criterion's pass block — the verdict
     the band with the most mass (a tie to the lower band), the score the likeliest inside it,
-    the confidence round(100 × that band's mass) — the bands units.bands reports."""
+    the confidence round(100 × that band's mass) — the bands units.judging.bands reports."""
     from common.logprobs import OptionReadout
     from llm import confidence as llm_confidence
 
@@ -545,30 +629,30 @@ def test_a_fast_ratings_confidence_is_its_verdicts_band(block):
         raw = {str(d): rng.random() ** 3 for d in rng.sample(range(10), rng.randint(1, 10))}
         total = sum(raw.values())
         probs = {d: p / total for d, p in raw.items()}
-        readout = OptionReadout(labels=tuple(config.FAST_DIGITS), probs=probs,
+        readout = OptionReadout(labels=tuple(FAST_DIGITS), probs=probs,
                                 logprobs={d: math.log(p) for d, p in probs.items()},
                                 coverage=1.0, first_token=max(probs, key=probs.get), n_unseen=0,
                                 p_min_listed=min(probs.values()), unseen_bound=0.0, listed=len(probs))
         rated = llm_confidence.rate_readout(readout, block)
-        by_score = {int(d) + config.FAST_SCORE_OFFSET: p for d, p in probs.items()}
-        unit = units.rating_unit(rated["score"], units.from_probs(by_score))
-        bands = units.bands(unit, block)
+        by_score = {int(d) + FAST_SCORE_OFFSET: p for d, p in probs.items()}
+        unit = units_unit.rating_unit(rated["score"], units_distribution.from_probs(by_score))
+        bands = units_judging.bands(unit, block)
         assert rated["confidence"] == round(100 * bands[rated["verdict"]])
-        assert units.judge_rating(rated["score"], block) == rated["verdict"]
+        assert units_judging.judge_rating(rated["score"], block) == rated["verdict"]
         order = [b for b in ("FAIL", "MARGINAL", "PASS") if b in bands]
         assert rated["verdict"] == max(order, key=lambda b: bands[b])
         assert ("MARGINAL" in rated["reason"]) == ("MARGINAL" in bands)
 
 
 def test_attach_writes_the_unit_or_null():
-    from analysis.outcome import Outcome
+    from results.evaluation import Outcome
 
     out = Outcome(status="ok", score=8, verdict="PASS", detail={"metric": "score"})
-    out.unit = units.rating_unit(8)
-    got = units.attach(out, DEFAULT_RATING_PASS)
+    out.unit = units_unit.rating_unit(8)
+    got = units_detail.attach(out, DEFAULT_RATING_PASS)
     assert got.detail["unit"]["point"] == 8 and out.detail == {"metric": "score"}
     bare = Outcome(status="ok", detail={"metric": "score"})
-    assert units.attach(bare, None).detail["unit"] is None
+    assert units_detail.attach(bare, None).detail["unit"] is None
 
 
 @pytest.mark.parametrize("x, lines, want", [
@@ -576,7 +660,7 @@ def test_attach_writes_the_unit_or_null():
     (F(99996, 100000), (1,), 0.9999), (F(1, 3), (), 0.3333), (F(2, 3), (), 0.6667), (None, (), None),
 ])
 def test_as_number_keeps_every_lines_side(x, lines, want):
-    got = units.as_number(x, lines)
+    got = rounding.as_number(x, lines)
     assert got == want and (isinstance(got, int) or got is None or isinstance(got, float))
     if x is not None:
         for line in lines:
@@ -585,7 +669,7 @@ def test_as_number_keeps_every_lines_side(x, lines, want):
 
 @pytest.mark.parametrize("x, want", [(7, "7"), (F(27, 4), "6.75"), (F(1, 3), "0.3333"), (F(13, 2), "6.5")])
 def test_score_text(x, want):
-    assert units.score_text(x) == want and units.count_text(x) == want
+    assert rounding.score_text(x) == want and rounding.count_text(x) == want
 
 
 def test_the_text_snippet_cap_is_the_matchers():
@@ -601,7 +685,7 @@ def test_the_accepted_schema_sentences():
     assert "it aggregates by any, worst / all or mean" in acc["rating"]
     assert f'"pass": {{"min": 1-{config.HITS_CAP}}}' in acc["hits"] and "mean or sum" in acc["hits"]
     assert acc["label"].startswith('a label answer is {"type": "label", "kind": "yesno" | "choice" | "levels"')
-    for kind in config.LABEL_KINDS:
+    for kind in taxonomy.LABEL_KINDS:
         assert acc[f"label.{kind}"] in acc["label"]
     for t in ("cv", "detector"):
         assert config.ANSWER_FIXED_RATING[t].startswith(f"a {t} criterion is judged in a fixed rating")
@@ -675,8 +759,9 @@ def test_every_evaluator_sets_the_unit_it_judged_from(scripted, monkeypatch):
                 opts = text_eval.text_options(c)
                 assert unit.type == "hits" and unit.point == outcome.detail["count"]
                 assert unit.best_ratio == F(str(outcome.detail["best_ratio"])) or outcome.detail["count"] == 0
-                assert (outcome.score, outcome.verdict) == units.judge_hits_text(unit.point, unit.best_ratio, opts)
-                assert unit.dist == units.point_dist(unit.point)
+                assert (outcome.score, outcome.verdict) == units_judging.judge_hits_text(
+                    unit.point, unit.best_ratio, opts)
+                assert unit.dist == units_distribution.point_dist(unit.point)
             elif c.reports_answer():
                 from llm import answers as llm_answers
 
@@ -688,20 +773,21 @@ def test_every_evaluator_sets_the_unit_it_judged_from(scripted, monkeypatch):
                 assert unit.passed == (outcome.verdict == "PASS")
                 assert (labels[unit.point] in passes) == (outcome.verdict == "PASS")
                 # Its P(pass) is detail.unit's (bands.PASS), the number the verdict reads.
-                assert round(units.bands(unit, {"labels": passes})["PASS"], 4) == \
+                assert round(units_judging.bands(unit, {"labels": passes})["PASS"], 4) == \
                     outcome.detail["unit"]["bands"]["PASS"]
                 assert "pass_probability" not in outcome.detail["answer"]
             else:
                 assert unit.type == "rating" and unit.point == outcome.score
-                assert outcome.verdict == units.judge_rating(unit.point, DEFAULT_RATING_PASS)
+                assert outcome.verdict == units_judging.judge_rating(
+                    unit.point, DEFAULT_RATING_PASS)
                 if c.resolved_options().get("mode") == "fast":
                     # The readout's own distribution, its bands those detail.confidence reports.
                     assert len(unit.dist) > 1
                     band = outcome.detail["confidence"]["band"]
-                    got = units.bands(unit, DEFAULT_RATING_PASS)
+                    got = units_judging.bands(unit, DEFAULT_RATING_PASS)
                     assert {k: round(got[k], 4) for k in band} == band
                 else:
-                    assert unit.dist == units.point_dist(unit.point)
+                    assert unit.dist == units_distribution.point_dist(unit.point)
             seen.add(name)
     assert seen == {c["name"] for c in raw}
 
@@ -717,9 +803,10 @@ def test_a_measured_reasoned_rating_carries_its_distribution():
     measured = llm_confidence.rating_unit(answer, ConfidenceConfig(method="logprobs"))
     assert measured.point == 7
     assert {(b.lo, b.hi): round(b.p, 6) for b in measured.dist} == {(7, 7): 0.6, (8, 8): 0.3, (1, 10): 0.1}
-    assert units.bands(measured, DEFAULT_RATING_PASS)["unsettled"] == pytest.approx(0.1)
+    assert units_judging.bands(measured, DEFAULT_RATING_PASS)["unsettled"] == pytest.approx(0.1)
     # The entry measures nothing (stated): a point, as detail.confidence reports none.
-    assert llm_confidence.rating_unit(answer, ConfidenceConfig()).dist == units.point_dist(7)
+    assert llm_confidence.rating_unit(
+        answer, ConfidenceConfig()).dist == units_distribution.point_dist(7)
 
 
 @pytest.mark.parametrize("ctype, scope", [("llm", "page"), ("text", "page"), ("text", "document"),
@@ -843,7 +930,7 @@ def test_a_text_rating_is_judged_by_its_pass_block(ratio, block, score, verdict)
             "answer": {"type": "rating", "pass": block}}
     got_score, got_verdict, reason, unit = text_eval.judge(1 if ratio >= 0.85 else 0, ratio, opts, 100)
     assert (got_score, got_verdict) == (score, verdict)
-    assert unit.type == "rating" and unit.point == units.rate_closeness(ratio, opts)
+    assert unit.type == "rating" and unit.point == units_judging.rate_closeness(ratio, opts)
     if ratio >= 0.85:
         assert reason == f"Found 1x via fuzzy match (best ratio {ratio:.2f}, threshold 0.85): closeness {score}."
     elif ratio >= FUZZY_CREDIT_FLOOR:
@@ -923,14 +1010,16 @@ def _holds(c, verdict, score, point, *, best_ratio=None, stored=False) -> bool:
     label's text)."""
     from common import exactness
 
-    how = units.reporting(c.type, c.resolved_options())
+    how = units_detail.reporting(c.type, c.resolved_options())
     answer_type = c.answer_type()
     if answer_type == "rating":
-        return verdict == units.judge_rating(exactness.exact(point), units.rating_pass(c.type, c.resolved_options()))
+        return verdict == units_judging.judge_rating(
+            exactness.exact(point), answering.rating_pass(c.type, c.resolved_options()))
     if answer_type == "hits" and c.type == "llm":
         return verdict == ("PASS" if exactness.exact(point) >= exactness.exact(how["block"]["min"]) else "FAIL")
     if answer_type == "hits":
-        return (score, verdict) == units.judge_hits_text(exactness.exact(point), exactness.exact(best_ratio or 0), how["options"])
+        return (score, verdict) == units_judging.judge_hits_text(
+            exactness.exact(point), exactness.exact(best_ratio or 0), how["options"])
     passes = how["block"]["labels"] if stored else how["pass_indexes"]
     return (point in passes) == (verdict == "PASS")
 
@@ -1085,19 +1174,19 @@ def test_the_gate_reads_each_criterions_own_judgement(counted, monkeypatch):
 
 def _weighted(rows, **criterion):
     """compute_weighted_score over ``rows`` [(name, score, unit point, answer)]."""
-    from analysis.outcome import Outcome
     from analysis.weighting import compute_weighted_score
     from api.schemas import CriterionInput
+    from results.evaluation import Outcome
 
     criteria, outcomes = [], {}
     for name, score, point, answer in rows:
         options = {"answer": answer} if answer else {}
         c = CriterionInput.model_validate({"name": name, "type": "llm", "options": options, **criterion})
-        block = units.rating_pass("llm", c.resolved_options())
-        verdict = units.judge_rating(point, block)
+        block = answering.rating_pass("llm", c.resolved_options())
+        verdict = units_judging.judge_rating(point, block)
         criteria.append(c)
         outcomes[name] = Outcome(status="ok", method="llm", score=score, verdict=verdict, confidence=80,
-                                 reason="r", detail={}, unit=units.rating_unit(point))
+                                 reason="r", detail={}, unit=units_unit.rating_unit(point))
     return compute_weighted_score(criteria, outcomes)
 
 
@@ -1134,16 +1223,17 @@ def test_score_false_leaves_the_overall_and_only_the_overall():
     overall score, verdict and breakdown null (nothing counted) and the request complete; an
     error or an incomplete outcome on a score: false criterion never makes the request
     incomplete (one on a scored criterion does)."""
-    from analysis.outcome import Outcome
     from analysis.weighting import compute_weighted_score
     from api.schemas import CriterionInput
+    from results.evaluation import Outcome
 
     def crit(name: str, score: bool = True) -> CriterionInput:
         return CriterionInput.model_validate({"name": name, "type": "llm", "score": score})
 
     def ok(point: int) -> Outcome:
-        return Outcome(status="ok", method="llm", score=point, verdict=units.judge_rating(point, DEFAULT_RATING_PASS),
-                       confidence=80, reason="r", detail={}, unit=units.rating_unit(point))
+        return Outcome(status="ok", method="llm", score=point,
+                       verdict=units_judging.judge_rating(point, DEFAULT_RATING_PASS),
+                       confidence=80, reason="r", detail={}, unit=units_unit.rating_unit(point))
 
     error = Outcome(status="error", method="llm", reason="r", error="boom")
     # Every criterion score: false, each judged (a PASS and a FAIL): nothing counted.
@@ -1233,8 +1323,8 @@ def test_every_level_hands_up_every_members_unit(counted, monkeypatch):
 
 def _redo_ratio(rule: str, members: list) -> F:
     """A text hits level's best ratio from its members' handed-up units by its formula: the
-    members' highest under mean / sum, the kept member's under any / worst (``units.pick_hits``:
-    the first max / min by count, then ratio)."""
+    members' highest under mean / sum, the kept member's under any / worst
+    (``units.combining.pick_hits``: the first max / min by count, then ratio)."""
     rule = "worst" if rule == "all" else rule
     keys = [(F(str(m["point"])), F(str(m["best_ratio"]))) for m in members]
     if rule in ("mean", "sum"):
@@ -1255,7 +1345,7 @@ def test_a_text_hits_verdict_is_read_again_from_aggregate_units_alone(counted, m
     for name, entry in result["assessment"]["per_criterion_scores"].items():
         assert entry["status"] == "ok", (name, entry["error"])
         c = runs[name].criterion
-        opts = units.reporting(c.type, c.resolved_options())["options"]
+        opts = units_detail.reporting(c.type, c.resolved_options())["options"]
         used = entry["aggregate_used"]
         block = entry["detail"]["aggregate"]
         handed = []
@@ -1264,13 +1354,15 @@ def test_a_text_hits_verdict_is_read_again_from_aggregate_units_alone(counted, m
             ratio = F(str(got["best_ratio"]))
             assert ratio == pytest.approx(_redo_ratio(used["pages"], list(got["units"].values())), abs=1e-4)
             level = aggregated[name].per_document[index]
-            assert units.judge_hits_text(F(str(got["point"])), ratio, opts) == (level.score, level.verdict), (
+            assert units_judging.judge_hits_text(F(str(got["point"])), ratio, opts) == (
+                level.score, level.verdict), (
                 name, doc, got)
             handed.append({k: v for k, v in got.items() if k != "units"})
         top = entry["detail"]["unit"]
         ratio = F(str(top["best_ratio"]))
         assert ratio == pytest.approx(_redo_ratio(used["documents"], handed), abs=1e-4), name
-        assert units.judge_hits_text(F(str(top["point"])), ratio, opts) == (entry["score"], entry["verdict"]), (
+        assert units_judging.judge_hits_text(F(str(top["point"])), ratio, opts) == (
+            entry["score"], entry["verdict"]), (
             name, top)
         near += entry["verdict"] == "MARGINAL"
     assert near, "no level was decided by a near miss"
@@ -1321,9 +1413,10 @@ def test_a_levels_confidence_is_its_formula(counted, monkeypatch):
             level = aggregated[name].per_document[g.index]
             confidences = [m.confidence for m in members if m.confidence is not None]
             if which in ("any", "worst"):
-                want = members[units.pick([m.unit for m in members], which, judged=c.has_verdict())].confidence
+                want = members[units_combining.pick(
+                    [m.unit for m in members], which, judged=c.has_verdict())].confidence
             elif c.answer_type() == "label":
-                want = units.label_confidence(level.unit)
+                want = units_judging.label_confidence(level.unit)
             elif c.answer_type() == "hits":
                 want = min(confidences)
             else:

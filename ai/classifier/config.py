@@ -1,27 +1,29 @@
 """Central configuration for the Document Classifier service.
 
-All tuneable values live here — environment-driven settings AND the
-module-level constants (the 1-10 score scale and its verdict bands, content-type allowlist,
-working image size, fuzzy-credit floor, the LLM hint rubrics, prompt headings
-and the scoring prompt's system sentences, the reference examples' prompt
-wording, the fast readout's scale, defaults and wording, a models.yaml
-`confidence:` block's defaults, the fetch User-Agent, the SSRF blocklist,
-the database pool's close timeout). Anything a deployment or a prompt
-engineer might want to change without reading the pipeline is in this file;
-the other modules import from here and hold no constants of their own beyond
-the exceptions ai/classifier/CLAUDE.md § Rules lists under "Constants live in
-config.py" (function registries, result-shape declarations, metric
-definitions, the answer contracts the parsers read, ...).
-
-This file is deliberately NOT split along the package boundaries below it. A
-constant read by three packages has one home, and the section comments name
-the module that reads each group.
+The tuneable values not yet moved to the package that owns them live here — environment-driven
+settings AND module-level constants (content-type allowlist, working image size, the LLM hint
+rubrics, prompt headings and the scoring prompt's system sentences, the reference examples'
+prompt wording, the fast readout's wording and defaults, a models.yaml `confidence:` block's
+defaults, the fetch User-Agent, the SSRF blocklist, the database pool's close timeout). Already
+in their own packages: the process settings (``service.settings``: DATA_DIR, LOG_LEVEL,
+HTTP_CONNECT_TIMEOUT), the names every layer shares (``vocabulary``: the modes and prompt
+styles, the answer-type tables, the aggregate rules, the criterion name cap), the score scale,
+the default bands and the confidence bounds (``scoring.settings``) and the unit constants and
+sentences (``units.settings`` / ``units.wording``); this module imports the ones its own
+constants are composed from. The other modules import from here and hold no constants of their
+own beyond those packages and the exceptions ai/classifier/CLAUDE.md § Rules lists under
+"Constants live in config.py" (function registries, result-shape declarations, metric
+definitions, the answer contracts the parsers read, ...). The section comments name the module
+that reads each group.
 
 Environment-driven values can be overridden per container so that the same
 Docker image can be reconfigured without a rebuild. The rest are code
 constants — edit them here and rebuild.
 
-Process flow position: loaded first by every other module at import time.
+Process flow position: loaded early by most modules at import time. It imports only the
+standard library, ``common`` and the core packages' leaf modules (``service.settings``,
+``vocabulary.ruleset`` / ``taxonomy``, ``scoring.settings``, ``units.settings``), which import
+nothing of the service.
 """
 
 import ipaddress
@@ -31,6 +33,26 @@ from urllib.parse import quote
 
 from common import env
 from common.net import DEFAULT_BLOCKED_NETWORKS
+
+from scoring.settings import (
+    FAST_DIGITS,
+    FAST_SCORE_OFFSET,
+    SCORE_HI,
+    SCORE_LO,
+    SCORE_MARGINAL_MIN,
+    SCORE_PASS_MIN,
+)
+from service.settings import DATA_DIR
+from units.settings import LABEL_PASS_ABOVE
+from vocabulary.ruleset import ANSWER_RULES, _rules_phrase
+from vocabulary.taxonomy import (
+    HITS_DEFAULT_PASS_MIN,
+    LABEL_KINDS,
+    VALUE_DEFAULT_FORMAT,
+    VALUE_FORMATS,
+    YESNO_DEFAULT_PASS,
+    YESNO_LABELS,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -43,52 +65,14 @@ from common.net import DEFAULT_BLOCKED_NETWORKS
 # llm/models.py and served as GET /models.
 
 # ---------------------------------------------------------------------------
-# The score scale and the verdict bands (utils/verdicts.py verdict_from_score; the
-# clamps in llm/validate.py, llm/boxes.py, llm/confidence.py, llm/client.py,
-# analysis/aggregate.py, analysis/weighting.py, analysis/references.py,
-# analysis/text_eval.py, analysis/detector_eval.py, api/reference_schemas.py,
-# cv/quality.py, cv/features.py; and the constants below that derive from it)
+# A model's stated score and confidence when it gave none (the score scale, the
+# verdict bands and the confidence bounds are scoring.settings; verdict_from_score
+# is scoring.banding)
 # ---------------------------------------------------------------------------
-# Every criterion of every type is scored on ONE integer scale, SCORE_LO to
-# SCORE_HI, and its verdict is read off the score by utils.verdict_from_score:
-# PASS from SCORE_PASS_MIN up, MARGINAL from SCORE_MARGINAL_MIN up, FAIL below
-# — 7-10, 4-6, 1-3. A DEFINITION, not a knob: the same scale is written out as
-# text the model and the caller read — HINT_RUBRICS, the scoring and verify
-# prompts in llm/prompts.py (pinned by hash), FAST_RUBRICS / FAST_INSTRUCTION
-# (the readout's digits are this scale moved down by one), the AnswerPatch
-# score description (api/reference_schemas.py), classifier.schemas.json's score
-# bounds and API.md — and each CV detector's curve places its scores in these
-# bands (cv/features.py, cv/quality.py: the curve is the detector's own, only
-# its clamp to the scale reads these). Change all of them together. A clamp
-# to the scale reads SCORE_LO / SCORE_HI; a line that IS the PASS line reads
-# SCORE_PASS_MIN (LLM_BBOX_VERIFY_PASS's default, a detector hit under
-# DETECTOR_STRONG_SCORE, a fuzzy near miss's ceiling). Each criterion's own
-# rating pass block (options.answer.pass — ZT-603 phase 3b) moves ITS lines;
-# the box loop's presence gate is that block's min (llm/boxes.wants_boxes).
-#
-# The lowest score: absent, unreadable, nothing found.
-SCORE_LO: int = 1
-# The highest score: clearly present, a full hit.
-SCORE_HI: int = 10
-# The lowest PASS score; the PASS band is SCORE_PASS_MIN..SCORE_HI.
-SCORE_PASS_MIN: int = 7
-# The lowest MARGINAL score; below it is FAIL, from SCORE_LO.
-SCORE_MARGINAL_MIN: int = 4
-# The default rating pass block (options.answer {"type": "rating"} with no pass; every cv /
-# detector criterion; the request-level overall verdict, analysis/weighting.py). utils.verdict_from_score
-# takes a pass block as a REQUIRED argument: a site with no criterion of its own passes this.
-# utils.score_band reads it too: the integer scores each default verdict spans (a cv detector's
-# score is clamped into its verdict's band, cv/result.cv_result — ZT-603 phase 3b).
-DEFAULT_RATING_PASS: dict[str, int] = {"min": SCORE_PASS_MIN, "marginal_min": SCORE_MARGINAL_MIN}
-#
-# A model's STATED answer (llm/validate.py clamp_answer / clamp_confidence,
-# which the label and hits validators share): its confidence is clamped to
-# CONFIDENCE_MIN..CONFIDENCE_MAX — a label or hits readout's confidence too
-# (llm/answers.py) — and a missing or unreadable one is
-# STATED_CONFIDENCE_DEFAULT (logged; `stated_defaulted` says it was made
-# up); a missing or unreadable score is STATED_SCORE_DEFAULT (logged).
-CONFIDENCE_MIN: int = 0
-CONFIDENCE_MAX: int = 100
+# A model's STATED answer with a missing or unreadable value (llm/validate.py
+# clamp_answer / clamp_confidence; the clamp to CONFIDENCE_MIN..CONFIDENCE_MAX is
+# scoring.settings'): its confidence is STATED_CONFIDENCE_DEFAULT (logged;
+# `stated_defaulted` says it was made up), its score STATED_SCORE_DEFAULT (logged).
 STATED_CONFIDENCE_DEFAULT: int = 50
 STATED_SCORE_DEFAULT: int = 5
 
@@ -122,17 +106,8 @@ MIN_IMAGE_HEIGHT: int = max(1, int(os.environ.get("CLASSIFIER_MIN_IMAGE_HEIGHT",
 # ---------------------------------------------------------------------------
 # Criterion input caps
 # ---------------------------------------------------------------------------
-# Server-side ceilings a request cannot exceed; a value past either is a 422.
-#
-# CRITERION_NAME_MAX_CHARS bounds a criterion's `name`. For `llm` criteria the
-# name IS the prompt text, and it is also slugified into artifact file names,
-# so this is what keeps both bounded. /criterion-types reports the live value.
-# (The pattern-length cap, MAX_PATTERN_CHARS, stays in common.documents.textmatch
-# because the matcher enforces it for every caller, not just this one.)
-CRITERION_NAME_MAX_CHARS: int = max(
-    1, int(os.environ.get("CLASSIFIER_CRITERION_NAME_MAX_CHARS", "200"))
-)
-
+# Server-side ceilings a request cannot exceed; a value past one is a 422 (the
+# criterion name cap is vocabulary.settings.CRITERION_NAME_MAX_CHARS).
 # The ANSWER_* caps bound a label answer (options.answer {type: label}, kind
 # yesno / choice / levels — llm/answers.py check_shape, api/criterion_options.py, api/schemas.py;
 # GET /answer-types `caps` and GET /criterion-types report them).
@@ -163,7 +138,7 @@ ANSWER_LABEL_MAX_CHARS: int = 100
 ANSWER_MEANS_MAX_CHARS: int = 500
 ANSWER_LIST_MAX_CHARS: int = 12000
 # What a label's key (llm/answers.label_key) trims at either end besides
-# common.logprobs.TRIM_CHARS (config imports only the stdlib and common.net,
+# common.logprobs.TRIM_CHARS (config does not import common.logprobs,
 # so llm/answers.py joins the two): the quotes a caller or a model writes
 # around a label.
 ANSWER_LABEL_QUOTE_CHARS: str = "\"'`"
@@ -308,14 +283,6 @@ ACCEPTED_CONTENT_TYPES: frozenset[str] = frozenset({
 # prompt. Keeps prompt size (and CV thresholds) consistent with the
 # single-image behaviour the detectors were tuned against.
 MAX_WORKING_DIMENSION: int = 1000
-
-# Similarity below which a fuzzy text criterion earns no partial credit at
-# all. difflib scores two unrelated phrases around 0.3-0.5, so a "near miss"
-# only means something above this line. Between the floor and the criterion's
-# fuzzy_threshold the score scales from SCORE_LO to SCORE_PASS_MIN - 1 (1-6:
-# a near miss never PASSes); at or above the threshold it is SCORE_HI
-# (analysis/text_eval.py score_text).
-FUZZY_CREDIT_FLOOR: float = 0.5
 
 # ---------------------------------------------------------------------------
 # LLM prompt text (llm/prompts.py)
@@ -475,7 +442,7 @@ REFERENCE_SYSTEM_SENTENCE: str = (
 # same CANDIDATE heading and the same system sentence (REFERENCE_SYSTEM_SENTENCE). Placeholders:
 # {criterion} the reference criterion's name, {why} REFERENCE_CAPTION_WHY or "" (no reason — a
 # readout's service sentence is never quoted: expected.reason is null for it), {where}
-# REFERENCE_CAPTION_WHERE; a rating's {score} (units.score_text — a FAST prompt prints the
+# REFERENCE_CAPTION_WHERE; a rating's {score} (units.rounding.score_text — a FAST prompt prints the
 # score − FAST_SCORE_OFFSET, its 0-9 digit scale: stored 8 → "PASS (7)"); a hits {count}
 # (REFERENCE_CAPTION_CENSORED when it is a lower bound) and {verdict} — none for a lower bound
 # below the request's pass.min —; a label's {label} (the REQUEST criterion's spelling of it:
@@ -555,10 +522,10 @@ BOX_CAPTIONS: dict[tuple[str, bool], str] = {
 # A TYPED example's box caption, by crop (ZT-603 phase 7b, the user's F8): a label yesno's
 # "yes" or a found value (the only typed examples the loop is shown —
 # analysis/references.box_polarity) says what the example SHOWS — {answer} the label in the
-# request criterion's spelling, or the value as printed (units.value_text) — with NO verdict
-# word, so it never contradicts the scoring caption's verdict re-judged under the request's
-# pass block (a "yes" is FAIL under pass ["no"], yet the loop still locates it). A rating
-# example's caption is BOX_CAPTIONS, by its verdict, as before.
+# request criterion's spelling, or the value as printed (units.rounding.value_text) — with
+# NO verdict word, so it never contradicts the scoring caption's verdict re-judged under the
+# request's pass block (a "yes" is FAIL under pass ["no"], yet the loop still locates it). A
+# rating example's caption is BOX_CAPTIONS, by its verdict, as before.
 BOX_ANSWER_CAPTIONS: dict[bool, str] = {
     False: "REFERENCE EXAMPLE — '{criterion}' was '{answer}' here; the coloured box outlines it.",
     True: "REFERENCE EXAMPLE (from another document) — a crop showing '{criterion}' ('{answer}' "
@@ -905,20 +872,6 @@ FAST_INSTRUCTION: str = (
     "Rate this one criterion on the 0-9 scale above: 0-2 is FAIL, 3-5 is MARGINAL, "
     "6-9 is PASS. Answer with one digit."
 )
-# The scale that wording spells out: the labels read from the answer token
-# (llm.client.call_readout) and what llm.confidence.rate_readout adds to a
-# digit to make the 1-10 score. A DEFINITION, not a knob: it is tied to the
-# score scale (SCORE_LO / SCORE_HI — ten digits for ten scores, digit 0 is
-# SCORE_LO) and the verdict bands (SCORE_PASS_MIN / SCORE_MARGINAL_MIN, § The
-# score scale and the verdict bands), and "score = digit + 1" is also written
-# out in FAST_RUBRICS, FAST_INSTRUCTION, FAST_TEXT_ONLY_SENTENCE's "answer 4",
-# the LLMOptions.mode description (LLM_MODE_FIELD_DESCRIPTION) and
-# criterion_types()'s mode block (MODE_FAST_SUMMARY), LLM_RESULT's confidence
-# FieldSpec (analysis/llm_eval.py), the fast verify scale (llm/prompts.py,
-# from VERIFY_SCALE_ANCHORS) and API.md § Fast mode — change all of them
-# together.
-FAST_DIGITS: tuple[str, ...] = tuple("0123456789")
-FAST_SCORE_OFFSET: int = SCORE_LO
 
 # ── Label answers (options.answer {type: label}, kind yesno / choice / levels;
 #    build_llm_prompt(answer=…)) ─────────────────────────────────────────
@@ -1045,7 +998,6 @@ FAST_VALUE_SYSTEM_LINE: str = "Answer with the value only, nothing else."
 #   a timeout is an HTTP error: NOT retried, it fails that criterion
 #   (call_model) or that localisation attempt (call_model_json). The wait for
 #   the model's concurrency slot is outside it.
-# HTTP_CONNECT_TIMEOUT: seconds to wait while establishing the TCP connection.
 # FETCH_TIMEOUT: seconds to fetch a `type: "url"` document
 #   (analysis/loading.py). Separate from the model timeouts on purpose — a
 #   slow remote file server is not a reason to hold a submit request for four
@@ -1056,7 +1008,6 @@ FAST_VALUE_SYSTEM_LINE: str = "Answer with the value only, nothing else."
 #   build_row) is the exception's class and message, never a traceback, cut
 #   to this many characters.
 MAX_LLM_RETRIES: int = 3
-HTTP_CONNECT_TIMEOUT: float = 10.0
 FETCH_TIMEOUT: float = 120.0
 FETCH_USER_AGENT: str = "Classifier/1.0"
 LLM_CALL_ERROR_MAX_CHARS: int = 500
@@ -1124,56 +1075,18 @@ CONFIDENCE_SAMPLING_DEFAULT_VIA: str = "n_param"
 # llm/prompts.py, llm/confidence.py, analysis/llm_eval.py,
 # analysis/references.py, bin/confidence_calibration.py)
 # ---------------------------------------------------------------------------
-# The readout's prompt and scale are § Prompt wording, "The fast readout".
-# Here: the mode's values, a models.yaml `fast:` block's defaults, the
-# adaptive mode's escalation (below), and the wording a CALLER reads (400s, a
-# note, the result's reason, an escalation's `why` — tests pin it verbatim).
+# The readout's prompt and scale are § Prompt wording, "The fast readout"
+# (its digits: scoring.settings FAST_DIGITS / FAST_SCORE_OFFSET). Here: a
+# models.yaml `fast:` block's defaults, the adaptive mode's escalation
+# (below), and the wording a CALLER reads (400s, a note, the result's reason,
+# an escalation's `why` — tests pin it verbatim). The mode's values are
+# vocabulary.modality.
 # Constants, not env vars: a per-model value goes in the entry's `fast:`
 # block, which wins over these defaults (the one env var, the escalation
 # model, is read by llm/models.py from the name below).
-#
-# ── The values (api/criterion_options.py LLMOptions.mode, whose Literal a
-#    test pins to MODES) ────────────────────────────────────────────────────
-# reasoned  the scoring call, as every criterion always ran (null = this);
-# fast      the one-token readout alone;
-# adaptive  the readout, then — when it is unsure (its confidence under the
-#           threshold) or could not be read (incomplete / capped) — the
-#           reasoned scoring call on the ESCALATION model.
-MODES: tuple[str, ...] = ("reasoned", "fast", "adaptive")
-DEFAULT_MODE: str = "reasoned"  # what options.mode null means
-# The modes that start with the readout: they need a `fast:` block on the
-# criterion's model (api/criterion_options.py reads_out). References guide
-# them like any criterion the model answers (ZT-603 phase 7b): each guided
-# readout, and an adaptive criterion's escalation, is shown the examples.
-READOUT_MODES: tuple[str, ...] = ("fast", "adaptive")
-# The prompts build_llm_prompt writes (llm/prompts.py `style`; llm/ never
-# imports api/). Adaptive has none of its own: its readout is the fast prompt
-# and its escalation the reasoned one.
-PROMPT_STYLES: tuple[str, ...] = ("reasoned", "fast")
 
-# ── The answer types (ZT-603 phase 3b: options.answer — llm/answers.py, whose AnswerType /
-#    LabelKind Literals a test pins to ANSWER_TYPES / LABEL_KINDS; GET /answer-types)
-# rating   a 1-10 score, judged by its pass block {min, marginal_min} (llm's default: the score
-#          every criterion always answered; cv / detector are judged in it, fixed);
-# hits     a count, judged by {min} (text's default: its matches; llm: "how many X");
-# label    one label of a list, judged by {labels}; its `kind` is yesno (yes or no — A = yes,
-#          B = no in a readout), choice (one of a list) or levels (one of a list, lowest first);
-# value    the value read off the page (llm only), in its `format` — text, number or date; no
-#          pass block: PASS when found, FAIL when not.
-ANSWER_TYPES: tuple[str, ...] = ("rating", "hits", "label", "value")   # = llm.answers.AnswerType
-LABEL_KINDS: tuple[str, ...] = ("yesno", "choice", "levels")           # = llm.answers.LabelKind
-# A value answer's formats (= llm.answers.ValueFormat; options.answer.format) and the one
-# resolve() fills in when unset. text: the value EXACTLY as the model wrote it, trimmed at both
-# ends; number: a JSON number in plain notation (VALUE_NUMBER_* below); date: an ISO YYYY-MM-DD
-# full date (VALUE_DATE_PATTERN). The service never rewrites a text value, never guesses a date's
-# order (the model reads the page and writes ISO) and never reads a unit, a credit marker or a
-# range into a number — such a value uses text.
-VALUE_FORMATS: tuple[str, ...] = ("text", "number", "date")
-VALUE_DEFAULT_FORMAT: str = "text"
-# yesno's two labels, in readout order (A = yes, B = no), and its pass.labels
-# when none is sent (a yesno always has a verdict).
-YESNO_LABELS: tuple[str, ...] = ("yes", "no")
-YESNO_DEFAULT_PASS: tuple[str, ...] = ("yes",)
+# ── A label answer's debias (the answer-type tables are vocabulary.taxonomy, each type's
+#    aggregate rules vocabulary.ruleset; GET /answer-types)
 # options.answer.debias (ZT-603 phase 5, llm/answers.py, analysis/llm_eval.py): the label
 # kinds that take it — an ordered list a reversed reading cannot change the meaning of
 # (levels, lowest first, would) — and the orders a debiased answer reads, in call order
@@ -1181,53 +1094,6 @@ YESNO_DEFAULT_PASS: tuple[str, ...] = ("yes",)
 # `fast_reversed/<name>`, kind fast — llm/client.py _KIND_PREFIXES).
 DEBIAS_KINDS: tuple[str, ...] = ("yesno", "choice")
 DEBIAS_ORDERS: tuple[str, ...] = ("given", "reversed")
-# What a label answer's aggregate defaults to (api/criterion_options.py
-# default_aggregate and the AnswerSpecs GET /answer-types serves both read
-# this — llm/ never imports api/): judged (the answer has a verdict — a yesno, or a choice /
-# levels with pass.labels) = worst / worst (every page must pass), unjudged (a choice / levels
-# without pass.labels, which has no verdict) = mean / mean (the label mixture).
-LABEL_AGGREGATE: dict[str, dict[str, str]] = {
-    "judged": {"pages": "worst", "documents": "worst"},
-    "unjudged": {"pages": "mean", "documents": "mean"},
-}
-# A judged label answer PASSES iff its P(pass) — rounded with
-# DETAIL_FLOAT_DECIMALS first, the stored `detail.unit.bands.PASS` —
-# is OVER this (a tie FAILS; never MARGINAL). llm/answers.py and units/ (judging,
-# combining) judge, pick and read a stored answer back by it, and the wording that
-# states the line (ANSWER_JUDGING, LABEL_AGGREGATE_NOTE, the AnswerSpecs,
-# detail.answer's declaration, detail.unit's in units/detail.py UNIT_DETAIL,
-# LLM_RESULT's note) is composed from it.
-LABEL_PASS_ABOVE: float = 0.5
-# Which answer types each criterion type takes, its first entry the default (the type it judged on in
-# the live build). A criterion type missing here takes none and is judged in FIXED_ANSWER_TYPE.
-ANSWER_TYPES_BY_CRITERION: dict[str, tuple[str, ...]] = {
-    "llm": ("rating", "hits", "label", "value"),
-    "text": ("hits", "rating"),
-}
-FIXED_ANSWER_TYPE: str = "rating"                                      # cv, detector
-DEFAULT_ANSWER_TYPE_BY_CRITERION: dict[str, str] = {
-    "llm": "rating", "text": "hits", "cv": FIXED_ANSWER_TYPE, "detector": FIXED_ANSWER_TYPE,
-}
-# The criterion types that take options.answer (api/schemas.py refuses the key on the rest, by
-# ANSWER_FIXED_RATING; api/criterion_options.py reports_answer / default_aggregate,
-# CriterionInput.resolved_options and ANSWER_APPLIES_TO read it).
-ANSWER_CRITERION_TYPES: tuple[str, ...] = tuple(ANSWER_TYPES_BY_CRITERION)
-# The answer types reported as detail.answer (a model answered them): llm hits, label and value.
-ANSWER_DETAIL_TYPES: dict[str, tuple[str, ...]] = {"llm": ("hits", "label", "value")}
-# The rules each type combines with, at pages and documents (a value has no mean and no sum).
-ANSWER_RULES: dict[str, tuple[str, ...]] = {
-    "rating": ("any", "worst", "all", "mean"),
-    "hits": ("any", "worst", "all", "mean", "sum"),
-    "label": ("any", "worst", "all", "mean"),
-    "value": ("any", "worst", "all"),
-}
-HITS_DEFAULT_PASS_MIN: int = 1
-HITS_AGGREGATE: dict[str, str] = {"pages": "sum", "documents": "sum"}  # text and llm
-TEXT_RATING_AGGREGATE: dict[str, str] = {"pages": "any", "documents": "any"}   # text rating
-# A value's default aggregate (api/criterion_options.py default_aggregate and the value AnswerSpec
-# both read it): any / any — the FIRST member (page, then document, in order) that found it
-# answers, kept whole ("the sheet that gives it answers"); none found, the first member's FAIL.
-VALUE_AGGREGATE: dict[str, str] = {"pages": "any", "documents": "any"}
 
 # ── A `fast:` block's defaults and bounds (llm/models.py FastConfig) ──────
 # fast.calibration / fast.escalate_below are keyed by answer type, then a
@@ -1758,7 +1624,7 @@ CODES_CAP_KNOBS: str = (
 # probability (FAST_LABEL_REASON_TOP_N, ties in list order) and, judged,
 # P(pass) — FAST_LABEL_REASON_UNJUDGED for a choice / levels without
 # pass.labels (no verdict). Every number is printed with {decimals} places — the raise site
-# passes DETAIL_FLOAT_DECIMALS — so the P(pass) shown is the stored, rounded
+# passes units.settings.DETAIL_FLOAT_DECIMALS — so the P(pass) shown is the stored, rounded
 # one the verdict was read from (two PASS / FAIL sides never print alike).
 FAST_LABEL_REASON: str = "Fast readout (no reasoning): {top}; P(pass) {p:.{decimals}f}."
 FAST_LABEL_REASON_UNJUDGED: str = "Fast readout (no reasoning): {top}."
@@ -1768,8 +1634,8 @@ FAST_LABEL_REASON_TOP_N: int = 3
 # A fast value answer's `reason` (llm/answers.rate_written_value): a written answer states no
 # reason, so the service writes what was written — as a JSON string, so a line break shows as
 # \n — and the probability of the whole written answer (its tokens' product, {decimals}:
-# DETAIL_FLOAT_DECIMALS), or that it was not on the page (the model wrote an empty answer; {p}
-# the probability of that answer — its end token's).
+# units.settings.DETAIL_FLOAT_DECIMALS), or that it was not on the page (the model wrote an
+# empty answer; {p} the probability of that answer — its end token's).
 FAST_VALUE_REASON: str = "Fast readout (no reasoning): {written} {p:.{decimals}f}."
 FAST_VALUE_REASON_NONE: str = "Fast readout (no reasoning): not on the page (an empty answer, {p:.{decimals}f})."
 # A fast value answer that cannot be read (llm/answers.read_written_value → llm.client.ReadoutIncomplete,
@@ -1819,7 +1685,7 @@ VALUE_UNPARSED: dict[str, str] = {
     "type": "'value' is a string (a number may be a JSON number), or null when it is not on the page",
 }
 # A label aggregate's `reason` under mean (analysis/aggregate.py): {p} is the
-# label's mixed probability ({decimals}: DETAIL_FLOAT_DECIMALS, as above);
+# label's mixed probability ({decimals}: units.settings.DETAIL_FLOAT_DECIMALS, as above);
 # any / worst reuse the rating line.
 LABEL_AGGREGATE_MEAN_REASON: str = (
     "mean of {n} {noun} answer(s){tail}: '{label}' {p:.{decimals}f}."
@@ -1842,7 +1708,7 @@ ANSWER_IDENTITY_NOTE: str = (
 # A criterion's top-level `score` and `depends_on` (api/schemas.py CriterionInput's field
 # descriptions — the generated POST /assess request schema). `score` means ONE thing: whether the
 # criterion counts toward the overall weighted score and verdict (analysis/weighting.py, its one
-# reader). Whether a criterion has its OWN verdict is its answer's (units.has_verdict).
+# reader). Whether a criterion has its OWN verdict is its answer's (units.answering.has_verdict).
 SCORE_FIELD_DESCRIPTION: str = (
     "Whether the criterion counts toward the overall weighted score and verdict (default true). "
     "false leaves it out of the overall and changes nothing else: it is evaluated, judged and "
@@ -2003,14 +1869,9 @@ RATING_AGGREGATE_POINTER: str = "by options.hint, as today — GET /criterion-ty
 # validators raise (llm/answers.check_shape / check_answer) hold only the text after the
 # "options.answer: " pydantic's location writes; the rest are whole at their raise sites.
 #
-# Each type's accepted schema, composed ONCE from the constants and appended to every refusal of
-# that type ({accepts}); a label kind has its own line. GET /answer-types serves the same text.
-def _rules_phrase(rules: tuple[str, ...]) -> str:
-    """'any, worst / all, mean or sum' — a type's ANSWER_RULES as the wording states them."""
-    items = ["any", "worst / all"] + [r for r in rules if r not in ("any", "worst", "all")]
-    return ", ".join(items[:-1]) + " or " + items[-1]
-
-
+# Each type's accepted schema, composed ONCE from the constants (its rules phrased by
+# vocabulary.ruleset._rules_phrase) and appended to every refusal of that type ({accepts}); a
+# label kind has its own line. GET /answer-types serves the same text.
 ANSWER_ACCEPTS: dict[str, str] = {
     "rating": (
         f'a rating answer is {{"type": "rating", "pass": {{"min": {SCORE_LO}-{SCORE_HI}, '
@@ -2161,22 +2022,6 @@ ADAPTIVE_RATING_PASS_THRESHOLD: str = (
 AGGREGATE_RULE_REFUSED: str = "aggregate {rule!r} is not a {type} rule ({why}): {accepts}"
 ANSWER_RULE_WHY: dict[str, str] = {"rating": "scores do not add", "label": "labels do not add",
                                     "value": "values do not average or add"}
-#
-# Run-time wording: the text match record's reasons (analysis/text_eval.py — the found and near-miss
-# sentences are today's, moved byte-identically; the shortfall's; the absent tail), the levels'
-# reasons (analysis/aggregate.py — today's inline lines, moved byte-identically, the mean's number
-# now units.score_text of the exact mean), the hits readouts (llm/answers.rate_hits).
-TEXT_REASON_FOUND: str = "Found {count}x via {match} match{ratio}."
-TEXT_REASON_RATIO: str = " (best ratio {best:.2f})"
-TEXT_REASON_UNDER_MIN: str = "Found {count}x via {match} match{ratio}, under min {min}."
-TEXT_REASON_NEAR_MISS: str = "Best fuzzy match scored {best:.2f}, below the {threshold:.2f} threshold."
-TEXT_REASON_ABSENT: str = (
-    "'{pattern}' not found in {searched} characters of document text ({match} match, min {min})."
-)
-# A text RATING answer's sentence when nothing matched (no hits line to name).
-TEXT_REASON_ABSENT_NO_MIN: str = (
-    "'{pattern}' not found in {searched} characters of document text ({match} match)."
-)
 TEXT_RATING_REASON: str = (
     "Found {count}x via fuzzy match (best ratio {best:.2f}, threshold {threshold:.2f}): closeness {score}."
 )
@@ -2196,7 +2041,6 @@ TEXT_REASON_NO_TEXT: str = (
 # sum(score * weight) at every default block.
 WEIGHTED_SCORE_FORMULA: str = "sum(normalised * weight) / total_weight"
 HITS_AGGREGATE_REASON: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark} — PASS at {min} or more."
-HITS_CENSORED_MARK: str = "+"
 # A hits readout's `reason` (llm/answers.rate_hits; a reference-guided `mean` of readouts over
 # their pool, the averaged distribution — guided_mean, rule C): the likeliest count buckets, then
 # P(count >= pass.min).
@@ -2241,23 +2085,6 @@ HITS_READOUT_RESOLVED_OUTSIDE: str = (
     "or '.' after a digit: 1,200, 1.5)"
 )
 FAST_REASON_TWO_BANDS: str = "Fast readout (no reasoning): PASS {PASS:.2f}, FAIL {FAIL:.2f}."
-# What detail.unit / aggregate.units report (GET /answer-types and GET /criterion-types `unit`).
-UNIT_NOTE: str = (
-    "detail.unit is the unit the verdict was judged from: its point (rating: the unrounded score; "
-    "hits: the count, censored when it is a lower bound such as 9+; label: the label), its own "
-    "distribution (a bucket list — lo == hi a point, hi null 'lo or more', else an interval holding "
-    "the mass somewhere inside — or, for a label, the probability of each label) and its bands (the "
-    "probability of each verdict under the criterion's pass block; a bucket that straddles a line is "
-    "'unsettled', never guessed). An aggregate level applies its rule — any / worst / all keep a "
-    "member, mean averages the members' points, sum adds them, a label mean mixes the members' "
-    "distributions — judges the result once, and reports the rule and its result (a label level "
-    "also the distribution and P(pass) its rule read). aggregate.units hands every member's unit "
-    "up unchanged, nested level by level, so a result keeps every unit. score: false changes none "
-    "of it (it only leaves the overall verdict); a choice / levels without pass.labels has no "
-    "verdict, so its bands are null. A value's unit is its format, the value read (null when not "
-    "found) and whether it was found — no distribution and no bands; a level keeps a member whole "
-    "(any: the first that found it; worst / all: the first that did not)."
-)
 # The unit guard (analysis/scheduler.py, on the evaluator's own return): an `ok` outcome without
 # its unit fails that unit alone ("Evaluation failed: …"), never reaches a level.
 UNIT_MISSING: str = (
@@ -2333,15 +2160,10 @@ AGGREGATE_RULE_SUM: str = (
 # The DSN is built with urllib.parse.quote on the user and the password, so
 # a password containing `@`, `:` or `/` cannot break it.
 #
-# DATA_DIR is the volume root for everything that stays on FILES: the
-# payloads of queued jobs, the per-job artifact directories, and the
-# reference files.
-#
 # JOB_TTL_HOURS is the retention window the artifact sweeper enforces (see
 # § Region layers below): past it, a terminal job's artifact directory AND
 # its row are both deleted. A job still pending or processing is never
 # swept, however old.
-DATA_DIR: str = os.environ.get("CLASSIFIER_DATA_DIR", "/data")
 DB_HOST: str = os.environ.get("CLASSIFIER_DB_HOST", "").strip()
 DB_PORT: int = int(os.environ.get("CLASSIFIER_DB_PORT", "5432") or "5432")
 DB_USER: str = os.environ.get("CLASSIFIER_DB_USER", "classifier")
@@ -2612,13 +2434,6 @@ CV_FACE_PASS_MIN_COUNT: int = 1
 # it as an llm fallback's expected.reason (references/finalize.py observed_expected), so a caption
 # never quotes it.
 CV_FALLBACK_NOTE: str = "No OpenCV detector matches '{name}'; answered by the {fallback} fallback."
-#
-# Decimal places every float in a structured result is rounded to — the cv
-# measurements (cv/result.py) and aggregated values (analysis/result_specs.py,
-# analysis/aggregate.py). Enough to compare two pages; not so many that a
-# job result is noise.
-DETAIL_FLOAT_DECIMALS: int = 4
-#
 #
 # detect_vegetation — HSV range for "green" (H 35-85 covers grass through
 # conifer) and the open/close kernel that removes speckle from the mask.
@@ -3399,20 +3214,20 @@ REFERENCE_NO_ROOM_AT_RUN: str = (
 REFERENCE_CALIBRATION_UNGUIDED: str = "unguided"
 
 # options.reference.combine — how several guided calls' answers become one: any / all each
-# answer type's own aggregate formula (units.combine / pick and llm.answers.combine, exactly what
-# an aggregate level does over the same units; a rating's: any the best, all the lowest); mean
-# POOLS the calls into ONE answer judged as one is (the user's rule C, 2026-12-04 —
-# units.pool_readouts / pool_stated: readouts' distributions averaged then the type's own
+# answer type's own aggregate formula (units.combining.combine / pick and llm.answers.combine,
+# exactly what an aggregate level does over the same units; a rating's: any the best, all the
+# lowest); mean POOLS the calls into ONE answer judged as one is (the user's rule C, 2026-12-04 —
+# units.pooling.pool_readouts / pool_stated: readouts' distributions averaged then the type's own
 # single-readout rule; reasoned calls' confidences as support for their own band, the most
 # supported band winning — a tie to the lower — with its calls' mean score / count), never an
 # aggregate level's mean. REFERENCE_COMBINES is the field's values (a Literal in
 # api/criterion_options.py — a test pins them equal); REFERENCE_COMBINE_RULES what each answer
 # type takes: hits no `sum` (a sum of guided calls counts one page several times — and no `mean`
-# beside an up_to, HITS_UP_TO_REFERENCE_MEAN, as a level refuses it), a value no
-# `mean`, a choice without pass.labels mean only (no best or worst label — REFERENCE_COMBINE_
-# UNJUDGED_CHOICE). Unset = REFERENCE_COMBINE_DEFAULT, or the type's own default where it refuses
-# that (a verdict-less choice: mean). Another is a 400 (REFERENCE_COMBINE_REFUSED: {combine},
-# {what} REFERENCE_ANSWER_WHAT's, {rules} and {why} REFERENCE_COMBINE_WHY's).
+# beside an up_to, HITS_UP_TO_REFERENCE_MEAN, as a level refuses it), a value no `mean`, a choice
+# without pass.labels mean only (no best or worst label — REFERENCE_COMBINE_UNJUDGED_CHOICE).
+# Unset = REFERENCE_COMBINE_DEFAULT, or the type's own default where it refuses that (a
+# verdict-less choice: mean). Another is a 400 (REFERENCE_COMBINE_REFUSED: {combine}, {what}
+# REFERENCE_ANSWER_WHAT's, {rules} and {why} REFERENCE_COMBINE_WHY's).
 REFERENCE_COMBINES: tuple[str, ...] = ("any", "all", "mean")
 REFERENCE_COMBINE_RULES: dict[str, tuple[str, ...]] = {
     "rating": ("any", "all", "mean"),
@@ -3730,13 +3545,6 @@ GROUNDING_GATE_MIN_PAIRS: int = 10
 BLOCKED_NETWORKS: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = list(
     DEFAULT_BLOCKED_NETWORKS
 )
-
-# ---------------------------------------------------------------------------
-# Logging
-# ---------------------------------------------------------------------------
-# Set LOG_LEVEL=DEBUG in docker-compose.classifier.yml to see per-step debug
-# output across all modules.  INFO (default) shows the key decision points.
-LOG_LEVEL: str = os.environ.get("LOG_LEVEL", "INFO").upper()
 
 # ---------------------------------------------------------------------------
 # Default criteria (used when the caller omits the criteria field)

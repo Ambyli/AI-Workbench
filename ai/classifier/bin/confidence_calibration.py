@@ -263,20 +263,17 @@ from common.logprobs import OptionReadout, platt, softmax_temperature  # noqa: E
 from config import (  # noqa: E402
     CALIBRATION_TEMPERATURE_GRID,
     DEBIAS_ORDERS,
-    DEFAULT_ANSWER_TYPE_BY_CRITERION,
-    DEFAULT_RATING_PASS,
     ESCALATE_BELOW_MAX,
     ESCALATE_BELOW_MIN,
-    FAST_DIGITS,
-    FAST_SCORE_OFFSET,
-    YESNO_LABELS,
 )
 from llm import answers as llm_answers  # noqa: E402
 from llm import client as llm_client  # noqa: E402
 from llm import confidence as llm_confidence  # noqa: E402
 from llm import usage as llm_usage  # noqa: E402
 from llm.models import ConfidenceConfig, ModelSpec, Registry, get_registry, use_registry  # noqa: E402
-from utils import verdict_from_score  # noqa: E402
+from scoring.banding import verdict_from_score  # noqa: E402
+from scoring.settings import DEFAULT_RATING_PASS, FAST_DIGITS, FAST_SCORE_OFFSET  # noqa: E402
+from vocabulary.taxonomy import DEFAULT_ANSWER_TYPE_BY_CRITERION, YESNO_LABELS  # noqa: E402
 
 VERDICTS = ("PASS", "MARGINAL", "FAIL")
 SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")

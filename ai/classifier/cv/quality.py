@@ -23,11 +23,10 @@ from config import (
     BLUR_THRESHOLD,
     EXPOSURE_HIGH,
     EXPOSURE_LOW,
-    SCORE_HI,
-    SCORE_LO,
 )
 from cv.result import DetectorSpec, Measurement, cv_result, describes
-from logger import logger
+from scoring.settings import SCORE_HI, SCORE_LO
+from service.log import logger
 
 
 @describes(DetectorSpec(

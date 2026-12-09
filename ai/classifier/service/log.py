@@ -10,6 +10,8 @@ logging.getLogger(__name__).  This means:
 Process flow position: imported by every module that needs logging.
 """
 
+from __future__ import annotations
+
 import logging
 
 logger = logging.getLogger("classifier")

@@ -2,7 +2,7 @@
 
 ``options.answer`` names the UNIT a criterion is judged on: a discriminated union on
 ``type``, a label further on ``kind``; null is the criterion type's default (``llm`` the 1-10
-rating, ``text`` its hits — ``config.DEFAULT_ANSWER_TYPE_BY_CRITERION``):
+rating, ``text`` its hits — ``vocabulary.taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION``):
 
     rating  a 1-10 score; ``pass`` ``{min, marginal_min}`` — PASS from min, MARGINAL from
             marginal_min (7 / 4 when unset; decimals allowed; equal lines = no MARGINAL band);
@@ -28,14 +28,15 @@ How an answer passes lives ONLY in its ``pass`` block; every key is optional wit
 default, so ``"pass": {}`` is the type's defaults (a choice / levels has a verdict only with
 ``pass.labels``). A label is JUDGED by its pass labels — PASS iff the probability on them,
 rounded, is over 0.5; score 10 / 1, never MARGINAL — and a hits count by ``pass.min``. Whether
-an answer HAS a verdict is a property of the answer (``units.has_verdict``: a rating, a hits
-count and a yesno always; a choice / levels only with ``pass.labels``), never of the criterion's
-``score`` — which only says whether it counts toward the overall. ``units`` judges and combines
-every unit. ``options.hint`` belongs to the rating alone: it picks the rating's 1-10 rubric, and
-any hint on another answer type is refused (``LLMOptions``; ``resolve`` never fills it).
+an answer HAS a verdict is a property of the answer (``units.answering.has_verdict``: a rating,
+a hits count and a yesno always; a choice / levels only with ``pass.labels``), never of the
+criterion's ``score`` — which only says whether it counts toward the overall. ``units`` judges
+and combines every unit. ``options.hint`` belongs to the rating alone: it picks the rating's
+1-10 rubric, and any hint on another answer type is refused (``LLMOptions``; ``resolve`` never
+fills it).
 
 Everything here is pure (no I/O, no model call) and imports only ``config``, pydantic,
-``common.logprobs``, ``units`` and ``utils`` — never ``llm.client`` /
+``common.logprobs``, ``scoring``, ``units``, ``utils`` and ``vocabulary`` — never ``llm.client`` /
 ``llm.validate`` and never ``api`` / ``analysis`` (they import this):
 
     The models        ``RatingAnswer`` (``RatingPass``), ``HitsAnswer`` (``HitsPass``),
@@ -143,24 +144,16 @@ from config import (
     ANSWER_READOUT_MARKER_SAME,
     ANSWER_READOUT_SUMMARY,
     ANSWER_READOUT_TOO_MANY,
-    ANSWER_RULES,
     ANSWER_SHAPE,
     ANSWER_SIGNAL_FLOORS,
     ANSWER_TEXT_CONTROL,
     ANSWER_TOO_FEW_LABELS,
     ANSWER_TYPE_UNKNOWN,
-    ANSWER_TYPES_BY_CRITERION,
-    ANSWER_DETAIL_TYPES,
     ANSWER_UNKNOWN_KEY,
-    CONFIDENCE_MAX,
-    CONFIDENCE_MIN,
     CRITERION_ACCEPTS,
     DEBIAS_KINDS,
     DEBIAS_ORDERS,
-    DEFAULT_ANSWER_TYPE_BY_CRITERION,
-    DETAIL_FLOAT_DECIMALS,
     FAST_CODES_EXTRA_TOKENS,
-    FAST_DIGITS,
     FAST_HITS_REASON,
     FAST_HITS_REASON_ITEM,
     FAST_LABEL_REASON,
@@ -168,15 +161,10 @@ from config import (
     FAST_LABEL_REASON_SEP,
     FAST_LABEL_REASON_TOP_N,
     FAST_LABEL_REASON_UNJUDGED,
-    FAST_SCORE_OFFSET,
     FAST_VALUE_REASON,
     FAST_VALUE_REASON_NONE,
-    FIXED_ANSWER_TYPE,
-    HITS_AGGREGATE,
     HITS_CAP,
     HITS_CAP_ENV,
-    HITS_CENSORED_MARK,
-    HITS_DEFAULT_PASS_MIN,
     HITS_DIGIT_MAX_TOKENS,
     HITS_DIGIT_TOP,
     HITS_NEED_WORDING,
@@ -184,27 +172,15 @@ from config import (
     HITS_NUMBER_MAX_TOKENS,
     HITS_OUT_OF_RANGE,
     HITS_UP_TO_TEXT,
-    LABEL_AGGREGATE,
-    LABEL_KINDS,
-    LABEL_PASS_ABOVE,
     RATING_AGGREGATE_POINTER,
     RATING_PASS_DEFAULT_MARK,
     RATING_PASS_ORDER,
     RATING_PASS_OUT_OF_RANGE,
-    SCORE_HI,
-    SCORE_LO,
-    SCORE_MARGINAL_MIN,
-    SCORE_PASS_MIN,
     STATED_CONFIDENCE_DEFAULT,
     TEXT_ANSWER_TYPE_REFUSED,
     TEXT_ANSWER_TYPE_WHY,
-    TEXT_RATING_AGGREGATE,
-    UNIT_NOTE,
-    VALUE_AGGREGATE,
     VALUE_DATE_PATTERN,
-    VALUE_DEFAULT_FORMAT,
     VALUE_FAST_MAX_TOKENS,
-    VALUE_FORMATS,
     VALUE_NUMBER_PATTERN,
     VALUE_PASS_REFUSED,
     VALUE_READOUT_CEILING,
@@ -213,11 +189,47 @@ from config import (
     VALUE_READOUT_UNPARSED,
     VALUE_THOUSANDS_SEPARATOR,
     VALUE_UNPARSED,
+)
+from scoring import clamping as scoring_clamping
+from scoring.settings import (
+    CONFIDENCE_MAX,
+    CONFIDENCE_MIN,
+    FAST_DIGITS,
+    FAST_SCORE_OFFSET,
+    SCORE_HI,
+    SCORE_LO,
+    SCORE_MARGINAL_MIN,
+    SCORE_PASS_MIN,
+)
+from units import answering, pooling, rounding
+from units import combining as units_combining
+from units import judging as units_judging
+from units.detail import UNIT_DETAIL
+from units.distribution import Dist, from_buckets
+from units.settings import DETAIL_FLOAT_DECIMALS, LABEL_PASS_ABOVE
+from units.unit import Unit, hits_unit, label_unit, value_unit
+from units.wording import HITS_CENSORED_MARK, UNIT_NOTE
+from utils import text as utils_text
+from vocabulary.ruleset import (
+    ANSWER_RULES,
+    HITS_AGGREGATE,
+    LABEL_AGGREGATE,
+    TEXT_RATING_AGGREGATE,
+    VALUE_AGGREGATE,
+)
+from vocabulary.taxonomy import (
+    ANSWER_DETAIL_TYPES,
+    ANSWER_TYPES_BY_CRITERION,
+    DEFAULT_ANSWER_TYPE_BY_CRITERION,
+    FIXED_ANSWER_TYPE,
+    HITS_DEFAULT_PASS_MIN,
+    LABEL_KINDS,
+    VALUE_DEFAULT_FORMAT,
+    VALUE_FORMATS,
     YESNO_DEFAULT_PASS,
     YESNO_LABELS,
+    ValueFormat,
 )
-import units
-from utils import strip_markers
 
 # ---------------------------------------------------------------------------------------------
 # The request models
@@ -346,11 +358,6 @@ class LevelsAnswer(_Answer):
                     "verdict, which needs score: false.")
 
 
-# A value answer's formats — written out for type checkers like AnswerType below; a test pins
-# typing.get_args(ValueFormat) == config.VALUE_FORMATS.
-ValueFormat = Literal["text", "number", "date"]
-
-
 class ValueAnswer(_Answer):
     """The value the criterion names, read off the page (an llm criterion only)."""
 
@@ -370,10 +377,6 @@ LabelAnswer = Annotated[Union[YesNoAnswer, ChoiceAnswer, LevelsAnswer], Field(di
 AnswerOptions = Annotated[Union[RatingAnswer, HitsAnswer, LabelAnswer, ValueAnswer],
                           Field(discriminator="type")]
 TextAnswerOptions = Annotated[Union[HitsAnswer, RatingAnswer], Field(discriminator="type")]
-# Written out for type checkers (a Literal cannot take a variable); a test pins
-# typing.get_args(AnswerType) == config.ANSWER_TYPES and LabelKind == config.LABEL_KINDS.
-AnswerType = Literal["rating", "hits", "label", "value"]
-LabelKind = Literal["yesno", "choice", "levels"]
 
 # Each criterion type's union (the one resolve() validates a dict against).
 _ADAPTERS: dict[str, TypeAdapter] = {
@@ -443,62 +446,31 @@ def _clean_or_none(text: Optional[str]) -> Optional[str]:
     return out or None
 
 
-def _field(answer: Any, key: str) -> Any:
-    if answer is None:
-        return None
-    if isinstance(answer, Mapping):
-        return answer.get(key)
-    return getattr(answer, key, None)
-
-
-def type_of(answer: Any, criterion_type: str) -> str:
-    """An answer's type (a model, a resolved dict, or None → the criterion type's default:
-    ``units.answer_type_of``)."""
-    return units.answer_type_of(criterion_type, answer)
-
-
-def kind_of(answer: Any) -> Optional[str]:
-    """A label answer's kind (yesno / choice / levels); None off a label."""
-    return units.kind_of(answer)
-
-
-def is_label(answer: Any) -> bool:
-    """Whether ``answer`` (a model, a resolved dict or None) is a label answer."""
-    return _field(answer, "type") == "label"
-
-
-def is_hits(answer: Any) -> bool:
-    """Whether ``answer`` (a model, a resolved dict or None) is a hits answer."""
-    return _field(answer, "type") == "hits"
-
-
-def is_value(answer: Any) -> bool:
-    """Whether ``answer`` (a model, a resolved dict or None) is a value answer."""
-    return _field(answer, "type") == "value"
-
-
 def is_debiased(answer: Any) -> bool:
     """Whether ``answer`` (a model, a resolved dict or None) is a label yesno / choice with
     ``debias`` true — read in both orders (:func:`rate_label`'s ``reversed_readout``)."""
-    return is_label(answer) and kind_of(answer) in DEBIAS_KINDS and _field(answer, _DEBIAS_KEY) is True
+    return (
+        answering.is_label(answer) and answering.kind_of(answer) in DEBIAS_KINDS
+        and answering._field(answer, _DEBIAS_KEY) is True
+    )
 
 
 def reports_answer(criterion_type: str, answer: Any) -> bool:
     """Whether a criterion's answer is reported as ``detail.answer`` — a MODEL answered it (an
-    llm hits, label or value answer, ``config.ANSWER_DETAIL_TYPES``)."""
-    return _field(answer, "type") in ANSWER_DETAIL_TYPES.get(criterion_type, ())
+    llm hits, label or value answer, ``vocabulary.taxonomy.ANSWER_DETAIL_TYPES``)."""
+    return answering._field(answer, "type") in ANSWER_DETAIL_TYPES.get(criterion_type, ())
 
 
 def labels_of(resolved: Mapping[str, Any]) -> list[dict[str, Optional[str]]]:
     """A RESOLVED label answer's labels as ``[{"label", "means"}]``, in
     order (yesno: yes, then no, with ``yes_means`` / ``no_means``)."""
-    kind = kind_of(resolved)
+    kind = answering.kind_of(resolved)
     if kind == "yesno":
         return [{"label": YESNO_LABELS[0], "means": resolved.get("yes_means")},
                 {"label": YESNO_LABELS[1], "means": resolved.get("no_means")}]
     key = _LIST_KEYS.get(kind or "")
     if key is None:
-        raise ValueError(f"a {_field(resolved, 'type')!r} answer has no labels")
+        raise ValueError(f"a {answering._field(resolved, 'type')!r} answer has no labels")
     return [{"label": item["label"], "means": item.get("means")} for item in resolved[key]]
 
 
@@ -605,9 +577,9 @@ def check_shape(value: Any, *, criterion_type: str) -> Any:
     a known ``type`` the criterion type takes (a label or a value on text: ``config.TEXT_ANSWER_TYPE_REFUSED``);
     a label's known ``kind``; only the type / kind's keys (``debias`` off a label yesno / choice
     is ``config.ANSWER_DEBIAS_KIND``, ``pass`` on a value ``config.VALUE_PASS_REFUSED``);
-    ``debias`` a bool or null; a value's ``format`` one of ``config.VALUE_FORMATS`` or null;
-    ``up_to`` on text; ``pass`` an object of the type's keys, each of its type and range; a hits
-    ``up_to``; a label's items (phase 3's checks). Whether ``debias: true`` has a
+    ``debias`` a bool or null; a value's ``format`` one of ``vocabulary.taxonomy.VALUE_FORMATS``
+    or null; ``up_to`` on text; ``pass`` an object of the type's keys, each of its type and
+    range; a hits ``up_to``; a label's items (phase 3's checks). Whether ``debias: true`` has a
     readout to debias (the criterion's mode) is the options model's check
     (``config.ANSWER_DEBIAS_NEEDS_READOUT``).
 
@@ -776,7 +748,7 @@ def check_answer(model: Any, *, criterion_type: str) -> Any:
                     min=_describe(line), min_default=RATING_PASS_DEFAULT_MARK if sent.min is None else "",
                     accepts=ANSWER_ACCEPTS["rating"]))
         return model
-    if not is_label(model):
+    if not answering.is_label(model):
         return model
     accepted = accepts("label", model.kind)
     seen: dict[str, str] = {}
@@ -901,7 +873,7 @@ _LIST_READOUT = (
     "number codes above label_cap (" + ", ".join(
         f"{lo}-{lo + cap - 1}" for cap, lo in ANSWER_CODE_TIERS) + ")"
 )
-# The judged label verdict's rule, in the declarations below (config.LABEL_PASS_ABOVE).
+# The judged label verdict's rule, in the declarations below (units.settings.LABEL_PASS_ABOVE).
 _PASS_IFF = f"PASS iff P(pass) > {LABEL_PASS_ABOVE}"
 _REASONED_LABEL = (
     f'the scaffold {{"answer": <label text>, "confidence": {CONFIDENCE_MIN}-{CONFIDENCE_MAX}, '
@@ -1177,10 +1149,11 @@ def resolve(answer: Any, *, criterion_type: str) -> dict:
       * label → ``{type, kind, yes_means, no_means | labels | levels, pass}``: every label and
         meaning :func:`clean` (a blank meaning None); ``pass`` ``{labels}`` the canonical label
         texts IN LABEL ORDER — yesno's default ``["yes"]`` when unset; a choice / levels' as
-        sent, else null: it then has NO verdict (``units.has_verdict``); a yesno or a choice
-        (``config.DEBIAS_KINDS``) adds ``debias`` (false when unset) — a debiased answer is
-        another measurement, so it is part of the identity;
-      * value → ``{type, format}`` (``format`` ``config.VALUE_DEFAULT_FORMAT`` when unset).
+        sent, else null: it then has NO verdict (``units.answering.has_verdict``); a yesno
+        or a choice (``config.DEBIAS_KINDS``) adds ``debias`` (false when unset) — a
+        debiased answer is another measurement, so it is part of the identity;
+      * value → ``{type, format}`` (``format`` ``vocabulary.taxonomy.VALUE_DEFAULT_FORMAT``
+        when unset).
 
     ``"pass": {}`` (or a block missing a key) resolves as unset.
     """
@@ -1224,7 +1197,7 @@ def answer_types_payload() -> dict[str, Any]:
         },
         "unit": UNIT_NOTE,
         "result": {
-            "unit": {t: {k: _field_dict(f) for k, f in fields.items()} for t, fields in units.UNIT_DETAIL.items()},
+            "unit": {t: {k: _field_dict(f) for k, f in fields.items()} for t, fields in UNIT_DETAIL.items()},
             "answer": {"hits": {k: f.as_dict() for k, f in HITS_DETAIL.items()},
                        "label": {k: f.as_dict() for k, f in LABEL_DETAIL.items()},
                        "value": {k: f.as_dict() for k, f in VALUE_DETAIL.items()}},
@@ -1296,7 +1269,7 @@ def readout_scheme(resolved: Mapping[str, Any], fast: Any) -> ReadoutScheme:
     """How a fast readout names ``resolved``'s labels on a model whose
     ``fast:`` block is ``fast`` (its ``alphabet``, ``label_cap`` and
     ``strip_markers``). Every rule reads the labels AS THE FAST PROMPT SHOWS
-    THEM — ``fast.strip_markers`` removed (``utils.strip_markers``, as
+    THEM — ``fast.strip_markers`` removed (``utils.text.strip_markers``, as
     ``llm.prompts`` does) — by :func:`label_key`:
 
     0. a label blank without the markers is ``marker_blank``, two the same
@@ -1321,7 +1294,7 @@ def readout_scheme(resolved: Mapping[str, Any], fast: Any) -> ReadoutScheme:
     """
     labels = [item["label"] for item in labels_of(resolved)]
     markers = getattr(fast, "strip_markers", None) or ()
-    keys = [label_key(strip_markers(text, markers)) for text in labels]
+    keys = [label_key(utils_text.strip_markers(text, markers)) for text in labels]
     if markers:
         shown: dict[str, str] = {}
         for text, key in zip(labels, keys):
@@ -1372,7 +1345,8 @@ class HitsScheme:
     ``kind``: ``digit`` (one digit, ``cap`` = ``config.HITS_DIGIT_TOP``: "9 or more") or
     ``number`` (the number written out, its open digit branches resolved by prefilled
     continuations; ``cap`` = the need ``C``, None = the ceiling ``10 ** HITS_READOUT_MAX_DIGITS``).
-    ``need`` is ``units.hits_need`` (the answer's ``up_to``, or None: every count exactly)."""
+    ``need`` is ``units.answering.hits_need`` (the answer's ``up_to``, or None: every count
+    exactly)."""
 
     kind: str
     cap: Optional[int]
@@ -1400,8 +1374,8 @@ class HitsSchemeError(ValueError):
 
 def hits_scheme(resolved: Mapping[str, Any], fast: Any) -> HitsScheme:
     """The one choice of a hits readout's path (the submit check and the run call
-    it alike): ``C = units.hits_need`` (the answer's ``up_to``, else None — every count read in
-    full; the verdict is read from that count), then
+    it alike): ``C = units.answering.hits_need`` (the answer's ``up_to``, else None — every
+    count read in full; the verdict is read from that count), then
 
       * the model has ``fast.prefill`` → ALWAYS the number path: ``cap = C`` (its "C or more"
         bucket exact; None = the ceiling), ``max_tokens = config.HITS_NUMBER_MAX_TOKENS``;
@@ -1414,7 +1388,7 @@ def hits_scheme(resolved: Mapping[str, Any], fast: Any) -> HitsScheme:
         HitsSchemeError: Otherwise — the number path on a model without ``fast.prefill``
             (``config.HITS_NEEDS_PREFILL`` at submit; ``READOUT_SCHEME_CHANGED`` at run).
     """
-    need = units.hits_need(resolved)
+    need = answering.hits_need(resolved)
     if getattr(fast, "prefill", None) is not None:
         return HitsScheme(kind="number", cap=need, max_tokens=HITS_NUMBER_MAX_TOKENS, need=need)
     if need is not None and need <= HITS_DIGIT_TOP:
@@ -1431,8 +1405,8 @@ def hits_scheme(resolved: Mapping[str, Any], fast: Any) -> HitsScheme:
 @dataclass(frozen=True)
 class AnswerField:
     """One ``detail.answer`` key (``analysis.llm_eval`` wraps each as a
-    ``FieldSpec``; ``kind`` is one of ``result_specs.KINDS``). ``when`` — the key is present
-    only then (None: always)."""
+    ``FieldSpec``; ``kind`` is one of ``results.specification.KINDS``). ``when`` — the key is
+    present only then (None: always)."""
 
     kind: str
     description: str
@@ -1594,14 +1568,6 @@ VALUE_DETAIL: dict[str, AnswerField] = {
 }
 
 
-def _r(x: float) -> float:
-    return round(float(x), DETAIL_FLOAT_DECIMALS)
-
-
-def _pct(p: float) -> int:
-    return max(CONFIDENCE_MIN, min(CONFIDENCE_MAX, int(round(100 * float(p)))))
-
-
 def _argmax(p: Sequence[float], among: Sequence[int]) -> int:
     """The index of the largest ``p`` among ``among``; the first on a tie."""
     return max(among, key=lambda i: (p[i], -i))
@@ -1615,15 +1581,15 @@ def _judge(p: Sequence[float], labels: Sequence[str], pass_labels: Optional[Sequ
     if pass_labels:
         keys = {label_key(x) for x in pass_labels}
         inside = [i for i in every if label_key(labels[i]) in keys]
-        p_pass = _r(sum(p[i] for i in inside))
-        score, verdict = units.judge_label(p_pass)
+        p_pass = rounding._r(sum(p[i] for i in inside))
+        score, verdict = units_judging.judge_label(p_pass)
         side = inside if score == SCORE_HI else [i for i in every if i not in set(inside)]
         index = _argmax(p, side or list(every))
-        confidence = _pct(p_pass if score == SCORE_HI else 1.0 - p_pass)
+        confidence = scoring_clamping._pct(p_pass if score == SCORE_HI else 1.0 - p_pass)
         return {"index": index, "confidence": confidence, "pass_probability": p_pass,
                 "score": score, "verdict": verdict}
     index = _argmax(p, list(every))
-    return {"index": index, "confidence": _pct(p[index]), "pass_probability": None,
+    return {"index": index, "confidence": scoring_clamping._pct(p[index]), "pass_probability": None,
             "score": None, "verdict": None}
 
 
@@ -1638,17 +1604,17 @@ def judge_distribution(p: Sequence[float], answer: Mapping[str, Any], *, judged:
 
 
 def _label_unit(p: Sequence[float], index: int, labels: Sequence[str],
-                pass_labels: Optional[Sequence[str]], kind: str) -> "units.Unit":
+                pass_labels: Optional[Sequence[str]], kind: str) -> "Unit":
     """A label answer's unit (ZT-603 phase 3b): the picked label's ``index`` (``_judge``'s
     side-argmax judged, the argmax unjudged), the distribution ``p`` over the labels and —
     judged — the point rule's pass indicator and the exact P(pass) (the sum ``_judge``
     rounds)."""
     if not pass_labels:
-        return units.label_unit(index, list(p), kind=kind)
+        return label_unit(index, list(p), kind=kind)
     keys = {label_key(x) for x in pass_labels}
     p_pass = sum(p[i] for i in range(len(labels)) if label_key(labels[i]) in keys)
-    _, verdict = units.judge_label(p_pass)
-    return units.label_unit(index, list(p), kind=kind, passed=verdict == "PASS", p_pass=p_pass)
+    _, verdict = units_judging.judge_label(p_pass)
+    return label_unit(index, list(p), kind=kind, passed=verdict == "PASS", p_pass=p_pass)
 
 
 def _label_detail(kind: str, labels: Sequence[str], judged: dict, **rest: Any) -> dict:
@@ -1742,9 +1708,9 @@ def _order_entry(order: str, raw: Sequence[float], readout: Any,
     so it is recomputable from these alone."""
     return {
         "order": order,
-        "distribution": {label: _r(raw[i]) for i, label in enumerate(labels)},
-        "coverage": _r(readout.coverage),
-        "unseen_bound": _r(readout.unseen_bound),
+        "distribution": {label: rounding._r(raw[i]) for i, label in enumerate(labels)},
+        "coverage": rounding._r(readout.coverage),
+        "unseen_bound": rounding._r(readout.unseen_bound),
     }
 
 
@@ -1757,8 +1723,8 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
     ``fast.calibration.label.<kind>`` or None — applied by :func:`label_probs` to the one
     readout of an undebiased answer (yesno by Platt, choice / levels by temperature over the
     seen symbols; never on codes). ``judged`` is whether the answer has a verdict
-    (``units.has_verdict`` — a choice / levels without ``pass.labels`` has none), never the
-    criterion's ``score``.
+    (``units.answering.has_verdict`` — a choice / levels without ``pass.labels`` has none),
+    never the criterion's ``score``.
 
     ``reversed_readout`` — a DEBIASED answer (``options.answer.debias``): the same prompt with
     the labels listed in reverse (the same ``scheme``: its symbols name positions). Each
@@ -1776,7 +1742,7 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
     ``confidence``; ``detail`` is ``detail.answer``; ``unit`` the label unit (its distribution
     and P(pass) are ``detail.unit``'s). Unjudged: score and verdict None.
     """
-    kind = kind_of(answer)
+    kind = answering.kind_of(answer)
     labels = [item["label"] for item in labels_of(answer)]
     if len(scheme.symbols) != len(labels):
         raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(labels)} labels")
@@ -1805,8 +1771,8 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
         kind, labels, judgement,
         source="readout",
         calibrated=calibrated,
-        coverage=_r(coverage),
-        unseen_bound=_r(unseen_bound),
+        coverage=rounding._r(coverage),
+        unseen_bound=rounding._r(unseen_bound),
         readout=scheme.kind,
         tokens=tokens,
         stated_defaulted=None,
@@ -1860,18 +1826,20 @@ def stated_label_detail(parsed: Mapping[str, Any], answer: Mapping[str, Any], ju
     labels = [item["label"] for item in labels_of(answer)]
     judged_ = {"index": int(parsed["index"]), "confidence": int(parsed["confidence"])}
     return _label_detail(
-        kind_of(answer), labels, judged_,
+        answering.kind_of(answer), labels, judged_,
         source="stated", calibrated=False, coverage=None, unseen_bound=None,
         readout=None, tokens=None, stated_defaulted=bool(parsed.get("stated_defaulted", False)),
     )
 
 
-def stated_label_unit(parsed: Mapping[str, Any], answer: Mapping[str, Any], judged: bool) -> "units.Unit":
+def stated_label_unit(parsed: Mapping[str, Any], answer: Mapping[str, Any], judged: bool) -> "Unit":
     """A STATED label answer's unit: one-hot on the label it named; judged, P(pass) 1 / 0."""
     labels = [item["label"] for item in labels_of(answer)]
     index = int(parsed["index"])
     p = [1.0 if i == index else 0.0 for i in range(len(labels))]
-    return _label_unit(p, index, labels, pass_of(answer) if judged else None, kind_of(answer))
+    return _label_unit(
+        p, index, labels, pass_of(answer) if judged else None, answering.kind_of(answer),
+    )
 
 
 def wants_boxes(detail: Any) -> bool:
@@ -1896,13 +1864,13 @@ def _hits_detail(**values: Any) -> dict:
 
 def _bucket_text(lo: Fraction, hi: Optional[Fraction]) -> tuple[str, str]:
     """A count bucket as the reason prints it: ``(count, mark)`` — "9", "" / "9", "+"."""
-    return units.count_text(lo), ("" if hi == lo else HITS_CENSORED_MARK)
+    return rounding.count_text(lo), ("" if hi == lo else HITS_CENSORED_MARK)
 
 
-def _hits_reason(dist: "units.Dist", block: Mapping[str, Any], bands: Mapping[str, float]) -> str:
+def _hits_reason(dist: "Dist", block: Mapping[str, Any], bands: Mapping[str, float]) -> str:
     """A hits readout's ``reason`` over a count distribution — the service's sentence
     (``config.FAST_HITS_REASON``: the likeliest buckets, then P(count >= pass.min) — ``bands``,
-    ``units.bands`` of that distribution)."""
+    ``units.judging.bands`` of that distribution)."""
     top = sorted(dist, key=lambda b: (-b.p, b.lo))[:FAST_LABEL_REASON_TOP_N]
     shown = FAST_LABEL_REASON_SEP.join(
         FAST_HITS_REASON_ITEM.format(count=_bucket_text(b.lo, b.hi)[0], mark=_bucket_text(b.lo, b.hi)[1],
@@ -1922,11 +1890,11 @@ def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
          ``fast.calibration.hits`` temperature on the one-digit path only (over its ten digits).
       2. The point: the likeliest VALUE or "C or more" bucket — never an unresolved branch,
          whose ``lo`` would read "4 or more" for a branch that may be 4 or 40-something (its
-         mass is under the cap) — ``units.readout_count``, the rule a guided mean's pool of
+         mass is under the cap) — ``units.judging.readout_count``, the rule a guided mean's pool of
          readouts reads too. ``censored`` iff the point is the "C or more" bucket.
-      3. The verdict (a hits answer always has one): ``units.judge_hits_llm`` against
+      3. The verdict (a hits answer always has one): ``units.judging.judge_hits_llm`` against
          ``pass.min``; ``confidence`` = 100 × the certain mass on the verdict's side of the unit's
-         own distribution (``units.bands`` — P(count >= pass.min), possibly under 50).
+         own distribution (``units.judging.bands`` — P(count >= pass.min), possibly under 50).
       4. The reason: ``config.FAST_HITS_REASON`` (the top buckets, then P(count >= min)).
 
     Returns ``{score, verdict, confidence, reason, count, signal, unit, detail}`` (``signal`` =
@@ -1945,23 +1913,24 @@ def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
         rows = [(int(d), int(d) if int(d) < scheme.cap else None, float(p)) for d, p in scaled.items()
                 if p > 0.0]
         calibrated = True
-    dist = units.from_buckets(rows)
+    dist = from_buckets(rows)
     # One readout's point rule, in units (a guided mean's pool of readouts reads it too).
-    best = units.readout_count(dist, scheme.cap)
+    best = units_judging.readout_count(dist, scheme.cap)
     point = best.lo
     censored = best.hi is None
-    unit = units.hits_unit(point, dist, censored=censored)
-    block = units.pass_block("llm", {"answer": resolved})
-    score, verdict = units.judge_hits_llm(point, block)
-    bands = units.bands(unit, block)
-    confidence = _pct(bands[verdict])
+    unit = hits_unit(point, dist, censored=censored)
+    block = answering.pass_block("llm", {"answer": resolved})
+    score, verdict = units_judging.judge_hits_llm(point, block)
+    bands = units_judging.bands(unit, block)
+    confidence = scoring_clamping._pct(bands[verdict])
     reason = _hits_reason(dist, block, bands)
-    count = units.as_number(point)
+    count = rounding.as_number(point)
     detail = _hits_detail(
         count=count, censored=censored, confidence=confidence, source="readout",
-        calibrated=calibrated, coverage=_r(readout.coverage), unseen_bound=_r(readout.unseen_bound),
-        unresolved_mass=_r(readout.unresolved_mass), readout=scheme.kind, calls=int(readout.steps),
-        tokens=int(readout.tokens), stated_defaulted=None,
+        calibrated=calibrated, coverage=rounding._r(readout.coverage),
+        unseen_bound=rounding._r(readout.unseen_bound),
+        unresolved_mass=rounding._r(readout.unresolved_mass), readout=scheme.kind,
+        calls=int(readout.steps), tokens=int(readout.tokens), stated_defaulted=None,
     )
     return {"score": score, "verdict": verdict, "confidence": confidence, "reason": reason,
             "count": count, "signal": confidence, "unit": unit, "detail": detail}
@@ -1980,9 +1949,9 @@ def stated_hits_detail(parsed: Mapping[str, Any]) -> dict:
     )
 
 
-def stated_hits_unit(parsed: Mapping[str, Any]) -> "units.Unit":
+def stated_hits_unit(parsed: Mapping[str, Any]) -> "Unit":
     """A STATED hits answer's unit: the count, a point (exact; no cap)."""
-    return units.hits_unit(int(parsed["count"]))
+    return hits_unit(int(parsed["count"]))
 
 
 # ── value ─────────────────────────────────────────────────────────────────────────────────────
@@ -2029,12 +1998,6 @@ def _json_number(d: Decimal) -> Any:
     if "e" in text or "E" in text or not math.isfinite(f) or Decimal(text) != d:
         raise ValueUnparsed("number_plain")
     return f
-
-
-def _number_text(value: Any) -> str:
-    """A JSON number (the model wrote one) as plain decimal text: an int's digits, a float's
-    shortest form without an exponent (``units.value_text``)."""
-    return units.value_text(value)
 
 
 def label_set(resolved: Mapping[str, Any]) -> frozenset[str]:
@@ -2094,7 +2057,7 @@ def read_stated_value(raw: Any, format: str) -> tuple[Optional[str], Any, bool]:
     if isinstance(raw, str):
         written = raw
     elif isinstance(raw, int) or (isinstance(raw, float) and math.isfinite(raw)):
-        written = _number_text(raw)
+        written = rounding._number_text(raw)
     else:
         raise ValueUnparsed("type")
     text = written.strip()
@@ -2157,18 +2120,18 @@ def read_written_value(written: Any, resolved: Mapping[str, Any]) -> dict[str, A
 
 def rate_written_value(read: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict[str, Any]:
     """A fast value answer from :func:`read_written_value`'s reading: the verdict
-    (``units.judge_value``: PASS when found), ``confidence`` 100 × the probability of the whole
-    written answer — raw, no calibration (``fast.calibration`` has no value leaf yet) — the
-    service's reason (``config.FAST_VALUE_REASON``: what was written, as a JSON string, and its
-    probability; ``_NONE``: not on the page — the empty answer — and its probability),
+    (``units.judging.judge_value``: PASS when found), ``confidence`` 100 × the probability of
+    the whole written answer — raw, no calibration (``fast.calibration`` has no value leaf yet)
+    — the service's reason (``config.FAST_VALUE_REASON``: what was written, as a JSON string,
+    and its probability; ``_NONE``: not on the page — the empty answer — and its probability),
     ``detail.answer`` (its written tokens kept) and the unit.
 
     Returns ``{score, verdict, confidence, reason, value, found, signal, detail, unit}``
     (``signal`` = ``confidence``, the adaptive threshold's input)."""
     fmt = resolved.get("format") or VALUE_DEFAULT_FORMAT
     found = bool(read["found"])
-    score, verdict = units.judge_value(found)
-    confidence = _pct(read["p"])
+    score, verdict = units_judging.judge_value(found)
+    confidence = scoring_clamping._pct(read["p"])
     if found:
         reason = FAST_VALUE_REASON.format(written=json.dumps(read["text"], ensure_ascii=False),
                                           p=read["p"], decimals=DETAIL_FLOAT_DECIMALS)
@@ -2177,12 +2140,12 @@ def rate_written_value(read: Mapping[str, Any], resolved: Mapping[str, Any]) -> 
     detail = _value_detail(
         format=fmt, value=read["value"], written=read["written"], found=found,
         confidence=confidence, source="readout",
-        written_tokens=[{"token": t, "p": _r(q)} for t, q in read["tokens"]],
+        written_tokens=[{"token": t, "p": rounding._r(q)} for t, q in read["tokens"]],
         stated_defaulted=None,
     )
     return {"score": score, "verdict": verdict, "confidence": confidence, "reason": reason,
             "value": read["value"], "found": found, "signal": confidence, "detail": detail,
-            "unit": units.value_unit(read["value"], found=found, format=fmt)}
+            "unit": value_unit(read["value"], found=found, format=fmt)}
 
 
 def stated_value_detail(parsed: Mapping[str, Any], resolved: Mapping[str, Any]) -> dict:
@@ -2197,19 +2160,15 @@ def stated_value_detail(parsed: Mapping[str, Any], resolved: Mapping[str, Any]) 
     )
 
 
-def stated_value_unit(parsed: Mapping[str, Any], resolved: Mapping[str, Any]) -> "units.Unit":
+def stated_value_unit(parsed: Mapping[str, Any], resolved: Mapping[str, Any]) -> "Unit":
     """A STATED value answer's unit: the value and whether it was found."""
-    return units.value_unit(parsed["value"], found=bool(parsed["found"]),
-                            format=resolved.get("format") or VALUE_DEFAULT_FORMAT)
+    return value_unit(parsed["value"], found=bool(parsed["found"]),
+                      format=resolved.get("format") or VALUE_DEFAULT_FORMAT)
 
 
 # ---------------------------------------------------------------------------------------------
 # Aggregation (analysis/aggregate.py _answer_level; the `answer` rebuild)
 # ---------------------------------------------------------------------------------------------
-
-
-def _rule(rule: str) -> str:
-    return "worst" if rule == "all" else rule
 
 
 def _common(values: Sequence[Any]) -> Any:
@@ -2220,17 +2179,18 @@ def _common(values: Sequence[Any]) -> Any:
 def _combine_hits(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[str, Any],
                   unit: Any, chosen: Optional[int]) -> dict:
     """A hits aggregate's ``detail.answer`` — text hits' formulas: any / worst the kept
-    member's (``chosen``, ``units.pick``), whole; mean / sum ``count`` the level's point (stored
-    on its side of ``pass.min``), ``censored`` when any member's is, ``confidence`` the members'
-    lowest (a text hits sum's rule), ``source`` common else mixed, ``calibrated`` all,
-    ``coverage`` the min, ``unseen_bound`` / ``unresolved_mass`` the max, ``readout`` common
-    else null, ``calls`` the sum, ``tokens`` null, ``stated_defaulted`` any."""
+    member's (``chosen``, ``units.combining.pick``), whole; mean / sum ``count`` the level's
+    point (stored on its side of ``pass.min``), ``censored`` when any member's is,
+    ``confidence`` the members' lowest (a text hits sum's rule), ``source`` common else mixed,
+    ``calibrated`` all, ``coverage`` the min, ``unseen_bound`` / ``unresolved_mass`` the max,
+    ``readout`` common else null, ``calls`` the sum, ``tokens`` null, ``stated_defaulted``
+    any."""
     if rule in ("any", "worst"):
         if chosen is None:
             raise ValueError("a hits any / worst aggregate keeps the member its rule chose")
         return dict(details[chosen])
-    block = units.pass_block("llm", {"answer": answer})
-    point = units.as_number(unit.point, [block["min"]])
+    block = answering.pass_block("llm", {"answer": answer})
+    point = rounding.as_number(unit.point, [block["min"]])
     confidences = [d.get("confidence") for d in details if d.get("confidence") is not None]
     coverage = [d.get("coverage") for d in details if d.get("coverage") is not None]
     bounds = [d.get("unseen_bound") for d in details if d.get("unseen_bound") is not None]
@@ -2255,12 +2215,12 @@ def _combine_hits(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Ma
 def guided_mean(members: Sequence[Mapping[str, Any]], answer: Mapping[str, Any], *,
                 judged: bool, readouts: bool, cap: Optional[int] = None) -> dict[str, Any]:
     """A hits or label answer's reference-guided calls under ``combine: mean``, POOLED and
-    judged as ONE answer of the type (ZT-603 phase 7b, the user's rule C — ``units.pool_readouts``
-    / ``units.pool_stated``; a value takes no mean). ``members`` are the calls' rated answers
-    (``{score, verdict, confidence, reason, detail, unit}``), ``answer`` the RESOLVED answer,
-    ``judged`` whether it has a verdict, ``readouts`` whether the calls are readouts (fast /
-    adaptive — each calibrated as an unguided readout first) or reasoned (stated), ``cap`` a
-    hits readout scheme's "C or more" count.
+    judged as ONE answer of the type (ZT-603 phase 7b, the user's rule C —
+    ``units.pooling.pool_readouts`` / ``units.pooling.pool_stated``; a value takes no mean).
+    ``members`` are the calls' rated answers (``{score, verdict, confidence, reason, detail,
+    unit}``), ``answer`` the RESOLVED answer, ``judged`` whether it has a verdict, ``readouts``
+    whether the calls are readouts (fast / adaptive — each calibrated as an unguided readout
+    first) or reasoned (stated), ``cap`` a hits readout scheme's "C or more" count.
 
       * readouts: their distributions averaged, then the type's own single-readout rule on it
         (:func:`rate_hits`' point and verdict — the likeliest count, against ``pass.min``, its
@@ -2281,21 +2241,21 @@ def guided_mean(members: Sequence[Mapping[str, Any]], answer: Mapping[str, Any],
     reason, detail, unit}`` — the unit the pool's (no rule: one answer's unit), score 10 / 1
     (None without a verdict)."""
     unit_list = [m["unit"] for m in members]
-    block = units.pass_block("llm", {"answer": answer})
-    indexes = units.pass_indexes(answer, block)
+    block = answering.pass_block("llm", {"answer": answer})
+    indexes = answering.pass_indexes(answer, block)
     if readouts:
-        pool = units.pool_readouts(unit_list, block, judged=judged, pass_indexes=indexes, cap=cap)
-        if is_hits(answer):
-            reason = _hits_reason(pool.unit.dist, block, units.bands(pool.unit, block))
+        pool = pooling.pool_readouts(unit_list, block, judged=judged, pass_indexes=indexes, cap=cap)
+        if answering.is_hits(answer):
+            reason = _hits_reason(pool.unit.dist, block, units_judging.bands(pool.unit, block))
         else:
             labels = [item["label"] for item in labels_of(answer)]
             p = [0.0] * len(labels)
             for b in pool.unit.dist:
                 p[int(b.lo)] += b.p
-            reason = _label_reason(p, labels, _r(pool.unit.p_pass) if judged else None)
+            reason = _label_reason(p, labels, rounding._r(pool.unit.p_pass) if judged else None)
     else:
-        pool = units.pool_stated(unit_list, [m["confidence"] for m in members], block,
-                                 judged=judged, pass_indexes=indexes)
+        pool = pooling.pool_stated(unit_list, [m["confidence"] for m in members], block,
+                                   judged=judged, pass_indexes=indexes)
         reason = members[pool.reason_call]["reason"]
     detail = combine([m["detail"] for m in members], rule="mean", answer=answer, judged=judged,
                      unit=pool.unit)
@@ -2312,19 +2272,19 @@ def guided_mean(members: Sequence[Mapping[str, Any]], answer: Mapping[str, Any],
 def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[str, Any],
             judged: bool, unit: Any = None, chosen: Optional[int] = None) -> dict:
     """The aggregate's ``detail.answer`` from its members' and the level's result ``unit``
-    (``units.combine``, the context ``analysis.aggregate`` passes; ``chosen`` the member any /
-    worst kept, ``units.pick``; ``judged`` whether the answer has a verdict — a label's; a hits
-    count always has one) — each type's formula, nothing new:
+    (``units.combining.combine``, the context ``analysis.aggregate`` passes; ``chosen`` the
+    member any / worst kept, ``units.combining.pick``; ``judged`` whether the answer has a
+    verdict — a label's; a hits count always has one) — each type's formula, nothing new:
 
       * a hits answer: :func:`_combine_hits`;
       * a value answer (any / worst / all, its only rules): the chosen member's, whole — the
-        first that found it (any) / that did not (worst), ``units.pick``;
+        first that found it (any) / that did not (worst), ``units.combining.pick``;
       * a label answer, any / worst / all: the chosen member's, whole — its own confidence
         (phase 3);
       * a label answer, mean: ``label`` / ``index`` the mixture's (judged, the most probable on
-        the verdict's side), ``confidence`` the mixture's (``units.label_confidence`` — phase
-        3's rule); ``source`` the common one else ``mixed``; ``calibrated`` only if every
-        member's was; ``coverage`` the lowest, ``unseen_bound`` the highest (non-null);
+        the verdict's side), ``confidence`` the mixture's (``units.judging.label_confidence``
+        — phase 3's rule); ``source`` the common one else ``mixed``; ``calibrated`` only if
+        every member's was; ``coverage`` the lowest, ``unseen_bound`` the highest (non-null);
         ``readout`` the common one; ``tokens`` null; ``stated_defaulted`` any true. Its own
         output goes back in, so the levels nest.
 
@@ -2334,14 +2294,14 @@ def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[
     """
     if not details:
         raise ValueError("an aggregate needs at least one member")
-    rule = _rule(rule)
+    rule = units_combining._rule(rule)
     if unit is None:
         raise ValueError(f"an answer aggregates with its level's result unit, not {unit!r}")
-    if is_hits(answer):
+    if answering.is_hits(answer):
         if rule not in ANSWER_RULES["hits"]:
             raise ValueError(f"a hits answer aggregates by {ANSWER_RULES['hits']}, not {rule!r}")
         return _combine_hits(details, rule=rule, answer=answer, unit=unit, chosen=chosen)
-    if is_value(answer) and rule not in ("any", "worst"):
+    if answering.is_value(answer) and rule not in ("any", "worst"):
         raise ValueError(f"a value answer aggregates by {ANSWER_RULES['value']}, not {rule!r}")
     if rule in ("any", "worst"):
         if chosen is None:
@@ -2350,13 +2310,13 @@ def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[
     if rule != "mean":
         raise ValueError(f"a label answer aggregates by any, worst / all or mean, not {rule!r}")
     labels = [item["label"] for item in labels_of(answer)]
-    judgement = {"index": int(unit.point), "confidence": units.label_confidence(unit)}
+    judgement = {"index": int(unit.point), "confidence": units_judging.label_confidence(unit)}
     coverage = [d.get("coverage") for d in details if d.get("coverage") is not None]
     bounds = [d.get("unseen_bound") for d in details if d.get("unseen_bound") is not None]
     defaulted = [d.get("stated_defaulted") for d in details if d.get("stated_defaulted") is not None]
     sources = [d.get("source") for d in details]
     return _label_detail(
-        kind_of(answer), labels, judgement,
+        answering.kind_of(answer), labels, judgement,
         source=_common(sources) or "mixed",
         calibrated=all(bool(d.get("calibrated")) for d in details),
         coverage=min(coverage) if coverage else None,

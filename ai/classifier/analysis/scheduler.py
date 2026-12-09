@@ -49,7 +49,7 @@ detail) — ``score`` only leaves the criterion out of the overall
 exact unit and sets it (``Outcome.unit``). An ``ok`` return without one is a
 ``ValueError`` (``config.UNIT_MISSING``) that fails that unit alone — checked
 on the evaluator's OWN return, so no path can forget it. Last,
-``units.attach`` — the ONE writer of a unit's ``detail.unit`` — reports it.
+``units.detail.attach`` — the ONE writer of a unit's ``detail.unit`` — reports it.
 
 Every region a per-item unit returns is re-stamped ``page = item``: the
 evaluators work in one page's frame, and the global item index is the page
@@ -89,12 +89,12 @@ from common.jobs import progress
 
 from analysis import aggregate, cv_eval, detector_eval, llm_eval, text_eval
 from analysis.context import DocumentContext, DocumentGroup
-from analysis.outcome import Outcome, skipped
 from api.schemas import CriterionInput
 from config import MAX_UNITS_PER_JOB, UNIT_MISSING
 from llm.usage import unit_scope
-from logger import logger
-import units
+from results.evaluation import Outcome, skipped
+from service.log import logger
+from units import detail as units_detail
 
 EVALUATORS = {
     "cv": cv_eval.evaluate,
@@ -269,12 +269,12 @@ def _check_unit(c: CriterionInput, outcome: Outcome) -> None:
 
 
 def _attach(c: CriterionInput, outcome: Outcome) -> Outcome:
-    """``detail.unit`` on an ``ok`` unit (``units.attach`` — the one writer): the unit it was
+    """``detail.unit`` on an ``ok`` unit (``units.detail.attach`` — the one writer): the unit it was
     judged from."""
     if outcome.status != "ok":
         return outcome
-    how = units.reporting(c.type, c.resolved_options())
-    return units.attach(outcome, how["block"], labels=how["labels"], options=how["options"])
+    how = units_detail.reporting(c.type, c.resolved_options())
+    return units_detail.attach(outcome, how["block"], labels=how["labels"], options=how["options"])
 
 
 async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:

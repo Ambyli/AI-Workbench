@@ -35,11 +35,6 @@ other:
                             heading, then that type's prompt unchanged, and
                             ``REFERENCE_SYSTEM_SENTENCE`` in the system prompt
                             (ZT-603 phase 7b).
-    strip_markers()       — a fast prompt's caller text minus the entry's
-                            ``fast.strip_markers`` (template markers that
-                            would turn reasoning back on); defined in
-                            ``utils`` (``llm.answers.readout_scheme`` reads
-                            the labels as shown), re-exported here.
     ReferenceExample      — one example as the prompt needs it: a plain
                             dataclass, so ``llm`` never imports ``references``;
                             its ``caption()`` speaks its answer type
@@ -170,7 +165,7 @@ the verify's shared sentences and scale ``VERIFY_SYSTEM_ROLE`` /
 ``VERIFY_PARTIAL_*``, the box loop's fast mode ``FAST_MARKS_PROMPT`` /
 ``FAST_VERIFY_*``) and the fast readout's (``FAST_*``), so
 prompt wording can be tuned without touching the assembly logic here;
-``style``'s values are ``config.PROMPT_STYLES`` (an adaptive criterion's
+``style``'s values are ``vocabulary.modality.PROMPT_STYLES`` (an adaptive criterion's
 readout is the fast prompt, its escalation the reasoned one). This module
 imports those names, so ``from llm.prompts import BOX_CANDIDATE_HEADING``
 still works.
@@ -203,13 +198,10 @@ from config import (
     BOX_REFERENCE_GUARD,
     BOX_SYSTEM_SENTENCE,
     CANDIDATE_HEADING,
-    DEFAULT_MODE,
     DOCUMENT_TEXT_HEADING,
     FAST_CODES_SYSTEM_LINE,
-    FAST_DIGITS,
     FAST_MARKS_PROMPT,
     FAST_MARKS_REFERENCE_GUARD,
-    FAST_SCORE_OFFSET,
     FAST_VERIFY_ANSWER,
     FAST_VERIFY_PARTIAL_QUESTION,
     FAST_VERIFY_PARTIAL_QUESTION_GUIDED,
@@ -235,7 +227,6 @@ from config import (
     MARKS_REFERENCE_GUARD,
     MARKS_SYSTEM_PROMPT,
     MARKS_SYSTEM_ROLE,
-    PROMPT_STYLES,
     REFERENCE_BOX_TEXT_MAX_CHARS,
     REFERENCE_CAPTION_CENSORED,
     REFERENCE_CAPTION_WHERE,
@@ -273,12 +264,11 @@ from config import (
 )
 from llm import answers as llm_answers
 from llm.models import ModelSpec, get_registry
-from logger import logger
-# Defined in utils (llm.answers.readout_scheme reads the labels as the fast
-# prompt shows them, and llm.answers cannot import this module); re-exported
-# here as llm.prompts.strip_markers.
-import units
-from utils import strip_markers
+from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET
+from service.log import logger
+from units import answering, rounding
+from utils import text as utils_text
+from vocabulary.modality import DEFAULT_MODE, PROMPT_STYLES
 
 # The answer the scoring call is asked for, verbatim in the prompt. NOT
 # wording, and deliberately not in config.py with the prompt text: it is the
@@ -317,7 +307,7 @@ MARKS_SCAFFOLD: dict = {"reason": "...", "marks": [0]}
 # The box loop's fast verify asks "is it cut off?" as its own readout (options.boxes.mode
 # "fast" with verify_partial; build_verify_prompt(style="fast", question="partial")): a yes /
 # no LABEL readout in every respect but its prompt — the default yesno answer, resolved once
-# here. Its letters are llm.answers.readout_scheme's and its "yes" is units.judge_label's
+# here. Its letters are llm.answers.readout_scheme's and its "yes" is units.judging.judge_label's
 # (llm.boxes reads both); nothing writes them out again.
 _PARTIAL_ANSWER: dict = llm_answers.resolve({"type": "label", "kind": "yesno"}, criterion_type="llm")
 
@@ -344,7 +334,7 @@ class ReferenceExample:
                     ``pass.min``.
         score:      Its expected 1-10 score, as stored (an integer, or a decimal a guided
                     ``combine: mean`` or a text rating stored); the rating caption prints
-                    ``units.score_text``, so an integer prints as it always did. None for a
+                    ``units.rounding.score_text``, so an integer prints as it always did. None for a
                     typed answer without one.
         reason:     The expected answer's reason ("" when none was given — a readout's
                     service sentence is never one: ``expected.reason`` is null for it).
@@ -380,7 +370,7 @@ class ReferenceExample:
         answer = self.answer or {"type": "rating"}
         type_ = answer.get("type", "rating")
         if type_ == "hits":
-            count = units.count_text(answer["count"])
+            count = rounding.count_text(answer["count"])
             if answer.get("censored"):
                 count = REFERENCE_CAPTION_CENSORED.format(count=count)
             text = REFERENCE_CAPTIONS["hits"]["judged" if self.verdict else "unjudged"].format(
@@ -392,7 +382,7 @@ class ReferenceExample:
         elif type_ == "value":
             if answer.get("found"):
                 text = REFERENCE_CAPTIONS["value"]["found"].format(
-                    criterion=self.criterion, value=units.value_text(answer["value"]), why=why,
+                    criterion=self.criterion, value=rounding.value_text(answer["value"]), why=why,
                     where=where)
             else:
                 text = REFERENCE_CAPTIONS["value"]["not_found"].format(
@@ -401,8 +391,8 @@ class ReferenceExample:
             score = exactness.exact(self.score) - FAST_SCORE_OFFSET if fast else self.score
             ratings = REFERENCE_CAPTIONS["rating"]
             text = (ratings.get(self.verdict) or ratings["PASS"]).format(
-                criterion=self.criterion, score=units.score_text(score), why=why, where=where)
-        return strip_markers(text, markers) if markers else text
+                criterion=self.criterion, score=rounding.score_text(score), why=why, where=where)
+        return utils_text.strip_markers(text, markers) if markers else text
 
 
 def _guided_parts(references: Optional[list["ReferenceExample"]], *, fast: bool = False,
@@ -458,7 +448,7 @@ class BoxExample:
                    caption is exactly the one without it.
         answer:    A TYPED example's answer as its caption says it — a label
                    yesno's "yes" in the request criterion's spelling, a found
-                   value as printed (``units.value_text``) — or None (a rating:
+                   value as printed (``units.rounding.value_text``) — or None (a rating:
                    its caption is by ``verdict``).
     """
 
@@ -511,7 +501,7 @@ def _example_parts(references: list[BoxExample], markers: Optional[tuple] = None
     for example in references:
         caption = example.caption()
         parts.append({"type": "text",
-                      "text": strip_markers(caption, markers) if markers else caption})
+                      "text": utils_text.strip_markers(caption, markers) if markers else caption})
         parts.append(
             {
                 "type": "image_url",
@@ -643,9 +633,9 @@ def build_llm_prompt(
     if style not in PROMPT_STYLES:
         raise ValueError(f"style must be 'reasoned' or 'fast', got {style!r}")
     fast = style == "fast"
-    label = llm_answers.is_label(answer)
-    hits = llm_answers.is_hits(answer)
-    value = llm_answers.is_value(answer)
+    label = answering.is_label(answer)
+    hits = answering.is_hits(answer)
+    value = answering.is_value(answer)
     if reverse and not (fast and label):
         raise ValueError("only a fast label answer's list is read reversed (debias)")
     if label and fast and not isinstance(scheme, llm_answers.ReadoutScheme):
@@ -655,8 +645,8 @@ def build_llm_prompt(
     if fast:
         if spec.fast is None:
             raise ValueError(f"model {spec.id!r} has no fast block in models.yaml")
-        name = strip_markers(name, spec.fast.strip_markers)
-        document_text = strip_markers(document_text, spec.fast.strip_markers)
+        name = utils_text.strip_markers(name, spec.fast.strip_markers)
+        document_text = utils_text.strip_markers(document_text, spec.fast.strip_markers)
     # A text-only model reads the text of an image page; the page itself is
     # not sent.
     text_only_page = bool(image_b64) and not spec.vision
@@ -913,7 +903,7 @@ def _label_prompt(
         f"{context_line}"
         f"{text_block}\n\n"
         f"CRITERION: {name}\n\n"
-        f"{LABEL_HEADINGS[llm_answers.kind_of(answer)]}\n"
+        f"{LABEL_HEADINGS[answering.kind_of(answer)]}\n"
         + "\n".join(lines)
         + f"\n\n{LABEL_INSTRUCTION}\n\n"
         + json.dumps(ANSWER_SCAFFOLD, indent=2)
@@ -1025,12 +1015,12 @@ def _fast_label_list(spec: ModelSpec, answer: dict, scheme: "llm_answers.Readout
         items = items[::-1]
     lines = []
     for symbol, item in zip(scheme.symbols, items):
-        label = strip_markers(item["label"], markers)
-        means = strip_markers(item["means"], markers) if item["means"] else None
+        label = utils_text.strip_markers(item["label"], markers)
+        means = utils_text.strip_markers(item["means"], markers) if item["means"] else None
         lines.append((FAST_LABEL_MEANS_LINE if means else FAST_LABEL_LINE).format(
             symbol=symbol, label=label, means=means))
     return (
-        f"{LABEL_HEADINGS[llm_answers.kind_of(answer)]}\n"
+        f"{LABEL_HEADINGS[answering.kind_of(answer)]}\n"
         + "\n".join(lines)
         + f"\n\n{FAST_LABEL_INSTRUCTION[scheme.kind]}"
     )
@@ -1273,8 +1263,8 @@ def build_bbox_prompt(
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
-        name = strip_markers(name, markers)
-        feedback = [strip_markers(line, markers) for line in feedback or []]
+        name = utils_text.strip_markers(name, markers)
+        feedback = [utils_text.strip_markers(line, markers) for line in feedback or []]
     span = int(grid)
     # How the prompt names the image it asks about. Unguided these are the
     # exact strings it always had; with examples the candidate is one image
@@ -1414,7 +1404,7 @@ def _fast_verify_prompt(crop_b64: str, name: str, spec: ModelSpec, question: str
     scale, the partial one ``VERIFY_GUIDED_CROP_NOTE`` + ``FAST_VERIFY_PARTIAL_QUESTION_GUIDED``
     and its list."""
     markers = spec.fast.strip_markers
-    name = strip_markers(name, markers)
+    name = utils_text.strip_markers(name, markers)
     if question == "visible":
         opening = (_guided_verify_opening(name) if references
                    else VERIFY_QUESTION.format(name=name) + VERIFY_CROP_NOTE)
@@ -1642,8 +1632,8 @@ def build_marks_prompt(
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
-        name = strip_markers(name, markers)
-        feedback = [strip_markers(line, markers) for line in feedback or []]
+        name = utils_text.strip_markers(name, markers)
+        feedback = [utils_text.strip_markers(line, markers) for line in feedback or []]
     if references:
         attached, crop_is, this_image = (
             "the zoomed CANDIDATE image", "The CANDIDATE image is", "the CANDIDATE image",

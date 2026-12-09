@@ -7,9 +7,9 @@ read off the page, and whether it was found) build one, a point when nothing was
 
 Read by the evaluators (``analysis.cv_eval``, ``detector_eval``, ``text_eval``, ``references``;
 ``llm_eval``'s units are built in ``llm.confidence`` / ``llm.answers``), the aggregator,
-``analysis.outcome`` / ``result_specs``, ``llm.answers`` and ``llm.confidence`` — and by the rest
-of ``units``. Imports the standard library, ``config``,
-``utils`` and ``units.distribution`` only.
+``results.evaluation`` / ``specification``, ``llm.answers`` and ``llm.confidence`` — and by the
+rest of ``units``. Imports the standard library, ``common.exactness``, ``vocabulary.taxonomy`` and
+``units.distribution`` only.
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from typing import Any, Mapping, Optional
 
 from common import exactness
 
-from config import LABEL_KINDS, VALUE_FORMATS
 from units.distribution import Dist, from_probs, point_dist
+from vocabulary.taxonomy import LABEL_KINDS, VALUE_FORMATS
 
 
 @dataclass(frozen=True)
@@ -97,8 +97,9 @@ def label_unit(index: int, probs: Any, *, kind: str, passed: Optional[bool] = No
 def value_unit(value: Any, *, found: bool, format: str) -> Unit:
     """A value unit: the value read, as stored (a ``format`` text string, a JSON number — an int
     or a float in plain notation —, an ISO date string), None when it was not found, and whether
-    it was found — the one input its verdict reads (``units.judge_value``). No distribution: the
-    unit's own data is the answer (``detail.answer`` keeps how it was read)."""
+    it was found — the one input its verdict reads (``units.judging.judge_value``). No
+    distribution: the unit's own data is the answer (``detail.answer`` keeps how it was
+    read)."""
     if format not in VALUE_FORMATS:
         raise ValueError(f"value_unit: unknown format {format!r}")
     if bool(found) == (value is None):

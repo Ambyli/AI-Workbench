@@ -98,18 +98,19 @@ from common.jobs.router import build_progress_router, build_router
 from api import artifacts as artifacts_api
 from api import assess, introspection, references as references_api
 from api import usage as usage_api
-from config import JOB_WAIT_MAX_S, LOG_LEVEL
+from config import JOB_WAIT_MAX_S
 from db import database
 from jobs.queue import QueueFullError, delete_job_side_data, jobs_registry, queue, sweeper
 from llm import client as llm_client
 from llm import models as llm_models
 from llm import usage as llm_usage
-from logger import logger
 from metrics import jobs_open, jobs_rejected
 from middleware import CorrelationIDMiddleware, RequestIDFilter
 from references.store import reconcile as reconcile_references
 from references.store import reference_registry
 from references.store import refresh_gauges as refresh_reference_gauges
+from service.log import logger
+from service.settings import LOG_LEVEL
 
 # ---------------------------------------------------------------------------
 # Logging setup

@@ -66,7 +66,6 @@ from config import (
     BLOCKED_NETWORKS,
     FETCH_TIMEOUT,
     FETCH_USER_AGENT,
-    HTTP_CONNECT_TIMEOUT,
     MAX_ITEMS,
     MIN_IMAGE_HEIGHT,
     MIN_IMAGE_WIDTH,
@@ -76,7 +75,8 @@ from config import (
     SVG_FETCH_TIMEOUT_S,
     SVG_WARNING_URL_MAX_CHARS,
 )
-from logger import logger
+from service.log import logger
+from service.settings import HTTP_CONNECT_TIMEOUT
 
 # ACCEPTED_CONTENT_TYPES lives in config.py (§ Document analysis constants)
 # with the rest of the tunables; the SSRF blocklist itself (BLOCKED_NETWORKS)

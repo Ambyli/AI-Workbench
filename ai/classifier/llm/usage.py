@@ -86,9 +86,9 @@ from common.chat import completion
 
 from config import LLM_CALL_ERROR_MAX_CHARS
 from db import Database, create_schema, database
-from logger import logger
 from metrics import llm_usage_write_errors
 from middleware import request_id_var
+from service.log import logger
 
 # ---------------------------------------------------------------------------
 # Call context

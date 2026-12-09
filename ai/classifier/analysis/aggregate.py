@@ -14,13 +14,12 @@ so).
 **Each level applies its rule to its members' units, and judges once**
 (ZT-603 phase 3b). Every member hands up the exact unit it was
 judged from (``Outcome.unit`` — ``units``). A level applies its answer type's
-rule (``units.combine`` — each type's formula, nothing added) and judges the result once, with the type's rule against the
-criterion's pass block — never a mean of verdicts, never a rounded
-score. Its ``detail.unit`` is the rule's result (a point; a label level also
-the distribution its rule read); every member's unit goes up unchanged in
-``detail.aggregate.units``, nested level by level (``units.handed_up``), so
-the result carries what a corrected formula would need. The rules, per
-answer type (``config.ANSWER_RULES``; another is refused at submit):
+rule (``units.combining.combine`` — each type's formula, nothing added) and judges the result once,
+with the type's rule against the criterion's pass block — never a mean of verdicts, never a rounded
+score. Its ``detail.unit`` is the rule's result (a point; a label level also the distribution its
+rule read); every member's unit goes up unchanged in ``detail.aggregate.units``, nested level by
+level (``units.detail.handed_up``), so the result carries what a corrected formula would need. The
+rules, per answer type (``vocabulary.ruleset.ANSWER_RULES``; another is refused at submit):
 
     any          the highest member (the first on a tie): PASS if any member
                  passes — its outcome kept whole. rating: the max score; hits:
@@ -44,12 +43,12 @@ The branch is by answer type (``CriterionInput.answer_type``):
                     ``value`` the mean of the members' values, its confidence
                     the members' mean
     _hits_level     text hits — any / worst keep the chosen
-                    member whole (``units.pick_hits``: the count, then the best
+                    member whole (``units.combining.pick_hits``: the count, then the best
                     ratio); mean / sum build ONE full match record (counts
                     combined, the best ratio the max, snippets tagged ``from``),
-                    judged by the text rubric (``units.judge_hits_text`` — a
+                    judged by the text rubric (``units.judging.judge_hits_text`` — a
                     near miss of 4-6 is MARGINAL), its confidence the members'
-                    lowest, worded by ``text_eval.hits_reason``
+                    lowest, worded by ``units.rubric.hits_reason``
     _answer_level   an llm hits, label or value answer (``detail.answer``) — any /
                     worst keep the chosen member whole, its own confidence (a
                     value: the first member that found it / that did not — its
@@ -85,7 +84,7 @@ The rules around the rules:
   * **Geometry is always the union.** Every member's regions are kept (each
     already carries its own ``page = item``), whatever the rule picked.
   * **Rebuilt keys are rebuilt, whatever the rule.** A ``detail`` key
-    declared with ``rebuild=`` (``result_specs.FieldSpec`` — every type's
+    declared with ``rebuild=`` (``results.specification.FieldSpec`` — every type's
     ``unit``, an adaptive llm criterion's ``escalations`` tally and an llm
     hits / label ``answer``) is rebuilt from every counted member by
     ``result_specs.aggregated_detail`` at both levels — from the level's
@@ -124,25 +123,30 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Any, Optional
 
-from analysis.outcome import Outcome
-from analysis.result_specs import RebuildContext, aggregated_detail, member_value, with_metric
-from analysis import text_eval
+from analysis.result_specs import aggregated_detail, member_value
+from analysis import text_eval  # noqa: F401 -- keeps its registrations' order
 from api.schemas import CriterionInput
 from config import (
     AGGREGATE_ERRORED_TAIL,
     AGGREGATE_MEAN_REASON,
     AGGREGATE_NONE_REASON,
     AGGREGATE_PICK_REASON,
-    DETAIL_FLOAT_DECIMALS,
     HITS_AGGREGATE_REASON,
-    HITS_CENSORED_MARK,
     HITS_COMBINED_REASON,
     LABEL_AGGREGATE_MEAN_REASON,
-    SCORE_HI,
-    SCORE_LO,
     TEXT_AGGREGATE_MAX_SNIPPETS,
 )
-import units
+from results.evaluation import Outcome
+from results.specification import RebuildContext, with_metric
+from scoring import banding
+from scoring.settings import SCORE_HI, SCORE_LO
+from units import combining as units_combining
+from units import detail as units_detail
+from units import judging as units_judging
+from units import rounding, rubric
+from units.settings import DETAIL_FLOAT_DECIMALS
+from units.unit import Unit
+from units.wording import HITS_CENSORED_MARK
 
 
 @dataclass
@@ -154,10 +158,6 @@ class Member:
     label: str
     item: Optional[int]
     outcome: Outcome
-
-
-def _rule(rule: str) -> str:
-    return "worst" if rule == "all" else rule
 
 
 def _merged_localization(members: list[Member]) -> Optional[dict]:
@@ -214,7 +214,7 @@ class _Level:
     localization: Optional[dict]
     complete: bool
     context: RebuildContext
-    how: dict                 # units.reporting: block, labels, options, pass_indexes
+    how: dict                 # units.detail.reporting: block, labels, options, pass_indexes
 
     @property
     def members(self) -> list[tuple[str, Any]]:
@@ -261,18 +261,20 @@ def aggregate_level(
 
     tail = AGGREGATE_ERRORED_TAIL.format(n=len(errored), noun=noun) if errored else ""
     level = "pages" if noun == "item" else "documents"
-    which = _rule(rule)
+    which = units_combining._rule(rule)
     resolved = c.resolved_options()
-    how = units.reporting(c.type, resolved)
+    how = units_detail.reporting(c.type, resolved)
     # Whether the answer has a verdict (a choice / levels without pass.labels has none) —
     # never the criterion's `score`, which only leaves the overall. Every ok member carries its
     # unit (the scheduler's guard).
     judged = how["block"] is not None
     member_units = [m.outcome.unit for m in ok]
-    result = units.combine(member_units, which, judged=judged, pass_indexes=how["pass_indexes"])
+    result = units_combining.combine(
+        member_units, which, judged=judged, pass_indexes=how["pass_indexes"],
+    )
     chosen: Optional[int] = None
     if which in ("any", "worst"):
-        chosen = units.pick(member_units, which, judged=judged)
+        chosen = units_combining.pick(member_units, which, judged=judged)
     lv = _Level(
         c=c, rule=rule, which=which, ok=ok, noun=noun, tail=tail, level=level,
         method=ok[0].outcome.method, regions=regions, localization=localization,
@@ -287,7 +289,7 @@ def aggregate_level(
     return _rating_level(lv, result, chosen)
 
 
-def _kept(lv: _Level, chosen: int, result: units.Unit) -> Outcome:
+def _kept(lv: _Level, chosen: int, result: Unit) -> Outcome:
     """An any / worst level: the chosen member's outcome whole — its score, verdict and
     confidence, its detail whole too but for the rebuilt keys (``unit`` the level's) and the
     aggregate block — with the level's geometry and result unit (the kept member's, tagged with
@@ -306,18 +308,18 @@ def _kept(lv: _Level, chosen: int, result: units.Unit) -> Outcome:
     )
 
 
-def _rating_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
+def _rating_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
     """A rating (llm rating, text rating, cv, detector) — always judged: any / worst keep the member
     with the max / min exact point (the first on a tie); mean is judged once from the exact,
     unrounded mean against the criterion's rating pass block — ``score`` stored on its
-    verdict's side of each line (``units.as_number``), ``confidence`` the members' mean,
+    verdict's side of each line (``units.rounding.as_number``), ``confidence`` the members' mean,
     ``value`` the mean of the members' values."""
     if lv.which in ("any", "worst"):
         return _kept(lv, chosen, result)
     if lv.which != "mean":
         raise ValueError(f"a rating aggregates by any, worst / all or mean, not {lv.rule!r}")
     block = lv.how["block"]
-    lines = units.rating_lines(block)
+    lines = banding.rating_lines(block)
     confidences = [m.outcome.confidence for m in lv.ok if m.outcome.confidence is not None]
     # `value` is the mean of the members' headline numbers — their
     # measurement (cv), best box (detector) or score (llm, text rating).
@@ -326,11 +328,12 @@ def _rating_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
     return Outcome(
         status="ok",
         method=lv.method,
-        score=units.as_number(result.point, lines),
-        verdict=units.judge_rating(result.point, block),
+        score=rounding.as_number(result.point, lines),
+        verdict=units_judging.judge_rating(result.point, block),
         confidence=round(sum(confidences) / len(confidences)) if confidences else None,
         reason=AGGREGATE_MEAN_REASON.format(n=len(lv.ok), noun=lv.noun,
-                                            mean=units.score_text(result.point, lines), tail=lv.tail),
+                                            mean=rounding.score_text(result.point, lines),
+                                            tail=lv.tail),
         detail=lv.detail(value=(round(sum(values) / len(values), DETAIL_FLOAT_DECIMALS)
                                 if values else None)),
         regions=lv.regions,
@@ -340,21 +343,22 @@ def _rating_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
     )
 
 
-def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
-    """A text hits criterion — always judged. any / worst: the member ``units.pick_hits`` keeps
-    (the first max / min by count, then best ratio — the monotone rubric makes its score the max
-    / min score), whole. mean / sum: ONE full match record — ``count`` the level's count (the
-    members' added, or their mean; stored on its side of ``pass.min``), ``best_ratio`` the max,
-    ``searched_chars`` the sum, the first ``TEXT_AGGREGATE_MAX_SNIPPETS`` snippets tagged
-    ``from``, ``text_source`` single / ``mixed`` / ``none`` — judged by ``units.judge_hits_text``
-    (a near miss of 4-6 is MARGINAL), its confidence the members' lowest."""
+def _hits_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
+    """A text hits criterion — always judged. any / worst: the member
+    ``units.combining.pick_hits`` keeps (the first max / min by count, then best ratio — the
+    monotone rubric makes its score the max / min score), whole. mean / sum: ONE full match
+    record — ``count`` the level's count (the members' added, or their mean; stored on its side
+    of ``pass.min``), ``best_ratio`` the max, ``searched_chars`` the sum, the first
+    ``TEXT_AGGREGATE_MAX_SNIPPETS`` snippets tagged ``from``, ``text_source`` single / ``mixed``
+    / ``none`` — judged by ``units.judging.judge_hits_text`` (a near miss of 4-6 is MARGINAL),
+    its confidence the members' lowest."""
     if lv.which in ("any", "worst"):
         return _kept(lv, chosen, result)
     opts = lv.how["options"]
     block = lv.how["block"]
-    need = text_eval.hits_need(opts)
+    need = rubric.hits_need(opts)
     lines = [block["min"]]
-    count = units.as_number(result.point, lines)
+    count = rounding.as_number(result.point, lines)
     best = float(result.best_ratio) if result.best_ratio is not None else 0.0
     details = [m.outcome.detail or {} for m in lv.ok]
     searched = sum(int(d.get("searched_chars") or 0) for d in details)
@@ -375,16 +379,16 @@ def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcom
         "snippets": snippets,
         "searched_chars": searched,
         "case_sensitive": opts["case_sensitive"],
-        "pass_min": text_eval.pass_min(opts),
+        "pass_min": rubric.pass_min(opts),
         "fuzzy_threshold": opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
         "text_source": sources[0] if len(sources) == 1 else ("mixed" if sources else "none"),
     }
     reason = HITS_COMBINED_REASON.format(
         rule=lv.rule, n=len(lv.ok), noun=lv.noun, tail=lv.tail,
-        reason=text_eval.hits_reason(result.point, best, opts, searched),
+        reason=rubric.hits_reason(result.point, best, opts, searched),
     )
     # The text hits rubric on the level's count and best ratio — the evaluator's own.
-    score, verdict = units.judge_hits_text(result.point, result.best_ratio, opts)
+    score, verdict = units_judging.judge_hits_text(result.point, result.best_ratio, opts)
     confidences = [m.outcome.confidence for m in lv.ok if m.outcome.confidence is not None]
     confidence = min(confidences) if confidences else None
     return Outcome(
@@ -402,18 +406,19 @@ def _hits_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcom
     )
 
 
-def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outcome:
+def _answer_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
     """An llm hits, label or value answer (``detail.answer``) — its own branch. any / worst: the
-    member the rule keeps (``units.pick``: a hits count's max / min; a judged label's first
-    passing / failing member — by the members' VERDICTS; a levels without a verdict, its
-    highest / lowest level; a value's first member that found it / that did not), whole — its
-    own confidence too (a value takes no other rule). mean / sum (mean for a label):
-    judged once from the level's point — ``score`` 10 / 1, the stable keys with ``value`` that
-    score; a label without a verdict (a choice / levels without ``pass.labels``), the FIRST
-    member's whole detail (``from`` names it), score and verdict null. ``detail.answer`` is
-    rebuilt (``llm_eval.combine_answers``). The confidence is the formula's: a hits mean / sum
-    the members' lowest (a text hits sum's rule), a label mean the mixture's
-    (``units.label_confidence``, phase 3 — without a verdict, P(its label))."""
+    member the rule keeps (``units.combining.pick``: a hits count's max / min; a judged
+    label's first passing / failing member — by the members' VERDICTS; a levels without a
+    verdict, its highest / lowest level; a value's first member that found it / that did not),
+    whole — its own confidence too (a value takes no other rule). mean / sum (mean for a
+    label): judged once from the level's point — ``score`` 10 / 1, the stable keys with
+    ``value`` that score; a label without a verdict (a choice / levels without
+    ``pass.labels``), the FIRST member's whole detail (``from`` names it), score and verdict
+    null. ``detail.answer`` is rebuilt (``llm_eval.combine_answers``). The confidence is the
+    formula's: a hits mean / sum the members' lowest (a text hits sum's rule), a label mean
+    the mixture's (``units.judging.label_confidence``, phase 3 — without a verdict, P(its
+    label))."""
     block = lv.how["block"]
     if lv.which in ("any", "worst"):
         return _kept(lv, chosen, result)
@@ -429,7 +434,7 @@ def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
     else:
         reason = HITS_AGGREGATE_REASON.format(
             rule=lv.rule, n=len(lv.ok), noun=lv.noun, tail=lv.tail,
-            count=units.count_text(result.point, [block["min"]]),
+            count=rounding.count_text(result.point, [block["min"]]),
             mark=HITS_CENSORED_MARK if result.censored else "",
             min=block["min"],
         )
@@ -440,7 +445,7 @@ def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
         rep = lv.ok[0].outcome
         return replace(
             rep,
-            score=None, verdict=None, confidence=units.label_confidence(result),
+            score=None, verdict=None, confidence=units_judging.label_confidence(result),
             reason=reason,
             detail=lv.detail(chosen=(lv.ok[0].label, rep.detail)),
             regions=lv.regions,
@@ -449,10 +454,10 @@ def _answer_level(lv: _Level, result: units.Unit, chosen: Optional[int]) -> Outc
             complete=lv.complete,
             unit=result,
         )
-    verdict = units.verdict_of(result, block)
+    verdict = units_judging.verdict_of(result, block)
     score = SCORE_HI if verdict == "PASS" else SCORE_LO
     if result.type == "label":
-        confidence = units.label_confidence(result)
+        confidence = units_judging.label_confidence(result)
     else:
         confidences = [m.outcome.confidence for m in lv.ok if m.outcome.confidence is not None]
         confidence = min(confidences) if confidences else None

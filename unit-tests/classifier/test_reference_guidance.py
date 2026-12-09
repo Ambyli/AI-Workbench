@@ -87,10 +87,8 @@ import pytest
 
 import analysis
 import config
-import units
 from analysis import llm_eval
 from analysis.aggregate import Member, aggregate_level
-from analysis.outcome import Outcome
 from analysis.references import JobReferences, box_selection, plan_calls, rejudged
 from api import criterion_options
 from api.schemas import AssessRequest, CriterionInput
@@ -112,9 +110,13 @@ from references.model import Reference, composite_name, fit
 from references.render import catalogue_text
 from references.resolve import ReferenceResolutionError, resolve_references
 from references.store import reference_files
+from results.evaluation import Outcome
+from scoring import headline as scoring_headline
 from test_fast_mode import readout_response
 from test_hits_answers import _stream
 from test_value_answers import _written_reply
+from units import detail as units_detail
+from units import settings as units_settings
 
 SOLO = "qwen3.8-solo"
 MUSE = "muse-glimmer"
@@ -824,7 +826,7 @@ def _stated(answer: dict, raw: dict, judged: bool) -> dict:
     from the model's JSON ``raw`` (its validator, then ``_stated``)."""
     parsed = llm_eval._answer_validator("q", answer, judged)(raw)
     detail, unit = llm_eval._stated(parsed, answer, judged)
-    return {**llm_eval._answer(parsed), "detail": detail, "unit": unit}
+    return {**scoring_headline._answer(parsed), "detail": detail, "unit": unit}
 
 
 def _level(c: CriterionInput, rule: str, members: list[dict]) -> Outcome:
@@ -832,7 +834,7 @@ def _level(c: CriterionInput, rule: str, members: list[dict]) -> Outcome:
     outcomes = [Outcome(method="llm", score=m["score"], verdict=m["verdict"],
                         confidence=m["confidence"], reason=m["reason"],
                         detail={"answer": m["detail"],
-                                "unit": units.report_for(m["unit"], "llm", opts)},
+                                "unit": units_detail.report_for(m["unit"], "llm", opts)},
                         unit=m["unit"]) for m in members]
     return aggregate_level(c, rule, [Member(f"item {i}", i, o) for i, o in enumerate(outcomes)],
                            "item")
@@ -898,7 +900,7 @@ def test_a_verdictless_choice_mean_pools_its_reasoned_calls_by_support():
     assert combined["detail"]["label"] == "permit" and combined["detail"]["confidence"] == 47
     assert combined["reason"] == "permit 0" and combined["signal"] == 47
     assert combined["unit"].rule is None and combined["unit"].point == 1
-    assert units.report_for(combined["unit"], "llm", {"answer": answer})["distribution"] == {
+    assert units_detail.report_for(combined["unit"], "llm", {"answer": answer})["distribution"] == {
         "utility bill": 0.0, "permit": 1.0, "other": 0.0}
     assert _level(unjudged, "mean", members).confidence == 67       # the level's mixture: not this
 
@@ -1949,10 +1951,10 @@ def test_a_guided_hits_mean_of_readouts_pools_them_as_one_readout(e2e, monkeypat
     assert sorted(row["confidence"] for row in rows) == [100, 100]
     item = config.FAST_HITS_REASON_ITEM
     top = config.FAST_LABEL_REASON_SEP.join(
-        item.format(count=n, mark="", p=p, decimals=config.DETAIL_FLOAT_DECIMALS)
+        item.format(count=n, mark="", p=p, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
         for n, p in (("0", 0.475), ("5", 0.475), ("1", 0.025)))
     assert entry["reason"] == config.FAST_HITS_REASON.format(
-        top=top, min=2, p=0.5, decimals=config.DETAIL_FLOAT_DECIMALS)
+        top=top, min=2, p=0.5, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
 
     c = _c(model=SOLO, mode="adaptive", answer=HITS, reference={"combine": "mean"})
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
@@ -1987,7 +1989,7 @@ def test_a_guided_label_mean_of_readouts_reasons_over_the_pool(e2e, monkeypatch)
     labels = sorted(mixed, key=lambda label: -mixed[label])
     top = config.FAST_LABEL_REASON_SEP.join(
         config.FAST_LABEL_REASON_LABEL.format(label=label, p=mixed[label],
-                                              decimals=config.DETAIL_FLOAT_DECIMALS)
+                                              decimals=units_settings.DETAIL_FLOAT_DECIMALS)
         for label in labels[:config.FAST_LABEL_REASON_TOP_N])
     assert entry["reason"] == config.FAST_LABEL_REASON_UNJUDGED.format(top=top)
     assert entry["reason"] not in [row["reason"] for row in entry["detail"]["reference"]["calls"]]

@@ -297,8 +297,8 @@ def test_the_scheduler_attributes_criterion_item_and_the_selection_call(store, m
     from types import SimpleNamespace
 
     from analysis import scheduler
-    from analysis.outcome import Outcome
     from api.schemas import CriterionInput
+    from results.evaluation import Outcome
 
     async def send(prompt):
         return _response(usage={"prompt_tokens": 10, "completion_tokens": 1})
@@ -307,10 +307,10 @@ def test_the_scheduler_attributes_criterion_item_and_the_selection_call(store, m
 
     async def fake_llm(c, ctx):
         await llm_client.call_model({}, label=f"score/{c.name}")
-        import units
+        from units import unit as units_unit
 
         return Outcome(status="ok", method="llm", score=9, verdict="PASS",
-                       confidence=80, reason="ok", unit=units.rating_unit(9))
+                       confidence=80, reason="ok", unit=units_unit.rating_unit(9))
 
     monkeypatch.setitem(scheduler.EVALUATORS, "llm", fake_llm)
 

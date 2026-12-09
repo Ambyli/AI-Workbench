@@ -48,7 +48,7 @@ from llm import models as llm_models
 from llm import usage as llm_usage
 from llm.models import parse_registry
 from llm.validate import answer_validator, clamp_answer
-from config import DEFAULT_RATING_PASS
+from scoring.settings import DEFAULT_RATING_PASS
 
 # ---------------------------------------------------------------------------
 # Probe-shaped responses

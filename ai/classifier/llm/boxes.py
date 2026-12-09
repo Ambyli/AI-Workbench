@@ -128,7 +128,7 @@ kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``llm.client``):
              (``question="partial"``; ``verify_partial_fast/``) after every
              verify that was READ — a yesno label readout in every respect
              but its prompt: ``llm.answers.readout_scheme``'s letters,
-             ``units.judge_label``'s yes.
+             ``units.judging.judge_label``'s yes.
 
 A fast readout is posted once and never fails the unit: a refused one
 (``ReadoutIncomplete`` / ``ReadoutCapped``), one read with no probability on
@@ -246,13 +246,10 @@ from config import (
     BOX_VERIFY_NO_CROP,
     BOX_VERIFY_REJECT,
     DEFAULT_BOX_MODE,
-    DETAIL_FLOAT_DECIMALS,
-    FAST_DIGITS,
     FAST_MARKS_CEILING,
     FAST_MARKS_EMPTY,
     FAST_MARKS_NONE,
     FAST_MARKS_NOT_NUMBERS,
-    FAST_SCORE_OFFSET,
     FAST_VERIFY_CALIBRATION,
     LLM_BBOX_CROP_PAD,
     LLM_BBOX_FAST_MARKS_MAX_TOKENS,
@@ -277,10 +274,7 @@ from config import (
     REFERENCE_BOX_REFINE,
     REFERENCE_BOX_VERIFY,
     REFERENCE_CALIBRATION_UNGUIDED,
-    SCORE_HI,
-    SCORE_LO,
     VERIFY_PARTIAL_REJECT,
-    YESNO_LABELS,
 )
 # Imported as modules, not by name, so a test can script the model by
 # replacing `llm.client.call_model_json` (or `call_readout` / `call_written`)
@@ -289,9 +283,12 @@ from llm import answers as llm_answers
 from llm import client, prompts
 from llm import confidence as llm_confidence
 from llm.models import ModelSpec
-from logger import logger
 from metrics import llm_bbox_attempts
-import units
+from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET, SCORE_HI, SCORE_LO
+from service.log import logger
+from units import judging as units_judging
+from units.settings import DETAIL_FLOAT_DECIMALS
+from vocabulary.taxonomy import YESNO_LABELS
 
 # The marks pass's window OCR, injected by the service (``analysis.context
 # .DocumentContext.window_lines``): a rect ``(left, top, right, bottom)`` in
@@ -376,7 +373,7 @@ class BoxAttempt:
         verify_partial: The verify's ``partial`` answer (the crop cut the
                        feature off) — only with ``verify_partial``, and
                        None when the verify did not say. Fast mode: the
-                       partial readout's yes (``units.judge_label``); None
+                       partial readout's yes (``units.judging.judge_label``); None
                        when it was refused, failed or never ran.
 
     Fast mode only (``box_mode="fast"``; None — absent from the record — on
@@ -600,7 +597,7 @@ def wants_boxes(hint: str, entry: Any, rating_pass: Mapping[str, Any]) -> bool:
         property of the whole page and boxing it would be a fabrication;
       * the scoring call's score reaches the criterion's PASS line —
         ``rating_pass["min"]``, its resolved rating pass block (the default
-        block, ``config.DEFAULT_RATING_PASS``, when none was sent — ``score:
+        block, ``scoring.settings.DEFAULT_RATING_PASS``, when none was sent — ``score:
         false`` changes nothing here). Below it the model has just said the feature is
         absent, and asking the same model where the thing it cannot see is
         produces a guess. It is the criterion's own line, not a service-wide
@@ -610,7 +607,7 @@ def wants_boxes(hint: str, entry: Any, rating_pass: Mapping[str, Any]) -> bool:
     Args:
         hint:        The criterion's ``options.hint``.
         entry:       Its scoring-call answer (``{"score", ...}``).
-        rating_pass: The criterion's resolved rating pass block (``units.rating_pass``).
+        rating_pass: The criterion's resolved rating pass block (``units.answering.rating_pass``).
     """
     if hint not in ("presence", "auto"):
         return False
@@ -1811,7 +1808,7 @@ async def _verify_partial_fast(
     crop (``build_verify_prompt(style="fast", question="partial")``, label
     ``verify_partial_fast/``) — a yes / no LABEL readout in every respect but its prompt:
     its symbols are ``llm.answers.readout_scheme(prompts._PARTIAL_ANSWER, model.fast)``'s and
-    its yes is ``units.judge_label(P(yes))`` (the rounded ``> LABEL_PASS_ABOVE`` rule), so
+    its yes is ``units.judging.judge_label(P(yes))`` (the rounded ``> LABEL_PASS_ABOVE`` rule), so
     nothing writes the letters or the rule out again; never calibrated (its prompt is not
     the answer prompt ``label.yesno`` is fitted on). Read: ``verify_partial`` and
     ``verify_partial_readout`` (keyed ``yes`` / ``no``). Refused, read with no probability
@@ -1854,7 +1851,9 @@ async def _verify_partial_fast(
         logger.info("locate_criterion: '%s' attempt %d — partial readout unreadable: %s",
                     name, number, empty)
         return
-    attempt.verify_partial = units.judge_label(readout.probs[scheme.symbols[0]])[1] == "PASS"
+    attempt.verify_partial = (
+        units_judging.judge_label(readout.probs[scheme.symbols[0]])[1] == "PASS"
+    )
 
 
 def _no_mass(readout: Any, label: str, model: ModelSpec) -> Optional[str]:

@@ -53,7 +53,6 @@ import pytest
 from pydantic import ValidationError
 
 import config
-import units
 from llm import answers as llm_answers
 from llm import client as llm_client
 from llm import models as llm_models
@@ -61,6 +60,11 @@ from llm import usage as llm_usage
 from llm.models import load_registry, parse_registry
 from llm.prompts import VALUE_SCAFFOLD, build_llm_prompt
 from llm.validate import value_validator
+from units import answering
+from units import detail as units_detail
+from units import settings as units_settings
+from units import unit as units_unit
+from vocabulary import ruleset, taxonomy
 
 
 # ---------------------------------------------------------------------------
@@ -299,9 +303,10 @@ def test_resolve_fills_the_format_and_it_is_part_of_the_identity():
     from api.schemas import CriterionInput
     again = CriterionInput.model_validate(text.model_dump())
     assert again.resolved_options() == text.resolved_options()
-    # Its default aggregate (config.VALUE_AGGREGATE) and its unit's pass block (none: found).
-    assert text.aggregate_rules() == config.VALUE_AGGREGATE == {"pages": "any", "documents": "any"}
-    assert units.pass_block("llm", text.resolved_options()) == {}
+    # Its default aggregate (vocabulary.ruleset.VALUE_AGGREGATE) and its unit's pass block
+    # (none: found).
+    assert text.aggregate_rules() == ruleset.VALUE_AGGREGATE == {"pages": "any", "documents": "any"}
+    assert answering.pass_block("llm", text.resolved_options()) == {}
 
 
 def test_hint_belongs_to_the_rating_alone():
@@ -553,15 +558,17 @@ def test_a_written_value_is_read_and_rated():
     rated = llm_answers.rate_written_value(read, _resolved(V_NUMBER))
     confidence = round(100 * p)
     assert (rated["score"], rated["verdict"], rated["confidence"], rated["signal"]) == (10, "PASS", confidence, confidence)
-    assert rated["reason"] == config.FAST_VALUE_REASON.format(written='"1,200"', p=p,
-                                                              decimals=config.DETAIL_FLOAT_DECIMALS)
+    assert rated["reason"] == config.FAST_VALUE_REASON.format(
+        written='"1,200"', p=p, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     assert rated["detail"] == {
         "type": "value", "format": "number", "value": 1200, "written": "1,200", "found": True,
         "confidence": confidence, "source": "readout",
-        "written_tokens": [{"token": t, "p": round(q, config.DETAIL_FLOAT_DECIMALS)} for t, q in tokens],
+        "written_tokens": [
+            {"token": t, "p": round(q, units_settings.DETAIL_FLOAT_DECIMALS)} for t, q in tokens],
         "stated_defaulted": None}
-    assert rated["unit"] == units.value_unit(1200, found=True, format="number")
-    assert units.report(rated["unit"], {}) == {"type": "value", "format": "number", "value": 1200, "found": True}
+    assert rated["unit"] == units_unit.value_unit(1200, found=True, format="number")
+    assert units_detail.report(rated["unit"], {}) == {
+        "type": "value", "format": "number", "value": 1200, "found": True}
 
 
 @pytest.mark.parametrize("fmt", ["text", "number", "date"])
@@ -585,13 +592,15 @@ def test_the_not_found_answer_is_an_empty_answer(fmt, text, tokens, p):
     assert read["p"] == pytest.approx(p)
     rated = llm_answers.rate_written_value(read, _resolved(answer))
     assert (rated["score"], rated["verdict"], rated["confidence"]) == (1, "FAIL", round(100 * p))
-    assert rated["reason"] == config.FAST_VALUE_REASON_NONE.format(p=p, decimals=config.DETAIL_FLOAT_DECIMALS)
+    assert rated["reason"] == config.FAST_VALUE_REASON_NONE.format(
+        p=p, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     assert rated["detail"] == {
         "type": "value", "format": fmt, "value": None, "written": text or "", "found": False,
         "confidence": round(100 * p), "source": "readout",
-        "written_tokens": [{"token": t, "p": round(q, config.DETAIL_FLOAT_DECIMALS)} for t, q in tokens],
+        "written_tokens": [
+            {"token": t, "p": round(q, units_settings.DETAIL_FLOAT_DECIMALS)} for t, q in tokens],
         "stated_defaulted": None}
-    assert rated["unit"] == units.value_unit(None, found=False, format=fmt)
+    assert rated["unit"] == units_unit.value_unit(None, found=False, format=fmt)
 
 
 def test_the_not_found_reason_names_no_sentinel():
@@ -823,8 +832,8 @@ def test_a_fast_value_end_to_end(registry, monkeypatch):
     p = 0.97 * 0.95 * 0.99 * 1.0
     assert (entry["status"], entry["score"], entry["verdict"]) == ("ok", 10, "PASS")
     assert entry["confidence"] == round(100 * p)
-    assert entry["reason"] == config.FAST_VALUE_REASON.format(written='"1,200"', p=p,
-                                                              decimals=config.DETAIL_FLOAT_DECIMALS)
+    assert entry["reason"] == config.FAST_VALUE_REASON.format(
+        written='"1,200"', p=p, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     answer = entry["detail"]["answer"]
     assert (answer["value"], answer["written"], answer["source"]) == (1200, "1,200", "readout")
     assert answer["written_tokens"] == [{"token": "1", "p": 0.97}, {"token": ",", "p": 0.95},
@@ -843,7 +852,8 @@ def test_a_fast_value_not_found(registry, monkeypatch):
     monkeypatch.setattr(llm_client, "_send", _Script(written={None: _written_reply([], end_p=0.9)}))
     entry = _entry(_analyze([_value(V_DATE, model="fq", mode="fast")]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 1, "FAIL", 90)
-    assert entry["reason"] == config.FAST_VALUE_REASON_NONE.format(p=0.9, decimals=config.DETAIL_FLOAT_DECIMALS)
+    assert entry["reason"] == config.FAST_VALUE_REASON_NONE.format(
+        p=0.9, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     answer = entry["detail"]["answer"]
     assert (answer["value"], answer["written"], answer["found"], answer["confidence"]) == (None, "", False, 90)
     assert answer["written_tokens"] == [{"token": END, "p": 0.9}]
@@ -1116,10 +1126,13 @@ def test_get_answer_types_serves_value():
     spec = payload["types"]["value"]
     assert spec["accepts"] == config.ANSWER_ACCEPTS["value"]
     assert spec["rules"] == ["any", "worst", "all"]
-    assert spec["defaults"] == {"format": "text"} and spec["aggregate"] == {"llm": config.VALUE_AGGREGATE}
+    assert (
+        spec["defaults"] == {"format": "text"}
+        and spec["aggregate"] == {"llm": ruleset.VALUE_AGGREGATE})
     assert spec["judging"] == config.ANSWER_JUDGING["value"]
     assert spec["readout"]["paths"] == config.ANSWER_READOUT_SUMMARY["value"]
-    assert spec["answer_schema"]["properties"]["format"]["anyOf"][0]["enum"] == list(config.VALUE_FORMATS)
+    assert spec["answer_schema"]["properties"]["format"]["anyOf"][0]["enum"] == list(
+        taxonomy.VALUE_FORMATS)
     assert spec["allows"]["hint"] == config.ANSWER_ALLOWS_NO_HINT
     assert spec["allows"]["boxes"].startswith("yes") and spec["allows"]["debias"].startswith("no")
     assert spec["allows"]["score_false"] == config.ANSWER_ALLOWS_SCORE_FALSE
@@ -1140,7 +1153,7 @@ def test_get_criterion_types_lists_value(checked_in):
     payload = json.loads(list_criterion_types().body.decode("utf-8"))
     assert payload["answer"]["types"]["llm"] == ["rating", "hits", "label", "value"]
     assert payload["answer"]["rules"]["value"] == ["any", "worst", "all"]
-    assert payload["aggregate"]["defaults"]["llm (value)"] == config.VALUE_AGGREGATE
+    assert payload["aggregate"]["defaults"]["llm (value)"] == ruleset.VALUE_AGGREGATE
     assert payload["types"]["llm"]["defaults"]["hint"] == "auto"
     hint = payload["types"]["llm"]["options_schema"]["properties"]["hint"]
     assert hint["default"] is None

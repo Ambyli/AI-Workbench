@@ -45,10 +45,10 @@ import pytest
 from common.vision import PageGeometry, Region
 
 from api.schemas import CriterionInput
-from config import DEFAULT_RATING_PASS
 from llm import boxes as llm_boxes
 from llm import client as llm_client
 from llm.prompts import BoxExample
+from scoring.settings import DEFAULT_RATING_PASS
 
 # A page that is NOT square, so an x/y axis mix-up in grid_to_pixels shows up
 # as a wrong number rather than the same number twice.

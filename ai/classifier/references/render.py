@@ -61,7 +61,7 @@ from config import (
     REFERENCE_JPEG_QUALITY,
 )
 from references.model import PAGE_FILE, WORKING_FILE, Reference
-import units
+from units import rounding
 
 
 def composite(working_bgr: Any, geometry: PageGeometry, regions: list[Region]) -> bytes:
@@ -218,7 +218,7 @@ def catalogue_line(criterion: dict[str, Any]) -> str:
     name, verdict = criterion["name"], criterion.get("verdict")
     type_ = answer.get("type", "rating")
     if type_ == "hits":
-        count = units.count_text(answer["count"])
+        count = rounding.count_text(answer["count"])
         if answer.get("censored"):
             count = REFERENCE_CAPTION_CENSORED.format(count=count)
         line = "hits" if verdict is not None else "hits_unjudged"
@@ -229,6 +229,8 @@ def catalogue_line(criterion: dict[str, Any]) -> str:
     if type_ == "value":
         if not answer.get("found"):
             return CATALOGUE_LINES["value_not_found"].format(name=name)
-        return CATALOGUE_LINES["value"].format(name=name, value=units.value_text(answer["value"]))
+        return CATALOGUE_LINES["value"].format(
+            name=name, value=rounding.value_text(answer["value"]),
+        )
     return CATALOGUE_LINES["rating"].format(name=name, verdict=verdict,
                                             score=criterion.get("score"))

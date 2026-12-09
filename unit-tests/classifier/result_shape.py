@@ -39,7 +39,7 @@ def whole_only_keys(spec) -> list:
     rules and whether the answer has a verdict -- never ``score``
     (``analysis.aggregate.aggregate_level``).
 
-    ``spec`` is a type's ``analysis.result_specs.ResultSpec``.
+    ``spec`` is a type's ``results.specification.ResultSpec``.
     """
     kept = spec.stable() | spec.rebuilt() | {"metric", "value", "aggregate"}
     return [key for key in spec.fields if key in spec.required() and key not in kept]

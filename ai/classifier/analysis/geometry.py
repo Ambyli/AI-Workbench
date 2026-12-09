@@ -22,7 +22,7 @@ from common.documents import Document, Page
 from common.vision import PageGeometry
 
 from config import MAX_WORKING_DIMENSION, PDF_RENDER_DPI
-from logger import logger
+from service.log import logger
 
 
 def working_image_of(page: Page) -> Optional[Any]:

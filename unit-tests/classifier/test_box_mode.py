@@ -111,7 +111,6 @@ from common import validation
 from common.vision import PageGeometry
 
 import config
-import units
 from api import criterion_options
 from api.criterion_options import box_loop_settings, identity
 from api.schemas import AssessRequest, CriterionInput
@@ -124,7 +123,11 @@ from llm import prompts as llm_prompts
 from llm import usage as llm_usage
 from llm.models import load_registry, parse_registry
 from llm.prompts import BoxExample, build_bbox_prompt, build_marks_prompt, build_verify_prompt
+from scoring import settings as scoring_settings
 from test_llm_box_marks import LINES
+from units import answering
+from units import judging as units_judging
+from vocabulary import modality, taxonomy
 
 
 def _sorted_hash(obj) -> str:
@@ -533,7 +536,7 @@ def test_the_fast_scale_is_the_anchors_on_digits(solo):
                                style="fast")["messages"][1]["content"][-1]["text"]
     assert text.startswith(config.VERIFY_QUESTION.format(name="the amount due")
                            + config.VERIFY_CROP_NOTE + "Score 0-9:\n")
-    lines = [f"  {score - config.FAST_SCORE_OFFSET} = {phrase}"
+    lines = [f"  {score - scoring_settings.FAST_SCORE_OFFSET} = {phrase}"
              for score, phrase in config.VERIFY_SCALE_ANCHORS]
     assert lines == ["  9 = clearly and unmistakably visible", "  6 = visible",
                      "  3 = something that might be it, but you are not sure",
@@ -551,9 +554,9 @@ def test_the_fast_scale_is_the_anchors_on_digits(solo):
 def test_the_partial_answer_is_the_default_yesno_label():
     assert llm_prompts._PARTIAL_ANSWER == llm_answers.resolve(
         {"type": "label", "kind": "yesno"}, criterion_type="llm")
-    assert llm_answers.kind_of(llm_prompts._PARTIAL_ANSWER) == "yesno"
+    assert answering.kind_of(llm_prompts._PARTIAL_ANSWER) == "yesno"
     assert [item["label"] for item in llm_answers.labels_of(llm_prompts._PARTIAL_ANSWER)] == list(
-        config.YESNO_LABELS)
+        taxonomy.YESNO_LABELS)
 
 
 def _partial_text(spec) -> str:
@@ -728,7 +731,7 @@ _STEP_KINDS = {
 
 def test_the_loop_labels_and_their_call_kinds():
     assert set(llm_boxes._LABELS) == set(config.BOX_MODES)
-    assert set(config.BOX_MODES) <= set(config.PROMPT_STYLES)   # the box mode is the prompt style
+    assert set(config.BOX_MODES) <= set(modality.PROMPT_STYLES)   # the box mode is the prompt style
     for mode, steps in llm_boxes._LABELS.items():
         assert set(steps) == set(_STEP_KINDS[mode])
         for step in steps:
@@ -1176,7 +1179,8 @@ def test_the_rule_and_the_acceptance_read_one_binding(unset_solo, monkeypatch, l
 def _option_readout(probs: dict[str, float]) -> OptionReadout:
     seen = {d: p for d, p in probs.items() if p > 0}
     return OptionReadout(
-        labels=config.FAST_DIGITS, probs={d: probs.get(d, 0.0) for d in config.FAST_DIGITS},
+        labels=scoring_settings.FAST_DIGITS,
+        probs={d: probs.get(d, 0.0) for d in scoring_settings.FAST_DIGITS},
         logprobs={d: math.log(p) for d, p in seen.items()}, coverage=1.0,
         first_token=max(seen, key=seen.get), n_unseen=0, p_min_listed=min(seen.values()),
         unseen_bound=0.0, listed=len(seen))
@@ -1185,17 +1189,19 @@ def _option_readout(probs: dict[str, float]) -> OptionReadout:
 def test_accepted_iff_the_score_reaches_the_line_on_random_readouts(monkeypatch):
     rng = random.Random(603)
     checked = 0
-    for line in range(config.SCORE_LO, config.SCORE_HI + 1):
+    for line in range(scoring_settings.SCORE_LO, scoring_settings.SCORE_HI + 1):
         monkeypatch.setattr(llm_boxes, "LLM_BBOX_VERIFY_PASS", line)
         for _ in range(300):
             weights = {d: (rng.random() ** 3 if rng.random() < 0.7 else 0.0)
-                       for d in config.FAST_DIGITS}
+                       for d in scoring_settings.FAST_DIGITS}
             if not any(weights.values()):
                 continue
             total = sum(weights.values())
             probs = {d: w / total for d, w in weights.items()}
-            high = sum(p for d, p in probs.items() if int(d) + config.FAST_SCORE_OFFSET >= line)
-            low = sum(p for d, p in probs.items() if int(d) + config.FAST_SCORE_OFFSET < line)
+            high = sum(
+                p for d, p in probs.items() if int(d) + scoring_settings.FAST_SCORE_OFFSET >= line)
+            low = sum(
+                p for d, p in probs.items() if int(d) + scoring_settings.FAST_SCORE_OFFSET < line)
             if abs(high - low) < 1e-9:
                 continue
             rated = llm_confidence.rate_readout(_option_readout(probs), llm_boxes._verify_fast_pass())
@@ -1251,7 +1257,7 @@ def test_a_coverage_refusal_quotes_the_token_in_its_summary_only(solo, monkeypat
     monkeypatch.setattr(llm_usage, "usage_store", _Rows())
     prompt = build_verify_prompt("ZmFrZQ==", NAME, model=solo, style="fast")
     with pytest.raises(llm_client.ReadoutIncomplete) as exc:
-        asyncio.run(llm_client.call_readout(prompt, labels=config.FAST_DIGITS,
+        asyncio.run(llm_client.call_readout(prompt, labels=scoring_settings.FAST_DIGITS,
                                             label=f"verify_fast/{NAME}#1", model=solo))
     assert exc.value.summary == (
         "readout incomplete: coverage 0.20 < 0.5 (models.yaml fast.min_coverage; the model "
@@ -1261,7 +1267,7 @@ def test_a_coverage_refusal_quotes_the_token_in_its_summary_only(solo, monkeypat
     # A refusal that quotes no model text has one summary.
     monkeypatch.setattr(llm_client, "_send", BoxModel(visible=[SPREAD]))
     with pytest.raises(llm_client.ReadoutCapped) as capped:
-        asyncio.run(llm_client.call_readout(prompt, labels=config.FAST_DIGITS,
+        asyncio.run(llm_client.call_readout(prompt, labels=scoring_settings.FAST_DIGITS,
                                             label=f"verify_fast/{NAME}#1", model=solo))
     assert capped.value.service_summary == capped.value.summary
 
@@ -1379,7 +1385,7 @@ def test_the_partial_yes_is_the_label_rule(solo, monkeypatch, p_yes, yes):
     loc, _ = _run(monkeypatch, BoxModel(asks=[{"bbox": GOOD_BOX}], visible=[CONFIDENT],
                                         partial=[top]), solo, verify_partial=True)
     assert loc.attempts[0].verify_partial is yes
-    assert yes == (units.judge_label(p_yes)[1] == "PASS")
+    assert yes == (units_judging.judge_label(p_yes)[1] == "PASS")
 
 
 # ── the cost bound, the refusals ────────────────────────────────────────────
@@ -1844,10 +1850,10 @@ def test_a_run_time_missing_fast_block_skips_the_loop(monkeypatch, located):
     """P6: a criterion validated against a registry that had the fast block (here: built
     without the model rules) on a model that has none at run time — the loop is skipped with
     a WARNING, never run reasoned, never a unit error; the scored outcome is unchanged."""
-    from analysis import llm_eval
+    from service.log import logger
 
     warnings: list[str] = []
-    monkeypatch.setattr(llm_eval.logger, "warning",
+    monkeypatch.setattr(logger, "warning",
                         lambda message, *args: warnings.append(message % args))
     model = BoxModel(asks=[{"bbox": GOOD_BOX}], verify_json=[{"score": 9, "reason": "ok"}])
     entry, rows = _pipeline(monkeypatch, _box_criterion({"mode": "fast"},

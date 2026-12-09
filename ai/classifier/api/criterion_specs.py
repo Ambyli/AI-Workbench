@@ -1,8 +1,8 @@
 """Every criterion type's result spec: ``specs()``, with the four declaring evaluators imported.
 
 A type's ``detail`` shape is declared with ``@result_spec(ResultSpec(...))`` beside its
-evaluator's ``evaluate`` and registered by type name in ``analysis.result_specs`` when that
-evaluator module is imported; ``analysis.result_specs.spec_for`` reads only what was registered.
+evaluator's ``evaluate`` and registered by type name in ``results.registry`` when that
+evaluator module is imported; ``results.registry.spec_for`` reads only what was registered.
 This module imports the four declaring evaluators (llm, text, detector, cv — a new type's module
 is imported here once), so ``specs()`` always holds every type. ``GET /criterion-types``
 (``api.introspection``) starts from it, and so does a test that reads a spec without running an
@@ -20,10 +20,10 @@ import analysis.llm_eval  # noqa: F401
 import analysis.text_eval  # noqa: F401
 import analysis.detector_eval  # noqa: F401
 import analysis.cv_eval  # noqa: F401
-from analysis import result_specs
-from analysis.result_specs import ResultSpec
+from results import registry as results_registry
+from results.specification import ResultSpec
 
 
 def specs() -> dict[str, ResultSpec]:
     """Every registered type's spec (the declaring modules are imported above)."""
-    return result_specs.registered()
+    return results_registry.registered()

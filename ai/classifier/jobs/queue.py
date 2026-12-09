@@ -137,7 +137,6 @@ from config import (
 from db import database
 from jobs.runners import run_assess, run_reference
 from llm import usage as llm_usage
-from logger import logger
 from metrics import (
     job_duration,
     job_queue_depth,
@@ -149,6 +148,7 @@ from metrics import (
 from middleware import request_id_var
 from references.store import reference_files, reference_registry, refresh_gauges
 from regions.sweeper import ArtifactSweeper, delete_artifacts_for_job
+from service.log import logger
 
 # The default job type (a row with no metadata.type is an assess), and every
 # type this container runs. A row of any other type fails (config.JOB_TYPE_UNKNOWN).

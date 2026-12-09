@@ -9,8 +9,8 @@ it).
 
 Read by the evaluators (``analysis.text_eval``, ``references``), the aggregator, the weighting,
 ``api.references``, ``references.finalize``, ``llm.answers`` / ``llm.prompts`` — and by
-``units.detail`` (every number of ``detail.unit``). Imports the standard library, ``config`` and
-``utils`` only.
+``units.detail`` (every number of ``detail.unit``). Imports the standard library,
+``common.exactness`` and ``units.settings`` only.
 """
 
 from __future__ import annotations
@@ -18,11 +18,11 @@ from __future__ import annotations
 import math
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Sequence
+from typing import Any, Optional, Sequence
 
 from common import exactness
 
-from config import DETAIL_FLOAT_DECIMALS
+from units.settings import DETAIL_FLOAT_DECIMALS
 
 
 def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
@@ -77,3 +77,13 @@ def _outward(x: Fraction, up: bool) -> Any:
     scale = 10 ** DETAIL_FLOAT_DECIMALS
     n = x * scale
     return float(Fraction(math.ceil(n) if up else math.floor(n), scale))
+
+
+def _number_text(value: Any) -> str:
+    """A JSON number (the model wrote one) as plain decimal text: an int's digits, a float's
+    shortest form without an exponent (``value_text``)."""
+    return value_text(value)
+
+
+def _r(value: Optional[float]) -> Optional[float]:
+    return None if value is None else round(float(value), DETAIL_FLOAT_DECIMALS)

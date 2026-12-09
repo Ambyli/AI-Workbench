@@ -95,7 +95,6 @@ from common.documents import Document, InvalidPatternError, match_text
 from common import validation
 
 from api.criterion_options import (
-    NAME_MAX_CHARS,
     NOT_GUIDED,
     OPTIONS_MODELS,
     TextOptions,
@@ -114,7 +113,6 @@ from config import (
     # The labels maximum, a module-level name read at CALL time
     # (CriterionInput._typed_options) so a test can patch it here.
     ANSWER_MAX_LABELS,
-    ANSWER_CRITERION_TYPES,
     ANSWER_FIXED_RATING,
     ANSWER_PASS_EMPTY,
     ANSWER_PASS_REQUIRED,
@@ -123,7 +121,6 @@ from config import (
     BOX_MODE_NO_FAST_BLOCK,
     BOX_OPTION_ON_CV,
     DEFAULT_CRITERIA,
-    DEFAULT_RATING_PASS,
     DEPENDS_ON_FIELD_DESCRIPTION,
     DEPENDS_ON_NO_VERDICT,
     ESCALATE_BELOW_NOT_LLM,
@@ -147,12 +144,13 @@ from config import (
     SCORE_FIELD_DESCRIPTION,
 )
 from cv import get_detector
-import units
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
-
-CriterionType = Literal["llm", "text", "cv", "detector"]
+from scoring.settings import DEFAULT_RATING_PASS
+from units import answering
+from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
+from vocabulary.taxonomy import ANSWER_CRITERION_TYPES, CriterionType
 
 
 class ClassifierMetadata(BaseModel):
@@ -336,7 +334,7 @@ class CriterionInput(BaseModel):
         answer = getattr(self.options, "answer", None)
         if answer is None:
             return
-        type_, kind = answer.type, llm_answers.kind_of(answer)
+        type_, kind = answer.type, answering.kind_of(answer)
         accepted = llm_answers.accepts(type_, kind)
         if kind is not None:
             n = len(llm_answers.labels_of(llm_answers.resolve(answer, criterion_type=self.type)))
@@ -352,7 +350,7 @@ class CriterionInput(BaseModel):
             raise ValueError("options.answer: " + ANSWER_PASS_EMPTY.format(
                 name=self.name, accepts=accepted))
         if type_ == "hits" and answer.up_to is not None:
-            line = units.pass_block(self.type, self.resolved_options())["min"]
+            line = answering.pass_block(self.type, self.resolved_options())["min"]
             if answer.up_to < line:
                 raise ValueError("options.answer: " + HITS_UP_TO_BELOW_PASS.format(
                     name=self.name, up_to=answer.up_to, min=line, accepts=accepted))
@@ -369,7 +367,7 @@ class CriterionInput(BaseModel):
                     name=self.name, accepts=accepted))
         if (type_ == "rating" and getattr(self.options, "mode", None) == "adaptive"
                 and getattr(self.options, "escalate_below", None) is None):
-            block = units.rating_pass(self.type, self.resolved_options())
+            block = answering.rating_pass(self.type, self.resolved_options())
             if any(exactness.exact(block[k]) != exactness.exact(DEFAULT_RATING_PASS[k])
                    for k in DEFAULT_RATING_PASS):
                 raise ValueError("options.answer: " + ADAPTIVE_RATING_PASS_THRESHOLD.format(
@@ -408,19 +406,19 @@ class CriterionInput(BaseModel):
         return reports_answer(self.type, self.resolved_options())
 
     def has_verdict(self) -> bool:
-        """Whether it has its OWN verdict (``units.has_verdict`` on its resolved options) — a
-        property of its answer, never of ``score``: a rating (llm, text, cv, detector), a hits
-        count and a label yesno always; a label choice / levels only with ``pass.labels``.
-        Every "is it judged" site asks this (the evaluators' ``judged``, the aggregator's rule
-        and shape, ``depends_on``); ``score`` is read by the overall alone
+        """Whether it has its OWN verdict (``units.answering.has_verdict`` on its resolved
+        options) — a property of its answer, never of ``score``: a rating (llm, text, cv,
+        detector), a hits count and a label yesno always; a label choice / levels only with
+        ``pass.labels``. Every "is it judged" site asks this (the evaluators' ``judged``, the
+        aggregator's rule and shape, ``depends_on``); ``score`` is read by the overall alone
         (``analysis.weighting``)."""
-        return units.has_verdict(self.type, self.resolved_options())
+        return answering.has_verdict(self.type, self.resolved_options())
 
     def answer_type(self) -> str:
         """The unit it is judged in — ``rating``, ``hits``, ``label`` or ``value``: its resolved
         ``options.answer``'s type, else the criterion type's default
-        (``units.answer_type_of``)."""
-        return units.answer_type_of(self.type, self.resolved_options().get("answer"))
+        (``units.answering.answer_type_of``)."""
+        return answering.answer_type_of(self.type, self.resolved_options().get("answer"))
 
     def resolved_answer(self) -> dict[str, Any]:
         """Its RESOLVED answer (``llm.answers.resolve``'s canonical form): ``options_used.answer``
@@ -886,13 +884,13 @@ def check_model_rules(
                 capable=registry.box_fast_ids() or READOUT_NONE_CAPABLE,
             ))
         if (c.reads_out() and c.reports_answer() and spec.fast is not None
-                and not llm_answers.is_value(opts["answer"])):
+                and not answering.is_value(opts["answer"])):
             # How the readout names the labels on THIS model — letters,
             # digits or number codes — or reads a hits count (one digit, or
             # the number written out, which needs fast.prefill); the run calls
             # the same functions on the run-time registry. A value's fast
             # answer is written out (no scheme): any fast-capable model reads it.
-            if llm_answers.is_hits(opts["answer"]):
+            if answering.is_hits(opts["answer"]):
                 try:
                     llm_answers.hits_scheme(opts["answer"], spec.fast)
                 except llm_answers.HitsSchemeError as exc:
@@ -951,7 +949,7 @@ def _check_pattern(name: str, options: TextOptions) -> None:
     rating), as the evaluator passes it.
     """
     resolved = options.resolve(name)
-    block = units.pass_block("text", resolved)
+    block = answering.pass_block("text", resolved)
     need = int(block["min"]) if "marginal_min" not in block else 1
     try:
         match_text(
@@ -964,4 +962,3 @@ def _check_pattern(name: str, options: TextOptions) -> None:
         )
     except InvalidPatternError as exc:
         raise ValueError(f"options.pattern: {exc}") from None
-

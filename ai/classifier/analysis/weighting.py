@@ -9,7 +9,7 @@ this module only collapses it into one number a caller can audit.
                                the verdict, and ``complete``.
 
 **Unrounded and band-normalised** (ZT-603 phase 3b). Each counted
-criterion contributes ``units.normalised_score`` of its exact score under ITS
+criterion contributes ``units.judging.normalised_score`` of its exact score under ITS
 rating pass block — the piecewise-linear map of its own bands onto the
 default ones, the identity at the default block (every cv / detector
 criterion, every rating without a pass block; a hits or label score of 10 /
@@ -17,8 +17,8 @@ criterion, every rating without a pass block; a hits or label score of 10 /
 (the decimal as sent, ``Fraction(str(weight))``), in exact arithmetic.
 ``overall_score`` is that weighted mean, UNROUNDED and unclamped (a mean of
 1-10 values stays in 1-10), stored on the side of each default line the
-exact mean is on (``units.as_number``); ``overall_verdict`` is read from the
-exact mean under the DEFAULT bands (``config.DEFAULT_RATING_PASS`` — there is
+exact mean is on (``units.rounding.as_number``); ``overall_verdict`` is read from the
+exact mean under the DEFAULT bands (``scoring.settings.DEFAULT_RATING_PASS`` — there is
 no request-level pass block). So a contribution always sits in its own
 verdict's default band: a criterion MARGINAL under its own ``min: 9`` at 8
 adds a MARGINAL-band number, never a PASS-band 8.
@@ -59,11 +59,14 @@ from __future__ import annotations
 
 from common import exactness
 
-from analysis.outcome import Outcome
 from api.schemas import CriterionInput
-from config import DEFAULT_RATING_PASS, WEIGHTED_SCORE_FORMULA
-from logger import logger
-import units
+from config import WEIGHTED_SCORE_FORMULA
+from results.evaluation import Outcome
+from scoring import banding
+from scoring.settings import DEFAULT_RATING_PASS
+from service.log import logger
+from units import answering, rounding
+from units import judging as units_judging
 
 
 def _criterion_score(c: CriterionInput, o: Outcome):
@@ -114,25 +117,29 @@ def compute_weighted_score(
 
     breakdown = None
     mean = None
-    lines = units.rating_lines(DEFAULT_RATING_PASS)
+    lines = banding.rating_lines(DEFAULT_RATING_PASS)
     if counted:
         rows = {}
         for c, o in counted:
             # A rating is normalised from ITS pass block (the identity at the default one); a
             # hits / label score (10 / 1, a text near miss 1-6) is on the default scale already.
             score = _criterion_score(c, o)
-            normalised = (units.normalised_score(score, units.rating_pass(c.type, c.resolved_options()))
-                          if c.answer_type() == "rating" else score)
+            normalised = (
+                units_judging.normalised_score(
+                    score, answering.rating_pass(c.type, c.resolved_options()),
+                )
+                if c.answer_type() == "rating" else score
+            )
             weight = exactness.exact(c.weight)
             rows[c.name] = (c, o, score, normalised, weight)
         total_weight = sum((w for *_, w in rows.values()), exactness.exact(0))
         weighted_sum = sum((n * w for *_, n, w in rows.values()), exactness.exact(0))
         mean = weighted_sum / total_weight
-        final = units.as_number(mean, lines)
+        final = rounding.as_number(mean, lines)
         breakdown = {
             "formula": WEIGHTED_SCORE_FORMULA,
-            "total_weight": units.as_number(total_weight),
-            "weighted_sum": units.as_number(weighted_sum),
+            "total_weight": rounding.as_number(total_weight),
+            "weighted_sum": rounding.as_number(weighted_sum),
             "final_score": final,
             "partial": not complete,
             "excluded": {
@@ -147,16 +154,16 @@ def compute_weighted_score(
             "per_criterion": {
                 name: {
                     "score": o.score,
-                    "normalised": units.as_number(normalised, lines),
+                    "normalised": rounding.as_number(normalised, lines),
                     "weight": c.weight,
-                    "contribution": units.as_number(normalised * weight),
+                    "contribution": rounding.as_number(normalised * weight),
                 }
                 for name, (c, o, score, normalised, weight) in rows.items()
             },
         }
 
-    overall = units.as_number(mean, lines) if complete and mean is not None else None
-    verdict = units.judge_rating(mean, DEFAULT_RATING_PASS) if overall is not None else None
+    overall = rounding.as_number(mean, lines) if complete and mean is not None else None
+    verdict = units_judging.judge_rating(mean, DEFAULT_RATING_PASS) if overall is not None else None
     logger.info(
         "compute_weighted_score: overall=%s complete=%s counted=%d errored=%s",
         overall, complete, len(counted), errored,

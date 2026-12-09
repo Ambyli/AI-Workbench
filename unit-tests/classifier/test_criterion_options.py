@@ -30,12 +30,12 @@ from api.schemas import AssessRequest, CriterionInput, check_unique_keys
 from config import (
     ANSWER_ACCEPTS,
     ANSWER_FIXED_RATING,
-    CRITERION_NAME_MAX_CHARS,
-    DEFAULT_RATING_PASS,
     DETECTOR_MIN_SCORE,
     HITS_CAP,
     LLM_BBOX_MAX_ATTEMPTS,
 )
+from scoring.settings import DEFAULT_RATING_PASS
+from vocabulary.settings import CRITERION_NAME_MAX_CHARS
 
 DOC = {"type": "text", "data": "hello"}
 

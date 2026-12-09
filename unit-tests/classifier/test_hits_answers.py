@@ -6,12 +6,12 @@ The label answers' tests are ``test_label_answers.py``; the text criterion's hit
 Pinned here (the llm layer, and — ``analysis.llm_eval``'s hits paths — end to end through
 ``analysis.analyze_document``):
 
-  * **The path** — ``units.hits_need`` / ``llm.answers.hits_scheme``: every count read in full
-    (``up_to`` none) or up to ``up_to`` (5 / 9 / 10 / 50) — whatever ``pass.min`` or ``score``
-    say (ZT-603: a count is always read in full; a hits answer always has its verdict) — with
-    and without ``fast.prefill``: the path, the cap and the token budget; ``HitsSchemeError``'s
-    sentence; the submit check (``HITS_NEEDS_PREFILL``, and ``up_to`` under ``pass.min`` or with
-    a mean level).
+  * **The path** — ``units.answering.hits_need`` / ``llm.answers.hits_scheme``: every count read
+    in full (``up_to`` none) or up to ``up_to`` (5 / 9 / 10 / 50) — whatever ``pass.min`` or
+    ``score`` say (ZT-603: a count is always read in full; a hits answer always has its verdict)
+    — with and without ``fast.prefill``: the path, the cap and the token budget;
+    ``HitsSchemeError``'s sentence; the submit check (``HITS_NEEDS_PREFILL``, and ``up_to``
+    under ``pass.min`` or with a mean level).
   * **rate_hits** — the point is the likeliest value or "C or more" bucket (never an
     unresolved branch); censored; the confidence from its own bands (under 50 allowed); an
     ``up_to`` count judged too; calibration on the one-digit path only; the reasons;
@@ -53,7 +53,6 @@ import yaml
 from prometheus_client import REGISTRY
 
 import config
-import units
 from common.logprobs import NumberReadout, OpenMass
 from llm import answers as llm_answers
 from llm import client as llm_client
@@ -62,6 +61,11 @@ from llm.answers import HitsScheme, HitsSchemeError, hits_scheme, rate_hits, res
 from llm.models import load_registry, parse_registry
 from llm.prompts import HITS_SCAFFOLD, build_llm_prompt
 from llm.validate import hits_validator
+from scoring import settings as scoring_settings
+from units import answering
+from units import combining as units_combining
+from units import judging as units_judging
+from units import unit as units_unit
 
 
 # ---------------------------------------------------------------------------
@@ -165,7 +169,7 @@ DIGIT = HitsScheme(kind="digit", cap=config.HITS_DIGIT_TOP, max_tokens=config.HI
     ({"type": "hits", "up_to": 50}, 50),
 ])
 def test_the_need(answer, need):
-    assert units.hits_need(_resolved(answer)) == need
+    assert answering.hits_need(_resolved(answer)) == need
 
 
 @pytest.mark.parametrize("answer, digit, reason", [
@@ -180,7 +184,7 @@ def test_the_need(answer, need):
 ])
 def test_the_path_and_the_cap(registry, answer, digit, reason):
     resolved = _resolved(answer)
-    need = units.hits_need(resolved)
+    need = answering.hits_need(resolved)
     # With fast.prefill: ALWAYS the number path, its "C or more" bucket at the need.
     for model_id in ("pf", "tight"):
         scheme = hits_scheme(resolved, registry.get(model_id).fast)
@@ -276,12 +280,14 @@ def test_a_prefill_model_takes_the_number_path_at_submit(with_prefill):
 def test_a_judged_digit_readout():
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
     rated = rate_hits(_nr({3: 0.8, 2: 0.15, 4: 0.05}, cap=9), DIGIT, resolved)
-    assert (rated["score"], rated["verdict"], rated["count"]) == (config.SCORE_HI, "PASS", 3)
+    assert (rated["score"], rated["verdict"], rated["count"]) == (
+        scoring_settings.SCORE_HI, "PASS", 3,
+    )
     assert rated["confidence"] == rated["signal"] == 85                    # P(count >= 3)
     assert rated["reason"] == "Fast readout (no reasoning): 3 0.8000, 2 0.1500, 4 0.0500; P(count >= 3) 0.8500."
     unit = rated["unit"]
     assert (unit.type, unit.point, unit.censored) == ("hits", 3, False)
-    assert units.bands(unit, {"min": 3})["PASS"] == pytest.approx(0.85)
+    assert units_judging.bands(unit, {"min": 3})["PASS"] == pytest.approx(0.85)
     assert rated["detail"] == {
         "type": "hits", "count": 3, "censored": False, "confidence": 85, "source": "readout",
         "calibrated": False, "coverage": 1.0, "unseen_bound": 0.0, "unresolved_mass": 0.0,
@@ -294,7 +300,7 @@ def test_a_judged_confidence_may_be_under_half():
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
     rated = rate_hits(_nr({2: 0.45, 3: 0.3, 4: 0.25}, cap=9), DIGIT, resolved)
     assert (rated["verdict"], rated["count"], rated["confidence"]) == ("FAIL", 2, 45)
-    assert rated["score"] == config.SCORE_LO
+    assert rated["score"] == scoring_settings.SCORE_LO
     assert rated["reason"].endswith("; P(count >= 3) 0.5500.")
 
 
@@ -311,9 +317,13 @@ def test_an_up_to_readout_is_judged_too():
     # count is judged against its pass.min (1 unset) like any other.
     resolved = _resolved({"type": "hits", "up_to": 5})
     rated = rate_hits(_nr({1: 0.2, 2: 0.7}, bucket=0.1, cap=9), DIGIT, resolved)
-    assert (rated["score"], rated["verdict"], rated["count"], rated["confidence"]) == (config.SCORE_HI, "PASS", 2, 100)
+    assert (rated["score"], rated["verdict"], rated["count"], rated["confidence"]) == (
+        scoring_settings.SCORE_HI, "PASS", 2, 100,
+    )
     assert rated["reason"] == "Fast readout (no reasoning): 2 0.7000, 1 0.2000, 9+ 0.1000; P(count >= 1) 1.0000."
-    assert units.bands(rated["unit"], {"min": 1}) == pytest.approx({"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0})
+    assert units_judging.bands(rated["unit"], {"min": 1}) == pytest.approx(
+        {"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0},
+    )
 
 
 def test_an_unresolved_branch_is_never_the_point():
@@ -375,9 +385,11 @@ def test_an_empty_readout_is_refused():
 def test_a_whole_number_is_read(count, read):
     parsed = hits_validator("q", _resolved({"type": "hits", "pass": {"min": 3}}))(
         {"count": count, "confidence": 70, "reason": "three stamps"})
-    assert parsed == {"score": config.SCORE_HI if read >= 3 else config.SCORE_LO,
-                      "verdict": "PASS" if read >= 3 else "FAIL", "confidence": 70,
-                      "reason": "three stamps", "stated_defaulted": False, "count": read}
+    assert parsed == {
+        "score": scoring_settings.SCORE_HI if read >= 3 else scoring_settings.SCORE_LO,
+        "verdict": "PASS" if read >= 3 else "FAIL", "confidence": 70, "reason": "three stamps",
+        "stated_defaulted": False, "count": read,
+    }
 
 
 @pytest.mark.parametrize("raw", [
@@ -396,13 +408,15 @@ def test_a_missing_confidence_is_defaulted_and_every_count_has_a_verdict():
     assert (judged["verdict"], judged["reason"]) == ("FAIL", "")
     # An unset pass is min 1: a stated count always has its verdict (score: false withholds none).
     default = hits_validator("q", _resolved({"type": "hits"}))({"count": 4, "confidence": 140, "reason": 7})
-    assert (default["score"], default["verdict"], default["count"]) == (config.SCORE_HI, "PASS", 4)
+    assert (default["score"], default["verdict"], default["count"]) == (
+        scoring_settings.SCORE_HI, "PASS", 4,
+    )
     assert (default["confidence"], default["reason"]) == (100, "7")
 
 
 def test_the_stated_detail_and_unit():
-    parsed = {"score": config.SCORE_HI, "verdict": "PASS", "confidence": 60, "reason": "r",
-              "stated_defaulted": True, "count": 4}
+    parsed = {"score": scoring_settings.SCORE_HI, "verdict": "PASS", "confidence": 60,
+              "reason": "r", "stated_defaulted": True, "count": 4}
     detail = llm_answers.stated_hits_detail(parsed)
     assert detail == {"type": "hits", "count": 4, "censored": False, "confidence": 60, "source": "stated",
                       "calibrated": False, "coverage": None, "unseen_bound": None, "unresolved_mass": None,
@@ -410,7 +424,7 @@ def test_the_stated_detail_and_unit():
     assert list(detail) == list(llm_answers.HITS_DETAIL)
     unit = llm_answers.stated_hits_unit(parsed)
     assert (unit.type, unit.point, unit.censored) == ("hits", 4, False)
-    assert units.bands(unit, {"min": 4}) == {"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0}
+    assert units_judging.bands(unit, {"min": 4}) == {"PASS": 1.0, "FAIL": 0.0, "unsettled": 0.0}
 
 
 def test_the_declared_keys():
@@ -970,7 +984,9 @@ def _stated(count, *, defaulted=False) -> dict:
 def test_a_sum_of_stated_counts():
     answer = _resolved({"type": "hits", "pass": {"min": 3}})
     members = [_stated(2), _stated(5, defaulted=True)]
-    unit = units.combine([units.hits_unit(2), units.hits_unit(5)], "sum", judged=True)
+    unit = units_combining.combine(
+        [units_unit.hits_unit(2), units_unit.hits_unit(5)], "sum", judged=True,
+    )
     out = llm_answers.combine(members, rule="sum", answer=answer, judged=True, unit=unit)
     # The members' lowest confidence (a text hits sum's rule).
     assert out == {"type": "hits", "count": 7, "censored": False, "confidence": 70, "source": "stated",
@@ -982,7 +998,7 @@ def test_a_mean_of_a_readout_and_a_stated_count():
     answer = _resolved({"type": "hits", "pass": {"min": 3}})
     scheme = HitsScheme(kind="number", cap=None, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=None)
     read = rate_hits(_nr({2: 0.5, 4: 0.5}, steps=2, tokens=3), scheme, answer)
-    unit = units.combine([read["unit"], units.hits_unit(5)], "mean", judged=True)
+    unit = units_combining.combine([read["unit"], units_unit.hits_unit(5)], "mean", judged=True)
     out = llm_answers.combine([read["detail"], _stated(5)], rule="mean", answer=answer, judged=True, unit=unit)
     assert unit.point == Fraction(7, 2) and out["count"] == 3.5
     assert (out["source"], out["readout"], out["calls"], out["tokens"]) == ("mixed", None, 2, None)
@@ -992,9 +1008,9 @@ def test_a_mean_of_a_readout_and_a_stated_count():
 
 def test_any_keeps_the_chosen_member():
     answer = _resolved({"type": "hits", "pass": {"min": 4}})
-    a, b = units.hits_unit(2), units.hits_unit(5)
-    unit = units.combine([a, b], "any", judged=True)
-    chosen = units.pick_hits([a, b], "any")
+    a, b = units_unit.hits_unit(2), units_unit.hits_unit(5)
+    unit = units_combining.combine([a, b], "any", judged=True)
+    chosen = units_combining.pick_hits([a, b], "any")
     out = llm_answers.combine([_stated(2), _stated(5)], rule="any", answer=answer, judged=True, unit=unit,
                               chosen=chosen)
     # The kept member's answer, whole — its own confidence.

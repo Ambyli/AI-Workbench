@@ -2,7 +2,7 @@
 
 Each type's ``detail`` shape is declared beside its evaluator
 (``@result_spec`` in ``analysis.llm_eval`` / ``text_eval`` / ``detector_eval``
-/ ``cv_eval``) and registered by type in ``analysis.result_specs``;
+/ ``cv_eval``) and registered by type in ``results.registry``;
 ``GET /criterion-types`` serves it as each type's ``result`` block. This file
 runs real jobs through ``analysis.analyze_document`` — every type, the edge
 paths (no text to search, a detector that finds nothing, ``score: false``),
@@ -43,11 +43,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 import analysis
-from analysis.result_specs import AGGREGATE_BLOCK
 from api.criterion_specs import specs
 from api.schemas import CriterionInput
 from llm import client as llm_client
 from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py
+from results.specification import AGGREGATE_BLOCK
 from test_confidence import muse_logprobs  # noqa: F401 -- the fixture
 
 
@@ -382,8 +382,14 @@ def test_each_type_is_declared_by_its_own_evaluator():
 
 
 def test_a_second_different_spec_for_a_type_is_refused():
-    from analysis.result_specs import (AGGREGATE_FIELD, METRIC_FIELD, UNIT_FIELD, VALUE_FIELD,
-                                       ResultSpec, register)
+    from results.registry import register
+    from results.specification import (
+        AGGREGATE_FIELD,
+        METRIC_FIELD,
+        UNIT_FIELD,
+        VALUE_FIELD,
+        ResultSpec,
+    )
 
     impostor = ResultSpec(type="text", metric="value", metric_from="detail",
                           fields={"metric": METRIC_FIELD, "value": VALUE_FIELD,
@@ -394,7 +400,7 @@ def test_a_second_different_spec_for_a_type_is_refused():
 
 
 def test_a_spec_missing_the_common_fields_is_refused():
-    from analysis.result_specs import FieldSpec, ResultSpec
+    from results.specification import FieldSpec, ResultSpec
 
     with pytest.raises(ValueError, match="every type declares"):
         ResultSpec(type="x", metric="n", metric_from="detail",
@@ -404,7 +410,7 @@ def test_a_spec_missing_the_common_fields_is_refused():
 def test_a_field_kind_must_be_a_json_kind():
     """`kind` is a JSON Schema type (the detail schemas are generated from
     it), so a typo is refused where the field is declared."""
-    from analysis.result_specs import KINDS, FieldSpec
+    from results.specification import KINDS, FieldSpec
 
     with pytest.raises(ValueError, match="unknown kind 'float'"):
         FieldSpec("a ratio", "float")
@@ -420,7 +426,8 @@ def test_a_rebuilt_field_is_rebuilt_from_every_member_under_every_rule():
     stable, and ``aggregated_detail`` replaces the chosen / base / first
     member's value with the combiner's over ALL the members — while a type
     without one (or members without the key) aggregates exactly as before."""
-    from analysis.result_specs import FieldSpec, aggregated_detail, rebuilt_keys
+    from analysis.result_specs import aggregated_detail, rebuilt_keys
+    from results.specification import FieldSpec
 
     with pytest.raises(ValueError, match="not both"):
         FieldSpec("x", "object", stable=True, rebuild=lambda values: values)

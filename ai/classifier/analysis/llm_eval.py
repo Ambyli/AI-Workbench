@@ -70,7 +70,7 @@ scores 10 / 1 (PASS iff the count reaches ``pass.min``), a label with a
 verdict 10 / 1 (PASS iff P(pass) > 0.5) — a choice / levels without
 ``pass.labels`` has none (score and verdict null); never MARGINAL; its detail carries ``answer``,
 never ``hint`` or ``confidence``. Guided, its calls combine by its own aggregate
-formula under any / all (``_combine_typed``: ``units.combine`` / ``llm.answers.combine``)
+formula under any / all (``_combine_typed``: ``units.combining.combine`` / ``llm.answers.combine``)
 and POOL into one answer judged as one under mean (``llm.answers.guided_mean`` — the
 user's rule C); a hits
 answer never locates, a label's box gate is its final answer — a yesno
@@ -99,7 +99,7 @@ never reaches it (refused at submit).
 3b): a rating's score and the distribution ``detail.confidence`` measured (a
 point when none; a guided ``combine: mean`` its pool's — rule C), a
 count's distribution, a label's over its labels. **A rating is judged under
-the criterion's rating pass block** (``units.rating_pass``: its
+the criterion's rating pass block** (``units.answering.rating_pass``: its
 ``options.answer.pass``, else the default bands) at every site — the
 reasoned / escalation validators, the guided combine, the measured
 confidence block, the fast readout's bands — and the box loop's presence gate
@@ -122,7 +122,7 @@ or for a label two different labels — else one example per call (two images).
 The calls run concurrently, each taking its own slot of the model's
 ``max_concurrent``, and their answers combine by ``options.reference.combine``
 — the answer type's own aggregate formula (a rating today's: ``any`` the best,
-with its reason; a hits, label or value answer ``units.combine`` /
+with its reason; a hits, label or value answer ``units.combining.combine`` /
 ``llm.answers.combine``, exactly as an aggregate level over the same units). A
 call that fails is left out and noted; when EVERY call fails the unit fails,
 exactly as a plain call's failure does (a fast criterion's refused readouts: a
@@ -225,27 +225,15 @@ from common.jobs import progress
 from common import phrasing
 
 from analysis.context import DocumentContext
-from analysis.outcome import Outcome, empty_localization
+from analysis.outcome import empty_localization
 from analysis.references import BoxGuide, CriterionGuide, combine, joined_note, plan_calls
-from analysis.result_specs import (
-    AGGREGATE_FIELD,
-    METRIC_FIELD,
-    REFERENCE_FIELD,
-    UNIT_FIELD,
-    FieldSpec,
-    RebuildContext,
-    ResultSpec,
-    result_spec,
-    with_metric,
-)
-from analysis.outcome import EvaluationError
+from analysis.result_specs import REFERENCE_FIELD
 from api.criterion_options import ReferenceBoxes, box_loop_settings
 from api.schemas import CriterionInput
 from config import (
     ADAPTIVE_BOTH_FAILED,
     DEBIAS_ORDERS,
     DEBIAS_READOUT_REFUSED,
-    DETAIL_FLOAT_DECIMALS,
     ESCALATION_NO_TEXT,
     ESCALATION_UNAVAILABLE_AT_RUN,
     ESCALATION_WHY_CONFIDENCE,
@@ -253,10 +241,7 @@ from config import (
     ESCALATIONS_SUMMARY,
     ESCALATIONS_SUMMARY_FAILED,
     ESCALATIONS_UNIT_NOUNS,
-    FAST_DIGITS,
     FAST_UNIT_ERROR_FIX,
-    LABEL_PASS_ABOVE,
-    READOUT_MODES,
     READOUT_SCHEME_CHANGED,
     REFERENCE_BOX_KNOBS_OFF_NOTE,
     REFERENCE_BOX_STEPS_OFF_NOTE,
@@ -265,8 +250,6 @@ from config import (
     REFERENCE_ESCALATION_CALLS_FAILED_NOTE,
     REFERENCE_NO_ROOM_AT_RUN,
     REFERENCE_READOUTS_FAILED_ESCALATED_NOTE,
-    SCORE_HI,
-    SCORE_LO,
 )
 # Modules, not names: a test scripts the model by replacing
 # `llm.client.call_model` / `call_model_json`, and must reach the one object
@@ -279,9 +262,26 @@ from llm import models as llm_models
 from llm.models import ModelSpec
 from llm.prompts import ReferenceExample, build_llm_prompt
 from llm.validate import answer_validator, hits_validator, label_validator, value_validator
-from logger import logger
 from metrics import escalations_total, reference_calls_total
-import units
+from results import registry as results_registry
+from results.evaluation import EvaluationError, Outcome
+from results.specification import (
+    AGGREGATE_FIELD,
+    METRIC_FIELD,
+    UNIT_FIELD,
+    FieldSpec,
+    RebuildContext,
+    ResultSpec,
+    with_metric,
+)
+from scoring import headline as scoring_headline
+from scoring.settings import FAST_DIGITS, SCORE_HI, SCORE_LO
+from service.log import logger
+from units import answering
+from units import combining as units_combining
+from units import detail as units_detail
+from units.settings import DETAIL_FLOAT_DECIMALS, LABEL_PASS_ABOVE
+from vocabulary.modality import READOUT_MODES
 
 
 def _budgeted(text: str, budget: int) -> tuple[str, bool]:
@@ -422,7 +422,7 @@ _RATING_WHEN = "the answer is the 1-10 rating (options.answer unset or rating)"
 
 
 # The detail an `llm` result carries — declared here, beside the code that
-# builds it, and registered by type (analysis.result_specs). Checked against
+# builds it, and registered by type (results.registry). Checked against
 # real output by unit-tests/classifier/test_result_specs.py.
 LLM_RESULT = ResultSpec(
     type="llm",
@@ -591,7 +591,7 @@ ESCALATION_FAST_KEYS: tuple[str, ...] = (
 ESCALATION_FAST_VALUE_KEYS: tuple[str, ...] = ESCALATION_FAST_KEYS + ("value",)
 
 
-@result_spec(LLM_RESULT)
+@results_registry.result_spec(LLM_RESULT)
 async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
     """Score ``c`` with one model call (or its guided calls); locate it when
     ``options.boxes``."""
@@ -600,7 +600,7 @@ async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
                                judged=c.has_verdict())
 
 
-@result_spec(LLM_RESULT)
+@results_registry.result_spec(LLM_RESULT)
 async def evaluate_with(
     name: str,
     opts: dict,
@@ -672,7 +672,7 @@ async def evaluate_with(
     typed = typed_answer is not None
     # The rating pass block every rating verdict is read under: the criterion's, else the
     # default bands (the box gate's default).
-    rating_pass = units.rating_pass("llm", opts)
+    rating_pass = answering.rating_pass("llm", opts)
     reference_detail: Optional[dict] = None
     # What the reported answer's call was: its model and what it was sent —
     # the criterion's own unless an adaptive readout escalated.
@@ -684,7 +684,7 @@ async def evaluate_with(
     # adaptive — the escalation's when it escalated (the box gate reads it).
     answer_detail: Optional[dict] = None
     confidence_block: Optional[dict] = None
-    # The unit this answer is judged from (units.Unit — ZT-603 phase 3b): the readout's
+    # The unit this answer is judged from (units.unit.Unit — ZT-603 phase 3b): the readout's
     # distribution, a measured one, or a point; a label's over its labels.
     unit: Optional[Any] = None
     # Guided (the request's references hold examples for it — every mode and answer type,
@@ -729,7 +729,9 @@ async def evaluate_with(
         _record(ctx, name, "scoring", calls, reference, rows, typed=True)
         if combined is None:
             raise calls.first_error()
-        answer, answer_detail, unit = _answer(combined), combined["detail"], combined["unit"]
+        answer, answer_detail, unit = (
+            scoring_headline._answer(combined), combined["detail"], combined["unit"]
+        )
         headline = combined["confidence"]
         reference_detail = _reference_detail(reference, calls, reference.options["combine"], rows)
     elif typed:
@@ -931,9 +933,9 @@ def _answer_validator(name: str, answer: dict, judged: bool):
     """The reasoned call's validator for a hits, label or value answer (``answer/<name>``,
     ``escalate_answer/<name>``); ``judged`` whether a label has a verdict (a hits count and a
     value always do)."""
-    if llm_answers.is_hits(answer):
+    if answering.is_hits(answer):
         return hits_validator(name, answer)
-    if llm_answers.is_value(answer):
+    if answering.is_value(answer):
         return value_validator(name, answer)
     return label_validator(name, answer, judged)
 
@@ -941,10 +943,10 @@ def _answer_validator(name: str, answer: dict, judged: bool):
 def _stated(parsed: dict, answer: dict, judged: bool) -> tuple[dict, Any]:
     """A STATED hits, label or value answer's ``(detail.answer, unit)`` (a reasoned call, or an
     adaptive escalation)."""
-    if llm_answers.is_hits(answer):
+    if answering.is_hits(answer):
         return (llm_answers.stated_hits_detail(parsed),
                 llm_answers.stated_hits_unit(parsed))
-    if llm_answers.is_value(answer):
+    if answering.is_value(answer):
         return (llm_answers.stated_value_detail(parsed, answer),
                 llm_answers.stated_value_unit(parsed, answer))
     return (llm_answers.stated_label_detail(parsed, answer, judged),
@@ -1078,7 +1080,7 @@ async def _answer_readout(
     """
     if spec.fast is None:
         raise _no_fast_block(spec)
-    if llm_answers.is_value(answer):
+    if answering.is_value(answer):
         prompt = build_llm_prompt(
             page_b64, name, None, text,
             document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
@@ -1098,7 +1100,7 @@ async def _answer_readout(
             name, answer["format"], spec.id, rated["found"], rated["verdict"], rated["confidence"],
         )
         return rated, written
-    if llm_answers.is_hits(answer):
+    if answering.is_hits(answer):
         try:
             scheme = llm_answers.hits_scheme(answer, spec.fast)
         except llm_answers.HitsSchemeError as exc:
@@ -1144,7 +1146,7 @@ async def _answer_readout(
         )
         rated = llm_answers.rate_label(
             readout, scheme, answer, judged=judged,
-            calibration=spec.fast.calibration_for("label", llm_answers.kind_of(answer)))
+            calibration=spec.fast.calibration_for("label", answering.kind_of(answer)))
         # Its own line: the rating's prints a score with %d, which a label
         # without a verdict does not have.
         logger.info(
@@ -1189,12 +1191,6 @@ async def _order_readout(prompt: dict, scheme: Any, *, label: str, spec: ModelSp
         raise type(exc)(summary, summary=summary, readout=exc.readout,
                         service_summary=DEBIAS_READOUT_REFUSED.format(
                             summary=exc.service_summary, order=order)) from exc
-
-
-def _answer(rated: dict) -> dict:
-    """A rated readout as a scoring answer (score, verdict, confidence,
-    reason) — what the box loop's gate reads, as it reads a reasoned one."""
-    return {k: rated[k] for k in ("score", "verdict", "confidence", "reason")}
 
 
 # ---------------------------------------------------------------------------
@@ -1300,15 +1296,16 @@ def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
                    cap: Optional[int] = None) -> tuple[dict, Optional[int]]:
     """A hits, label or value answer's guided calls combined by ``options.reference.combine``.
     ``any`` / ``all`` are its OWN aggregate formula — exactly what an aggregate level does over
-    the same units (``analysis.aggregate._answer_level``): each call's unit ``units.combine``d
-    under the rule (``all`` → worst), the ``units.pick``ed call kept whole (its score, verdict,
-    confidence and reason), ``detail.answer`` rebuilt by ``llm.answers.combine``, the unit
-    tagged with the rule as a level's is. A ``mean`` POOLS the calls into ONE answer judged as
-    one is (the user's rule C, ``llm.answers.guided_mean`` — ``units.pool_readouts`` for
-    ``readouts``, a fast / adaptive criterion's guided readouts, ``cap`` a hits scheme's "C or
-    more" count; ``units.pool_stated`` for reasoned calls): its unit the pool's, untagged.
-    Returns ``(combined, the chosen call or None)`` — ``combined`` has a rated readout's keys
-    (``signal`` = the confidence; ``label`` / ``count`` / ``value`` the answer's)."""
+    the same units (``analysis.aggregate._answer_level``): each call's unit
+    ``units.combining.combine``d under the rule (``all`` → worst), the ``units.combining.pick``ed
+    call kept whole (its score, verdict, confidence and reason), ``detail.answer`` rebuilt by
+    ``llm.answers.combine``, the unit tagged with the rule as a level's is. A ``mean`` POOLS the
+    calls into ONE answer judged as one is (the user's rule C, ``llm.answers.guided_mean`` —
+    ``units.pooling.pool_readouts`` for ``readouts``, a fast / adaptive criterion's guided
+    readouts, ``cap`` a hits scheme's "C or more" count; ``units.pooling.pool_stated`` for
+    reasoned calls): its unit the pool's, untagged. Returns ``(combined, the chosen call or
+    None)`` — ``combined`` has a rated readout's keys (``signal`` = the confidence; ``label`` /
+    ``count`` / ``value`` the answer's)."""
     members = [r for _, r in survivors]
     which = "worst" if rule == "all" else rule
     call: Optional[int] = None
@@ -1316,10 +1313,10 @@ def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
         out = llm_answers.guided_mean(members, answer, judged=judged, readouts=readouts, cap=cap)
     else:
         unit_list = [m["unit"] for m in members]
-        block = units.pass_block("llm", {"answer": answer})
-        result = units.combine(unit_list, which, judged=judged,
-                               pass_indexes=units.pass_indexes(answer, block))
-        chosen = units.pick(unit_list, which, judged=judged)
+        block = answering.pass_block("llm", {"answer": answer})
+        result = units_combining.combine(unit_list, which, judged=judged,
+                                         pass_indexes=answering.pass_indexes(answer, block))
+        chosen = units_combining.pick(unit_list, which, judged=judged)
         detail = llm_answers.combine([m["detail"] for m in members], rule=which, answer=answer,
                                      judged=judged, unit=result, chosen=chosen)
         out = {k: members[chosen][k] for k in ("score", "verdict", "confidence", "reason")}
@@ -1355,7 +1352,7 @@ def _rows(calls: _GuidedCalls, rule: str, chosen: Optional[int], *, typed: bool,
         row["reason"] = None if failed else result["reason"]
         if typed:
             row["answer"] = None if failed else result["detail"]
-            row["unit"] = None if failed else units.report_for(result["unit"], "llm", opts)
+            row["unit"] = None if failed else units_detail.report_for(result["unit"], "llm", opts)
         row["chosen"] = (k == chosen) if rule != "mean" else not failed
         row["error"] = str(result) if failed else None
         rows.append(row)
@@ -1486,7 +1483,7 @@ async def _guided_answer(
             model=spec,
         )
         detail, unit = _stated(parsed, answer, judged)
-        return {**_answer(parsed), "detail": detail, "unit": unit}
+        return {**scoring_headline._answer(parsed), "detail": detail, "unit": unit}
 
     calls = await _guided_calls(guide, ctx, spec, one, candidate=1 if page_b64 and spec.vision else 0)
     rule = guide.options["combine"]
@@ -1546,7 +1543,7 @@ async def _guided_readout(
     rated, chosen = None, None
     if calls.survivors and typed:
         # A hits readout pool reads its count by the scheme's "C or more" cap, as one readout.
-        cap = llm_answers.hits_scheme(answer, spec.fast).cap if llm_answers.is_hits(answer) else None
+        cap = llm_answers.hits_scheme(answer, spec.fast).cap if answering.is_hits(answer) else None
         rated, chosen = _combine_typed(calls.survivors, rule, answer, judged, readouts=True,
                                        cap=cap)
     elif calls.survivors and rule == "mean":
@@ -1593,7 +1590,7 @@ async def _fast_answer(
         if _guided(guide):
             rated, reference_detail, error = await _guided_readout(
                 name, opts, spec, ctx, guide, page_b64, text, truncated=text_truncated,
-                rating_pass=units.rating_pass("llm", opts), answer=answer, judged=judged,
+                rating_pass=answering.rating_pass("llm", opts), answer=answer, judged=judged,
             )
             if rated is None:
                 raise error
@@ -1604,7 +1601,7 @@ async def _fast_answer(
             )
     except llm_client.ReadoutIncomplete as exc:
         raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
-    return _answer(rated), rated["detail"], rated["unit"], reference_detail
+    return scoring_headline._answer(rated), rated["detail"], rated["unit"], reference_detail
 
 
 async def _fast(
@@ -1648,7 +1645,10 @@ async def _fast(
             )
     except llm_client.ReadoutIncomplete as exc:
         raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
-    return _answer(rated), rated["block"], rated["confidence"], rated["unit"], reference_detail
+    return (
+        scoring_headline._answer(rated), rated["block"], rated["confidence"], rated["unit"],
+        reference_detail,
+    )
 
 
 @dataclass
@@ -1665,7 +1665,7 @@ class _Adaptive:
     # A hits, label or value answer's detail.answer: the readout's, or the escalation's when
     # it escalated — the one the box gate reads. None for the rating.
     answer_detail: Optional[dict] = None
-    # The unit of the answer that stood (units.Unit): the readout's or the escalation's.
+    # The unit of the answer that stood (units.unit.Unit): the readout's or the escalation's.
     unit: Optional[Any] = None
     # detail.reference of a guided unit: the readout's calls, and — when it escalated — the
     # escalation's (escalation_calls). None unguided.
@@ -1759,7 +1759,7 @@ async def _adaptive(
     if threshold is None:
         # A debiased label answer reads its kind's leaf too (no leaf of its own) — a threshold
         # chosen on CALIBRATED given-order readouts, applied to the raw mean (API.md § Debias).
-        threshold = (spec.fast.escalate_below_for(answer["type"], llm_answers.kind_of(answer))
+        threshold = (spec.fast.escalate_below_for(answer["type"], answering.kind_of(answer))
                      if typed else spec.fast.escalate_below_for("rating"))
     escalation = llm_models.get_registry().escalation
     refused: Optional[llm_client.ReadoutIncomplete] = None
@@ -1805,7 +1805,8 @@ async def _adaptive(
             "llm_eval: '%s' adaptive: the readout stands (confidence %d >= %d)",
             name, rated["signal"], threshold,
         )
-        return _Adaptive(_answer(rated), rated.get("block"), rated["confidence"], "fast", detail,
+        return _Adaptive(scoring_headline._answer(rated), rated.get("block"), rated["confidence"],
+                         "fast", detail,
                          _unit_escalations(), None, rated["detail"] if typed else None,
                          rated["unit"], reference_detail)
 
@@ -1833,8 +1834,8 @@ async def _adaptive(
                 readout=refused.summary, model=escalation.id, error=error,
             )) from exc
         detail["error"] = error
-        return _Adaptive(_answer(rated), rated.get("block"), rated["confidence"], "fast", detail,
-                         _unit_escalations(why=metric_why), None,
+        return _Adaptive(scoring_headline._answer(rated), rated.get("block"), rated["confidence"],
+                         "fast", detail, _unit_escalations(why=metric_why), None,
                          rated["detail"] if typed else None, rated["unit"],
                          _with_escalation_calls(reference_detail, trace))
 
@@ -1851,7 +1852,7 @@ async def _adaptive(
         # value's written answer has none.
         coverage = (
             rated["detail"].get("coverage") if typed and rated is not None
-            else None if typed and llm_answers.is_value(answer)
+            else None if typed and answering.is_value(answer)
             else round(float(readout.coverage), DETAIL_FLOAT_DECIMALS) if readout is not None
             else None
         )
@@ -1864,7 +1865,7 @@ async def _adaptive(
         "count": rated.get("count") if rated is not None else None,
         "coverage": coverage,
     }
-    if typed and llm_answers.is_value(answer):
+    if typed and answering.is_value(answer):
         # The value the readout read (null when not found, or when it could not be read).
         detail["fast"]["value"] = rated.get("value") if rated is not None else None
     if typed:
@@ -1890,8 +1891,8 @@ async def _adaptive(
     tally = _unit_escalations(
         why=metric_why, answered_by=escalation.id, readout_failed=refused is not None,
     )
-    return _Adaptive(_answer(escalated), block, headline, "reasoned", detail, tally, sent,
-                     answer_detail, unit,
+    return _Adaptive(scoring_headline._answer(escalated), block, headline, "reasoned", detail,
+                     tally, sent, answer_detail, unit,
                      _with_escalation_calls(_escalated_readouts(reference_detail, guide), trace))
 
 

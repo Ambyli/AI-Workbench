@@ -6,13 +6,14 @@ Each level's rule is its type's formula (API.md § Aggregation): :func:`combine`
 mean mixes the members' distributions (phase 3). Nothing is invented on the way up: a level's
 result is its formula's only.
 
-Called by the aggregator (``analysis.aggregate``: :func:`combine`, :func:`pick`), which
-hands the level's result unit on (``RebuildContext.unit``) to ``analysis.result_specs`` (a
-rebuilt ``detail.unit``) and ``llm.answers`` (a rebuilt ``detail.answer``); by
-``analysis.llm_eval`` for a guided answer's any / all (the same formula over its calls); and by
-``units.pooling``, whose guided label mean reads a label mean's mixture (the single-readout rule
-on it) untagged — a guided ``mean`` is no level (rule C). Imports the standard library,
-``config``, ``units.distribution``, ``units.unit`` and ``units.judging`` only.
+Called by the aggregator (``analysis.aggregate``: :func:`combine`, :func:`pick`, ``_rule``),
+which hands the level's result unit on (``RebuildContext.unit``) to ``results.specification`` (a
+rebuilt ``detail.unit``) and ``llm.answers`` (a rebuilt ``detail.answer``; it reads ``_rule``
+too); by ``analysis.llm_eval`` for a guided answer's any / all (the same formula over its
+calls); and by ``units.pooling``, whose guided label mean reads a label mean's mixture (the
+single-readout rule on it) untagged — a guided ``mean`` is no level (rule C). Imports the
+standard library, ``units.distribution``, ``units.unit``, ``units.judging`` and
+``vocabulary.ruleset`` only.
 """
 
 from __future__ import annotations
@@ -22,16 +23,16 @@ from dataclasses import replace
 from fractions import Fraction
 from typing import Optional, Sequence
 
-from config import ANSWER_RULES
 from units.distribution import _index_probs, from_probs
 from units.judging import judge_label
 from units.unit import Unit
+from vocabulary.ruleset import ANSWER_RULES
 
 
 def pick(units: Sequence[Unit], rule: str, *, judged: bool) -> int:
     """The index of the member an ``any`` / ``worst`` (``all``) level keeps — its outcome whole:
     rating the first max / min score; hits :func:`pick_hits`; label, judged (``judged``: the
-    answer has a verdict — ``units.has_verdict``, never the criterion's ``score``), the
+    answer has a verdict — ``units.answering.has_verdict``, never the criterion's ``score``), the
     first member that passes (any) / fails (worst), else the first — by the members' VERDICTS,
     never a stored probability; label, unjudged (a levels without ``pass.labels``), the first
     highest / lowest level (yesno: yes over no); value (always judged), the same verdict convention —
@@ -157,3 +158,7 @@ def combine(units: Sequence[Unit], rule: str, *, judged: bool,
     point = min(side, key=lambda i: (-mix[i], i))
     return Unit(type="label", point=point, dist=dist, kind=kind, passed=verdict == "PASS",
                 p_pass=p_pass, rule="mean")
+
+
+def _rule(rule: str) -> str:
+    return "worst" if rule == "all" else rule

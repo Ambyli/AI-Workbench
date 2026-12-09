@@ -521,7 +521,6 @@ from config import (  # noqa: E402
     FAST_MARKS_EMPTY,
     FAST_MARKS_NONE,
     FAST_MARKS_NOT_NUMBERS,
-    FAST_SCORE_OFFSET,
     FAST_VERIFY_CALIBRATION,
     GROUNDING_DEFAULT_CRITERIA,
     GROUNDING_GATE_BOOTSTRAP_DRAWS,
@@ -546,6 +545,7 @@ from config import (  # noqa: E402
 )
 from llm.models import ModelSpec, get_registry  # noqa: E402
 from llm.prompts import BoxExample  # noqa: E402
+from scoring.settings import FAST_SCORE_OFFSET  # noqa: E402
 
 # Which of the loop's calls see the examples: (ask, refine, verify).
 CONFIGS: dict[str, tuple[bool, bool, bool]] = {

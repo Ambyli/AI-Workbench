@@ -6,7 +6,7 @@ several times, each call shown other examples. Those calls are not a level's mem
 into one answer of the answer type, and that answer is judged exactly as ONE answer of the type
 is — so a guided mean never reports a verdict no call supports, and its point always sits
 inside its verdict's band. (An aggregate level's ``mean`` — pages, documents — is
-``units.combine``'s formula, untouched.)
+``units.combining.combine``'s formula, untouched.)
 
     pool_readouts   readouts (a fast / adaptive criterion's guided readouts, each calibrated as
                     an unguided one first — decision A): every bucket's probability averaged
@@ -15,11 +15,11 @@ inside its verdict's band. (An aggregate level's ``mean`` — pages, documents �
                     readout — a rating ``readout_rating`` (the band with the most mass, a tie
                     to the lower; the likeliest score inside it, a tie to the lower), a count
                     ``readout_count`` judged against ``pass.min`` (``judge_hits_llm``), a label
-                    the mixture judged as one readout is (``units.combine``'s label mean IS
-                    that rule: P(pass) rounded first, ``judge_label``, the likeliest label on
-                    the verdict's side — the first listed on a tie). Its confidence: 100 × the
-                    pooled mass on the verdict's band / side (a label without a verdict: its
-                    label's), rounded.
+                    the mixture judged as one readout is (``units.combining.combine``'s label
+                    mean IS that rule: P(pass) rounded first, ``judge_label``, the likeliest
+                    label on the verdict's side — the first listed on a tie). Its confidence:
+                    100 × the pooled mass on the verdict's band / side (a label without a
+                    verdict: its label's), rounded.
     pool_stated     reasoned calls (each states one answer and one confidence, no
                     distribution): each call's confidence is SUPPORT for its own band — a
                     rating its verdict band, a count its side of ``pass.min``, a label its
@@ -45,8 +45,8 @@ own units stay in ``detail.reference.calls[].unit``.
 
 Read by ``llm.confidence`` (a rating's guided mean: ``mean_readouts``, ``mean_stated``) and
 ``llm.answers`` (a hits / label answer's: ``guided_mean``). Imports the standard library,
-``config``, ``utils``, ``units.distribution``, ``units.unit``, ``units.answer_types``,
-``units.judging`` and ``units.combining`` only.
+``common.exactness``, ``scoring`` (``banding``, ``clamping``, ``settings``),
+``units.distribution``, ``units.unit``, ``units.judging`` and ``units.combining`` only.
 """
 
 from __future__ import annotations
@@ -58,12 +58,12 @@ from typing import Any, Mapping, Optional, Sequence
 
 from common import exactness
 
-from config import CONFIDENCE_MAX, CONFIDENCE_MIN
-from units.answer_types import rating_lines
+from scoring import banding
+from scoring import clamping as scoring_clamping
+from scoring.settings import CONFIDENCE_MAX, CONFIDENCE_MIN
 from units.combining import combine
 from units.distribution import Bucket, Dist, _order
 from units.judging import (
-    _pct,
     bands,
     judge_hits_llm,
     judge_rating,
@@ -142,9 +142,9 @@ def pool_readouts(members: Sequence[Unit], block: Optional[Mapping[str, Any]], *
     members, type_ = _members(members)
     calls = tuple(range(len(members)))
     if type_ == "label":
-        # units.combine's label mean is the single-readout rule on the mixture (llm.answers.
-        # rate_label's _judge: P(pass) rounded first, the likeliest label on the verdict's side,
-        # the first listed on a tie) — the pool is that, untagged.
+        # units.combining.combine's label mean is the single-readout rule on the mixture
+        # (llm.answers.rate_label's _judge: P(pass) rounded first, the likeliest label on the
+        # verdict's side, the first listed on a tie) — the pool is that, untagged.
         unit = replace(combine(members, "mean", judged=judged, pass_indexes=pass_indexes),
                        rule=None)
         verdict = ("PASS" if unit.passed else "FAIL") if judged else None
@@ -155,11 +155,11 @@ def pool_readouts(members: Sequence[Unit], block: Optional[Mapping[str, Any]], *
     if type_ == "rating":
         score, verdict = readout_rating(dist, block)
         unit = rating_unit(score, dist)
-        return Pool(unit, verdict, _pct(rating_bands(dist, block)[verdict]), calls)
+        return Pool(unit, verdict, scoring_clamping._pct(rating_bands(dist, block)[verdict]), calls)
     best = readout_count(dist, cap)
     unit = hits_unit(best.lo, dist, censored=best.hi is None)
     _, verdict = judge_hits_llm(best.lo, block)
-    return Pool(unit, verdict, _pct(bands(unit, block)[verdict]), calls)
+    return Pool(unit, verdict, scoring_clamping._pct(bands(unit, block)[verdict]), calls)
 
 
 def pooled_support(values: Sequence[Any], calls: Sequence[int], n: int) -> int:
@@ -221,7 +221,10 @@ def pool_stated(members: Sequence[Unit], support: Sequence[Any], block: Optional
     if block is None:
         raise ValueError(f"pool: a {type_} pool needs its pass block")
     if type_ == "rating":
-        names = ("FAIL", "PASS") if len(rating_lines(block)) == 1 else ("FAIL", "MARGINAL", "PASS")
+        names = (
+            ("FAIL", "PASS") if len(banding.rating_lines(block)) == 1
+            else ("FAIL", "MARGINAL", "PASS")
+        )
         band_of = [judge_rating(u.point, block) for u in members]
     else:
         names = ("FAIL", "PASS")

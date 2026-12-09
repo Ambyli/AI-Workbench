@@ -26,36 +26,31 @@ from __future__ import annotations
 from common.vision import Region
 
 from analysis.context import DocumentContext
-from analysis.outcome import EvaluationError, Outcome, skipped
-from analysis.result_specs import (
-    AGGREGATE_FIELD,
-    UNIT_FIELD,
-    METRIC_FIELD,
-    VALUE_FIELD,
-    FieldSpec,
-    ResultSpec,
-    result_spec,
-    with_metric,
-)
-import units
 from api.schemas import CriterionInput
-from config import (
-    DEFAULT_RATING_PASS,
-    DETAIL_FLOAT_DECIMALS,
-    DETECTOR_STRONG_SCORE,
-    SCORE_HI,
-    SCORE_LO,
-    SCORE_PASS_MIN,
-)
+from config import DETECTOR_STRONG_SCORE
 # Imported as a module, not by name: `detector_client.is_configured()` reads
 # DETECTOR_URL at call time, which is what lets a test point it at a stub.
 from detector import client as detector_client
-from logger import logger
-from utils import verdict_from_score as _verdict_from_score
+from results import registry as results_registry
+from results.evaluation import EvaluationError, Outcome, skipped
+from results.specification import (
+    AGGREGATE_FIELD,
+    METRIC_FIELD,
+    UNIT_FIELD,
+    VALUE_FIELD,
+    FieldSpec,
+    ResultSpec,
+    with_metric,
+)
+from scoring import banding
+from scoring.settings import DEFAULT_RATING_PASS, SCORE_HI, SCORE_LO, SCORE_PASS_MIN
+from service.log import logger
+from units import unit as units_unit
+from units.settings import DETAIL_FLOAT_DECIMALS
 
 
 # The detail a `detector` result carries — declared here, beside
-# `_score_from_detector`, and registered by type (analysis.result_specs).
+# `_score_from_detector`, and registered by type (results.registry).
 # Checked against real output by unit-tests/classifier/test_result_specs.py.
 DETECTOR_RESULT = ResultSpec(
     type="detector",
@@ -73,13 +68,13 @@ DETECTOR_RESULT = ResultSpec(
 )
 
 
-@result_spec(DETECTOR_RESULT)
+@results_registry.result_spec(DETECTOR_RESULT)
 async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
     """Score ``c`` from the detector's boxes at its resolved threshold."""
     return await evaluate_label(c.name, ctx, c.resolved_options()["threshold"])
 
 
-@result_spec(DETECTOR_RESULT)
+@results_registry.result_spec(DETECTOR_RESULT)
 async def evaluate_label(name: str, ctx: DocumentContext, threshold: float) -> Outcome:
     """Ask the detector about ``name`` on the page; score from the boxes.
 
@@ -144,7 +139,7 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
                 {"detector_matches": 0, "best_score": 0.0, "min_score": threshold},
                 "detector", 0.0,
             ),
-            unit=units.rating_unit(SCORE_LO),
+            unit=units_unit.rating_unit(SCORE_LO),
         )
 
     best = max(float(r.score or 0.0) for r in regions)
@@ -152,7 +147,7 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
     return Outcome(
         method="detector",
         score=score,
-        verdict=_verdict_from_score(score, DEFAULT_RATING_PASS),
+        verdict=banding.verdict_from_score(score, DEFAULT_RATING_PASS),
         confidence=int(round(min(1.0, best) * 100)),
         reason=(
             f"The open-vocabulary detector found {len(regions)} '{name}' box(es); "
@@ -169,5 +164,5 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
         ),
         regions=list(regions),
         # A detector criterion is judged in a fixed rating (default bands): a point.
-        unit=units.rating_unit(score),
+        unit=units_unit.rating_unit(score),
     )

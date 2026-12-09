@@ -56,6 +56,8 @@ from llm import models as llm_models
 from references import resolve as resolve_module
 from references.model import Reference
 from references.resolve import resolve_references
+from scoring import settings as scoring_settings
+from vocabulary import settings as vocabulary_settings
 
 from test_adaptive_mode import REGISTRY as ADAPTIVE_REGISTRY
 from test_adaptive_mode import _registry as adaptive_registry
@@ -227,7 +229,9 @@ PARITY_400 = [
     ({"criteria": []}, "criteria: List should have at least 1 item"),
     ({"criteria": "q"}, "criteria: Input should be a valid list"),
     ({"criteria": [{"name": "q", "mode": "fast"}]}, config.MODE_IN_OPTIONS),
-    ({"criteria": [{"name": "x" * (config.CRITERION_NAME_MAX_CHARS + 1)}]}, "criteria.0.name"),
+    (
+        {"criteria": [{"name": "x" * (vocabulary_settings.CRITERION_NAME_MAX_CHARS + 1)}]},
+        "criteria.0.name"),
     ({"criteria": [{"name": "q", "colour": "red"}]}, "criteria.0.colour: Extra inputs"),
     ({"criteria": [{"name": "q"}, {"name": "q"}]}, "duplicate criterion name 'q'"),
     ({"criteria": [{"name": "q", "depends_on": "q"}]}, "depends on itself"),
@@ -576,7 +580,7 @@ def test_the_readouts_are_the_runs_scheme_functions(client, checked_in):
             scheme = llm_answers.hits_scheme(answer, fast)
             assert got["readout"] == {"kind": scheme.kind, "cap": scheme.cap, "need": scheme.need}
         elif answer["type"] == "rating":
-            assert got["readout"]["symbols"] == list(config.FAST_DIGITS)
+            assert got["readout"]["symbols"] == list(scoring_settings.FAST_DIGITS)
 
 
 def test_the_request_model_and_omitted_criteria(client, checked_in):

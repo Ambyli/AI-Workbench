@@ -22,7 +22,7 @@ sentence is the ``reason``:
 
 ``score`` is always inside its ``verdict``'s band (ZT-603 phase 3b): a detector's
 curve decides the verdict and the score's place on the scale, and ``cv_result`` clamps the
-score into the default band of the verdict the detector returned (``utils.score_band`` —
+score into the default band of the verdict the detector returned (``scoring.banding.score_band`` —
 PASS 7-10, MARGINAL 4-6, FAIL 1-3). So a cv score never contradicts its own verdict (an
 exposure PASS at 3, a vegetation MARGINAL at 9 were possible before), and no verdict moves.
 
@@ -49,8 +49,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-from config import DETAIL_FLOAT_DECIMALS
-from utils import score_band
+from scoring import banding
+from units.settings import DETAIL_FLOAT_DECIMALS
 
 
 @dataclass(frozen=True)
@@ -138,7 +138,7 @@ def cv_result(
 ) -> dict:
     """Assemble a detector result. ``metric`` must be a key of ``measurements``.
 
-    ``score`` is clamped into ``verdict``'s band (``utils.score_band``): the
+    ``score`` is clamped into ``verdict``'s band (``scoring.banding.score_band``): the
     verdict is the detector's, never changed here.
 
     Raises:
@@ -147,7 +147,7 @@ def cv_result(
             first time it runs.
         ValueError: ``verdict`` is not PASS / MARGINAL / FAIL.
     """
-    lo, hi = score_band(verdict)
+    lo, hi = banding.score_band(verdict)
     measured = _clean(dict(measurements))
     detail: dict[str, Any] = {
         "detector": detector,

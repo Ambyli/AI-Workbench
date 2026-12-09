@@ -53,9 +53,9 @@ from common.vision import ArtifactStore
 
 from config import REFERENCE_DIR
 from db import Database, create_schema, database
-from logger import logger
 from metrics import reference_bytes, reference_dirs, references_by_status
 from references.model import STATUSES, Reference
+from service.log import logger
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS reference_examples (

@@ -52,7 +52,7 @@ from cv.features import (
     detect_water,
 )
 from cv.quality import check_blur, check_exposure
-from logger import logger
+from service.log import logger
 
 REGISTRY: dict[str, Callable] = {
     # System checks — also usable as cv_feature criteria

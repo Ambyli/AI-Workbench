@@ -59,7 +59,7 @@ from analysis.context import (
     item_text_file,
 )
 from analysis.loading import _validate_image_dimensions
-from analysis.outcome import Outcome, empty_localization
+from analysis.outcome import empty_localization
 from analysis.references import JobReferences
 from analysis.scheduler import CriterionUnits, run_units
 from analysis.weighting import compute_weighted_score
@@ -68,7 +68,6 @@ from config import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
 # A module, not names: detector_client.status() reads DETECTOR_URL at call time.
 from detector import client as detector_client
 from llm.models import get_registry
-from logger import logger
 from regions.artifacts import (
     ItemInfo,
     prepare_job_dir,
@@ -79,6 +78,8 @@ from regions.artifacts import (
     write_text_layer,
 )
 from regions.collect import inline_regions
+from results.evaluation import Outcome
+from service.log import logger
 
 SCHEMA_VERSION = 3
 

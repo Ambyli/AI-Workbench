@@ -37,7 +37,6 @@ from config import (
     CV_FACE_PASS_MIN_COUNT,
     CV_VEGETATION_MARGINAL_FROM,
     CV_VEGETATION_PASS_ABOVE,
-    DETAIL_FLOAT_DECIMALS,
     EXPOSURE_HIGH,
     EXPOSURE_LOW,
 )
@@ -45,6 +44,8 @@ from cv import REGISTRY
 from cv.features import detect_faces, detect_sky, detect_text, detect_vegetation, detect_water
 from cv.quality import check_blur, check_exposure
 from cv.result import cv_result
+from scoring.settings import SCORE_LO
+from units.settings import DETAIL_FLOAT_DECIMALS
 
 COMMON = {"detector", "metric", "value", "measurements", "thresholds", "parameters"}
 
@@ -382,15 +383,15 @@ def test_vegetation_verdict_flips_at_the_reported_threshold(cut, above, below):
 # The cv clamp (ZT-603 phase 3b): every cv score sits inside its own verdict's band
 # ---------------------------------------------------------------------------
 # cv.result.cv_result clamps the curve's score into the default band of the
-# verdict the detector returned (utils.score_band: PASS 7-10, MARGINAL 4-6,
+# verdict the detector returned (scoring.banding.score_band: PASS 7-10, MARGINAL 4-6,
 # FAIL 1-3); the verdict is the curve's own and never moves. Each sweep runs a
 # real detector over its whole input range and checks, at every point, that
 # the score is on the scale, that the verdict is the one the score reads as
 # under the default bands, and that the verdict is still the curve's (read
 # from the detector's own reported thresholds).
 
-from config import DEFAULT_RATING_PASS  # noqa: E402
-from utils import score_band, verdict_from_score  # noqa: E402
+from scoring.banding import score_band, verdict_from_score  # noqa: E402
+from scoring.settings import DEFAULT_RATING_PASS  # noqa: E402
 
 
 def _judged(score) -> str:
@@ -408,7 +409,7 @@ def _in_band(result: dict) -> dict:
 @pytest.mark.parametrize("verdict, band", [("PASS", (7, 10)), ("MARGINAL", (4, 6)), ("FAIL", (1, 3))])
 def test_score_band_is_the_default_bands(verdict, band):
     assert score_band(verdict) == band
-    assert band[0] in (DEFAULT_RATING_PASS["min"], DEFAULT_RATING_PASS["marginal_min"], config.SCORE_LO)
+    assert band[0] in (DEFAULT_RATING_PASS["min"], DEFAULT_RATING_PASS["marginal_min"], SCORE_LO)
     assert {_judged(s) for s in range(band[0], band[1] + 1)} == {verdict}
 
 

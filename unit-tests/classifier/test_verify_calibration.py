@@ -33,6 +33,7 @@ from llm import boxes as llm_boxes
 from llm import confidence as llm_confidence
 from llm import models as llm_models
 from llm.models import FastCalibration, FastCalibrations, FastConfig, parse_registry
+from scoring import settings as scoring_settings
 
 from test_box_mode import (
     GOOD_BOX,
@@ -135,8 +136,10 @@ def test_unset_is_byte_identical(solo, unset_solo, monkeypatch):
         record = base.as_dict()["attempts"][0]
         assert set(record["verify_readout"]) == {"distribution", "coverage", "unseen_bound"}
         # The decision is the raw rule's.
-        raw = llm_confidence.rate_readout(_option_readout({d: top.get(d, 0.0) for d in config.FAST_DIGITS}),
-                                          llm_boxes._verify_fast_pass())
+        raw = llm_confidence.rate_readout(
+            _option_readout({d: top.get(d, 0.0) for d in scoring_settings.FAST_DIGITS}),
+            llm_boxes._verify_fast_pass(),
+        )
         assert base.attempts[0].verify_score == raw["score"]
 
 
@@ -162,7 +165,7 @@ def test_a_temperature_flips_a_borderline_readout(solo, unset_solo, monkeypatch,
 
 
 def test_the_calibrated_band_mass_is_softmax_at_t(solo):
-    readout = _option_readout({d: UNDER.get(d, 0.0) for d in config.FAST_DIGITS})
+    readout = _option_readout({d: UNDER.get(d, 0.0) for d in scoring_settings.FAST_DIGITS})
     rated = llm_confidence.rate_readout(readout, llm_boxes._verify_fast_pass(),
                                         FastCalibration(temperature=0.5))
     weights = {d: p ** 2 for d, p in UNDER.items()}

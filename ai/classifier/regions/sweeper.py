@@ -32,9 +32,9 @@ import asyncio
 from typing import Any, Optional
 
 from config import ARTIFACT_DIR, ARTIFACT_SWEEP_INTERVAL_S, JOB_TTL_HOURS
-from logger import logger
 from metrics import artifact_bytes, artifact_dirs
 from regions.store import store
+from service.log import logger
 
 
 def delete_artifacts_for_job(job_id: str) -> None:

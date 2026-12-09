@@ -96,10 +96,10 @@ available}``. Unavailable (its key unset), ``startup_check`` warns and
 adaptive is a 400 at submit.
 
 Process flow position: a leaf of the ``llm`` package — it imports no other
-classifier module but ``logger`` and ``config`` (the ``confidence:`` and
-``fast:`` blocks' defaults; ``config`` imports only the standard library and
-``common.net``),
-so ``config``-level code (``db``'s pool size) can ask it for the total
+classifier module but ``service.log``, ``vocabulary.taxonomy`` and ``config``
+(the ``confidence:`` and ``fast:`` blocks' defaults; ``config`` imports only
+the standard library, ``common`` and the core packages' leaf modules), so
+``config``-level code (``db``'s pool size) can ask it for the total
 concurrency without an import cycle.
 """
 
@@ -149,9 +149,9 @@ from config import (
     FAST_PREFILL_DEFAULT_BODY,
     FAST_PREFILL_DEFAULT_END_TOKENS,
     FAST_VERIFY_CALIBRATION,
-    LABEL_KINDS,
 )
-from logger import logger
+from service.log import logger
+from vocabulary.taxonomy import LABEL_KINDS
 
 # The checked-in registry. The container bind-mounts the box's copy over this
 # exact path (/app/ai/classifier/models.yaml), so code, tests and the

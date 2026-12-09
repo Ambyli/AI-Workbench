@@ -83,7 +83,7 @@ from detector import client as detector_client
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
-from logger import logger
+from service.log import logger
 
 router = APIRouter(tags=["introspection"])
 
@@ -143,7 +143,7 @@ def list_criterion_types():
     how the rules read a label answer.
 
     Each type also carries ``result``: the shape of the ``detail`` it returns
-    (``analysis.result_specs``) — its headline ``metric``, every field with
+    (``results.specification``) — its headline ``metric``, every field with
     its JSON kind, when it appears, and whether it survives a ``mean``
     aggregate — and the payload carries ``aggregate_detail``, the block every
     aggregated ``detail`` gains. A ``cv`` criterion's measurement keys are
@@ -152,8 +152,8 @@ def list_criterion_types():
     # Merged here rather than in api.criterion_options, which the analysis
     # package imports (through api.schemas): importing analysis there would
     # close a cycle. This module is the top of the stack.
-    from analysis.result_specs import AGGREGATE_BLOCK
     from api.criterion_specs import specs
+    from results.specification import AGGREGATE_BLOCK
 
     declared = specs()  # each type's spec, declared beside its evaluator
     payload = criterion_types()

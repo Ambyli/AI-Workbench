@@ -83,8 +83,8 @@ from config import (
     PREVIEW_JPEG_QUALITY,
     REGION_LAYER_FORMATS,
 )
-from logger import logger
 from regions.store import store
+from service.log import logger
 
 _SUFFIX = dict(LAYER_FILE_SUFFIXES)
 

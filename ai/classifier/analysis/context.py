@@ -108,7 +108,7 @@ from analysis.ocr import get_ocr_engine
 from config import OCR_ENGINE, OCR_MIN_NATIVE_CHARS, OCR_WORKERS
 # A module, not names: tests replace detector_client.detect_page.
 from detector import client as detector_client
-from logger import logger
+from service.log import logger
 
 # OCR passes in flight across the whole process (every job's workers share
 # this one limit). Each pass is one ONNX inference in a worker thread.

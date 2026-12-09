@@ -27,6 +27,7 @@ from common.chat import completion
 
 import llm.client as llm_client
 from llm.models import get_registry
+from service.log import logger
 
 
 def _sample(name: str, **labels) -> float:
@@ -129,7 +130,7 @@ def test_a_scoring_call_records_tokens_latency_and_one_log_line(monkeypatch, cap
         "reasoning": _sample("classifier_llm_reasoning_tokens_total", kind="score"),
         "count": _sample("classifier_llm_call_seconds_count", kind="score", outcome="ok"),
     }
-    with caplog.at_level(logging.INFO, logger=llm_client.logger.name):
+    with caplog.at_level(logging.INFO, logger=logger.name):
         answer = asyncio.run(llm_client.call_model({}, label="score/has a house"))
     # The default model's confidence is the stated number (models.yaml
     # muse-glimmer: method stated since ZT-603 phase 5): nothing is measured,
@@ -177,7 +178,7 @@ def test_every_retry_is_its_own_request(monkeypatch, caplog):
     monkeypatch.setattr(llm_client, "_send", send)
     before = _sample("classifier_llm_completion_tokens_total", kind="verify")
     count = _sample("classifier_llm_call_seconds_count", kind="verify", outcome="ok")
-    with caplog.at_level(logging.INFO, logger=llm_client.logger.name):
+    with caplog.at_level(logging.INFO, logger=logger.name):
         assert asyncio.run(llm_client.call_model_json({}, label="verify/x#1")) == {"score": 3}
     # The failed parse still spent tokens; both requests are counted.
     assert _sample("classifier_llm_completion_tokens_total", kind="verify") - before == 9

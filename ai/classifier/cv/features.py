@@ -57,12 +57,11 @@ from config import (
     CV_WATER_HSV_UPPER,
     CV_WATER_MAX_TEXTURE_VARIANCE,
     CV_WATER_MIN_CONTOUR_AREA_PX,
-    SCORE_HI,
-    SCORE_LO,
 )
 from cv.regions import _box_region, _mask_regions
 from cv.result import DetectorSpec, Measurement, cv_result, describes
-from logger import logger
+from scoring.settings import SCORE_HI, SCORE_LO
+from service.log import logger
 
 # The coverage detectors share their threshold vocabulary.
 _COVERAGE_THRESHOLDS = {

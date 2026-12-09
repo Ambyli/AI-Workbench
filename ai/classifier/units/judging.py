@@ -1,12 +1,12 @@
 """Judging: the ONE place a verdict is read off a unit (ZT-603 phase 3b).
 
 Per answer type: :func:`judge_rating` (a score under the criterion's rating pass block —
-``utils.verdict_from_score``), :func:`judge_hits_llm` (an llm count against ``pass.min``),
+``scoring.banding.verdict_from_score``), :func:`judge_hits_llm` (an llm count against ``pass.min``),
 :func:`judge_hits_text` (the text rubric, its 4-6 near miss MARGINAL) and :func:`rate_closeness`
 (a text rating), :func:`judge_label` (PASS iff the ROUNDED P(pass) is over
-``config.LABEL_PASS_ABOVE``, never MARGINAL), :func:`judge_value` (PASS iff the value was found,
-never MARGINAL); per unit: :func:`verdict_of` (its point's verdict),
-:func:`bands` / :func:`rating_bands` (P(each verdict), read from the unit's own distribution),
+``units.settings.LABEL_PASS_ABOVE``, never MARGINAL), :func:`judge_value` (PASS iff the value
+was found, never MARGINAL); per unit: :func:`verdict_of` (its point's verdict), :func:`bands` /
+:func:`rating_bands` (P(each verdict), read from the unit's own distribution),
 :func:`label_confidence`; per READOUT distribution: :func:`readout_rating` (a rating readout's
 score and verdict) and :func:`readout_count` (a hits readout's count bucket) — one readout's
 rule, which a guided mean's pool reads too (``units.pooling``); and :func:`normalised_score` (a
@@ -16,8 +16,9 @@ Read by the evaluators (``analysis.text_eval``, ``references``), the aggregator,
 ``api.reference_schemas``, ``references.render``, ``llm.answers`` / ``llm.validate`` /
 ``llm.confidence`` — and by ``units.combining`` (:func:`judge_label`, a label mean's verdict),
 ``units.pooling`` (a guided mean's pool judged as one answer) and ``units.detail``
-(:func:`bands`). Imports the standard library, ``config``, ``utils``,
-``units.distribution``, ``units.unit`` and ``units.answer_types`` only.
+(:func:`bands`). Imports the standard library, ``common.exactness``, ``scoring``
+(``banding``, ``clamping``, ``settings``), ``vocabulary.taxonomy``, ``units.answering``,
+``units.distribution``, ``units.settings`` and ``units.unit`` only.
 """
 
 from __future__ import annotations
@@ -28,29 +29,26 @@ from typing import Any, Mapping, Optional, Sequence
 
 from common import exactness
 
-from config import (
-    CONFIDENCE_MAX,
-    CONFIDENCE_MIN,
+from scoring import banding
+from scoring import clamping as scoring_clamping
+from scoring.settings import (
     DEFAULT_RATING_PASS,
-    DETAIL_FLOAT_DECIMALS,
-    FUZZY_CREDIT_FLOOR,
-    HITS_DEFAULT_PASS_MIN,
-    LABEL_PASS_ABOVE,
     SCORE_HI,
     SCORE_LO,
     SCORE_MARGINAL_MIN,
     SCORE_PASS_MIN,
 )
-from units.answer_types import _field, rating_lines
+from units import answering
 from units.distribution import Bucket, Dist, _index_probs, likeliest
+from units.settings import DETAIL_FLOAT_DECIMALS, FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
 from units.unit import Unit
-from utils import verdict_from_score
+from vocabulary.taxonomy import HITS_DEFAULT_PASS_MIN
 
 
 def judge_rating(score: Any, rating_pass_block: Mapping[str, Any]) -> str:
-    """A rating's verdict: ``utils.verdict_from_score`` under the criterion's rating pass block
-    (exact, unrounded)."""
-    return verdict_from_score(score, rating_pass_block)
+    """A rating's verdict: ``scoring.banding.verdict_from_score`` under the criterion's rating
+    pass block (exact, unrounded)."""
+    return banding.verdict_from_score(score, rating_pass_block)
 
 
 def judge_hits_llm(count: Any, hits_pass: Mapping[str, Any]) -> tuple[int, str]:
@@ -70,7 +68,7 @@ def _near_miss(best_ratio: float, threshold: float) -> int:
 
 
 def _hits_min(opts: Mapping[str, Any]) -> Any:
-    block = _field(opts.get("answer"), "pass") or {}
+    block = answering._field(opts.get("answer"), "pass") or {}
     return block.get("min") if block.get("min") is not None else HITS_DEFAULT_PASS_MIN
 
 
@@ -159,7 +157,7 @@ def rating_bands(dist: Dist, rating_pass_block: Mapping[str, Any]) -> dict[str, 
     when the lines are equal), FAIL, unsettled (a bucket that straddles a line). THE one P(band)
     of a unit's own distribution: ``llm.confidence.band_mass`` / ``rate_readout`` and
     :func:`bands` read it."""
-    cuts = rating_lines(rating_pass_block)
+    cuts = banding.rating_lines(rating_pass_block)
     names = ["FAIL", "PASS"] if len(cuts) == 1 else ["FAIL", "MARGINAL", "PASS"]
     got = _band_masses(dist, cuts, names)
     return {k: got[k] for k in ("PASS", "MARGINAL", "FAIL", "unsettled") if k in got}
@@ -168,10 +166,11 @@ def rating_bands(dist: Dist, rating_pass_block: Mapping[str, Any]) -> dict[str, 
 def readout_rating(dist: Dist, rating_pass_block: Mapping[str, Any]) -> tuple[int, str]:
     """A rating READOUT's ``(score, verdict)``, read off its score distribution — one readout's
     rule (``llm.confidence.rate_readout``; a guided mean's pool of readouts,
-    ``units.pool_readouts``, reads it as one): the verdict is the band (:func:`rating_bands`,
-    under the criterion's rating pass block) holding the most probability, a tie to the LOWER
-    band; the score is the most probable whole score (``SCORE_LO``..``SCORE_HI``) inside that
-    band, a tie to the lower score. Its confidence is that band's mass."""
+    ``units.pooling.pool_readouts``, reads it as one): the verdict is the band
+    (:func:`rating_bands`, under the criterion's rating pass block) holding the most
+    probability, a tie to the LOWER band; the score is the most probable whole score
+    (``SCORE_LO``..``SCORE_HI``) inside that band, a tie to the lower score. Its confidence
+    is that band's mass."""
     masses = rating_bands(dist, rating_pass_block)
     verdict = max([b for b in ("FAIL", "MARGINAL", "PASS") if b in masses], key=lambda b: masses[b])
     probs = {int(b.lo): b.p for b in dist if b.hi == b.lo and b.lo.denominator == 1}
@@ -182,13 +181,13 @@ def readout_rating(dist: Dist, rating_pass_block: Mapping[str, Any]) -> tuple[in
 
 def readout_count(dist: Dist, cap: Optional[int]) -> Bucket:
     """A hits READOUT's point, read off its count distribution — one readout's rule
-    (``llm.answers.rate_hits``; a guided mean's pool of readouts, ``units.pool_readouts``): the
-    likeliest VALUE or "``cap`` or more" bucket (the readout scheme's cap — a hits answer's
-    ``up_to``, the one-digit path's 9; None: none), the lowest on a tie — never an unresolved
-    branch, an open bucket below the cap whose ``lo`` would read "4 or more" for a branch that
-    may be 4 or 40-something —, else the likeliest bucket. The point is censored iff it is the
-    open bucket; its verdict ``judge_hits_llm``, its confidence the mass on that side
-    (:func:`bands`)."""
+    (``llm.answers.rate_hits``; a guided mean's pool of readouts,
+    ``units.pooling.pool_readouts``): the likeliest VALUE or "``cap`` or more" bucket (the
+    readout scheme's cap — a hits answer's ``up_to``, the one-digit path's 9; None: none), the
+    lowest on a tie — never an unresolved branch, an open bucket below the cap whose ``lo``
+    would read "4 or more" for a branch that may be 4 or 40-something —, else the likeliest
+    bucket. The point is censored iff it is the open bucket; its verdict ``judge_hits_llm``,
+    its confidence the mass on that side (:func:`bands`)."""
 
     def answerable(b: Bucket) -> bool:
         return b.hi == b.lo or (b.hi is None and cap is not None and b.lo == cap)
@@ -247,10 +246,6 @@ def verdict_of(unit: Unit, block: Optional[Mapping[str, Any]], *,
     return "PASS" if unit.passed else "FAIL"
 
 
-def _pct(p: float) -> int:
-    return max(CONFIDENCE_MIN, min(CONFIDENCE_MAX, int(round(100 * float(p)))))
-
-
 def label_confidence(unit: Unit) -> int:
     """A label answer's confidence read from its distribution (phase 3's rule, ``llm.answers``'
     ``_judge``): judged, 100 × the probability on the verdict's side — P(pass), rounded first,
@@ -258,5 +253,5 @@ def label_confidence(unit: Unit) -> int:
     mixture's); a unit's and an any / worst level's are the member's own."""
     if unit.p_pass is not None:
         p = round(float(unit.p_pass), DETAIL_FLOAT_DECIMALS)
-        return _pct(p if unit.passed else 1.0 - p)
-    return _pct(_index_probs(unit.dist).get(int(unit.point), 0.0))
+        return scoring_clamping._pct(p if unit.passed else 1.0 - p)
+    return scoring_clamping._pct(_index_probs(unit.dist).get(int(unit.point), 0.0))

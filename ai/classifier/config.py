@@ -44,7 +44,7 @@ from scoring.settings import (
 )
 from service.settings import DATA_DIR
 from units.settings import LABEL_PASS_ABOVE
-from vocabulary.ruleset import ANSWER_RULES, _rules_phrase
+from vocabulary.ruleset import ANSWER_RULES, rules_phrase
 from vocabulary.taxonomy import (
     HITS_DEFAULT_PASS_MIN,
     LABEL_KINDS,
@@ -70,9 +70,10 @@ from vocabulary.taxonomy import (
 # is scoring.banding)
 # ---------------------------------------------------------------------------
 # A model's STATED answer with a missing or unreadable value (llm/validate.py
-# clamp_answer / clamp_confidence; the clamp to CONFIDENCE_MIN..CONFIDENCE_MAX is
-# scoring.settings'): its confidence is STATED_CONFIDENCE_DEFAULT (logged;
-# `stated_defaulted` says it was made up), its score STATED_SCORE_DEFAULT (logged).
+# clamp_answer / stated_confidence; the clamp to CONFIDENCE_MIN..CONFIDENCE_MAX is
+# scoring.clamping.clamp_confidence, its bounds scoring.settings'): its confidence is
+# STATED_CONFIDENCE_DEFAULT (logged; `stated_defaulted` says it was made up), its score
+# STATED_SCORE_DEFAULT (logged).
 STATED_CONFIDENCE_DEFAULT: int = 50
 STATED_SCORE_DEFAULT: int = 5
 
@@ -100,8 +101,8 @@ EXPOSURE_HIGH: float = 220.0    # Mean pixel intensity above this → overexpose
 # 100 × 100, which refused a legitimate input: a crop of one text line
 # submitted as its own document (the utility-bill pipeline's stage 3) is
 # often under 100 px tall and perfectly readable.
-MIN_IMAGE_WIDTH: int = max(1, int(os.environ.get("CLASSIFIER_MIN_IMAGE_WIDTH", "32")))
-MIN_IMAGE_HEIGHT: int = max(1, int(os.environ.get("CLASSIFIER_MIN_IMAGE_HEIGHT", "32")))
+MIN_IMAGE_WIDTH: int = env.env_int("CLASSIFIER_MIN_IMAGE_WIDTH", 32, minimum=1)
+MIN_IMAGE_HEIGHT: int = env.env_int("CLASSIFIER_MIN_IMAGE_HEIGHT", 32, minimum=1)
 
 # ---------------------------------------------------------------------------
 # Criterion input caps
@@ -129,7 +130,7 @@ ANSWER_CODES_MAX_LABELS: int = ANSWER_CODE_TIERS[-1][0]
 # 400): every label is written into the prompt. No ceiling — only the floor
 # its neighbours have.
 ANSWER_MAX_LABELS_ENV: str = "CLASSIFIER_ANSWER_MAX_LABELS"
-ANSWER_MAX_LABELS: int = max(ANSWER_MIN_LABELS, int(os.environ.get(ANSWER_MAX_LABELS_ENV, "200")))
+ANSWER_MAX_LABELS: int = env.env_int(ANSWER_MAX_LABELS_ENV, 200, minimum=ANSWER_MIN_LABELS)
 # One label's text, one meaning (yes_means / no_means / a label's means), and
 # every label and meaning of one answer together — what keeps the prompt
 # inside qwen3.5-4b's 16,384-token llama-server slot (ZT-603 phase 3, D10:
@@ -145,7 +146,7 @@ ANSWER_LABEL_QUOTE_CHARS: str = "\"'`"
 # The largest count a hits answer may name — answer.pass.min (text and llm) and answer.up_to
 # (llm); the readout's digit ceiling derives from it (HITS_READOUT_MAX_DIGITS).
 HITS_CAP_ENV: str = "CLASSIFIER_HITS_CAP"
-HITS_CAP: int = max(1, int(os.environ.get(HITS_CAP_ENV, "1000")))
+HITS_CAP: int = env.env_int(HITS_CAP_ENV, 1000, minimum=1)
 
 # ---------------------------------------------------------------------------
 # POST /assess/validate — /assess's dry run (api/assess.py)
@@ -206,11 +207,9 @@ VALIDATE_BODY_NOT_OBJECT: str = (
 # OCR_MIN_NATIVE_CHARS is the "does this page already have a text layer?"
 # threshold used by ocr mode "auto". Below it the page is treated as a scan.
 OCR_ENGINE: str = os.environ.get("CLASSIFIER_OCR_ENGINE", "rapidocr").strip().lower()
-MAX_ITEMS: int = max(1, int(os.environ.get("CLASSIFIER_MAX_ITEMS", "20")))
-PDF_RENDER_DPI: int = max(72, int(os.environ.get("CLASSIFIER_PDF_RENDER_DPI", "150")))
-OCR_MIN_NATIVE_CHARS: int = max(
-    0, int(os.environ.get("CLASSIFIER_OCR_MIN_NATIVE_CHARS", "20"))
-)
+MAX_ITEMS: int = env.env_int("CLASSIFIER_MAX_ITEMS", 20, minimum=1)
+PDF_RENDER_DPI: int = env.env_int("CLASSIFIER_PDF_RENDER_DPI", 150, minimum=72)
+OCR_MIN_NATIVE_CHARS: int = env.env_int("CLASSIFIER_OCR_MIN_NATIVE_CHARS", 20, minimum=0)
 
 # ---------------------------------------------------------------------------
 # SVG external images (analysis/loading.py resolve_svg_images, api/assess.py,
@@ -243,11 +242,9 @@ OCR_MIN_NATIVE_CHARS: int = max(
 # SVG when, and from where, the document was processed. On customer
 # documents that is a privacy cost the deployment should choose to pay.
 SVG_FETCH_IMAGES: bool = env.env_flag("CLASSIFIER_SVG_FETCH_IMAGES", "false")
-SVG_FETCH_MAX_IMAGES: int = max(0, int(os.environ.get("CLASSIFIER_SVG_FETCH_MAX_IMAGES", "10")))
-SVG_FETCH_MAX_BYTES: int = max(1, int(os.environ.get("CLASSIFIER_SVG_FETCH_MAX_BYTES", "5000000")))
-SVG_FETCH_TIMEOUT_S: float = max(
-    0.1, float(os.environ.get("CLASSIFIER_SVG_FETCH_TIMEOUT_S", "10"))
-)
+SVG_FETCH_MAX_IMAGES: int = env.env_int("CLASSIFIER_SVG_FETCH_MAX_IMAGES", 10, minimum=0)
+SVG_FETCH_MAX_BYTES: int = env.env_int("CLASSIFIER_SVG_FETCH_MAX_BYTES", 5000000, minimum=1)
+SVG_FETCH_TIMEOUT_S: float = env.env_float("CLASSIFIER_SVG_FETCH_TIMEOUT_S", 10, minimum=0.1)
 # The characters of a URL a "not fetched" warning quotes (analysis/loading.py
 # resolve_svg_images); a longer one is cut and ends in "…".
 SVG_WARNING_URL_MAX_CHARS: int = 200
@@ -1870,7 +1867,7 @@ RATING_AGGREGATE_POINTER: str = "by options.hint, as today — GET /criterion-ty
 # "options.answer: " pydantic's location writes; the rest are whole at their raise sites.
 #
 # Each type's accepted schema, composed ONCE from the constants (its rules phrased by
-# vocabulary.ruleset._rules_phrase) and appended to every refusal of that type ({accepts}); a
+# vocabulary.ruleset.rules_phrase) and appended to every refusal of that type ({accepts}); a
 # label kind has its own line. GET /answer-types serves the same text.
 ANSWER_ACCEPTS: dict[str, str] = {
     "rating": (
@@ -1878,14 +1875,14 @@ ANSWER_ACCEPTS: dict[str, str] = {
         f'"marginal_min": {SCORE_LO}-{SCORE_HI}}}}} — pass optional (min {SCORE_PASS_MIN}, '
         f"marginal_min {SCORE_MARGINAL_MIN} when unset; marginal_min <= min, equal = no MARGINAL "
         f"band; decimals allowed); it aggregates by "
-        f"{_rules_phrase(ANSWER_RULES['rating'])}"
+        f"{rules_phrase(ANSWER_RULES['rating'])}"
     ),
     "hits": (
         f'a hits answer is {{"type": "hits", "pass": {{"min": 1-{HITS_CAP}}}, "up_to": '
         f"1-{HITS_CAP}}} — pass optional (min {HITS_DEFAULT_PASS_MIN} when unset); up_to optional, "
         f"llm only (counts below up_to are resolved exactly and up_to or more is one bucket — "
         f'"{HITS_DIGIT_TOP}+" at up_to {HITS_DIGIT_TOP}; at least pass.min, and never with a mean '
-        f"level); it aggregates by {_rules_phrase(ANSWER_RULES['hits'])}"
+        f"level); it aggregates by {rules_phrase(ANSWER_RULES['hits'])}"
     ),
     "label.yesno": (
         f'yesno: yes_means?, no_means?, pass labels ["{YESNO_DEFAULT_PASS[0]}"] (the default) or '
@@ -1898,13 +1895,13 @@ ANSWER_ACCEPTS["value"] = (
     'a value answer is {"type": "value", "format": "' + '" | "'.join(VALUE_FORMATS) + '"} — format '
     f"optional ({VALUE_DEFAULT_FORMAT} when unset); no pass (its verdict is whether it was found: "
     f"PASS {SCORE_HI}, else FAIL {SCORE_LO}); llm only; it aggregates by "
-    f"{_rules_phrase(ANSWER_RULES['value'])}"
+    f"{rules_phrase(ANSWER_RULES['value'])}"
 )
 ANSWER_ACCEPTS["label"] = (
     'a label answer is {"type": "label", "kind": "yesno" | "choice" | "levels", …, "pass": '
     '{"labels": [...]}} — ' + "; ".join(ANSWER_ACCEPTS[f"label.{k}"] for k in LABEL_KINDS)
     + "; choice / levels have a verdict only with pass (without it: score: false); it aggregates "
-    "by " + _rules_phrase(ANSWER_RULES["label"]) + " (a choice without pass by mean only)"
+    "by " + rules_phrase(ANSWER_RULES["label"]) + " (a choice without pass by mean only)"
 )
 # A label kind's own accepted schema (a refusal that knows the kind ends with it; GET /answer-types
 # types.label.kinds.<kind>.accepts): the label sentence narrowed to the kind's line.
@@ -1913,7 +1910,7 @@ ANSWER_ACCEPTS_KIND: dict[str, str] = {
         'a label ' + k + ' answer is {"type": "label", "kind": "' + k + '", …, "pass": {"labels": [...]}} — '
         + ANSWER_ACCEPTS[f"label.{k}"]
         + ("" if k == "yesno" else "; a verdict only with pass (without it: score: false)")
-        + "; it aggregates by " + _rules_phrase(ANSWER_RULES["label"])
+        + "; it aggregates by " + rules_phrase(ANSWER_RULES["label"])
         + (" (without pass by mean only)" if k == "choice" else "")
     )
     for k in LABEL_KINDS
@@ -1926,7 +1923,7 @@ ANSWER_FIXED_RATING: dict[str, str] = {
         f"a {t} criterion is judged in a fixed rating — the {SCORE_LO}-{SCORE_HI} "
         f"score {what}, PASS {SCORE_PASS_MIN} and up, MARGINAL {SCORE_MARGINAL_MIN} to under "
         f"{SCORE_PASS_MIN}, FAIL under {SCORE_MARGINAL_MIN} — and takes no options.answer; aggregate "
-        f"it by {_rules_phrase(ANSWER_RULES['rating'])}; use an llm criterion for hits or a label"
+        f"it by {rules_phrase(ANSWER_RULES['rating'])}; use an llm criterion for hits or a label"
     )
     for t, what in (("cv", "its OpenCV detector's curve (or its fallback) gives"),
                     ("detector", "its best box earns"))
@@ -2116,9 +2113,9 @@ AGGREGATE_FIELD_DESCRIPTION: str = (
     "(the highest member — PASS if any passes), "
     "'worst' / 'all' (the lowest — every member must pass), 'mean' (rating: the mean score, "
     "unrounded; hits: the mean count; label: the members' answers mixed), 'sum' (hits only: the "
-    f"counts added). rating takes {_rules_phrase(ANSWER_RULES['rating'])}, hits "
-    f"{_rules_phrase(ANSWER_RULES['hits'])}, label {_rules_phrase(ANSWER_RULES['label'])}, value "
-    f"{_rules_phrase(ANSWER_RULES['value'])} (any: the first member that found it; worst / all: "
+    f"counts added). rating takes {rules_phrase(ANSWER_RULES['rating'])}, hits "
+    f"{rules_phrase(ANSWER_RULES['hits'])}, label {rules_phrase(ANSWER_RULES['label'])}, value "
+    f"{rules_phrase(ANSWER_RULES['value'])} (any: the first member that found it; worst / all: "
     "the first that did not). Omitted levels default from the criterion's answer type — see GET "
     "/criterion-types."
 )
@@ -2165,7 +2162,7 @@ AGGREGATE_RULE_SUM: str = (
 # its row are both deleted. A job still pending or processing is never
 # swept, however old.
 DB_HOST: str = os.environ.get("CLASSIFIER_DB_HOST", "").strip()
-DB_PORT: int = int(os.environ.get("CLASSIFIER_DB_PORT", "5432") or "5432")
+DB_PORT: int = env.env_int("CLASSIFIER_DB_PORT", 5432, empty_is_default=True)
 DB_USER: str = os.environ.get("CLASSIFIER_DB_USER", "classifier")
 DB_PASSWORD: str = os.environ.get("CLASSIFIER_DB_PASSWORD", "classifier")
 DB_NAME: str = os.environ.get("CLASSIFIER_DB_NAME", "classifier")
@@ -2184,7 +2181,7 @@ def build_dsn(host: str, port: int, user: str, password: str, name: str) -> str:
 DB_DSN: Optional[str] = (
     build_dsn(DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME) if DB_HOST else None
 )
-JOB_TTL_HOURS: int = int(os.environ.get("JOB_TTL_HOURS", "24"))
+JOB_TTL_HOURS: int = env.env_int("JOB_TTL_HOURS", 24)
 
 # ---------------------------------------------------------------------------
 # Job queue + workers
@@ -2256,20 +2253,18 @@ JOB_TTL_HOURS: int = int(os.environ.get("JOB_TTL_HOURS", "24"))
 # QUEUE_RETRY_AFTER_DEFAULT_S (the edge's own 503 value) until a job has
 # finished since startup. Constants, not env vars: nothing about a deployment
 # changes them.
-MAX_CONCURRENT: int = max(1, int(os.environ.get("CLASSIFIER_MAX_CONCURRENT", "4")))
-QUEUE_LIMIT: int = max(0, int(os.environ.get("CLASSIFIER_QUEUE_LIMIT", "0") or "0"))
+MAX_CONCURRENT: int = env.env_int("CLASSIFIER_MAX_CONCURRENT", 4, minimum=1)
+QUEUE_LIMIT: int = env.env_int("CLASSIFIER_QUEUE_LIMIT", 0, minimum=0, empty_is_default=True)
 QUEUE_RETRY_AFTER_DEFAULT_S: int = 10
 QUEUE_RETRY_AFTER_MIN_S: int = 2
 QUEUE_RETRY_AFTER_MAX_S: int = 60
 QUEUE_RETRY_AFTER_HISTORY: int = 50
-MAX_UNITS_PER_JOB: int = max(
-    1, int(os.environ.get("CLASSIFIER_MAX_UNITS_PER_JOB", "6"))
-)
-OCR_WORKERS: int = max(1, int(os.environ.get("CLASSIFIER_OCR_WORKERS", "4")))
+MAX_UNITS_PER_JOB: int = env.env_int("CLASSIFIER_MAX_UNITS_PER_JOB", 6, minimum=1)
+OCR_WORKERS: int = env.env_int("CLASSIFIER_OCR_WORKERS", 4, minimum=1)
 PAYLOAD_DIR: str = os.environ.get(
     "PAYLOAD_DIR", os.path.join(DATA_DIR, "payloads")
 )
-WORKER_POLL_INTERVAL_S: float = float(os.environ.get("WORKER_POLL_INTERVAL_S", "1.0"))
+WORKER_POLL_INTERVAL_S: float = env.env_float("WORKER_POLL_INTERVAL_S", 1.0)
 
 # Job progress (common.jobs.progress, wired in jobs/queue.py). A running job's
 # gauge is written to the database — the snapshot into the job row's
@@ -2279,9 +2274,8 @@ WORKER_POLL_INTERVAL_S: float = float(os.environ.get("WORKER_POLL_INTERVAL_S", "
 # Lower makes GET /jobs/{id}/progress fresher at the cost of more writes per
 # job; the floor keeps a mis-set value from turning every checkpoint of every
 # running job into its own round trip.
-PROGRESS_FLUSH_INTERVAL_S: float = max(
-    0.2, float(os.environ.get("CLASSIFIER_PROGRESS_FLUSH_INTERVAL_S", "1"))
-)
+PROGRESS_FLUSH_INTERVAL_S: float = env.env_float("CLASSIFIER_PROGRESS_FLUSH_INTERVAL_S", 1,
+                                                  minimum=0.2)
 
 # The most GET /jobs/{id}?wait= may hold a request (common.jobs.router's
 # long-poll; a larger wait is clamped to it). A waiting caller asks once or
@@ -2371,15 +2365,10 @@ DB_POOL_CLOSE_TIMEOUT_S: float = 10.0
 ARTIFACT_DIR: str = os.environ.get(
     "CLASSIFIER_ARTIFACT_DIR", os.path.join(DATA_DIR, "artifacts")
 )
-ARTIFACT_SWEEP_INTERVAL_S: float = max(
-    30.0, float(os.environ.get("CLASSIFIER_ARTIFACT_SWEEP_INTERVAL_S", "600"))
-)
-ARTIFACT_MAX_BYTES: int = max(
-    0, int(os.environ.get("CLASSIFIER_ARTIFACT_MAX_BYTES", "50000000"))
-)
-INLINE_REGIONS_MAX: int = max(
-    0, int(os.environ.get("CLASSIFIER_INLINE_REGIONS_MAX", "50"))
-)
+ARTIFACT_SWEEP_INTERVAL_S: float = env.env_float("CLASSIFIER_ARTIFACT_SWEEP_INTERVAL_S", 600,
+                                                  minimum=30.0)
+ARTIFACT_MAX_BYTES: int = env.env_int("CLASSIFIER_ARTIFACT_MAX_BYTES", 50000000, minimum=0)
+INLINE_REGIONS_MAX: int = env.env_int("CLASSIFIER_INLINE_REGIONS_MAX", 50, minimum=0)
 
 # Rendered layer formats the artifact endpoint can produce (lazily, on first
 # fetch).
@@ -2528,11 +2517,9 @@ CV_NAME_FUZZY_CUTOFF: float = 0.8
 # own DETECTOR_MAX_LABELS caps the list; a page needing more labels than this
 # is split across several calls rather than rejected.
 DETECTOR_URL: str = os.environ.get("DETECTOR_URL", "").strip().rstrip("/")
-DETECTOR_MIN_SCORE: float = float(os.environ.get("DETECTOR_MIN_SCORE", "0.25"))
-DETECTOR_TIMEOUT_S: float = float(os.environ.get("DETECTOR_TIMEOUT_S", "30"))
-DETECTOR_MAX_LABELS_PER_CALL: int = max(
-    1, int(os.environ.get("DETECTOR_MAX_LABELS_PER_CALL", "16"))
-)
+DETECTOR_MIN_SCORE: float = env.env_float("DETECTOR_MIN_SCORE", 0.25)
+DETECTOR_TIMEOUT_S: float = env.env_float("DETECTOR_TIMEOUT_S", 30)
+DETECTOR_MAX_LABELS_PER_CALL: int = env.env_int("DETECTOR_MAX_LABELS_PER_CALL", 16, minimum=1)
 
 # Detector score at or above which a detector-scored `cv` criterion earns a
 # full SCORE_HI (10) rather than SCORE_PASS_MIN (7) (analysis/detector_eval.py).
@@ -2597,22 +2584,12 @@ DETECTOR_STRONG_SCORE: float = 0.5
 # the refine pass draws TIGHT boxes: on a bill header it boxed "before $193.33"
 # — three units off the line, two-thirds of its width — and a 10% crop showed
 # the verifier a line with no "Amount due" on it, which it rightly failed.
-LLM_BBOX_MAX_ATTEMPTS: int = max(
-    1, int(os.environ.get("CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS", "3"))
-)
-LLM_BBOX_VERIFY_PASS: int = max(
-    SCORE_LO,
-    min(SCORE_HI, int(os.environ.get("CLASSIFIER_LLM_BBOX_VERIFY_PASS", str(SCORE_PASS_MIN)))),
-)
-LLM_BBOX_MIN_AREA: float = float(
-    os.environ.get("CLASSIFIER_LLM_BBOX_MIN_AREA", "0.002")
-)
-LLM_BBOX_MAX_AREA: float = float(
-    os.environ.get("CLASSIFIER_LLM_BBOX_MAX_AREA", "0.95")
-)
-LLM_BBOX_CROP_PAD: float = max(
-    0.0, float(os.environ.get("CLASSIFIER_LLM_BBOX_CROP_PAD", "0.25"))
-)
+LLM_BBOX_MAX_ATTEMPTS: int = env.env_int("CLASSIFIER_LLM_BBOX_MAX_ATTEMPTS", 3, minimum=1)
+LLM_BBOX_VERIFY_PASS: int = env.env_int("CLASSIFIER_LLM_BBOX_VERIFY_PASS", SCORE_PASS_MIN,
+                                        minimum=SCORE_LO, maximum=SCORE_HI)
+LLM_BBOX_MIN_AREA: float = env.env_float("CLASSIFIER_LLM_BBOX_MIN_AREA", 0.002)
+LLM_BBOX_MAX_AREA: float = env.env_float("CLASSIFIER_LLM_BBOX_MAX_AREA", 0.95)
+LLM_BBOX_CROP_PAD: float = env.env_float("CLASSIFIER_LLM_BBOX_CROP_PAD", 0.25, minimum=0.0)
 
 # LLM_BBOX_GRIDLINES draws a labelled 0-1000 coordinate grid — lines every
 # LLM_BBOX_GRID_STEP units, numbered along every edge — on the copy of the
@@ -2632,16 +2609,11 @@ LLM_BBOX_CROP_PAD: float = max(
 # coarse box is kept when the second answer is unusable, and both are
 # recorded on the attempt (`coarse_bbox_grid`, `refined`).
 LLM_BBOX_GRIDLINES: bool = env.env_flag("CLASSIFIER_LLM_BBOX_GRIDLINES", "true")
-LLM_BBOX_GRID_STEP: int = max(
-    10, int(os.environ.get("CLASSIFIER_LLM_BBOX_GRID_STEP", "100"))
-)
+LLM_BBOX_GRID_STEP: int = env.env_int("CLASSIFIER_LLM_BBOX_GRID_STEP", 100, minimum=10)
 LLM_BBOX_REFINE: bool = env.env_flag("CLASSIFIER_LLM_BBOX_REFINE", "true")
-LLM_BBOX_REFINE_ZOOM: float = max(
-    1.0, float(os.environ.get("CLASSIFIER_LLM_BBOX_REFINE_ZOOM", "2.5"))
-)
-LLM_BBOX_REFINE_MIN_SPAN: float = min(
-    1.0, max(0.05, float(os.environ.get("CLASSIFIER_LLM_BBOX_REFINE_MIN_SPAN", "0.2")))
-)
+LLM_BBOX_REFINE_ZOOM: float = env.env_float("CLASSIFIER_LLM_BBOX_REFINE_ZOOM", 2.5, minimum=1.0)
+LLM_BBOX_REFINE_MIN_SPAN: float = env.env_float("CLASSIFIER_LLM_BBOX_REFINE_MIN_SPAN", 0.2,
+                                                minimum=0.05, maximum=1.0)
 
 # ── The loop's per-criterion settings: these env vars are SERVICE DEFAULTS ──
 # LLM_BBOX_REFINE_MODE, LLM_BBOX_VERIFY_PARTIAL, LLM_BBOX_VERIFY_MIN_SPAN and
@@ -2680,7 +2652,7 @@ LLM_BBOX_REFINE_MIN_SPAN: float = min(
 LLM_BBOX_REFINE_MODE: str = (
     os.environ.get("CLASSIFIER_LLM_BBOX_REFINE_MODE", "grid").strip().lower() or "grid"
 )
-LLM_BBOX_MARKS_MAX: int = max(1, int(os.environ.get("CLASSIFIER_LLM_BBOX_MARKS_MAX", "40")))
+LLM_BBOX_MARKS_MAX: int = env.env_int("CLASSIFIER_LLM_BBOX_MARKS_MAX", 40, minimum=1)
 LLM_BBOX_MARKS_MIN_INSIDE: float = 0.5
 
 # options.boxes.mode (api/criterion_options.py BoxMode, whose Literal a test
@@ -2697,9 +2669,7 @@ DEFAULT_BOX_MODE: str = "reasoned"
 # model; a truncated answer is never parsed (a grid fallback). Floor 2 (a
 # digit and the end).
 LLM_BBOX_FAST_MARKS_MAX_TOKENS_ENV: str = "CLASSIFIER_LLM_BBOX_FAST_MARKS_MAX_TOKENS"
-LLM_BBOX_FAST_MARKS_MAX_TOKENS: int = max(
-    2, int(os.environ.get(LLM_BBOX_FAST_MARKS_MAX_TOKENS_ENV, "24"))
-)
+LLM_BBOX_FAST_MARKS_MAX_TOKENS: int = env.env_int(LLM_BBOX_FAST_MARKS_MAX_TOKENS_ENV, 24, minimum=2)
 
 # LLM_BBOX_VERIFY_PARTIAL adds a `partial` field to the verify answer: the
 # crop shows the right thing but cuts part of it off (its label, a digit).
@@ -2718,9 +2688,8 @@ LLM_BBOX_FAST_MARKS_MAX_TOKENS: int = max(
 # box, and everything recorded, are unchanged; only what the verify sees
 # grows. 0 is the crop as it always was.
 LLM_BBOX_VERIFY_PARTIAL: bool = env.env_flag("CLASSIFIER_LLM_BBOX_VERIFY_PARTIAL", "false")
-LLM_BBOX_VERIFY_MIN_SPAN: float = min(
-    1.0, max(0.0, float(os.environ.get("CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN", "0")))
-)
+LLM_BBOX_VERIFY_MIN_SPAN: float = env.env_float("CLASSIFIER_LLM_BBOX_VERIFY_MIN_SPAN", 0,
+                                                minimum=0.0, maximum=1.0)
 
 # REFERENCE_BOX_ASK / _REFINE / _VERIFY show a criterion's reference examples
 # to the loop's ask, refine and verify calls (ZT-527) — until now they guided
@@ -3066,25 +3035,15 @@ BOX_READOUT_NO_MASS: str = (
 REFERENCE_DIR: str = os.environ.get(
     "CLASSIFIER_REFERENCE_DIR", os.path.join(DATA_DIR, "references")
 )
-REFERENCE_MAX_COUNT: int = max(
-    1, int(os.environ.get("CLASSIFIER_REFERENCE_MAX_COUNT", "500"))
-)
-REFERENCE_MAX_PER_REQUEST: int = max(
-    1, int(os.environ.get("CLASSIFIER_REFERENCE_MAX_PER_REQUEST", "10"))
-)
-REFERENCE_MAX_PER_CRITERION: int = max(
-    1, int(os.environ.get("CLASSIFIER_REFERENCE_MAX_PER_CRITERION", "3"))
-)
-REFERENCE_AUTO_POOL_MAX: int = max(
-    1, int(os.environ.get("CLASSIFIER_REFERENCE_AUTO_POOL_MAX", "20"))
-)
-REFERENCE_AUTO_MIN_CONFIDENCE: int = max(
-    0, min(100, int(os.environ.get("CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE", "60")))
-)
+REFERENCE_MAX_COUNT: int = env.env_int("CLASSIFIER_REFERENCE_MAX_COUNT", 500, minimum=1)
+REFERENCE_MAX_PER_REQUEST: int = env.env_int("CLASSIFIER_REFERENCE_MAX_PER_REQUEST", 10, minimum=1)
+REFERENCE_MAX_PER_CRITERION: int = env.env_int("CLASSIFIER_REFERENCE_MAX_PER_CRITERION", 3, minimum=1)
+REFERENCE_AUTO_POOL_MAX: int = env.env_int("CLASSIFIER_REFERENCE_AUTO_POOL_MAX", 20, minimum=1)
+REFERENCE_AUTO_MIN_CONFIDENCE: int = env.env_int("CLASSIFIER_REFERENCE_AUTO_MIN_CONFIDENCE", 60,
+                                                 minimum=0, maximum=100)
 REFERENCE_DESCRIBE: bool = env.env_flag("CLASSIFIER_REFERENCE_DESCRIBE", "true")
-REFERENCE_DESCRIPTION_MAX_CHARS: int = max(
-    1, int(os.environ.get("CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS", "500"))
-)
+REFERENCE_DESCRIPTION_MAX_CHARS: int = env.env_int("CLASSIFIER_REFERENCE_DESCRIPTION_MAX_CHARS", 500,
+                                                   minimum=1)
 
 # Code constants for references (not env knobs). The describe call's
 # completion budget is per model (models.yaml `max_tokens.describe`). Title /

@@ -195,7 +195,7 @@ def judge(count, best_ratio: float, opts: dict, searched_chars: int) -> tuple[An
         score = rounding.as_number(exact_score, banding.rating_lines(block))
         if opts["match"] == "fuzzy" and best_ratio >= opts["fuzzy_threshold"]:
             reason = TEXT_RATING_REASON.format(
-                count=rounding.count_text(count), best=best_ratio,
+                count=rounding.score_text(count), best=best_ratio,
                 threshold=opts["fuzzy_threshold"],
                 score=rounding.score_text(exact_score, banding.rating_lines(block)))
         else:
@@ -233,7 +233,7 @@ def _match(view: Document, c: CriterionInput, opts: dict, locate: bool):
         opts["match"],
         case_sensitive=opts["case_sensitive"],
         fuzzy_threshold=opts["fuzzy_threshold"],
-        min_count=rubric.hits_need(opts),
+        min_count=rubric.text_need(opts),
         locate=locate,
         label=c.name,
     )
@@ -245,12 +245,7 @@ def _detail(res, opts: dict, source: str) -> dict:
     detail.pop("pages", None)  # one page (or one joined document) per unit
     for snippet in detail.get("snippets", []):
         snippet.pop("page", None)
-    detail.update(
-        case_sensitive=opts["case_sensitive"],
-        pass_min=rubric.pass_min(opts),
-        fuzzy_threshold=opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
-        text_source=source,
-    )
+    detail.update(rubric.match_tail(opts, source))
     return with_metric(detail, "text", detail.get("count", 0))
 
 
@@ -258,19 +253,8 @@ def _no_text_detail(opts: dict, source: str) -> dict:
     """The match record for "there was no text to search" — the same keys as
     any other text result, so a consumer never has to special-case it."""
     return with_metric(
-        {
-            "found": False,
-            "count": 0,
-            "best_ratio": 0.0,
-            "mode": opts["match"],
-            "pattern": opts["pattern"],
-            "snippets": [],
-            "searched_chars": 0,
-            "case_sensitive": opts["case_sensitive"],
-            "pass_min": rubric.pass_min(opts),
-            "fuzzy_threshold": opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
-            "text_source": source,
-        },
+        rubric.match_record(opts, source, found=False, count=0, best_ratio=0.0, snippets=[],
+                            searched_chars=0),
         "text",
         0,
     )

@@ -284,10 +284,11 @@ from llm import client, prompts
 from llm import confidence as llm_confidence
 from llm.models import ModelSpec
 from metrics import llm_bbox_attempts
-from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET, SCORE_HI, SCORE_LO
+from scoring import clamping as scoring_clamping
+from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET
 from service.log import logger
 from units import judging as units_judging
-from units.settings import DETAIL_FLOAT_DECIMALS
+from units import rounding
 from vocabulary.taxonomy import YESNO_LABELS
 
 # The marks pass's window OCR, injected by the service (``analysis.context
@@ -1401,7 +1402,7 @@ async def _refine_by_marks(
             _log_guided(loc, "box_refine", number, shown, written)
             if written is not None and written.tokens is not None:
                 attempt.marks_tokens = [
-                    {"token": token, "p": round(p, DETAIL_FLOAT_DECIMALS)}
+                    {"token": token, "p": rounding.rounded(p)}
                     for token, p in written.tokens
                 ]
             chosen, why = read_fast_marks(written, len(inside))
@@ -1923,7 +1924,7 @@ def _score_of(verdict: Any) -> Optional[int]:
     if not isinstance(verdict, dict):
         return None
     try:
-        return max(SCORE_LO, min(SCORE_HI, int(float(verdict.get("score")))))
+        return scoring_clamping.clamp_score(int(float(verdict.get("score"))))
     except (TypeError, ValueError):
         return None
 
@@ -1939,11 +1940,11 @@ def _readout_record(readout: Any, keys: Mapping[str, str], *,
     None (the visibility readout on an entry with ``fast.calibration.verify``)."""
     out = {
         "distribution": {
-            key: round(float(readout.probs.get(symbol, 0.0)), DETAIL_FLOAT_DECIMALS)
+            key: rounding.rounded(readout.probs.get(symbol, 0.0))
             for symbol, key in keys.items()
         },
-        "coverage": round(float(readout.coverage), DETAIL_FLOAT_DECIMALS),
-        "unseen_bound": round(float(readout.unseen_bound), DETAIL_FLOAT_DECIMALS),
+        "coverage": rounding.rounded(readout.coverage),
+        "unseen_bound": rounding.rounded(readout.unseen_bound),
     }
     if calibrated is not None:
         out["calibrated"] = calibrated

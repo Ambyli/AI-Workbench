@@ -8,16 +8,18 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from common.apidocs.generate import KIND_TYPES
+
 from results import registry as results_registry
 from units import detail as units_detail
 from units.unit import Unit
 
-# The JSON kinds a field may declare. Each is a JSON Schema type (string_or_number: either of
-# the two — a value answer's value, a string or a JSON number by its format): the `detail`
-# schemas in classifier.schemas.json are generated from these declarations
-# (common.apidocs.generate.from_result_spec, its KIND_TYPES), so a kind outside this set is
-# refused where it is declared rather than at generation.
-KINDS = frozenset({"number", "integer", "string", "boolean", "array", "object", "string_or_number"})
+# The JSON kinds a field may declare: the keys of common.apidocs.generate.KIND_TYPES, each a JSON
+# Schema type (string_or_number: either of the two — a value answer's value, a string or a JSON
+# number by its format). The `detail` schemas in classifier.schemas.json are generated from these
+# declarations (common.apidocs.generate.from_result_spec), so a kind outside this set is refused
+# where it is declared rather than at generation.
+KINDS = frozenset(KIND_TYPES)
 
 
 @dataclass(frozen=True)

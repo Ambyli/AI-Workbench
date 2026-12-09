@@ -271,11 +271,10 @@ from llm import client as llm_client  # noqa: E402
 from llm import confidence as llm_confidence  # noqa: E402
 from llm import usage as llm_usage  # noqa: E402
 from llm.models import ConfidenceConfig, ModelSpec, Registry, get_registry, use_registry  # noqa: E402
-from scoring.banding import verdict_from_score  # noqa: E402
+from scoring.banding import BANDS, verdict_from_score  # noqa: E402
 from scoring.settings import DEFAULT_RATING_PASS, FAST_DIGITS, FAST_SCORE_OFFSET  # noqa: E402
 from vocabulary.taxonomy import DEFAULT_ANSWER_TYPE_BY_CRITERION, YESNO_LABELS  # noqa: E402
 
-VERDICTS = ("PASS", "MARGINAL", "FAIL")
 SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")
 # The answer type this tool fits by default: the llm default, the 1-10 rating — its
 # fast.calibration.rating and fast.escalate_below.rating (--answer yesno | choice fits the label
@@ -616,7 +615,7 @@ def _human_label(labels: dict, file: str, criterion: str, item: int) -> Optional
     entry = (labels.get(file) or {}).get(criterion)
     if isinstance(entry, dict):
         entry = entry.get(str(item))
-    if isinstance(entry, str) and entry.upper() in VERDICTS:
+    if isinstance(entry, str) and entry.upper() in BANDS:
         return entry.upper()
     return None
 
@@ -1105,7 +1104,7 @@ def _bands(logprobs: dict[str, float], temperature: float) -> dict[str, float]:
     (``p ∝ exp(logprob / T)`` over the digits it saw — the scaling
     ``llm.confidence.rate_readout`` applies), unrounded for the log loss."""
     probs = softmax_temperature(logprobs, temperature)
-    bands = dict.fromkeys(VERDICTS, 0.0)
+    bands = dict.fromkeys(BANDS, 0.0)
     for digit in FAST_DIGITS:
         bands[verdict_from_score(int(digit) + FAST_SCORE_OFFSET, DEFAULT_RATING_PASS)] += probs.get(digit, 0.0)
     return bands

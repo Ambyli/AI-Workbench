@@ -244,7 +244,8 @@ def test_rating_and_null():
             "marginal_min": scoring_settings.SCORE_MARGINAL_MIN}}
     assert not answering.is_label(None) and not answering.is_label({"type": "rating"})
     assert answering.is_label({"type": "label", "kind": "yesno"}) and answering.is_hits({"type": "hits"})
-    assert answering.type_of(None, "llm") == "rating" and answering.type_of(None, "text") == "hits"
+    assert (answering.answer_type_of("llm", None) == "rating"
+            and answering.answer_type_of("text", None) == "hits")
     assert answering.kind_of({"type": "label", "kind": "levels"}) == "levels"
     assert answering.kind_of({"type": "rating"}) is None
     assert llm_answers.reports_answer("llm", {"type": "hits"}) and llm_answers.reports_answer("llm", YESNO)

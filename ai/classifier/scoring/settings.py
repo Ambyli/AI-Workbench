@@ -43,10 +43,10 @@ SCORE_MARGINAL_MIN: int = 4
 DEFAULT_RATING_PASS: dict[str, int] = {"min": SCORE_PASS_MIN, "marginal_min": SCORE_MARGINAL_MIN}
 
 # The confidence scale. A model's STATED confidence (llm/validate.py clamp_answer /
-# clamp_confidence, which the label and hits validators share) is clamped to
-# CONFIDENCE_MIN..CONFIDENCE_MAX — a label or hits readout's confidence too
-# (llm/answers.py); what a missing or unreadable one becomes is config.py's
-# STATED_CONFIDENCE_DEFAULT / STATED_SCORE_DEFAULT.
+# stated_confidence, which the label and hits validators share) is clamped to
+# CONFIDENCE_MIN..CONFIDENCE_MAX by scoring.clamping.clamp_confidence — a label or hits
+# readout's confidence too (llm/answers.py, through scoring.clamping.percent); what a missing or
+# unreadable one becomes is config.py's STATED_CONFIDENCE_DEFAULT / STATED_SCORE_DEFAULT.
 CONFIDENCE_MIN: int = 0
 CONFIDENCE_MAX: int = 100
 

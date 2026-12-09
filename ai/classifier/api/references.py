@@ -113,6 +113,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from common.correlation.context import request_id_var
 from common.documents import (
     UnsupportedDocumentError,
     detect_kind,
@@ -161,7 +162,6 @@ from jobs.payloads import SubmittedDocument, build_reference_payload
 from jobs.queue import jobs_registry, queue
 from llm import answers as llm_answers
 from metrics import jobs_total
-from middleware import request_id_var
 from references.finalize import observed_on, stored_regions
 from references.model import (
     FILE_NAME_RE,

@@ -113,6 +113,7 @@ from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel
 
+from common.correlation.context import request_id_var
 from common.jobs import QueueFull
 from common.jobs.model import JobBase
 from common.jobs.payloads import FilePayloadStore
@@ -145,7 +146,6 @@ from metrics import (
     jobs_open,
     jobs_total,
 )
-from middleware import request_id_var
 from references.store import reference_files, reference_registry, refresh_gauges
 from regions.sweeper import ArtifactSweeper, delete_artifacts_for_job
 from service.log import logger

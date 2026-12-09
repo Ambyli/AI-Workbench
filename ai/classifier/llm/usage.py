@@ -83,11 +83,11 @@ import asyncpg
 import httpx
 
 from common.chat import completion
+from common.correlation.context import request_id_var
 
 from config import LLM_CALL_ERROR_MAX_CHARS
 from db import Database, create_schema, database
 from metrics import llm_usage_write_errors
-from middleware import request_id_var
 from service.log import logger
 
 # ---------------------------------------------------------------------------
@@ -283,7 +283,7 @@ def build_row(
         api_url:    The URL it was actually posted to.
 
     ``request_id`` is the correlation id of the HTTP request that queued the
-    job (``handle_job`` restores it into ``middleware.request_id_var``);
+    job (``handle_job`` restores it into ``common.correlation.context.request_id_var``);
     NULL outside one. ``usage`` is the response's ``usage`` object as a dict
     (stored as JSONB), or None.
     """

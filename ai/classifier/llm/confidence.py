@@ -113,6 +113,7 @@ from config import (
     FAST_REASON_TWO_BANDS,
 )
 from llm.models import ConfidenceConfig
+from scoring import clamping as scoring_clamping
 from scoring.banding import BANDS, rating_lines
 from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET, SCORE_HI, SCORE_LO
 from units import distribution as units_distribution
@@ -211,8 +212,8 @@ def _samples_block(samples: Optional[dict]) -> Optional[dict]:
     return {
         "asked": int(samples.get("asked") or answered),
         "answered": answered,
-        "agreement": rounding._r(agreement),
-        "stated_mean": rounding._r(sum(stated) / len(stated)) if stated else None,
+        "agreement": rounding.rounded(agreement),
+        "stated_mean": rounding.rounded(sum(stated) / len(stated)) if stated else None,
     }
 
 
@@ -247,17 +248,17 @@ def signals(
         return block
     bands = band_mass(dist, rating_pass)
     block.update(
-        verdict_probability=rounding._r(bands.get(verdict, 0.0)),
-        band={b: rounding._r(p) for b, p in bands.items()},
+        verdict_probability=rounding.rounded(bands.get(verdict, 0.0)),
+        band={b: rounding.rounded(p) for b, p in bands.items()},
         distribution={
-            str(v): rounding._r(dist.probs.get(v, 0.0)) for v in range(SCORE_LO, SCORE_HI + 1)
+            str(v): rounding.rounded(dist.probs.get(v, 0.0)) for v in range(SCORE_LO, SCORE_HI + 1)
         },
-        expected_score=rounding._r(dist.expected()),
-        entropy_bits=rounding._r(dist.entropy_bits()),
-        certainty=rounding._r(dist.certainty()),
-        coverage=rounding._r(dist.coverage),
+        expected_score=rounding.rounded(dist.expected()),
+        entropy_bits=rounding.rounded(dist.entropy_bits()),
+        certainty=rounding.rounded(dist.certainty()),
+        coverage=rounding.rounded(dist.coverage),
         unresolved=[
-            {"values": list(u.values), "mass": rounding._r(u.mass)} for u in dist.unresolved
+            {"values": list(u.values), "mass": rounding.rounded(u.mass)} for u in dist.unresolved
         ],
     )
     return block
@@ -439,7 +440,7 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
     score, verdict = units_judging.readout_rating(score_dist, rating_pass)
     # The probabilities sum to 1 (the readout and softmax_temperature both
     # renormalise); the clamp keeps the declared 0-100 whatever arrives.
-    confidence = max(0, min(100, int(round(100 * bands[verdict]))))
+    confidence = scoring_clamping.percent(bands[verdict])
     dist = Distribution(
         probs={v: by_score[v] for v in sorted(by_score)},
         unresolved=(),
@@ -452,7 +453,7 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
     calibrated = calibration is not None
     block["headline"] = "calibrated" if calibrated else "readout"
     block["calibrated"] = confidence if calibrated else None
-    block["unseen_bound"] = rounding._r(readout.unseen_bound)
+    block["unseen_bound"] = rounding.rounded(readout.unseen_bound)
     return {
         "score": score,
         "verdict": verdict,

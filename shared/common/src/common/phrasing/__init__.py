@@ -9,7 +9,8 @@ line) needs the same two joins, written once:
     plural(nouns, count)    nouns[0] (the singular) when count is 1, else nouns[1]
 
 Stdlib only, pure. Used by ``classifier`` (an answer type's refusal listing the types a
-criterion takes; the escalation tally's summary).
+criterion takes; a type's aggregate rules as its accepted schema states them; the escalation
+tally's summary).
 """
 
 from typing import Sequence

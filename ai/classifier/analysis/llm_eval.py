@@ -277,10 +277,10 @@ from results.specification import (
 from scoring import headline as scoring_headline
 from scoring.settings import FAST_DIGITS, SCORE_HI, SCORE_LO
 from service.log import logger
-from units import answering
+from units import answering, rounding
 from units import combining as units_combining
 from units import detail as units_detail
-from units.settings import DETAIL_FLOAT_DECIMALS, LABEL_PASS_ABOVE
+from units.settings import LABEL_PASS_ABOVE
 from vocabulary.modality import READOUT_MODES
 
 
@@ -730,7 +730,7 @@ async def evaluate_with(
         if combined is None:
             raise calls.first_error()
         answer, answer_detail, unit = (
-            scoring_headline._answer(combined), combined["detail"], combined["unit"]
+            scoring_headline.headline_of(combined), combined["detail"], combined["unit"]
         )
         headline = combined["confidence"]
         reference_detail = _reference_detail(reference, calls, reference.options["combine"], rows)
@@ -1307,7 +1307,7 @@ def _combine_typed(survivors: list[tuple[int, dict]], rule: str, answer: dict,
     None)`` — ``combined`` has a rated readout's keys (``signal`` = the confidence; ``label`` /
     ``count`` / ``value`` the answer's)."""
     members = [r for _, r in survivors]
-    which = "worst" if rule == "all" else rule
+    which = units_combining.normal_rule(rule)
     call: Optional[int] = None
     if which == "mean":
         out = llm_answers.guided_mean(members, answer, judged=judged, readouts=readouts, cap=cap)
@@ -1483,7 +1483,7 @@ async def _guided_answer(
             model=spec,
         )
         detail, unit = _stated(parsed, answer, judged)
-        return {**scoring_headline._answer(parsed), "detail": detail, "unit": unit}
+        return {**scoring_headline.headline_of(parsed), "detail": detail, "unit": unit}
 
     calls = await _guided_calls(guide, ctx, spec, one, candidate=1 if page_b64 and spec.vision else 0)
     rule = guide.options["combine"]
@@ -1601,7 +1601,7 @@ async def _fast_answer(
             )
     except llm_client.ReadoutIncomplete as exc:
         raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
-    return scoring_headline._answer(rated), rated["detail"], rated["unit"], reference_detail
+    return scoring_headline.headline_of(rated), rated["detail"], rated["unit"], reference_detail
 
 
 async def _fast(
@@ -1646,7 +1646,7 @@ async def _fast(
     except llm_client.ReadoutIncomplete as exc:
         raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
     return (
-        scoring_headline._answer(rated), rated["block"], rated["confidence"], rated["unit"],
+        scoring_headline.headline_of(rated), rated["block"], rated["confidence"], rated["unit"],
         reference_detail,
     )
 
@@ -1805,7 +1805,7 @@ async def _adaptive(
             "llm_eval: '%s' adaptive: the readout stands (confidence %d >= %d)",
             name, rated["signal"], threshold,
         )
-        return _Adaptive(scoring_headline._answer(rated), rated.get("block"), rated["confidence"],
+        return _Adaptive(scoring_headline.headline_of(rated), rated.get("block"), rated["confidence"],
                          "fast", detail,
                          _unit_escalations(), None, rated["detail"] if typed else None,
                          rated["unit"], reference_detail)
@@ -1834,7 +1834,7 @@ async def _adaptive(
                 readout=refused.summary, model=escalation.id, error=error,
             )) from exc
         detail["error"] = error
-        return _Adaptive(scoring_headline._answer(rated), rated.get("block"), rated["confidence"],
+        return _Adaptive(scoring_headline.headline_of(rated), rated.get("block"), rated["confidence"],
                          "fast", detail, _unit_escalations(why=metric_why), None,
                          rated["detail"] if typed else None, rated["unit"],
                          _with_escalation_calls(reference_detail, trace))
@@ -1853,7 +1853,7 @@ async def _adaptive(
         coverage = (
             rated["detail"].get("coverage") if typed and rated is not None
             else None if typed and answering.is_value(answer)
-            else round(float(readout.coverage), DETAIL_FLOAT_DECIMALS) if readout is not None
+            else rounding.rounded(readout.coverage) if readout is not None
             else None
         )
     detail["fast"] = {
@@ -1891,7 +1891,7 @@ async def _adaptive(
     tally = _unit_escalations(
         why=metric_why, answered_by=escalation.id, readout_failed=refused is not None,
     )
-    return _Adaptive(scoring_headline._answer(escalated), block, headline, "reasoned", detail,
+    return _Adaptive(scoring_headline.headline_of(escalated), block, headline, "reasoned", detail,
                      tally, sent, answer_detail, unit,
                      _with_escalation_calls(_escalated_readouts(reference_detail, guide), trace))
 

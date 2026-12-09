@@ -148,7 +148,7 @@ from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from llm import models as llm_models
 from scoring.settings import DEFAULT_RATING_PASS
-from units import answering
+from units import answering, rubric
 from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
 from vocabulary.taxonomy import ANSWER_CRITERION_TYPES, CriterionType
 
@@ -949,8 +949,7 @@ def _check_pattern(name: str, options: TextOptions) -> None:
     rating), as the evaluator passes it.
     """
     resolved = options.resolve(name)
-    block = answering.pass_block("text", resolved)
-    need = int(block["min"]) if "marginal_min" not in block else 1
+    need = rubric.text_need(resolved)
     try:
         match_text(
             Document(kind="txt", pages=[]),

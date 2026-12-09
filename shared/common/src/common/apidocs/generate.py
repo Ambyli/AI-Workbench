@@ -44,6 +44,8 @@ GENERATED_PREFIX = "generated from "
 
 # A FieldSpec's kind -> its JSON Schema type (a list where the value may be either of two: a
 # value read as a string or as a number, by a sibling's choice the declaration cannot state).
+# The classifier reads its keys at startup (results.specification.KINDS: the kinds a result
+# declaration may use), so a kind added or removed here changes what the classifier accepts.
 KIND_TYPES = {
     "string": "string",
     "number": "number",

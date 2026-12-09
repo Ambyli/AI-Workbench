@@ -8,6 +8,7 @@ or ``scoring.settings.DEFAULT_RATING_PASS`` for a site with none of its own); re
 ``bin/confidence_calibration.py``. :func:`score_band` — the integer scores
 each verdict spans under the default bands; read by ``cv.result``.
 :func:`rating_lines` — a rating pass block's lines, low to high, as exact values.
+:func:`verdict_score` — the score a verdict-only answer (hits, label, value) reports: 10 / 1.
 
 Imports the standard library, ``scoring.settings``, ``service.log`` and ``common.exactness``
 only.
@@ -16,7 +17,7 @@ only.
 from __future__ import annotations
 
 from fractions import Fraction
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 
 from common import exactness
 
@@ -66,3 +67,10 @@ def rating_lines(rating_pass_block: Mapping[str, Any]) -> list[Fraction]:
     marginal_min, pass_min = (exactness.exact(rating_pass_block["marginal_min"]),
                               exactness.exact(rating_pass_block["min"]))
     return [pass_min] if marginal_min == pass_min else [marginal_min, pass_min]
+
+
+def verdict_score(verdict: Optional[str]) -> Optional[int]:
+    """The score a verdict-only answer reports (an llm hits / label / value answer, a judged
+    label, a found value): ``SCORE_HI`` for PASS, ``SCORE_LO`` otherwise; None without a
+    verdict."""
+    return None if verdict is None else (SCORE_HI if verdict == "PASS" else SCORE_LO)

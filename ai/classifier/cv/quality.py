@@ -25,7 +25,7 @@ from config import (
     EXPOSURE_LOW,
 )
 from cv.result import DetectorSpec, Measurement, cv_result, describes
-from scoring.settings import SCORE_HI, SCORE_LO
+from scoring import clamping as scoring_clamping
 from service.log import logger
 
 
@@ -74,9 +74,9 @@ def check_blur(image) -> dict:
         # Floored at 1: scores are 1-10 everywhere in this service, and a flat
         # or badly blurred page (variance under a tenth of full_score_at) used
         # to score 0 — which then entered the weighted average as a zero.
-        score=max(SCORE_LO, min(SCORE_HI, int(
+        score=scoring_clamping.clamp_score(int(
             10 * min(variance / (BLUR_THRESHOLD * BLUR_FULL_SCORE_MULTIPLE), 1.0)
-        ))),
+        )),
         verdict="PASS" if variance >= BLUR_THRESHOLD else "FAIL",
         confidence=100,
         reason=f"Laplacian variance: {variance:.1f} (threshold: {BLUR_THRESHOLD})",

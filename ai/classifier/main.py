@@ -1,7 +1,7 @@
 """Document Classifier — FastAPI application entry point.
 
 This module does four things and nothing else:
-  - Configures logging with correlation ID injection (middleware.py).
+  - Configures logging with correlation ID injection (common.correlation.context).
   - Builds the app, attaches the correlation ID middleware, and instruments
     every endpoint with Prometheus metrics.
   - Owns the lifespan: open the one Postgres pool (``db.database``, the
@@ -93,6 +93,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
 
+from common.correlation.context import RequestIDFilter
 from common.jobs.router import build_progress_router, build_router
 
 from api import artifacts as artifacts_api
@@ -105,7 +106,7 @@ from llm import client as llm_client
 from llm import models as llm_models
 from llm import usage as llm_usage
 from metrics import jobs_open, jobs_rejected
-from middleware import CorrelationIDMiddleware, RequestIDFilter
+from middleware import CorrelationIDMiddleware
 from references.store import reconcile as reconcile_references
 from references.store import reference_registry
 from references.store import refresh_gauges as refresh_reference_gauges

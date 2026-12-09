@@ -32,7 +32,9 @@ Modules:
 
 Stdlib only, except ``schemas.check_schema`` and ``schemas.validate``,
 which import ``jsonschema`` (the ``apidocs`` extra) when called. Nothing
-here imports a service: callers hand over models, specs and tools.
+here imports a service: callers hand over models, specs and tools. One
+service imports it at startup: the ``classifier`` (its
+``results.specification.KINDS`` is ``generate.KIND_TYPES``' keys).
 """
 
 from . import generate, postman, render, schemas

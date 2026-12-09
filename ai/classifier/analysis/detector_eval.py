@@ -45,8 +45,8 @@ from results.specification import (
 from scoring import banding
 from scoring.settings import DEFAULT_RATING_PASS, SCORE_HI, SCORE_LO, SCORE_PASS_MIN
 from service.log import logger
+from units import rounding
 from units import unit as units_unit
-from units.settings import DETAIL_FLOAT_DECIMALS
 
 
 # The detail a `detector` result carries — declared here, beside
@@ -157,10 +157,10 @@ def _score_from_detector(name: str, regions: list[Region], threshold: float) -> 
         detail=with_metric(
             {
                 "detector_matches": len(regions),
-                "best_score": round(best, DETAIL_FLOAT_DECIMALS),
+                "best_score": rounding.rounded(best),
                 "min_score": threshold,
             },
-            "detector", round(best, DETAIL_FLOAT_DECIMALS),
+            "detector", rounding.rounded(best),
         ),
         regions=list(regions),
         # A detector criterion is judged in a fixed rating (default bands): a point.

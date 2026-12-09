@@ -17,8 +17,8 @@ Read by the evaluators (``analysis.text_eval``, ``references``), the aggregator,
 ``llm.confidence`` — and by ``units.combining`` (:func:`judge_label`, a label mean's verdict),
 ``units.pooling`` (a guided mean's pool judged as one answer) and ``units.detail``
 (:func:`bands`). Imports the standard library, ``common.exactness``, ``scoring``
-(``banding``, ``clamping``, ``settings``), ``vocabulary.taxonomy``, ``units.answering``,
-``units.distribution``, ``units.settings`` and ``units.unit`` only.
+(``banding``, ``clamping``, ``settings``), ``units.distribution``, ``units.rounding``,
+``units.rubric`` (the text rubric's need), ``units.settings`` and ``units.unit`` only.
 """
 
 from __future__ import annotations
@@ -38,11 +38,10 @@ from scoring.settings import (
     SCORE_MARGINAL_MIN,
     SCORE_PASS_MIN,
 )
-from units import answering
-from units.distribution import Bucket, Dist, _index_probs, likeliest
-from units.settings import DETAIL_FLOAT_DECIMALS, FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
+from units import rounding, rubric
+from units.distribution import Bucket, Dist, index_probs, likeliest
+from units.settings import FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
 from units.unit import Unit
-from vocabulary.taxonomy import HITS_DEFAULT_PASS_MIN
 
 
 def judge_rating(score: Any, rating_pass_block: Mapping[str, Any]) -> str:
@@ -54,8 +53,8 @@ def judge_rating(score: Any, rating_pass_block: Mapping[str, Any]) -> str:
 def judge_hits_llm(count: Any, hits_pass: Mapping[str, Any]) -> tuple[int, str]:
     """An llm hits answer's ``(score, verdict)``: PASS (``SCORE_HI``) iff ``count >= min``,
     else FAIL (``SCORE_LO``)."""
-    return ((SCORE_HI, "PASS") if exactness.exact(count) >= exactness.exact(hits_pass["min"])
-            else (SCORE_LO, "FAIL"))
+    verdict = "PASS" if exactness.exact(count) >= exactness.exact(hits_pass["min"]) else "FAIL"
+    return banding.verdict_score(verdict), verdict
 
 
 def _near_miss(best_ratio: float, threshold: float) -> int:
@@ -67,18 +66,13 @@ def _near_miss(best_ratio: float, threshold: float) -> int:
     return max(SCORE_LO, min(near_miss_top, int(round(SCORE_LO + (near_miss_top - SCORE_LO) * closeness))))
 
 
-def _hits_min(opts: Mapping[str, Any]) -> Any:
-    block = answering._field(opts.get("answer"), "pass") or {}
-    return block.get("min") if block.get("min") is not None else HITS_DEFAULT_PASS_MIN
-
-
 def judge_hits_text(count: Any, best_ratio: Any, opts: Mapping[str, Any]) -> tuple[int, str]:
     """The text hits rubric's ``(score, verdict)`` for any count against ``pass.min``
     (today's scores): ``SCORE_HI`` at or over it; a fuzzy shortfall or miss with a best ratio
     at or over ``FUZZY_CREDIT_FLOOR`` the near-miss score (1-6); else ``SCORE_LO``. The verdict
     is read under the DEFAULT bands — the rubric's scores are the scale's, so a near miss of 4-6
     is MARGINAL."""
-    if exactness.exact(count) >= exactness.exact(_hits_min(opts)):
+    if exactness.exact(count) >= exactness.exact(rubric.text_need(opts)):
         score = SCORE_HI
     elif opts.get("match") == "fuzzy" and float(best_ratio or 0) >= FUZZY_CREDIT_FLOOR:
         score = _near_miss(float(best_ratio), float(opts["fuzzy_threshold"]))
@@ -108,13 +102,15 @@ def judge_label(p_pass: float) -> tuple[int, str]:
     """A judged label's ``(score, verdict)``: PASS (``SCORE_HI``) iff P(pass), ROUNDED to
     ``DETAIL_FLOAT_DECIMALS`` first, is over ``LABEL_PASS_ABOVE``; else FAIL (``SCORE_LO``) —
     never MARGINAL (phase 3)."""
-    return (SCORE_HI, "PASS") if round(float(p_pass), DETAIL_FLOAT_DECIMALS) > LABEL_PASS_ABOVE else (SCORE_LO, "FAIL")
+    verdict = "PASS" if rounding.rounded(p_pass) > LABEL_PASS_ABOVE else "FAIL"
+    return banding.verdict_score(verdict), verdict
 
 
 def judge_value(found: bool) -> tuple[int, str]:
     """A value answer's ``(score, verdict)``: PASS (``SCORE_HI``) iff the value was found on the
     page, else FAIL (``SCORE_LO``) — never MARGINAL. The ONE place a value's verdict is read."""
-    return (SCORE_HI, "PASS") if found else (SCORE_LO, "FAIL")
+    verdict = "PASS" if found else "FAIL"
+    return banding.verdict_score(verdict), verdict
 
 
 def normalised_score(score: Any, rating_pass_block: Mapping[str, Any]) -> Fraction:
@@ -158,9 +154,9 @@ def rating_bands(dist: Dist, rating_pass_block: Mapping[str, Any]) -> dict[str, 
     of a unit's own distribution: ``llm.confidence.band_mass`` / ``rate_readout`` and
     :func:`bands` read it."""
     cuts = banding.rating_lines(rating_pass_block)
-    names = ["FAIL", "PASS"] if len(cuts) == 1 else ["FAIL", "MARGINAL", "PASS"]
+    names = ["FAIL", "PASS"] if len(cuts) == 1 else list(reversed(banding.BANDS))
     got = _band_masses(dist, cuts, names)
-    return {k: got[k] for k in ("PASS", "MARGINAL", "FAIL", "unsettled") if k in got}
+    return {k: got[k] for k in (*banding.BANDS, "unsettled") if k in got}
 
 
 def readout_rating(dist: Dist, rating_pass_block: Mapping[str, Any]) -> tuple[int, str]:
@@ -172,7 +168,7 @@ def readout_rating(dist: Dist, rating_pass_block: Mapping[str, Any]) -> tuple[in
     (``SCORE_LO``..``SCORE_HI``) inside that band, a tie to the lower score. Its confidence
     is that band's mass."""
     masses = rating_bands(dist, rating_pass_block)
-    verdict = max([b for b in ("FAIL", "MARGINAL", "PASS") if b in masses], key=lambda b: masses[b])
+    verdict = max([b for b in reversed(banding.BANDS) if b in masses], key=lambda b: masses[b])
     probs = {int(b.lo): b.p for b in dist if b.hi == b.lo and b.lo.denominator == 1}
     inside = [v for v in range(SCORE_LO, SCORE_HI + 1)
               if judge_rating(v, rating_pass_block) == verdict]
@@ -210,8 +206,8 @@ def bands(unit: Optional[Unit], block: Optional[Mapping[str, Any]], *,
     if unit.type == "label":
         if unit.p_pass is None:
             raise ValueError("bands: a judged label unit carries its P(pass)")
-        p = round(float(unit.p_pass), DETAIL_FLOAT_DECIMALS)
-        return {"PASS": p, "FAIL": round(max(0.0, 1.0 - p), DETAIL_FLOAT_DECIMALS)}
+        p = rounding.rounded(unit.p_pass)
+        return {"PASS": p, "FAIL": rounding.rounded(max(0.0, 1.0 - p))}
     if unit.rule is not None:
         return None
     if unit.type == "rating":
@@ -220,7 +216,7 @@ def bands(unit: Optional[Unit], block: Optional[Mapping[str, Any]], *,
         if options is None:
             raise ValueError("bands: a text hits unit needs its options")
         _, verdict = judge_hits_text(unit.point, unit.best_ratio, options)
-        return {v: (1.0 if v == verdict else 0.0) for v in ("PASS", "MARGINAL", "FAIL")}
+        return {v: (1.0 if v == verdict else 0.0) for v in banding.BANDS}
     got = _band_masses(unit.dist, [exactness.exact(block["min"])], ["FAIL", "PASS"])
     return {k: got[k] for k in ("PASS", "FAIL", "unsettled")}
 
@@ -252,6 +248,6 @@ def label_confidence(unit: Unit) -> int:
     or its complement; unjudged, 100 × P(its label). A label ``mean`` level's confidence (the
     mixture's); a unit's and an any / worst level's are the member's own."""
     if unit.p_pass is not None:
-        p = round(float(unit.p_pass), DETAIL_FLOAT_DECIMALS)
-        return scoring_clamping._pct(p if unit.passed else 1.0 - p)
-    return scoring_clamping._pct(_index_probs(unit.dist).get(int(unit.point), 0.0))
+        p = rounding.rounded(unit.p_pass)
+        return scoring_clamping.percent(p if unit.passed else 1.0 - p)
+    return scoring_clamping.percent(index_probs(unit.dist).get(int(unit.point), 0.0))

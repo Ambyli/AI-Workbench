@@ -669,7 +669,7 @@ def test_as_number_keeps_every_lines_side(x, lines, want):
 
 @pytest.mark.parametrize("x, want", [(7, "7"), (F(27, 4), "6.75"), (F(1, 3), "0.3333"), (F(13, 2), "6.5")])
 def test_score_text(x, want):
-    assert rounding.score_text(x) == want and rounding.count_text(x) == want
+    assert rounding.score_text(x) == want
 
 
 def test_the_text_snippet_cap_is_the_matchers():

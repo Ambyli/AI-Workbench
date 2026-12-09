@@ -108,6 +108,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
+from common.correlation.context import request_id_var
 from common.documents import UnsupportedDocumentError, detect_kind, pdf_page_count
 from common import validation
 
@@ -142,7 +143,6 @@ from llm import answers as llm_answers
 from llm import models as llm_models
 from llm.models import ModelSpec
 from metrics import jobs_total
-from middleware import request_id_var
 from references.resolve import ReferenceResolutionError, RequestT, Resolved, resolve_references
 from references.store import reference_registry
 from scoring.settings import FAST_DIGITS

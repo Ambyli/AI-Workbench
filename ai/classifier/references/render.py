@@ -218,7 +218,7 @@ def catalogue_line(criterion: dict[str, Any]) -> str:
     name, verdict = criterion["name"], criterion.get("verdict")
     type_ = answer.get("type", "rating")
     if type_ == "hits":
-        count = rounding.count_text(answer["count"])
+        count = rounding.score_text(answer["count"])
         if answer.get("censored"):
             count = REFERENCE_CAPTION_CENSORED.format(count=count)
         line = "hits" if verdict is not None else "hits_unjudged"

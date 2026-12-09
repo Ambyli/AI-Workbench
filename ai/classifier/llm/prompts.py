@@ -264,6 +264,7 @@ from config import (
 )
 from llm import answers as llm_answers
 from llm.models import ModelSpec, get_registry
+from scoring.headline import SCORE_KEY
 from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET
 from service.log import logger
 from units import answering, rounding
@@ -277,7 +278,7 @@ from vocabulary.modality import DEFAULT_MODE, PROMPT_STYLES
 # Renaming, adding or dropping a key here is a code change on both sides,
 # and it changes the scoring prompt's golden hashes in
 # unit-tests/classifier/test_reference_prompts.py.
-SCORING_SCAFFOLD: dict = {"score": 0, "verdict": "...", "confidence": 0, "reason": "..."}
+SCORING_SCAFFOLD: dict = {SCORE_KEY: 0, "verdict": "...", "confidence": 0, "reason": "..."}
 
 # A label answer's (options.answer {type: label}) reasoned answer, verbatim in
 # the prompt — the contract llm.validate.label_validator reads ("answer": one
@@ -370,7 +371,7 @@ class ReferenceExample:
         answer = self.answer or {"type": "rating"}
         type_ = answer.get("type", "rating")
         if type_ == "hits":
-            count = rounding.count_text(answer["count"])
+            count = rounding.score_text(answer["count"])
             if answer.get("censored"):
                 count = REFERENCE_CAPTION_CENSORED.format(count=count)
             text = REFERENCE_CAPTIONS["hits"]["judged" if self.verdict else "unjudged"].format(

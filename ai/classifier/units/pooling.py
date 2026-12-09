@@ -60,9 +60,9 @@ from common import exactness
 
 from scoring import banding
 from scoring import clamping as scoring_clamping
-from scoring.settings import CONFIDENCE_MAX, CONFIDENCE_MIN
+from scoring.settings import CONFIDENCE_MIN
 from units.combining import combine
-from units.distribution import Bucket, Dist, _order
+from units.distribution import Bucket, Dist, bucket_order
 from units.judging import (
     bands,
     judge_hits_llm,
@@ -123,7 +123,7 @@ def _averaged(members: Sequence[Unit]) -> Dist:
         for b in u.dist:
             parts.setdefault((b.lo, b.hi), []).append(b.p)
     return tuple(sorted((Bucket(lo, hi, math.fsum(ps) / k) for (lo, hi), ps in parts.items()),
-                        key=_order))
+                        key=bucket_order))
 
 
 def pool_readouts(members: Sequence[Unit], block: Optional[Mapping[str, Any]], *,
@@ -155,19 +155,21 @@ def pool_readouts(members: Sequence[Unit], block: Optional[Mapping[str, Any]], *
     if type_ == "rating":
         score, verdict = readout_rating(dist, block)
         unit = rating_unit(score, dist)
-        return Pool(unit, verdict, scoring_clamping._pct(rating_bands(dist, block)[verdict]), calls)
+        return Pool(unit, verdict, scoring_clamping.percent(rating_bands(dist, block)[verdict]), calls)
     best = readout_count(dist, cap)
     unit = hits_unit(best.lo, dist, censored=best.hi is None)
     _, verdict = judge_hits_llm(best.lo, block)
-    return Pool(unit, verdict, scoring_clamping._pct(bands(unit, block)[verdict]), calls)
+    return Pool(unit, verdict, scoring_clamping.percent(bands(unit, block)[verdict]), calls)
 
 
 def pooled_support(values: Sequence[Any], calls: Sequence[int], n: int) -> int:
     """A reasoned pool's band support as reported: the ``values`` (each call's 0-100 number)
     of ``calls`` summed and averaged over ALL ``n`` calls (the other calls give this band 0),
-    exact, then rounded (``round``: half to even) and clamped to 0-100."""
+    exact, then rounded (``round``: half to even) and clamped to 0-100
+    (``scoring.clamping.clamp_confidence``; an int, always read)."""
     total = sum((exactness.exact(values[i]) for i in calls), Fraction(0)) / n
-    return max(CONFIDENCE_MIN, min(CONFIDENCE_MAX, int(round(total))))
+    confidence, _ = scoring_clamping.clamp_confidence(round(total), unreadable=CONFIDENCE_MIN)
+    return confidence
 
 
 def _winner(names: Sequence[str], support: Mapping[str, Fraction]) -> str:
@@ -223,7 +225,7 @@ def pool_stated(members: Sequence[Unit], support: Sequence[Any], block: Optional
     if type_ == "rating":
         names = (
             ("FAIL", "PASS") if len(banding.rating_lines(block)) == 1
-            else ("FAIL", "MARGINAL", "PASS")
+            else tuple(reversed(banding.BANDS))
         )
         band_of = [judge_rating(u.point, block) for u in members]
     else:

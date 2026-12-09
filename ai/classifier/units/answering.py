@@ -3,8 +3,8 @@
 
 :func:`answer_type_of` (rating / hits / label / value, against
 ``vocabulary.taxonomy.ANSWER_TYPES_BY_CRITERION`` and ``DEFAULT_ANSWER_TYPE_BY_CRITERION``),
-:func:`type_of` / :func:`is_label` / :func:`is_hits` / :func:`is_value` (the same read off an
-answer), :func:`kind_of`, :func:`pass_block` (the resolved pass
+:func:`is_label` / :func:`is_hits` / :func:`is_value` (an answer's type read off it),
+:func:`kind_of`, :func:`pass_block` (the resolved pass
 block, every key filled in — None when the answer has no verdict), :func:`has_verdict` (THE test
 for "does this criterion have its own verdict": a property of its resolved answer, never of its
 ``score``, which only says whether it counts toward the overall — ``analysis.weighting``),
@@ -16,7 +16,7 @@ labels and its pass labels' indexes) and
 Read at submit (``api.schemas``, ``api.criterion_options``, ``api.reference_schemas``), by
 ``llm.answers`` / ``llm.validate``, the evaluators, the weighting and ``references.resolve``
 (``llm.boxes`` is handed a :func:`rating_pass` block, never imports
-it) — and by ``units.judging`` (``_field``) and ``units.detail`` (:func:`pass_block`,
+it) — and by ``units.judging`` (``answer_field``) and ``units.detail`` (:func:`pass_block`,
 :func:`labels_of`, :func:`pass_indexes`: its ``reporting``). Imports the standard library,
 ``vocabulary.taxonomy`` and ``scoring.settings`` only.
 """
@@ -36,7 +36,7 @@ from vocabulary.taxonomy import (
 )
 
 
-def _field(answer: Any, key: str) -> Any:
+def answer_field(answer: Any, key: str) -> Any:
     if answer is None:
         return None
     if isinstance(answer, Mapping):
@@ -53,7 +53,7 @@ def answer_type_of(criterion_type: str, answer: Any) -> str:
     """
     if criterion_type not in DEFAULT_ANSWER_TYPE_BY_CRITERION:
         raise ValueError(f"answer_type_of: unknown criterion type {criterion_type!r}")
-    type_ = answer if isinstance(answer, str) else _field(answer, "type")
+    type_ = answer if isinstance(answer, str) else answer_field(answer, "type")
     if type_ is None:
         return DEFAULT_ANSWER_TYPE_BY_CRITERION[criterion_type]
     allowed = ANSWER_TYPES_BY_CRITERION.get(criterion_type, (FIXED_ANSWER_TYPE,))
@@ -62,30 +62,24 @@ def answer_type_of(criterion_type: str, answer: Any) -> str:
     return type_
 
 
-def type_of(answer: Any, criterion_type: str) -> str:
-    """An answer's type (a model, a resolved dict, or None → the criterion type's default:
-    ``answer_type_of``)."""
-    return answer_type_of(criterion_type, answer)
-
-
 def kind_of(answer: Any) -> Optional[str]:
     """A label answer's kind (yesno / choice / levels); None off a label."""
-    return _field(answer, "kind") if _field(answer, "type") == "label" else None
+    return answer_field(answer, "kind") if answer_field(answer, "type") == "label" else None
 
 
 def is_label(answer: Any) -> bool:
     """Whether ``answer`` (a model, a resolved dict or None) is a label answer."""
-    return _field(answer, "type") == "label"
+    return answer_field(answer, "type") == "label"
 
 
 def is_hits(answer: Any) -> bool:
     """Whether ``answer`` (a model, a resolved dict or None) is a hits answer."""
-    return _field(answer, "type") == "hits"
+    return answer_field(answer, "type") == "hits"
 
 
 def is_value(answer: Any) -> bool:
     """Whether ``answer`` (a model, a resolved dict or None) is a value answer."""
-    return _field(answer, "type") == "value"
+    return answer_field(answer, "type") == "value"
 
 
 def pass_block(criterion_type: str, resolved_options: Optional[Mapping]) -> Optional[dict]:
@@ -99,7 +93,7 @@ def pass_block(criterion_type: str, resolved_options: Optional[Mapping]) -> Opti
     type_ = answer_type_of(criterion_type, answer)
     if type_ == "value":
         return {}
-    sent = _field(answer, "pass") or {}
+    sent = answer_field(answer, "pass") or {}
     if type_ == "rating":
         return {"min": sent.get("min") if sent.get("min") is not None else DEFAULT_RATING_PASS["min"],
                 "marginal_min": (sent.get("marginal_min") if sent.get("marginal_min") is not None
@@ -138,7 +132,7 @@ def labels_of(answer: Any) -> Optional[list[str]]:
         return None
     if kind == "yesno":
         return list(YESNO_LABELS)
-    items = _field(answer, "labels" if kind == "choice" else "levels") or []
+    items = answer_field(answer, "labels" if kind == "choice" else "levels") or []
     return [item["label"] if isinstance(item, Mapping) else str(item) for item in items]
 
 
@@ -157,5 +151,5 @@ def hits_need(resolved_answer: Optional[Mapping]) -> Optional[int]:
     its ``up_to`` when sent, else None — every count read in full (nothing is lost; the verdict
     is read from that count). ``up_to`` is at or above ``pass.min`` and never under a mean level
     (both refused at submit), so the "up_to or more" bucket always sits on the PASS side."""
-    up_to = _field(resolved_answer, "up_to")
+    up_to = answer_field(resolved_answer, "up_to")
     return None if up_to is None else int(up_to)

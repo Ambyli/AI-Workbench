@@ -136,14 +136,14 @@ from config import (
     LABEL_AGGREGATE_MEAN_REASON,
     TEXT_AGGREGATE_MAX_SNIPPETS,
 )
-from results.evaluation import Outcome
+from results.evaluation import Outcome, skipped
 from results.specification import RebuildContext, with_metric
 from scoring import banding
-from scoring.settings import SCORE_HI, SCORE_LO
 from units import combining as units_combining
 from units import detail as units_detail
 from units import judging as units_judging
 from units import rounding, rubric
+from units.distribution import index_probs
 from units.settings import DETAIL_FLOAT_DECIMALS
 from units.unit import Unit
 from units.wording import HITS_CENSORED_MARK
@@ -257,11 +257,11 @@ def aggregate_level(
                 localization=localization,
                 complete=False,
             )
-        return Outcome(status="skipped", method=first.method, reason=first.reason)
+        return skipped(first.reason, first.method)
 
     tail = AGGREGATE_ERRORED_TAIL.format(n=len(errored), noun=noun) if errored else ""
     level = "pages" if noun == "item" else "documents"
-    which = units_combining._rule(rule)
+    which = units_combining.normal_rule(rule)
     resolved = c.resolved_options()
     how = units_detail.reporting(c.type, resolved)
     # Whether the answer has a verdict (a choice / levels without pass.labels has none) —
@@ -334,8 +334,7 @@ def _rating_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
         reason=AGGREGATE_MEAN_REASON.format(n=len(lv.ok), noun=lv.noun,
                                             mean=rounding.score_text(result.point, lines),
                                             tail=lv.tail),
-        detail=lv.detail(value=(round(sum(values) / len(values), DETAIL_FLOAT_DECIMALS)
-                                if values else None)),
+        detail=lv.detail(value=(rounding.rounded(sum(values) / len(values)) if values else None)),
         regions=lv.regions,
         localization=lv.localization,
         complete=lv.complete,
@@ -356,7 +355,7 @@ def _hits_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
         return _kept(lv, chosen, result)
     opts = lv.how["options"]
     block = lv.how["block"]
-    need = rubric.hits_need(opts)
+    need = rubric.text_need(opts)
     lines = [block["min"]]
     count = rounding.as_number(result.point, lines)
     best = float(result.best_ratio) if result.best_ratio is not None else 0.0
@@ -370,19 +369,11 @@ def _hits_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
     sources = sorted({d.get("text_source") for d in details} - {None})
     # The full match record, counts combined; the per-member counts are the
     # aggregate block's `values` (result_specs.aggregated_detail).
-    record: dict[str, Any] = {
-        "found": result.point >= need,
-        "count": count,
-        "best_ratio": round(best, DETAIL_FLOAT_DECIMALS),
-        "mode": opts["match"],
-        "pattern": opts["pattern"],
-        "snippets": snippets,
-        "searched_chars": searched,
-        "case_sensitive": opts["case_sensitive"],
-        "pass_min": rubric.pass_min(opts),
-        "fuzzy_threshold": opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
-        "text_source": sources[0] if len(sources) == 1 else ("mixed" if sources else "none"),
-    }
+    record: dict[str, Any] = rubric.match_record(
+        opts, sources[0] if len(sources) == 1 else ("mixed" if sources else "none"),
+        found=result.point >= need, count=count, best_ratio=rounding.rounded(best),
+        snippets=snippets, searched_chars=searched,
+    )
     reason = HITS_COMBINED_REASON.format(
         rule=lv.rule, n=len(lv.ok), noun=lv.noun, tail=lv.tail,
         reason=rubric.hits_reason(result.point, best, opts, searched),
@@ -424,9 +415,7 @@ def _answer_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
         return _kept(lv, chosen, result)
     if result.type == "label":
         labels = lv.how["labels"]
-        probs: dict[int, float] = {}
-        for b in result.dist:
-            probs[int(b.lo)] = probs.get(int(b.lo), 0.0) + b.p
+        probs = index_probs(result.dist)
         reason = LABEL_AGGREGATE_MEAN_REASON.format(
             n=len(lv.ok), noun=lv.noun, tail=lv.tail, label=labels[int(result.point)],
             p=probs.get(int(result.point), 0.0), decimals=DETAIL_FLOAT_DECIMALS,
@@ -434,7 +423,7 @@ def _answer_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
     else:
         reason = HITS_AGGREGATE_REASON.format(
             rule=lv.rule, n=len(lv.ok), noun=lv.noun, tail=lv.tail,
-            count=rounding.count_text(result.point, [block["min"]]),
+            count=rounding.score_text(result.point, [block["min"]]),
             mark=HITS_CENSORED_MARK if result.censored else "",
             min=block["min"],
         )
@@ -455,7 +444,7 @@ def _answer_level(lv: _Level, result: Unit, chosen: Optional[int]) -> Outcome:
             unit=result,
         )
     verdict = units_judging.verdict_of(result, block)
-    score = SCORE_HI if verdict == "PASS" else SCORE_LO
+    score = banding.verdict_score(verdict)
     if result.type == "label":
         confidence = units_judging.label_confidence(result)
     else:

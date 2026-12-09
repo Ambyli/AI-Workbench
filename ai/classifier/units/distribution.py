@@ -4,13 +4,14 @@
 from, every bucket kept, values exact — and the builders every producer makes one with:
 :func:`from_buckets` (``(lo, hi, p)`` rows: a readout's, a measured one), :func:`from_probs`
 (points) and :func:`point_dist` (one point); :func:`likeliest` reads the most probable bucket.
-``_index_probs`` reads a label distribution back as ``{index: p}``.
+``index_probs`` reads a label distribution back as ``{index: p}``.
 
 Read by the rest of ``units`` (``units.unit`` builds every unit's distribution here;
 ``units.judging``, ``units.combining`` and ``units.detail`` read label distributions with
-``_index_probs``, ``units.combining`` builds a label mean's mixture with
-:func:`from_probs`, and ``units.pooling`` averages a guided mean's calls' buckets, sorted by
-``_order``), ``llm.confidence`` (a measured score distribution as buckets) and
+:func:`index_probs` (as do the aggregator's label mean and ``llm.answers.guided_mean``),
+``units.combining`` builds a label mean's mixture with :func:`from_probs`, and
+``units.pooling`` averages a guided mean's calls' buckets, sorted by
+``bucket_order``), ``llm.confidence`` (a measured score distribution as buckets) and
 ``llm.answers`` (a hits or label readout's). Imports the standard library and ``common``
 (``exactness``, ``logprobs``) only.
 """
@@ -43,7 +44,7 @@ class Bucket:
 Dist = tuple[Bucket, ...]
 
 
-def _order(b: Bucket) -> tuple:
+def bucket_order(b: Bucket) -> tuple:
     return (b.lo, b.hi is None, b.hi if b.hi is not None else b.lo)
 
 
@@ -69,7 +70,7 @@ def from_buckets(rows: Sequence[tuple[Any, Any, float]]) -> Dist:
     total = math.fsum(merged.values())
     if total <= 0:
         raise ValueError("a distribution with no mass")
-    return tuple(sorted((Bucket(lo, hi, p / total) for (lo, hi), p in merged.items()), key=_order))
+    return tuple(sorted((Bucket(lo, hi, p / total) for (lo, hi), p in merged.items()), key=bucket_order))
 
 
 def from_probs(probs: Mapping[Any, float]) -> Dist:
@@ -89,10 +90,10 @@ def likeliest(dist: Dist, *, among: Optional[Callable[[Bucket], bool]] = None) -
     pool = [b for b in dist if among is None or among(b)]
     if not pool:
         return None
-    return min(pool, key=lambda b: (-b.p, _order(b)))
+    return min(pool, key=lambda b: (-b.p, bucket_order(b)))
 
 
-def _index_probs(dist: Dist) -> dict[int, float]:
+def index_probs(dist: Dist) -> dict[int, float]:
     """A label distribution as ``{index: p}``."""
     probs: dict[int, float] = {}
     for b in dist:

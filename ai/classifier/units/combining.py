@@ -6,9 +6,9 @@ Each level's rule is its type's formula (API.md § Aggregation): :func:`combine`
 mean mixes the members' distributions (phase 3). Nothing is invented on the way up: a level's
 result is its formula's only.
 
-Called by the aggregator (``analysis.aggregate``: :func:`combine`, :func:`pick`, ``_rule``),
+Called by the aggregator (``analysis.aggregate``: :func:`combine`, :func:`pick`, :func:`normal_rule`),
 which hands the level's result unit on (``RebuildContext.unit``) to ``results.specification`` (a
-rebuilt ``detail.unit``) and ``llm.answers`` (a rebuilt ``detail.answer``; it reads ``_rule``
+rebuilt ``detail.unit``) and ``llm.answers`` (a rebuilt ``detail.answer``; it reads :func:`normal_rule`
 too); by ``analysis.llm_eval`` for a guided answer's any / all (the same formula over its
 calls); and by ``units.pooling``, whose guided label mean reads a label mean's mixture (the
 single-readout rule on it) untagged — a guided ``mean`` is no level (rule C). Imports the
@@ -23,10 +23,16 @@ from dataclasses import replace
 from fractions import Fraction
 from typing import Optional, Sequence
 
-from units.distribution import _index_probs, from_probs
+from units.distribution import index_probs, from_probs
 from units.judging import judge_label
 from units.unit import Unit
 from vocabulary.ruleset import ANSWER_RULES
+
+
+def normal_rule(rule: str) -> str:
+    """A level's rule as it is applied: ``all`` reads as ``worst`` (its alias); every other rule as
+    sent."""
+    return "worst" if rule == "all" else rule
 
 
 def pick(units: Sequence[Unit], rule: str, *, judged: bool) -> int:
@@ -45,7 +51,7 @@ def pick(units: Sequence[Unit], rule: str, *, judged: bool) -> int:
     units = list(units)
     if not units:
         raise ValueError("pick: no members")
-    rule = "worst" if rule == "all" else rule
+    rule = normal_rule(rule)
     if rule not in ("any", "worst"):
         raise ValueError(f"pick takes any / worst / all, not {rule!r}")
     type_ = units[0].type
@@ -126,7 +132,7 @@ def combine(units: Sequence[Unit], rule: str, *, judged: bool,
     if any(u.type != type_ for u in units):
         raise ValueError("combine: members of mixed answer types")
     _check_rule(type_, rule)
-    rule = "worst" if rule == "all" else rule
+    rule = normal_rule(rule)
     if rule in ("any", "worst"):
         return replace(units[pick(units, rule, judged=judged)], rule=rule)
     if type_ == "rating":
@@ -141,7 +147,7 @@ def combine(units: Sequence[Unit], rule: str, *, judged: bool,
     # A label mean: the members' distributions mixed (phase 3).
     probs: dict[int, list[float]] = {}
     for u in units:
-        for i, p in _index_probs(u.dist).items():
+        for i, p in index_probs(u.dist).items():
             probs.setdefault(i, []).append(p / len(units))
     mix = {i: math.fsum(ps) for i, ps in sorted(probs.items())}
     dist = from_probs(mix)
@@ -158,7 +164,3 @@ def combine(units: Sequence[Unit], rule: str, *, judged: bool,
     point = min(side, key=lambda i: (-mix[i], i))
     return Unit(type="label", point=point, dist=dist, kind=kind, passed=verdict == "PASS",
                 p_pass=p_pass, rule="mean")
-
-
-def _rule(rule: str) -> str:
-    return "worst" if rule == "all" else rule

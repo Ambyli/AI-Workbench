@@ -1,11 +1,13 @@
-"""The text criterion's need and reason as a unit carries them: pass_min / hits_need (the need:
-pass.min), hits_reason and its line (the reason sentence). Read by analysis.aggregate's text hits
-level and by analysis.text_eval; the rubric's SCORE is units.judging.judge_hits_text.
+"""The text criterion's need, reason and match record as a unit carries them: text_need /
+pass_min (the need: pass.min), hits_reason and its line (the reason sentence), match_record /
+match_tail (the match record a text result reports). Read by analysis.aggregate's text hits level,
+by analysis.text_eval, by api.schemas' pattern check and by units.judging (the rubric's need); the
+rubric's SCORE is units.judging.judge_hits_text.
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Mapping, Optional
 
 from common import exactness
 
@@ -22,19 +24,19 @@ from units.wording import (
 from vocabulary.taxonomy import HITS_DEFAULT_PASS_MIN
 
 
-def pass_min(opts: dict) -> Optional[int]:
-    """The record's ``pass_min``: a hits answer's ``pass.min``, else null (a rating answer)."""
-    if not _hits_line(opts):
-        return None
-    return int(answering.pass_block("text", opts)["min"])
-
-
-def hits_need(opts: dict) -> int:
+def text_need(opts: dict) -> int:
     """The hits a unit needs to be ``found``: a hits answer's ``answer.pass.min``, else 1 (a
-    rating answer, which has no hits threshold)."""
+    rating answer, which has no hits threshold) — the matcher's ``min_count``, the rubric's line
+    (``units.judging.judge_hits_text``) and the submit check's (``api.schemas``)."""
     if not _hits_line(opts):
         return HITS_DEFAULT_PASS_MIN
     return int(answering.pass_block("text", opts)["min"])
+
+
+def pass_min(opts: dict) -> Optional[int]:
+    """The record's ``pass_min``: a hits answer's ``pass.min`` (:func:`text_need`), else null (a
+    rating answer)."""
+    return text_need(opts) if _hits_line(opts) else None
 
 
 def hits_reason(count, best_ratio: float, opts: dict, searched_chars: int) -> str:
@@ -49,10 +51,10 @@ def hits_reason(count, best_ratio: float, opts: dict, searched_chars: int) -> st
       * no hit — ``TEXT_REASON_ABSENT`` ("… (contains match, min 1)."); a rating answer, which
         has no hits line to name, ``TEXT_REASON_ABSENT_NO_MIN``.
     """
-    need = hits_need(opts)
+    need = text_need(opts)
     value = exactness.exact(count)
     ratio = TEXT_REASON_RATIO.format(best=best_ratio) if opts["match"] == "fuzzy" else ""
-    shown = rounding.count_text(value, [need])
+    shown = rounding.score_text(value, [need])
     if value >= need:
         return TEXT_REASON_FOUND.format(count=shown, match=opts["match"], ratio=ratio)
     if value > 0:
@@ -67,6 +69,36 @@ def hits_reason(count, best_ratio: float, opts: dict, searched_chars: int) -> st
                                      match=opts["match"], min=_min_text(need))
 
 
+def match_tail(opts: Mapping[str, Any], text_source: str) -> dict[str, Any]:
+    """The match record's last four keys — what the criterion's options and the text searched add
+    to a search's own: ``case_sensitive``, ``pass_min``, ``fuzzy_threshold`` (a fuzzy search's,
+    else null) and ``text_source``."""
+    return {
+        "case_sensitive": opts["case_sensitive"],
+        "pass_min": pass_min(opts),
+        "fuzzy_threshold": opts["fuzzy_threshold"] if opts["match"] == "fuzzy" else None,
+        "text_source": text_source,
+    }
+
+
+def match_record(opts: Mapping[str, Any], text_source: str, *, found: bool, count: Any,
+                 best_ratio: float, snippets: list, searched_chars: int) -> dict[str, Any]:
+    """The text match record (``TEXT_RESULT``'s keys, in order) from a search's own numbers and
+    the criterion's options — ``mode`` its match, ``pattern``, then :func:`match_tail`: the record
+    of no text to search (``analysis.text_eval``) and of a text hits mean / sum level
+    (``analysis.aggregate``)."""
+    return {
+        "found": found,
+        "count": count,
+        "best_ratio": best_ratio,
+        "mode": opts["match"],
+        "pattern": opts["pattern"],
+        "snippets": snippets,
+        "searched_chars": searched_chars,
+        **match_tail(opts, text_source),
+    }
+
+
 def _hits_line(opts: dict) -> bool:
     """Whether the criterion's answer is hits (it has a hits line, ``pass.min``) — a rating
     answer has none."""
@@ -74,4 +106,4 @@ def _hits_line(opts: dict) -> bool:
 
 
 def _min_text(need: int) -> str:
-    return rounding.count_text(need)
+    return rounding.score_text(need)

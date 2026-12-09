@@ -50,7 +50,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from scoring import banding
-from units.settings import DETAIL_FLOAT_DECIMALS
+from units import rounding
 
 
 @dataclass(frozen=True)
@@ -109,12 +109,12 @@ def spec_of(fn: Callable) -> Optional[DetectorSpec]:
 
 
 def _clean(value: Any) -> Any:
-    """Plain JSON numbers: numpy scalars to Python, floats rounded to
-    DETAIL_FLOAT_DECIMALS places."""
+    """Plain JSON numbers: numpy scalars to Python, floats rounded as a detail stores them
+    (``units.rounding.rounded``: DETAIL_FLOAT_DECIMALS places)."""
     if hasattr(value, "item") and not isinstance(value, (list, tuple, dict)):
         value = value.item()
     if isinstance(value, float):
-        return round(value, DETAIL_FLOAT_DECIMALS)
+        return rounding.rounded(value)
     if isinstance(value, (list, tuple)):
         return [_clean(v) for v in value]
     if isinstance(value, dict):

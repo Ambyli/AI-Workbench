@@ -2,8 +2,8 @@
 
 Numbers are exact (``fractions.Fraction``) end to end; one is rounded only to be stored or
 printed, and then on the same side of each of its criterion's lines: :func:`as_number` (stored —
-an int when integral, else ``DETAIL_FLOAT_DECIMALS`` places), :func:`score_text` /
-:func:`count_text` (printed in a reason), :func:`value_text` (a value answer's value as printed)
+an int when integral, else ``DETAIL_FLOAT_DECIMALS`` places), :func:`score_text` (a score
+or a count, printed in a reason), :func:`value_text` (a value answer's value as printed)
 and ``_outward`` (an interval end as stored, rounded outward so the stored interval still holds
 it).
 
@@ -46,15 +46,12 @@ def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
 
 
 def score_text(x: Any, lines: Sequence[Any] = ()) -> str:
-    """How an exact score is PRINTED in a reason: the stored number, trailing zeros stripped
-    ('7', '6.75', '0.3333')."""
+    """How an exact score or count is PRINTED in a reason: the stored number, trailing zeros
+    stripped ('7', '6.75', '0.3333')."""
     v = as_number(x, lines)
     if isinstance(v, int):
         return str(v)
     return f"{v:.{DETAIL_FLOAT_DECIMALS}f}".rstrip("0").rstrip(".")
-
-
-count_text = score_text
 
 
 def value_text(value: Any) -> str:
@@ -79,11 +76,7 @@ def _outward(x: Fraction, up: bool) -> Any:
     return float(Fraction(math.ceil(n) if up else math.floor(n), scale))
 
 
-def _number_text(value: Any) -> str:
-    """A JSON number (the model wrote one) as plain decimal text: an int's digits, a float's
-    shortest form without an exponent (``value_text``)."""
-    return value_text(value)
-
-
-def _r(value: Optional[float]) -> Optional[float]:
+def rounded(value: Optional[float]) -> Optional[float]:
+    """A float as STORED in a detail (a probability, a coverage, a ratio — no verdict line to keep
+    a side of): ``round(float(value), DETAIL_FLOAT_DECIMALS)``; None stays None."""
     return None if value is None else round(float(value), DETAIL_FLOAT_DECIMALS)

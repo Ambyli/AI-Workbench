@@ -18,5 +18,5 @@ The process itself: the 'classifier' logger and the process-wide settings (the /
 
 - Every service module logs through `from service.log import logger` (one logger name,
   'classifier', in every line), never its own `logging.getLogger(__name__)`: `main.py` sets its
-  level from LOG_LEVEL once, and `middleware.RequestIDFilter` stamps each record with the request
-  id.
+  level from LOG_LEVEL once, and `common.correlation.context.RequestIDFilter` stamps each record
+  with the request id.

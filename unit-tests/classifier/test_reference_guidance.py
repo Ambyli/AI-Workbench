@@ -826,7 +826,7 @@ def _stated(answer: dict, raw: dict, judged: bool) -> dict:
     from the model's JSON ``raw`` (its validator, then ``_stated``)."""
     parsed = llm_eval._answer_validator("q", answer, judged)(raw)
     detail, unit = llm_eval._stated(parsed, answer, judged)
-    return {**scoring_headline._answer(parsed), "detail": detail, "unit": unit}
+    return {**scoring_headline.headline_of(parsed), "detail": detail, "unit": unit}
 
 
 def _level(c: CriterionInput, rule: str, members: list[dict]) -> Outcome:

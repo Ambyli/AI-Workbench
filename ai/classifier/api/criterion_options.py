@@ -274,7 +274,7 @@ from llm import models as llm_models
 # A module, not names: `detector_client.is_configured()` reads DETECTOR_URL at
 # call time, which is what lets a test point it at a stub.
 from detector import client as detector_client
-from scoring.settings import SCORE_HI, SCORE_LO
+from scoring import banding
 from units import answering
 from units import judging as units_judging
 from units.wording import UNIT_NOTE
@@ -913,7 +913,7 @@ class TextOptions(_Options):
     def resolve(self, name: str) -> dict[str, Any]:
         """The options as they will run (a text answer — hits or rating — always has a
         verdict). ``answer`` is ALWAYS there, last."""
-        defaults = default_aggregate("text", answer_type=answering.type_of(self.answer, "text"))
+        defaults = default_aggregate("text", answer_type=answering.answer_type_of("text", self.answer))
         return {
             "pattern": self.pattern or name,
             "match": self.match,
@@ -1218,7 +1218,7 @@ def rejudged_expected(answer: dict[str, Any], expected: dict[str, Any]) -> dict[
     verdict = example_verdict(answer, expected.get("answer") or {}, expected.get("verdict"))
     out = {**expected, "verdict": verdict}
     if answer["type"] != "rating":
-        out["score"] = None if verdict is None else (SCORE_HI if verdict == "PASS" else SCORE_LO)
+        out["score"] = banding.verdict_score(verdict)
     return out
 
 
@@ -1239,8 +1239,8 @@ def answer_unfit(ours: dict[str, Any], theirs: dict[str, Any]) -> Optional[str]:
         if keys_ours != keys_theirs:
 
             def own(answer: dict[str, Any], other: frozenset[str]) -> str:
-                labels = [item["label"] for item in llm_answers.labels_of(answer)
-                          if llm_answers.label_key(item["label"]) not in other]
+                labels = [label for label in answering.labels_of(answer)
+                          if llm_answers.label_key(label) not in other]
                 shown = ", ".join(repr(label) for label in labels[:REFERENCE_UNFIT_LABELS_SHOWN])
                 more = f", … ({len(labels)})" if len(labels) > REFERENCE_UNFIT_LABELS_SHOWN else ""
                 return shown + more if labels else REFERENCE_UNFIT_NONE

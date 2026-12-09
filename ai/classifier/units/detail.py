@@ -27,10 +27,10 @@ from common import exactness
 
 from scoring import banding
 from units import answering
-from units.distribution import Dist, _index_probs
+from units.distribution import Dist, index_probs
 from units.judging import bands
-from units.rounding import _outward, as_number
-from units.settings import DETAIL_FLOAT_DECIMALS, FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
+from units.rounding import _outward, as_number, rounded
+from units.settings import FUZZY_CREDIT_FLOOR, LABEL_PASS_ABOVE
 from units.unit import Unit
 from vocabulary.taxonomy import ANSWER_TYPES_BY_CRITERION
 
@@ -157,7 +157,7 @@ def _report_buckets(dist: Dist, lines: Sequence[Fraction]) -> list[dict]:
             lo = hi = as_number(b.lo, lines)
         else:
             lo, hi = _outward(b.lo, False), (None if b.hi is None else _outward(b.hi, True))
-        out.append({"lo": lo, "hi": hi, "p": round(b.p, DETAIL_FLOAT_DECIMALS)})
+        out.append({"lo": lo, "hi": hi, "p": rounded(b.p)})
     return out
 
 
@@ -187,10 +187,9 @@ def report(unit: Unit, block: Optional[Mapping[str, Any]], *, labels: Optional[S
     elif unit.type == "label":
         out["kind"] = unit.kind
         out["point"] = labels[unit.point] if labels is not None else unit.point
-        probs = _index_probs(unit.dist)
+        probs = index_probs(unit.dist)
         keys = range(len(labels)) if labels is not None else sorted(probs)
-        out["distribution"] = {(labels[i] if labels is not None else str(i)): round(probs.get(i, 0.0),
-                                                                                   DETAIL_FLOAT_DECIMALS)
+        out["distribution"] = {(labels[i] if labels is not None else str(i)): rounded(probs.get(i, 0.0))
                                for i in keys}
         out["bands"] = bands(unit, block, options=options)
     else:
@@ -202,8 +201,7 @@ def report(unit: Unit, block: Optional[Mapping[str, Any]], *, labels: Optional[S
         if unit.rule is None:
             out["distribution"] = _report_buckets(unit.dist, lines)
             got = bands(unit, block, options=options)
-            out["bands"] = None if got is None else {k: round(float(v), DETAIL_FLOAT_DECIMALS)
-                                                     for k, v in got.items()}
+            out["bands"] = None if got is None else {k: rounded(v) for k, v in got.items()}
     if unit.rule is not None:
         out["rule"] = unit.rule
     return out

@@ -190,6 +190,7 @@ from config import (
     VALUE_THOUSANDS_SEPARATOR,
     VALUE_UNPARSED,
 )
+from scoring import banding
 from scoring import clamping as scoring_clamping
 from scoring.settings import (
     CONFIDENCE_MAX,
@@ -205,7 +206,7 @@ from units import answering, pooling, rounding
 from units import combining as units_combining
 from units import judging as units_judging
 from units.detail import UNIT_DETAIL
-from units.distribution import Dist, from_buckets
+from units.distribution import Dist, from_buckets, index_probs
 from units.settings import DETAIL_FLOAT_DECIMALS, LABEL_PASS_ABOVE
 from units.unit import Unit, hits_unit, label_unit, value_unit
 from units.wording import HITS_CENSORED_MARK, UNIT_NOTE
@@ -451,14 +452,14 @@ def is_debiased(answer: Any) -> bool:
     ``debias`` true — read in both orders (:func:`rate_label`'s ``reversed_readout``)."""
     return (
         answering.is_label(answer) and answering.kind_of(answer) in DEBIAS_KINDS
-        and answering._field(answer, _DEBIAS_KEY) is True
+        and answering.answer_field(answer, _DEBIAS_KEY) is True
     )
 
 
 def reports_answer(criterion_type: str, answer: Any) -> bool:
     """Whether a criterion's answer is reported as ``detail.answer`` — a MODEL answered it (an
     llm hits, label or value answer, ``vocabulary.taxonomy.ANSWER_DETAIL_TYPES``)."""
-    return answering._field(answer, "type") in ANSWER_DETAIL_TYPES.get(criterion_type, ())
+    return answering.answer_field(answer, "type") in ANSWER_DETAIL_TYPES.get(criterion_type, ())
 
 
 def labels_of(resolved: Mapping[str, Any]) -> list[dict[str, Optional[str]]]:
@@ -470,7 +471,7 @@ def labels_of(resolved: Mapping[str, Any]) -> list[dict[str, Optional[str]]]:
                 {"label": YESNO_LABELS[1], "means": resolved.get("no_means")}]
     key = _LIST_KEYS.get(kind or "")
     if key is None:
-        raise ValueError(f"a {answering._field(resolved, 'type')!r} answer has no labels")
+        raise ValueError(f"a {answering.answer_field(resolved, 'type')!r} answer has no labels")
     return [{"label": item["label"], "means": item.get("means")} for item in resolved[key]]
 
 
@@ -1292,7 +1293,7 @@ def readout_scheme(resolved: Mapping[str, Any], fast: Any) -> ReadoutScheme:
     Raises:
         AnswerSchemeError: As above (a 400 at submit, a unit error at run).
     """
-    labels = [item["label"] for item in labels_of(resolved)]
+    labels = answering.labels_of(resolved)
     markers = getattr(fast, "strip_markers", None) or ()
     keys = [label_key(utils_text.strip_markers(text, markers)) for text in labels]
     if markers:
@@ -1581,15 +1582,15 @@ def _judge(p: Sequence[float], labels: Sequence[str], pass_labels: Optional[Sequ
     if pass_labels:
         keys = {label_key(x) for x in pass_labels}
         inside = [i for i in every if label_key(labels[i]) in keys]
-        p_pass = rounding._r(sum(p[i] for i in inside))
+        p_pass = rounding.rounded(sum(p[i] for i in inside))
         score, verdict = units_judging.judge_label(p_pass)
         side = inside if score == SCORE_HI else [i for i in every if i not in set(inside)]
         index = _argmax(p, side or list(every))
-        confidence = scoring_clamping._pct(p_pass if score == SCORE_HI else 1.0 - p_pass)
+        confidence = scoring_clamping.percent(p_pass if score == SCORE_HI else 1.0 - p_pass)
         return {"index": index, "confidence": confidence, "pass_probability": p_pass,
                 "score": score, "verdict": verdict}
     index = _argmax(p, list(every))
-    return {"index": index, "confidence": scoring_clamping._pct(p[index]), "pass_probability": None,
+    return {"index": index, "confidence": scoring_clamping.percent(p[index]), "pass_probability": None,
             "score": None, "verdict": None}
 
 
@@ -1599,7 +1600,7 @@ def judge_distribution(p: Sequence[float], answer: Mapping[str, Any], *, judged:
     P(pass) rounded first, the label the likeliest on the verdict's side; unjudged: the
     argmax) — for a caller that rates recorded readouts the way production does
     (``bin/confidence_calibration.py --answer``)."""
-    labels = [item["label"] for item in labels_of(answer)]
+    labels = answering.labels_of(answer)
     return _judge(list(p), labels, pass_of(answer) if judged else None)
 
 
@@ -1708,9 +1709,9 @@ def _order_entry(order: str, raw: Sequence[float], readout: Any,
     so it is recomputable from these alone."""
     return {
         "order": order,
-        "distribution": {label: rounding._r(raw[i]) for i, label in enumerate(labels)},
-        "coverage": rounding._r(readout.coverage),
-        "unseen_bound": rounding._r(readout.unseen_bound),
+        "distribution": {label: rounding.rounded(raw[i]) for i, label in enumerate(labels)},
+        "coverage": rounding.rounded(readout.coverage),
+        "unseen_bound": rounding.rounded(readout.unseen_bound),
     }
 
 
@@ -1743,7 +1744,7 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
     and P(pass) are ``detail.unit``'s). Unjudged: score and verdict None.
     """
     kind = answering.kind_of(answer)
-    labels = [item["label"] for item in labels_of(answer)]
+    labels = answering.labels_of(answer)
     if len(scheme.symbols) != len(labels):
         raise ValueError(f"the scheme names {len(scheme.symbols)} symbols for {len(labels)} labels")
     coverage, unseen_bound = readout.coverage, readout.unseen_bound
@@ -1771,8 +1772,8 @@ def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *
         kind, labels, judgement,
         source="readout",
         calibrated=calibrated,
-        coverage=rounding._r(coverage),
-        unseen_bound=rounding._r(unseen_bound),
+        coverage=rounding.rounded(coverage),
+        unseen_bound=rounding.rounded(unseen_bound),
         readout=scheme.kind,
         tokens=tokens,
         stated_defaulted=None,
@@ -1823,7 +1824,7 @@ def stated_label_detail(parsed: Mapping[str, Any], answer: Mapping[str, Any], ju
     escalation): ``parsed`` is ``llm.validate.label_validator``'s ``{score, verdict, confidence,
     reason, stated_defaulted, label, index}``; no coverage, bound, readout or tokens (its
     one-hot distribution is ``detail.unit``'s)."""
-    labels = [item["label"] for item in labels_of(answer)]
+    labels = answering.labels_of(answer)
     judged_ = {"index": int(parsed["index"]), "confidence": int(parsed["confidence"])}
     return _label_detail(
         answering.kind_of(answer), labels, judged_,
@@ -1834,7 +1835,7 @@ def stated_label_detail(parsed: Mapping[str, Any], answer: Mapping[str, Any], ju
 
 def stated_label_unit(parsed: Mapping[str, Any], answer: Mapping[str, Any], judged: bool) -> "Unit":
     """A STATED label answer's unit: one-hot on the label it named; judged, P(pass) 1 / 0."""
-    labels = [item["label"] for item in labels_of(answer)]
+    labels = answering.labels_of(answer)
     index = int(parsed["index"])
     p = [1.0 if i == index else 0.0 for i in range(len(labels))]
     return _label_unit(
@@ -1864,7 +1865,7 @@ def _hits_detail(**values: Any) -> dict:
 
 def _bucket_text(lo: Fraction, hi: Optional[Fraction]) -> tuple[str, str]:
     """A count bucket as the reason prints it: ``(count, mark)`` — "9", "" / "9", "+"."""
-    return rounding.count_text(lo), ("" if hi == lo else HITS_CENSORED_MARK)
+    return rounding.score_text(lo), ("" if hi == lo else HITS_CENSORED_MARK)
 
 
 def _hits_reason(dist: "Dist", block: Mapping[str, Any], bands: Mapping[str, float]) -> str:
@@ -1922,14 +1923,14 @@ def rate_hits(readout: Any, scheme: HitsScheme, resolved: Mapping[str, Any], *,
     block = answering.pass_block("llm", {"answer": resolved})
     score, verdict = units_judging.judge_hits_llm(point, block)
     bands = units_judging.bands(unit, block)
-    confidence = scoring_clamping._pct(bands[verdict])
+    confidence = scoring_clamping.percent(bands[verdict])
     reason = _hits_reason(dist, block, bands)
     count = rounding.as_number(point)
     detail = _hits_detail(
         count=count, censored=censored, confidence=confidence, source="readout",
-        calibrated=calibrated, coverage=rounding._r(readout.coverage),
-        unseen_bound=rounding._r(readout.unseen_bound),
-        unresolved_mass=rounding._r(readout.unresolved_mass), readout=scheme.kind,
+        calibrated=calibrated, coverage=rounding.rounded(readout.coverage),
+        unseen_bound=rounding.rounded(readout.unseen_bound),
+        unresolved_mass=rounding.rounded(readout.unresolved_mass), readout=scheme.kind,
         calls=int(readout.steps), tokens=int(readout.tokens), stated_defaulted=None,
     )
     return {"score": score, "verdict": verdict, "confidence": confidence, "reason": reason,
@@ -2057,7 +2058,7 @@ def read_stated_value(raw: Any, format: str) -> tuple[Optional[str], Any, bool]:
     if isinstance(raw, str):
         written = raw
     elif isinstance(raw, int) or (isinstance(raw, float) and math.isfinite(raw)):
-        written = rounding._number_text(raw)
+        written = rounding.value_text(raw)
     else:
         raise ValueUnparsed("type")
     text = written.strip()
@@ -2131,7 +2132,7 @@ def rate_written_value(read: Mapping[str, Any], resolved: Mapping[str, Any]) -> 
     fmt = resolved.get("format") or VALUE_DEFAULT_FORMAT
     found = bool(read["found"])
     score, verdict = units_judging.judge_value(found)
-    confidence = scoring_clamping._pct(read["p"])
+    confidence = scoring_clamping.percent(read["p"])
     if found:
         reason = FAST_VALUE_REASON.format(written=json.dumps(read["text"], ensure_ascii=False),
                                           p=read["p"], decimals=DETAIL_FLOAT_DECIMALS)
@@ -2140,7 +2141,7 @@ def rate_written_value(read: Mapping[str, Any], resolved: Mapping[str, Any]) -> 
     detail = _value_detail(
         format=fmt, value=read["value"], written=read["written"], found=found,
         confidence=confidence, source="readout",
-        written_tokens=[{"token": t, "p": rounding._r(q)} for t, q in read["tokens"]],
+        written_tokens=[{"token": t, "p": rounding.rounded(q)} for t, q in read["tokens"]],
         stated_defaulted=None,
     )
     return {"score": score, "verdict": verdict, "confidence": confidence, "reason": reason,
@@ -2248,11 +2249,10 @@ def guided_mean(members: Sequence[Mapping[str, Any]], answer: Mapping[str, Any],
         if answering.is_hits(answer):
             reason = _hits_reason(pool.unit.dist, block, units_judging.bands(pool.unit, block))
         else:
-            labels = [item["label"] for item in labels_of(answer)]
-            p = [0.0] * len(labels)
-            for b in pool.unit.dist:
-                p[int(b.lo)] += b.p
-            reason = _label_reason(p, labels, rounding._r(pool.unit.p_pass) if judged else None)
+            labels = answering.labels_of(answer)
+            probs = index_probs(pool.unit.dist)
+            p = [probs.get(i, 0.0) for i in range(len(labels))]
+            reason = _label_reason(p, labels, rounding.rounded(pool.unit.p_pass) if judged else None)
     else:
         pool = pooling.pool_stated(unit_list, [m["confidence"] for m in members], block,
                                    judged=judged, pass_indexes=indexes)
@@ -2260,7 +2260,7 @@ def guided_mean(members: Sequence[Mapping[str, Any]], answer: Mapping[str, Any],
     detail = combine([m["detail"] for m in members], rule="mean", answer=answer, judged=judged,
                      unit=pool.unit)
     return {
-        "score": None if pool.verdict is None else (SCORE_HI if pool.verdict == "PASS" else SCORE_LO),
+        "score": banding.verdict_score(pool.verdict),
         "verdict": pool.verdict,
         "confidence": pool.confidence,
         "reason": reason,
@@ -2294,7 +2294,7 @@ def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[
     """
     if not details:
         raise ValueError("an aggregate needs at least one member")
-    rule = units_combining._rule(rule)
+    rule = units_combining.normal_rule(rule)
     if unit is None:
         raise ValueError(f"an answer aggregates with its level's result unit, not {unit!r}")
     if answering.is_hits(answer):
@@ -2309,7 +2309,7 @@ def combine(details: Sequence[Mapping[str, Any]], *, rule: str, answer: Mapping[
         return dict(details[chosen])
     if rule != "mean":
         raise ValueError(f"a label answer aggregates by any, worst / all or mean, not {rule!r}")
-    labels = [item["label"] for item in labels_of(answer)]
+    labels = answering.labels_of(answer)
     judgement = {"index": int(unit.point), "confidence": units_judging.label_confidence(unit)}
     coverage = [d.get("coverage") for d in details if d.get("coverage") is not None]
     bounds = [d.get("unseen_bound") for d in details if d.get("unseen_bound") is not None]

@@ -67,7 +67,7 @@ async def _send(prompt: dict) -> dict:
     Raises:
         httpx.HTTPError: Transport failures and non-2xx statuses.
     """
-    spec = models_registry._spec(_target.get())
+    spec = models_registry.spec_or_default(_target.get())
     t0 = time.monotonic()
     response = await _client().post(
         spec.url,
@@ -118,7 +118,7 @@ async def _post(
         attempt: 1-based attempt number, for the log line.
         model:   The registry entry to send it to; None = the default.
     """
-    spec = models_registry._spec(model)
+    spec = models_registry.spec_or_default(model)
     kind = inference_naming.call_kind(label)
     failure: Exception | None = None
     data = None

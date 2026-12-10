@@ -446,12 +446,6 @@ class CriterionInput(BaseModel):
         """The resolved ``options.reference``, or None when it was not sent."""
         return self.resolved_options().get("reference")
 
-    def model_id(self, job_model: Optional[str] = None) -> Optional[str]:
-        """The registry id this criterion's model calls go to: its own
-        ``options.model``, else ``job_model``; None means the registry
-        default. Only meaningful when :meth:`answered_by_model`."""
-        return self.resolved_options().get("model") or job_model
-
     def scope(self) -> str:
         """"document" for a text criterion with options.scope "document" — one
         unit per DOCUMENT — and "page" (one unit per item) for everything else."""
@@ -537,14 +531,10 @@ RequestReferences = Annotated[
     Optional[Union[list[str], Literal["auto"], AutoReferences]],
     Field(description=REFERENCES_FIELD_DESCRIPTION),
 ]
-RequestModel = Annotated[Optional[str], Field(
-    min_length=1,
-    max_length=64,
-    description=(
-        "The job's model — a registry id from GET /models. Used by every llm "
-        "criterion (and cv llm fallback) without its own options.model, and by "
-        "the references \"auto\" selection call. Omitted: the registry default."
-    ),
+RequestModel = Annotated[Optional[str], models_registry.model_id_field(
+    "The job's model — a registry id from GET /models. Used by every llm "
+    "criterion (and cv llm fallback) without its own options.model, and by "
+    "the references \"auto\" selection call. Omitted: the registry default."
 )]
 
 
@@ -863,7 +853,7 @@ def check_model_rules(
     for c in criteria:
         if not c.answered_by_model():
             continue
-        spec = registry.resolve(c.model_id(job_model))
+        spec = models_registry.model_for(c.resolved_options().get("model"), job_model)
         opts = c.resolved_options()
         where = f"criterion {c.name!r} runs on model {spec.id!r}"
         # Where the effective model came from, for the fast-block 400s.

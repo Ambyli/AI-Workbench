@@ -1,9 +1,9 @@
 """The `detector` evaluator: the open-vocabulary detector as a scoring path.
 
-``detector.client`` is the transport — one HTTP call, boxes back. This module
-is what a criterion does with it: ask about ONE label on the page image, and
-score the criterion from the boxes alone, so a `has bicycle` criterion costs
-no tokens and comes back with geometry.
+``detector.client`` is the way in (on ``common.detector.client``, the transport) —
+one HTTP call, boxes back. This module is what a criterion does with it: ask
+about ONE label on the page image, and score the criterion from the boxes alone,
+so a `has bicycle` criterion costs no tokens and comes back with geometry.
 
     evaluate()             — the shared evaluator interface; the threshold is
                              the criterion's ``options.threshold``.
@@ -23,6 +23,7 @@ dispatches to; also called by ``analysis.cv_eval``.
 
 from __future__ import annotations
 
+from common.detector.client import DetectorUnavailable
 from common.vision import Region
 
 from analysis.context import DocumentContext
@@ -101,7 +102,7 @@ async def evaluate_label(name: str, ctx: DocumentContext, threshold: float) -> O
             min_score=threshold,
             stats=ctx.detector_stats,
         )
-    except detector_client.DetectorUnavailable as exc:
+    except DetectorUnavailable as exc:
         logger.warning("detector_eval: '%s' — %s", name, exc)
         ctx.detector_stats.errors.append(str(exc))
         raise EvaluationError(str(exc)) from exc

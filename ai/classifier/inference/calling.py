@@ -1,9 +1,11 @@
-"""call_model (a JSON answer, parse retries, measured) and call_model_json (None on failure)."""
+"""call_model (a JSON answer, parse retries, measured) and call_model_json (None on failure), and
+the retry loop both run (_with_retries: the failure mode is a flag).
+"""
 
 from __future__ import annotations
 
 import json
-from typing import Optional
+from typing import Any, Awaitable, Callable, Optional
 
 import httpx
 from common.chat import completion
@@ -54,7 +56,7 @@ async def call_model(
     Raises:
         LLMCallError: The call failed; the message says why.
     """
-    spec = models_registry._spec(model)
+    spec = models_registry.spec_or_default(model)
     conf = spec.confidence
     # Only a SCORING call is measured (kind score, or escalate — the same
     # score body, ModelSpec.body's rule for the confidence request keys); box
@@ -70,44 +72,19 @@ async def call_model(
         "call_model(%s): posting to %s model=%s (max_retries=%d, confidence=%s)",
         label, spec.id, spec.served_name, MAX_LLM_RETRIES, measure or "stated",
     )
-    last_exc: Exception | None = None
-    for attempt in range(MAX_LLM_RETRIES):
-        try:
-            if repeat:
-                responses = await _post_repeat(
-                    prompt, label=label, attempt=attempt + 1, model=spec, n=conf.sampling.n,
-                )
-            else:
-                responses = [
-                    await transport._post(
-                        prompt, label=label, attempt=attempt + 1, model=spec, slots=slots,
-                    )
-                ]
-            result = _measure(responses, validator, measure, spec)
-            inference_metrics.llm_calls_total.labels(status="success", model=spec.id).inc()
-            return result
-        except httpx.HTTPError as exc:
-            inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()
-            logger.error("call_model(%s): HTTP error: %s", label, exc)
-            raise LLMCallError(f"model {spec.id!r} call failed: {exc}") from exc
-        except (KeyError, IndexError) as exc:
-            inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()
-            logger.error("call_model(%s): unexpected response shape: %s", label, exc)
-            raise LLMCallError(f"unexpected response from model {spec.id!r}: {exc!r}") from exc
-        except (json.JSONDecodeError, ValueError) as exc:
-            inference_metrics.llm_calls_total.labels(status="retry", model=spec.id).inc()
-            logger.warning(
-                "call_model(%s): parse failure on attempt %d/%d: %s",
-                label, attempt + 1, MAX_LLM_RETRIES, exc,
-            )
-            last_exc = exc
 
-    inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()
-    logger.error("call_model(%s): all %d attempts failed", label, MAX_LLM_RETRIES)
-    raise AnswerUnparsed(
-        f"model {spec.id!r}'s answer could not be parsed after {MAX_LLM_RETRIES} "
-        f"attempts: {last_exc}"
-    )
+    async def attempt(n: int):
+        if repeat:
+            responses = await _post_repeat(
+                prompt, label=label, attempt=n, model=spec, n=conf.sampling.n,
+            )
+        else:
+            responses = [
+                await transport._post(prompt, label=label, attempt=n, model=spec, slots=slots)
+            ]
+        return _measure(responses, validator, measure, spec)
+
+    return await _with_retries("call_model", label, spec, attempt, strict=True)
 
 
 async def call_model_json(
@@ -135,31 +112,66 @@ async def call_model_json(
     Returns:
         The parsed JSON object, or None when every attempt failed.
     """
-    spec = models_registry._spec(model)
-    for attempt in range(MAX_LLM_RETRIES):
+    spec = models_registry.spec_or_default(model)
+
+    async def attempt(n: int):
+        return completion.parse_content(
+            await transport._post(prompt, label=label, attempt=n, model=spec)
+        )
+
+    return await _with_retries("call_model_json", label, spec, attempt, strict=False)
+
+
+async def _with_retries(
+    name: str, label: str, spec: ModelSpec, attempt: Callable[[int], Awaitable[Any]], *,
+    strict: bool,
+) -> Any:
+    """The retry loop :func:`call_model` and :func:`call_model_json` share: ``attempt(n)`` posts
+    the n-th try (1-based) and reads its answer. A parse failure (``JSONDecodeError`` /
+    ``ValueError`` — a validator's included) is retried up to ``MAX_LLM_RETRIES``; an HTTP error or
+    a response that is not a chat completion (``KeyError`` / ``IndexError``) is not. Each try counts
+    ``llm_calls_total`` (success / retry / failed) and logs as ``name(label)``: ``name`` (a code
+    constant) is written into the format string and ``label`` is an argument, as when each
+    function wrote its own lines — a handler that redacts a record's arguments
+    (bin/confidence_calibration.py's) still prints which function failed.
+
+    ``strict`` is the failure mode: True (the scoring call) logs an HTTP / shape failure as an
+    error and raises ``LLMCallError``, and after the last parse failure raises ``AnswerUnparsed``;
+    False (a localisation call, which must never fail the score it annotates) logs a warning and
+    returns None, and None after the last parse failure.
+    """
+    last_exc: Exception | None = None
+    for n in range(1, MAX_LLM_RETRIES + 1):
         try:
-            parsed = completion.parse_content(
-                await transport._post(prompt, label=label, attempt=attempt + 1, model=spec)
-            )
+            result = await attempt(n)
             inference_metrics.llm_calls_total.labels(status="success", model=spec.id).inc()
-            return parsed
+            return result
         except httpx.HTTPError as exc:
             inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()
-            logger.warning("call_model_json(%s): HTTP error: %s", label, exc)
-            return None
+            if not strict:
+                logger.warning(f"{name}(%s): HTTP error: %s", label, exc)
+                return None
+            logger.error(f"{name}(%s): HTTP error: %s", label, exc)
+            raise LLMCallError(f"model {spec.id!r} call failed: {exc}") from exc
         except (KeyError, IndexError) as exc:
             inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()
-            logger.warning(
-                "call_model_json(%s): unexpected response shape: %s", label, exc
-            )
-            return None
+            if not strict:
+                logger.warning(f"{name}(%s): unexpected response shape: %s", label, exc)
+                return None
+            logger.error(f"{name}(%s): unexpected response shape: %s", label, exc)
+            raise LLMCallError(f"unexpected response from model {spec.id!r}: {exc!r}") from exc
         except (json.JSONDecodeError, ValueError) as exc:
             inference_metrics.llm_calls_total.labels(status="retry", model=spec.id).inc()
             logger.warning(
-                "call_model_json(%s): parse failure on attempt %d/%d: %s",
-                label, attempt + 1, MAX_LLM_RETRIES, exc,
+                f"{name}(%s): parse failure on attempt %d/%d: %s", label, n, MAX_LLM_RETRIES, exc,
             )
+            last_exc = exc
 
     inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()
-    logger.error("call_model_json(%s): all %d attempts failed", label, MAX_LLM_RETRIES)
-    return None
+    logger.error(f"{name}(%s): all %d attempts failed", label, MAX_LLM_RETRIES)
+    if not strict:
+        return None
+    raise AnswerUnparsed(
+        f"model {spec.id!r}'s answer could not be parsed after {MAX_LLM_RETRIES} "
+        f"attempts: {last_exc}"
+    )

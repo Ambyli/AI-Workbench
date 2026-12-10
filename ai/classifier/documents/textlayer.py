@@ -8,7 +8,8 @@ from typing import Awaitable, Callable, Optional
 
 from common.documents import TextLayer
 
-from documents.settings import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from documents import ocr as documents_ocr
+from documents.settings import OCR_MIN_NATIVE_CHARS
 
 # Called with (key, settings, layer, engine_name) once per distinct layer.
 LayerSink = Callable[[str, dict, TextLayer, Optional[str]], Awaitable[None]]
@@ -19,7 +20,7 @@ def ocr_settings(mode: str, min_native_chars: int = OCR_MIN_NATIVE_CHARS) -> dic
     return {
         "mode": mode,
         "min_native_chars": int(min_native_chars),
-        "engine": OCR_ENGINE or "none",
+        "engine": documents_ocr.configured_engine(),
     }
 
 

@@ -8,7 +8,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import Field, field_validator, model_validator
 
-from models._base import _CONFIDENCE_RESERVED, _Strict
+from models._base import _CONFIDENCE_RESERVED, _Strict, refuse_reserved
 from models.settings import (
     CONFIDENCE_DEFAULT_HEADLINE,
     CONFIDENCE_DEFAULT_METHOD,
@@ -52,13 +52,12 @@ SIGNALS_BY_METHOD: dict[str, tuple[str, ...]] = {
 
 
 def _refuse_reserved(where: str, body: dict[str, Any]) -> None:
-    reserved = sorted(_CONFIDENCE_RESERVED & set(body))
-    if reserved:
-        raise ValueError(
-            f"{where} may not set {reserved} — the prompt builders own model / messages / "
-            "the token field / response_format / chat_template_kwargs, the client reads "
-            "one non-streamed body, and `n` comes from confidence.sampling.n"
-        )
+    refuse_reserved(
+        where, body, _CONFIDENCE_RESERVED,
+        "the prompt builders own model / messages / "
+        "the token field / response_format / chat_template_kwargs, the client reads "
+        "one non-streamed body, and `n` comes from confidence.sampling.n",
+    )
 
 
 class LogprobsConfig(_Strict):

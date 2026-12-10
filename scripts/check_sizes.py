@@ -9,7 +9,8 @@ The report lists both groups, largest first, and always exits 0.
         Every git-visible ``*.py`` (tracked, or new and not ignored) under each
         path; none = ``ai``, ``shared``, ``widget`` and ``scripts``. Test files
         (``unit-tests/``, a ``tests/`` directory, ``test_*.py``, ``conftest.py``)
-        are left out unless ``--tests``.
+        are left out unless ``--tests``. The walk and the test rule are
+        ``repo_files``' (shared with ``check_sql.py``).
 
 Run from the repo root: ``uv run --no-sync python scripts/check_sizes.py``.
 """
@@ -18,32 +19,13 @@ from __future__ import annotations
 
 import argparse
 import pathlib
-import subprocess
 from typing import List, Optional, Tuple
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+import repo_files
 
 CONSIDER_LINES = 500
 SPLIT_LINES = 800
 DEFAULT_PATHS = ("ai", "shared", "widget", "scripts")
-TEST_DIRS = ("unit-tests", "tests")
-
-
-def python_files(paths: List[str]) -> List[pathlib.Path]:
-    out = subprocess.run(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", *paths],
-        cwd=ROOT, capture_output=True, text=True, check=True,
-    ).stdout
-    return sorted({ROOT / line for line in out.splitlines() if line.endswith(".py")})
-
-
-def is_test(path: pathlib.Path) -> bool:
-    rel = path.relative_to(ROOT)
-    return (
-        any(part in TEST_DIRS for part in rel.parts[:-1])
-        or rel.name.startswith("test_")
-        or rel.name == "conftest.py"
-    )
 
 
 def line_count(path: pathlib.Path) -> int:
@@ -53,7 +35,11 @@ def line_count(path: pathlib.Path) -> int:
 
 def sized(paths: List[str], tests: bool) -> List[Tuple[int, pathlib.Path]]:
     return sorted(
-        ((line_count(p), p) for p in python_files(paths) if p.exists() and (tests or not is_test(p))),
+        (
+            (line_count(p), p)
+            for p in repo_files.python_files(paths)
+            if p.exists() and (tests or not repo_files.is_test(p))
+        ),
         key=lambda pair: (-pair[0], str(pair[1])),
     )
 
@@ -67,7 +53,7 @@ def report(rows: List[Tuple[int, pathlib.Path]]) -> str:
         (f"Consider splitting (over {CONSIDER_LINES} lines)", consider),
     ):
         lines.append(f"\n{title}: {len(group)}")
-        lines.extend(f"  {n:>6}  {p.relative_to(ROOT).as_posix()}" for n, p in group)
+        lines.extend(f"  {n:>6}  {p.relative_to(repo_files.ROOT).as_posix()}" for n, p in group)
     return "\n".join(lines)
 
 

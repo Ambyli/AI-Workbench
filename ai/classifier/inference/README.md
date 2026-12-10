@@ -6,9 +6,9 @@ Calling a model: the per-loop HTTP transport (_send, THE test seam), the JSON ca
 
 | Module | What it holds |
 |---|---|
-| `calling.py` | call_model (a JSON answer, parse retries, measured) and call_model_json (None on failure). |
+| `calling.py` | call_model (a JSON answer, parse retries, measured) and call_model_json (None on failure), and the retry loop both run (_with_retries: the failure mode is a flag). |
 | `exceptions.py` | LLMCallError, AnswerUnparsed, ReadoutIncomplete (deliberately not a ValueError), ReadoutCapped. |
-| `measurement.py` | Confidence measured inside a scoring call: _SCORING_KINDS, the logprob distribution, repeat sampling, _measure, and the private answer keys (PRIVATE_KEYS): it writes DIST_KEY / SAMPLES_KEY / NOTE_KEY and defines EXACT_SCORE_KEY / POOLED_CALIBRATED_KEY, which llm.confidence writes. |
+| `measurement.py` | Confidence measured inside a scoring call: _SCORING_KINDS, the logprob distribution, repeat sampling, _measure, and the private answer keys (PRIVATE_KEYS): it writes DIST_KEY / SAMPLES_KEY / NOTE_KEY (PASS_THROUGH: the three llm.validate carries through) and defines EXACT_SCORE_KEY / POOLED_CALIBRATED_KEY, which llm.confidence writes. |
 | `metrics.py` | classifier_llm_* metrics (calls, latency, call seconds, token counters, readout_incomplete) and _record_usage. |
 | `naming.py` | Call labels and kinds: _KIND_PREFIXES (the dispatch table, row order is behaviour), CALL_KINDS, call_kind. |
 | `reading.py` | The one-token readout transport (call_readout, posted once, never retried; a hits answer's readout is llm.client.call_hits_readout, which its callers call directly) and the greedy written answer (call_written, Written), with their request and refusal helpers. |

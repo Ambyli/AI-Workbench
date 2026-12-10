@@ -31,6 +31,11 @@ the verdict (``common.signals.SignalsClient`` keeps a resolved one for its
 ``models_ttl_s``, an unresolved one for ``unresolved_ttl_s``). Consumers:
 ``common.signals`` (the signals sidecar client); route-policy's classifier
 client implements the same rule.
+
+:func:`dotted_host` answers a narrower question with no lookup at all: is a
+host an IP literal or a dotted name, rather than a single-label service name
+on the Docker network or ``localhost``? The classifier refuses an API key sent
+over plain ``http://`` to such a host (its models.yaml load check).
 """
 
 from __future__ import annotations
@@ -116,3 +121,13 @@ def resolves_locally(
 ) -> bool:
     """``locality_problem(host, ...) is None``."""
     return locality_problem(host, resolver, networks=networks) is None
+
+
+def dotted_host(host: str) -> bool:
+    """A host that is an IP literal or a dotted (public / LAN) name — anything
+    but a single-label service name on the Docker network or localhost."""
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return "." in host

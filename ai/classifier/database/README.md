@@ -1,13 +1,13 @@
 # `database`
 
-The classifier-db connection: the DSN settings (build_dsn), the pool class (Database, DatabaseNotConfigured, create_schema), the pool size rule (pool_max) and the one process-wide Database every store shares (database.connection.database).
+The classifier-db connection: the DSN settings (DB_DSN, built by common.postgres.dsn.build_dsn), the pool size rule (pool_max) and the one process-wide pool every store shares (database.connection.database, a common.postgres.pool.Database).
 
 ## Modules
 
 | Module | What it holds |
 |---|---|
-| `connection.py` | The pool class (Database, DatabaseNotConfigured, create_schema), pool_max (workers + every model's max_concurrent + headroom), the not-configured message, and `database`, the process-wide pool. |
-| `settings.py` | CLASSIFIER_DB_* (host / port compose-fixed), DB_DSN (build_dsn: the quoted postgresql:// DSN), the pool headroom and close timeout, and CLASSIFIER_MAX_CONCURRENT (the worker count, which also sizes the pool). |
+| `connection.py` | `database`, the process-wide pool (a common.postgres.pool.Database — the pool class, DatabaseNotConfigured and create_schema are common.postgres.pool's), pool_max (workers + every model's max_concurrent + headroom) and the not-configured message. |
+| `settings.py` | CLASSIFIER_DB_* (host / port compose-fixed), DB_DSN (the quoted postgresql:// DSN, common.postgres.dsn.build_dsn), the pool headroom and close timeout, and CLASSIFIER_MAX_CONCURRENT (the worker count, which also sizes the pool). |
 
 ## Environment variables
 

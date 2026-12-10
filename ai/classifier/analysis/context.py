@@ -94,17 +94,16 @@ from common.documents import (
     recognize_text_layer,
     with_text_layers,
 )
+from common.detector.client import DetectorStats
 from common.vision import PageGeometry
 from common.vision import codec
 
 from artifacts import textlayer as artifacts_textlayer
-# A module, not names: tests replace detector_client.detect_page.
-from detector import client as detector_client
 from documents import ocr as documents_ocr
 from documents import scaling
-from documents.joining import JoinedSink, JoinedText, _join
-from documents.ocr import OCR_PASSES, _engine_name
-from documents.settings import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from documents.joining import JoinedSink, JoinedText, join_pages
+from documents.ocr import OCR_PASSES, running_engine_name
+from documents.settings import OCR_MIN_NATIVE_CHARS
 from documents.textlayer import LayerSink, layer_key, ocr_settings
 from service.log import logger
 
@@ -120,9 +119,7 @@ class DocumentContext:
     layer_sink: Optional[LayerSink] = None
     item: int = 0
     document: int = 0
-    detector_stats: detector_client.DetectorStats = field(
-        default_factory=detector_client.DetectorStats
-    )
+    detector_stats: DetectorStats = field(default_factory=DetectorStats)
     ocr_passes: list[dict] = field(default_factory=list)
     # analysis.references.JobReferences — typed Any so this module does not
     # import the llm layer through it.
@@ -144,7 +141,7 @@ class DocumentContext:
         item: int = 0,
         document: int = 0,
         layer_sink: Optional[LayerSink] = None,
-        detector_stats: Optional[detector_client.DetectorStats] = None,
+        detector_stats: Optional[DetectorStats] = None,
     ) -> "DocumentContext":
         """Resize once and record the frame for ``page`` (default: the first).
 
@@ -165,7 +162,7 @@ class DocumentContext:
             layer_sink=layer_sink,
             item=item,
             document=document,
-            detector_stats=detector_stats or detector_client.DetectorStats(),
+            detector_stats=detector_stats or DetectorStats(),
         )
 
     # ── Images ────────────────────────────────────────────────────────────
@@ -269,7 +266,7 @@ class DocumentContext:
                     "confidence": layer.confidence,
                     "note": (
                         f"OCR wanted but unavailable (CLASSIFIER_OCR_ENGINE="
-                        f"{OCR_ENGINE or 'none'})" if wanted else None
+                        f"{documents_ocr.configured_engine()})" if wanted else None
                     ),
                 }
             )
@@ -296,7 +293,7 @@ class DocumentContext:
                 "note": None if layer.source == "ocr" else "recognition found no text",
             }
         )
-        return layer, (_engine_name(engine) if layer.source == "ocr" else None)
+        return layer, (running_engine_name(engine) if layer.source == "ocr" else None)
 
     async def window_lines(self, rect: tuple[int, int, int, int]) -> Optional[list[dict]]:
         """The text lines OCR finds inside ``rect`` of the ORIGINAL page —
@@ -409,7 +406,7 @@ class DocumentGroup:
                 layers = await asyncio.gather(
                     *(item.text_layer(mode, min_native_chars) for item in self.items)
                 )
-                joined = _join(key, settings, list(zip(self.items, layers)))
+                joined = join_pages(key, settings, list(zip(self.items, layers)))
                 if self.joined_sink is not None:
                     await self.joined_sink(key, joined.payload(self.index))
                 future.set_result(joined)

@@ -151,16 +151,15 @@ async def call_hits_readout(
         ValueError: The number path on a model without ``fast.prefill`` (the scheme was chosen
             for another registry).
     """
-    spec = models_registry._spec(model)
-    if spec.fast is None:
-        raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
+    spec = models_registry.spec_or_default(model)
+    spec.require_fast(LLMCallError)
     fast = spec.fast
     prefill = fast.prefill
     if scheme.kind == "number" and prefill is None:
         raise ValueError(f"model {spec.id!r} has no fast.prefill block: the number path cannot resolve")
     kind = inference_naming.call_kind(label)
     name = label.split("/", 1)[1] if "/" in label else label
-    data = await inference_reading._readout_data(prompt, label=label, spec=spec)
+    data = await inference_reading.readout_data(prompt, label=label, spec=spec)
     step = _number_step(data, spec, scheme)
     inference_metrics.llm_calls_total.labels(status="success", model=spec.id).inc()
     if step is None:
@@ -179,7 +178,7 @@ async def call_hits_readout(
             model=spec.id, kind=kind, reason="coverage",
         ).inc()
         summary = HITS_READOUT_INCOMPLETE.format(
-            coverage=inference_reading._beside(first.coverage, fast.min_coverage, below=True),
+            coverage=inference_reading.beside(first.coverage, fast.min_coverage, below=True),
             min_coverage=fast.min_coverage, first=first.first_token,
             why=HITS_READOUT_RUN_PAST if scheme.kind == "digit" else "")
         raise ReadoutIncomplete(summary, summary=summary, readout=first)
@@ -196,7 +195,7 @@ async def call_hits_readout(
                 max_tokens=HITS_READOUT_MAX_DIGITS - len(branch.digits) + 2 * FAST_CODES_EXTRA_TOKENS)
             body_label = f"resolve/{name}#{calls}"
             try:
-                cont = await inference_reading._readout_data(body, label=body_label, spec=spec)
+                cont = await inference_reading.readout_data(body, label=body_label, spec=spec)
             except LLMCallError as exc:
                 logger.warning("call_hits_readout(%s): continuation failed, branch %r left open: %s",
                                body_label, branch.text, exc)
@@ -214,7 +213,7 @@ async def call_hits_readout(
             model=spec.id, kind=kind, reason="coverage",
         ).inc()
         summary = HITS_READOUT_INCOMPLETE.format(
-            coverage=inference_reading._beside(readout.coverage, fast.min_coverage, below=True),
+            coverage=inference_reading.beside(readout.coverage, fast.min_coverage, below=True),
             min_coverage=fast.min_coverage, first=readout.first_token,
             why=HITS_READOUT_RESOLVED_OUTSIDE.format(calls=calls))
         raise ReadoutIncomplete(summary, summary=summary, readout=readout)

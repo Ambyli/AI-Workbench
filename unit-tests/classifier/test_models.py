@@ -558,9 +558,9 @@ def test_a_one_image_model_refuses_references(registry):
 
 def test_a_photo_without_ocr_is_refused_for_a_text_only_model(registry):
     from api.assess import _check_documents
-    from documents.receipt import _Upload
+    from documents.receipt import Upload
 
-    photo = _Upload(raw=_png(), filename="p.png", declared="image/png")
+    photo = Upload(raw=_png(), filename="p.png", declared="image/png")
     req = AssessRequest.model_validate({"documents": [TXT], "model": "cpu",
                                         "criteria": [{"name": "q"}]})
     with pytest.raises(HTTPException) as info:
@@ -568,7 +568,7 @@ def test_a_photo_without_ocr_is_refused_for_a_text_only_model(registry):
     assert info.value.status_code == 400 and "text-only model" in info.value.detail
     # The same photo on a vision model is fine; a text document is fine on cpu.
     _check_documents(AssessRequest.model_validate({"documents": [TXT]}), [photo])
-    text = _Upload(raw=b"Total due $5", filename="t.txt", declared=None)
+    text = Upload(raw=b"Total due $5", filename="t.txt", declared=None)
     _check_documents(req, [text])
 
 

@@ -48,6 +48,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Optional, Union
 
+from common.detector.client import DetectorStats
 from common.documents import Document, TextLayer
 from common.jobs import progress
 
@@ -64,10 +65,11 @@ from api.schemas import CriterionInput
 from artifacts import inlining
 from artifacts import textlayer as artifacts_textlayer
 from artifacts.writing import ItemInfo, prepare_job_dir, write_job_artifacts, write_references_json
-# A module, not names: detector_client.status() reads DETECTOR_URL at call time.
+# A module, not names: detector_client.status() / stats_block() read DETECTOR_URL at call time.
 from detector import client as detector_client
 from documents import loading
-from documents.settings import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from documents import ocr as documents_ocr
+from documents.settings import OCR_MIN_NATIVE_CHARS
 from models import registry as models_registry
 from results.evaluation import Outcome
 from service.log import logger
@@ -118,7 +120,7 @@ async def analyze_document(
     for doc in documents:
         for page in doc.pages:
             if page.image_bgr is not None:
-                loading._validate_image_dimensions(page.width, page.height)
+                loading.validate_image_dimensions(page.width, page.height)
 
     if job_id:
         await asyncio.to_thread(prepare_job_dir, job_id)
@@ -142,7 +144,7 @@ async def analyze_document(
             )
         return store
 
-    detector_stats = detector_client.DetectorStats()
+    detector_stats = DetectorStats()
     job_references = JobReferences(references_plan) if references_plan else None
     items: list[DocumentContext] = []
     groups: list[DocumentGroup] = []
@@ -226,7 +228,7 @@ async def analyze_document(
             region_map,
             criteria,
             localizations=localizations,
-            detector=detector_stats.as_dict() if detector_used else None,
+            detector=detector_client.stats_block(detector_stats) if detector_used else None,
             text_refs={name: refs for name, refs in text_refs.items() if refs},
         )
 
@@ -247,7 +249,7 @@ async def analyze_document(
         "page_geometry": [_geometry_entry(ctx) for ctx in items],
         "detector": {
             **detector_client.status(),
-            **detector_stats.as_dict(),
+            **detector_client.stats_block(detector_stats),
             "used": detector_used,
         },
         "artifacts": artifacts,
@@ -422,7 +424,7 @@ def _document_entry(group: DocumentGroup, text_char_budget: int) -> dict[str, An
             "ocr": {
                 # Not ocr_engine_status(): its `available` loads the engine,
                 # and a job that needed no OCR must not pay for that here.
-                "engine": OCR_ENGINE or "none",
+                "engine": documents_ocr.configured_engine(),
                 "min_native_chars": OCR_MIN_NATIVE_CHARS,
                 # One entry per distinct text layer per item the criteria
                 # asked for, in the order they were produced — each is

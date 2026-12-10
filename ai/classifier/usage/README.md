@@ -1,6 +1,6 @@
 # `usage`
 
-The llm_calls table: which job / unit a call belongs to, one row per model request, its DDL and SQL fragments (usage.queries; UsageStore writes its eight statements inline), the never-raising UsageStore, a job's usage totals.
+The llm_calls table: which job / unit a call belongs to, one row per model request, its SQL (usage.queries: the DDL, every statement UsageStore runs, its filters and groupings), the never-raising UsageStore, a job's usage totals.
 
 ## Modules
 
@@ -8,9 +8,9 @@ The llm_calls table: which job / unit a call belongs to, one row per model reque
 |---|---|
 | `accounting.py` | A row from a response: build_row (its token counts read with common.chat.completion.usage_counts). |
 | `attribution.py` | The call-attribution context vars (job_id_var, job_type_var, unit_var) and unit_scope. |
-| `ledger.py` | UsageStore (the llm_calls store and its statements), the process-wide usage_store, record_call (the one write path) and the TIMESTAMPTZ <-> ISO helpers (_ts, _iso). |
+| `ledger.py` | UsageStore (the llm_calls store: it runs usage.queries' statements with its filters and groupings, a TIMESTAMPTZ to / from ISO through common.postgres.row), the process-wide usage_store and record_call (the one write path). |
 | `metrics.py` | classifier_llm_usage_write_errors_total. |
-| `queries.py` | The llm_calls SQL that is not a statement of UsageStore's: the DDL (_SCHEMA), the column lists (COLUMNS, TOKEN_COLUMNS), the aggregate / day fragments and the $n WHERE builder (_Where). UsageStore's eight statements are written inline in usage.ledger. |
+| `queries.py` | Every llm_calls SQL text: the DDL (SCHEMA), UsageStore's statements (INSERT_CALL, DELETE_JOB_CALLS, SELECT_JOB_CALLS, SELECT_JOB_SPAN) and the builders of its filtered ones (aggregate_sql, models_sql, count_jobs_sql), the $n WHERE builder (_Where) and the predicates it numbers (JOB_ID_IS, STARTED_FROM, STARTED_BEFORE, JOB_TYPE_IS, MODEL_ID_IS), the grouping columns (BY_KIND, BY_OUTCOME, BY_CRITERION, BY_MODEL_ID, BY_DAY), the column lists (COLUMNS, TOKEN_COLUMNS) and the aggregate fragment. |
 | `settings.py` | LLM_CALL_ERROR_MAX_CHARS. |
 | `totals.py` | A finished job's usage totals added to its result. |
 
@@ -21,7 +21,7 @@ None.
 ## Rules
 
 - llm_calls outlives its job on purpose; the logprob payload is never stored (usage / finish_reason only)
-- The llm_calls DDL and SQL fragments are usage/queries.py; UsageStore writes its eight statements inline (usage.ledger)
+- Every llm_calls SQL text — the statements, the filter predicates, the grouping columns — is usage/queries.py; UsageStore only runs it (scripts/check_sql.py reports a SQL statement written anywhere else; it cannot tell a predicate or a column name from other text)
 
 ## From llm/usage.py
 

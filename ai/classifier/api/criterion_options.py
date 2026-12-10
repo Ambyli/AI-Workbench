@@ -610,15 +610,11 @@ def _reference_field() -> Any:
 
 
 def _model_field(what: str) -> Any:
-    return Field(
+    return models_registry.model_id_field(
+        f"Which registry model {what} — an id from GET /models. Omitted: the "
+        "request's `model`, else the registry default. Unknown or unavailable "
+        "is a 400.",
         default=None,
-        min_length=1,
-        max_length=64,
-        description=(
-            f"Which registry model {what} — an id from GET /models. Omitted: the "
-            "request's `model`, else the registry default. Unknown or unavailable "
-            "is a 400."
-        ),
     )
 
 

@@ -18,7 +18,7 @@ from artifacts.naming import artifact_url, base_image_name, layer_name
 from artifacts.settings import LAYER_FILE_SUFFIXES
 
 
-def _had_artifacts(job: Any) -> bool:
+def had_artifacts(job: Any) -> bool:
     """True when this job's stored result says it once had a directory.
 
     That is what separates 410 (gone) from 404 (never existed): a result
@@ -29,7 +29,7 @@ def _had_artifacts(job: Any) -> bool:
     return bool(result.get("artifacts"))
 
 
-def _load_regions(job_id: str) -> dict:
+def load_regions(job_id: str) -> dict:
     """Read a job's regions.json, or 404 when it never wrote one."""
     data = artifacts_store.store.read_json(job_id, "regions.json")
     if data is None:
@@ -40,7 +40,7 @@ def _load_regions(job_id: str) -> dict:
     return data
 
 
-def _names_for_slugs(data: dict, slugs: list[str]) -> list[str]:
+def names_for_slugs(data: dict, slugs: list[str]) -> list[str]:
     """The criterion NAMES for ``slugs`` (order kept, duplicates dropped).
 
     One check for every ``?criterion=`` of the api.artifacts routes — the file endpoint,
@@ -67,7 +67,7 @@ def _names_for_slugs(data: dict, slugs: list[str]) -> list[str]:
     return names
 
 
-def _filtered(
+def filtered(
     data: dict,
     criteria: list[str],
     sources: Optional[set[str]],
@@ -92,7 +92,7 @@ def _filtered(
         HTTPException(400): A criterion slug that is not in this job.
     """
     entries: dict[str, dict] = data.get("criteria", {}) or {}
-    _names_for_slugs(data, criteria)
+    names_for_slugs(data, criteria)
 
     kept: dict[str, dict] = {}
     regions: list[Region] = []
@@ -117,7 +117,7 @@ def _filtered(
     return kept, regions
 
 
-def _geometry_for(data: dict, page: int) -> PageGeometry:
+def geometry_for(data: dict, page: int) -> PageGeometry:
     """The PageGeometry for the page out of regions.json's ``pages`` list."""
     for entry in data.get("pages", []):
         if int(entry.get("page", -1)) == page:
@@ -132,7 +132,7 @@ def _geometry_for(data: dict, page: int) -> PageGeometry:
     )
 
 
-def _render_bytes(job_id: str, fmt: str, geometry: PageGeometry, regions: list[Region],
+def render_bytes(job_id: str, fmt: str, geometry: PageGeometry, regions: list[Region],
                   cache_name: Optional[str]) -> Optional[bytes]:
     """Render one layer and cache it under ``cache_name`` when given.
 
@@ -144,7 +144,7 @@ def _render_bytes(job_id: str, fmt: str, geometry: PageGeometry, regions: list[R
     if payload is not None and cache_name:
         artifacts_store.store.write(job_id, cache_name, payload)
         artifacts_store.store.enforce_cap(job_id, max_bytes=_budget.job_byte_cap(job_id))
-        sweeping._refresh_gauges()
+        sweeping.refresh_artifact_gauges()
     return payload
 
 
@@ -156,16 +156,16 @@ def _criterion_layer_bytes(job_id: str, data: dict, slug: str, item: int,
     cached = artifacts_store.store.open(job_id, name)
     if cached is not None:
         return cached
-    _, regions = _filtered(data, [slug], None, None, None)
-    geometry = _geometry_for(data, item)
-    return _render_bytes(job_id, fmt, geometry, [r for r in regions if r.page == item], name)
+    _, regions = filtered(data, [slug], None, None, None)
+    geometry = geometry_for(data, item)
+    return render_bytes(job_id, fmt, geometry, [r for r in regions if r.page == item], name)
 
 
 def _criterion_query(slugs: list[str]) -> str:
     return "?" + "&".join(f"criterion={slug}" for slug in slugs)
 
 
-def _scoped_manifest(job_id: str, manifest: dict, labeler: FileLabeler,
+def scoped_manifest(job_id: str, manifest: dict, labeler: FileLabeler,
                      names: list[str], slugs: list[str]) -> dict:
     """The manifest cut down to ``names`` (criterion names).
 
@@ -211,7 +211,7 @@ def _scoped_manifest(job_id: str, manifest: dict, labeler: FileLabeler,
     return scoped
 
 
-def _labelled_manifest(job_id: str) -> tuple[dict, FileLabeler]:
+def labelled_manifest(job_id: str) -> tuple[dict, FileLabeler]:
     """The stored manifest with ``files`` refreshed from disk and labelled."""
     manifest = artifacts_store.store.manifest(job_id)
     if manifest is None:
@@ -224,7 +224,7 @@ def _labelled_manifest(job_id: str) -> tuple[dict, FileLabeler]:
     return manifest, labeler
 
 
-def _scoped_zip_parts(job_id: str, slugs: list[str]) -> tuple[list[str], dict[str, str]]:
+def scoped_zip_parts(job_id: str, slugs: list[str]) -> tuple[list[str], dict[str, str]]:
     """What a ``?criterion=`` zip holds: on-disk names, and generated entries.
 
     Renders (and caches, via the file endpoint's own path) each criterion's
@@ -234,8 +234,8 @@ def _scoped_zip_parts(job_id: str, slugs: list[str]) -> tuple[list[str], dict[st
     reduced to the criteria and the scoped manifest are generated for the zip
     — the stored files are never touched.
     """
-    data = _load_regions(job_id)
-    names = _names_for_slugs(data, slugs)
+    data = load_regions(job_id)
+    names = names_for_slugs(data, slugs)
     labeler = FileLabeler(
         data, (artifacts_store.store.read_json(job_id, "manifest.json") or {}).get("items"),
     )
@@ -262,14 +262,14 @@ def _scoped_zip_parts(job_id: str, slugs: list[str]) -> tuple[list[str], dict[st
         elif entry["name"] in layer_names:
             keep.append(entry["name"])
 
-    manifest, _ = _labelled_manifest(job_id)
+    manifest, _ = labelled_manifest(job_id)
     reduced = {**data, "criteria": {
         n: e for n, e in (data.get("criteria") or {}).items() if n in wanted
     }}
     extra = {
         "regions.json": json.dumps(reduced, ensure_ascii=False),
         "manifest.json": json.dumps(
-            _scoped_manifest(job_id, manifest, labeler, names, slugs), ensure_ascii=False
+            scoped_manifest(job_id, manifest, labeler, names, slugs), ensure_ascii=False
         ),
     }
     return keep, extra

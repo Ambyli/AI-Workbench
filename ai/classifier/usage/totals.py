@@ -8,7 +8,7 @@ from service.log import logger
 from usage import ledger
 
 
-async def _with_usage(job_id: str, result: Any) -> Any:
+async def with_usage(job_id: str, result: Any) -> Any:
     """Put the job's model-usage totals into its result as ``usage``.
 
     The same numbers ``GET /jobs/{id}/usage`` reports as ``totals`` (calls,

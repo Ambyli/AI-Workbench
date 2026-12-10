@@ -626,7 +626,7 @@ def build_llm_prompt(
             block; a fast hits / label ``answer`` without its ``scheme``; ``reverse``
             off a fast label answer.
     """
-    spec = models_registry._model(model)
+    spec = models_registry.spec_or_default(model)
     if style not in PROMPT_STYLES:
         raise ValueError(f"style must be 'reasoned' or 'fast', got {style!r}")
     fast = style == "fast"
@@ -640,8 +640,7 @@ def build_llm_prompt(
     if hits and fast and not isinstance(scheme, llm_answers.HitsScheme):
         raise ValueError("a fast hits answer needs its readout scheme (llm.answers.hits_scheme)")
     if fast:
-        if spec.fast is None:
-            raise ValueError(f"model {spec.id!r} has no fast block in models.yaml")
+        spec.require_fast()
         name = utils_text.strip_markers(name, spec.fast.strip_markers)
         document_text = utils_text.strip_markers(document_text, spec.fast.strip_markers)
     # A text-only model reads the text of an image page; the page itself is
@@ -1164,7 +1163,7 @@ def _system_prompt(instruction: str, model: Optional[ModelSpec] = None) -> str:
     that variable, so it never gets one (``models.registry`` refuses the
     combination at load).
     """
-    line = models_registry._model(model).reasoning_line
+    line = models_registry.spec_or_default(model).reasoning_line
     if line:
         return f"{instruction}\n{line}"
     return instruction
@@ -1178,8 +1177,7 @@ def _box_style(style: str, spec: ModelSpec) -> bool:
         raise ValueError(f"style must be 'reasoned' or 'fast', got {style!r}")
     if style != "fast":
         return False
-    if spec.fast is None:
-        raise ValueError(f"model {spec.id!r} has no fast block in models.yaml")
+    spec.require_fast()
     return True
 
 
@@ -1256,7 +1254,7 @@ def build_bbox_prompt(
         ValueError: ``style`` is unknown, or "fast" on a model without a ``fast:``
             block.
     """
-    spec = models_registry._model(model)
+    spec = models_registry.spec_or_default(model)
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
@@ -1505,7 +1503,7 @@ def build_verify_prompt(
         ValueError: An unknown ``style`` or ``question``; "fast" with ``partial=True``
             or on a model without a ``fast:`` block; a reasoned ``question="partial"``.
     """
-    spec = models_registry._model(model)
+    spec = models_registry.spec_or_default(model)
     fast = _box_style(style, spec)
     if question not in _VERIFY_QUESTIONS:
         raise ValueError(f"question must be 'visible' or 'partial', got {question!r}")
@@ -1557,7 +1555,7 @@ def build_verify_prompt(
         }
     )
     user_content.append({"type": "text", "text": user_text})
-    return models_registry._model(model).body(
+    return models_registry.spec_or_default(model).body(
         [
             {"role": "system", "content": _system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
@@ -1625,7 +1623,7 @@ def build_marks_prompt(
         ValueError: ``style`` is unknown, or "fast" on a model without a ``fast:``
             block.
     """
-    spec = models_registry._model(model)
+    spec = models_registry.spec_or_default(model)
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
@@ -1685,7 +1683,7 @@ def build_marks_prompt(
             max_tokens=LLM_BBOX_FAST_MARKS_MAX_TOKENS,
         )
     # The same small budget as the ask it replaces (models.yaml max_tokens.box).
-    return models_registry._model(model).body(
+    return models_registry.spec_or_default(model).body(
         [
             {"role": "system", "content": _system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
@@ -1724,7 +1722,7 @@ def build_describe_prompt(
         "Return ONLY this JSON object:\n\n"
         f"{scaffold}"
     )
-    return models_registry._model(model).body(
+    return models_registry.spec_or_default(model).body(
         [
             {
                 "role": "system",
@@ -1801,7 +1799,7 @@ def build_reference_selection_prompt(
         "build_reference_selection_prompt: %d criteria, catalogue %d chars",
         len(criteria), len(catalogue),
     )
-    return models_registry._model(model).body(
+    return models_registry.spec_or_default(model).body(
         [
             {
                 "role": "system",

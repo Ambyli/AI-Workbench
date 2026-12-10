@@ -10,7 +10,7 @@ from typing import Annotated, Any, Optional
 from common.logprobs import TRIM_CHARS
 from pydantic import Field, field_validator, model_validator
 
-from models._base import _FAST_RESERVED, _PREFILL_KEYS, _Strict
+from models._base import _FAST_RESERVED, _PREFILL_KEYS, _Strict, refuse_reserved
 from models.settings import (
     ESCALATE_BELOW_MAX,
     ESCALATE_BELOW_MIN,
@@ -159,12 +159,11 @@ class PrefillConfig(_Strict):
 
     @model_validator(mode="after")
     def _body(self) -> "PrefillConfig":
-        reserved = sorted((_FAST_RESERVED - _PREFILL_KEYS) & set(self.extra_body))
-        if reserved:
-            raise ValueError(
-                f"fast.prefill.extra_body may not set {reserved} — it carries only what makes "
-                "the server continue the final assistant message"
-            )
+        refuse_reserved(
+            "fast.prefill.extra_body", self.extra_body, _FAST_RESERVED - _PREFILL_KEYS,
+            "it carries only what makes "
+            "the server continue the final assistant message",
+        )
         return self
 
 
@@ -271,16 +270,15 @@ class FastConfig(_Strict):
 
     @model_validator(mode="after")
     def _body(self) -> "FastConfig":
-        reserved = sorted(_FAST_RESERVED & set(self.extra_body))
-        if reserved:
-            raise ValueError(
-                f"fast.extra_body may not set {reserved} — the readout builder owns model / "
-                "messages / the token field (1, or a number code's digits + 1) / logprobs / "
-                "top_logprobs, the client reads "
-                "one non-streamed body, response_format and n are dropped, "
-                "chat_template_kwargs is fast.chat_template_kwargs and the prefill keys are "
-                "fast.prefill.extra_body's"
-            )
+        refuse_reserved(
+            "fast.extra_body", self.extra_body, _FAST_RESERVED,
+            "the readout builder owns model / "
+            "messages / the token field (1, or a number code's digits + 1) / logprobs / "
+            "top_logprobs, the client reads "
+            "one non-streamed body, response_format and n are dropped, "
+            "chat_template_kwargs is fast.chat_template_kwargs and the prefill keys are "
+            "fast.prefill.extra_body's",
+        )
         return self
 
     @model_validator(mode="after")

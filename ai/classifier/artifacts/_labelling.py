@@ -7,9 +7,9 @@ from typing import Any, Optional
 from artifacts import store as artifacts_store
 from artifacts.naming import (
     _BASE_FILE_RE,
-    _FORMAT_FOR_SUFFIX,
-    _LAYER_FILE_RE,
     _TEXT_FILE_RE,
+    FORMAT_FOR_SUFFIX,
+    LAYER_FILE_RE,
     REFERENCES_NAME,
     artifact_url,
 )
@@ -114,10 +114,10 @@ class FileLabeler:
             item = int(match.group("item"))
             return self._label("base", None, item, self.document_of(item),
                                self.by_item.get(item, set()))
-        match = _LAYER_FILE_RE.match(name)
+        match = LAYER_FILE_RE.match(name)
         if match:
             item = int(match.group("item"))
-            fmt = _FORMAT_FOR_SUFFIX[match.group("suffix")]
+            fmt = FORMAT_FOR_SUFFIX[match.group("suffix")]
             slug = match.group("slug")
             if slug:
                 owner = self.slug_to_name.get(slug)

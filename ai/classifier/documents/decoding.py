@@ -91,7 +91,7 @@ def _decode_image_bgr(raw: bytes):
     return bgr
 
 
-def _image_size(raw: bytes) -> tuple[int, int]:
+def image_size(raw: bytes) -> tuple[int, int]:
     """An image's (width, height) AFTER EXIF rotation, from its header only —
     the same frame :func:`_decode_image_bgr` decodes it into.
 

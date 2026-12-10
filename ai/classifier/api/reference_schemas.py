@@ -234,13 +234,11 @@ class ReferenceRequest(_Meta):
     region_units: Literal["px", "grid"] = Field(
         default="px", description=_REGION_UNITS_DESCRIPTION,
     )
-    model: Optional[str] = Field(
+    model: Optional[str] = models_registry.model_id_field(
+        "The creation job's model — a registry id from GET /models, and a "
+        "VISION model: it scores, locates and describes the page. Omitted: "
+        "the registry default. A criterion's options.model still wins for it.",
         default=None,
-        min_length=1,
-        max_length=64,
-        description="The creation job's model — a registry id from GET /models, and a "
-                    "VISION model: it scores, locates and describes the page. Omitted: "
-                    "the registry default. A criterion's options.model still wins for it.",
     )
 
     @model_validator(mode="before")

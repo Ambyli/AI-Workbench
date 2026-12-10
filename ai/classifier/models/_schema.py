@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 
-from models._base import _RESERVED_BODY_KEYS, _Strict
+from models._base import _RESERVED_BODY_KEYS, _Strict, refuse_reserved
 from models._fast import FastConfig
 from models.confidence import ConfidenceConfig
 
@@ -110,12 +110,11 @@ class ModelEntry(_Strict):
             if self.max_images_per_prompt not in (None, 0):
                 raise ValueError("a text-only model (vision: false) takes 0 images per prompt")
             self.max_images_per_prompt = 0
-        reserved = sorted(_RESERVED_BODY_KEYS & set(self.extra_body))
-        if reserved:
-            raise ValueError(
-                f"extra_body may not set {reserved} — model is served_name, the token "
-                "field is token_param / max_tokens, response_format is json_mode"
-            )
+        refuse_reserved(
+            "extra_body", self.extra_body, _RESERVED_BODY_KEYS,
+            "model is served_name, the token "
+            "field is token_param / max_tokens, response_format is json_mode",
+        )
         kwargs = self.extra_body.get("chat_template_kwargs")
         if kwargs is not None and not isinstance(kwargs, dict):
             raise ValueError("extra_body.chat_template_kwargs must be a mapping")

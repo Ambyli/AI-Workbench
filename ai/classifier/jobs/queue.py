@@ -547,7 +547,7 @@ class ClassifierQueue:
                     result = await run_reference(payload)
                 else:
                     result = await run_assess(payload)
-            return await totals._with_usage(job.job_id, result)
+            return await totals.with_usage(job.job_id, result)
         except asyncio.CancelledError:
             # Two things cancel this task, and keeping the payload is right
             # for both — so this branch never asks which:

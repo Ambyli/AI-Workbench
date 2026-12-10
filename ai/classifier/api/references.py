@@ -162,7 +162,7 @@ from documents import decoding, intake, loading
 # without re-importing this module.
 from documents import settings as documents_settings
 from documents import svg as documents_svg
-from documents.receipt import SubmittedDocument, _json_filename, _Upload
+from documents.receipt import SubmittedDocument, Upload, json_filename
 from documents.settings import PDF_RENDER_DPI
 from jobs.payloads import build_reference_payload
 from jobs.queue import jobs_registry, queue
@@ -269,7 +269,7 @@ class _Source:
 # ---------------------------------------------------------------------------
 
 
-async def _from_json(request: Request) -> tuple[ReferenceRequest, Optional[_Upload]]:
+async def _from_json(request: Request) -> tuple[ReferenceRequest, Optional[Upload]]:
     try:
         body = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -280,11 +280,11 @@ async def _from_json(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
     upload = None
     if model.document is not None:
         raw = await intake.load_input_bytes(model.document.data, model.document.type)
-        upload = _Upload(raw=raw, filename=_json_filename(model.document), declared=None)
+        upload = Upload(raw=raw, filename=json_filename(model.document), declared=None)
     return model, upload
 
 
-async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Upload]]:
+async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[Upload]]:
     form = await request.form()
     keys = list(form.keys())
     if "mode" in keys:
@@ -312,7 +312,7 @@ async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
         if not raw:
             raise _bad(f"Empty document file {part.filename or '(unnamed)'!r}")
         filename = part.filename or "upload"
-        upload = _Upload(raw=raw, filename=filename, declared=part.content_type)
+        upload = Upload(raw=raw, filename=filename, declared=part.content_type)
         body["document"] = {
             "type": "base64", "data": base64.b64encode(raw).decode("ascii"),
             "filename": filename,
@@ -353,7 +353,7 @@ async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
 # ---------------------------------------------------------------------------
 
 
-def _resolve_document(model: ReferenceRequest, upload: _Upload) -> _Source:
+def _resolve_document(model: ReferenceRequest, upload: Upload) -> _Source:
     try:
         kind = detect_kind(upload.raw, filename=upload.filename, content_type=upload.declared)
     except UnsupportedDocumentError as exc:
@@ -369,7 +369,7 @@ def _resolve_document(model: ReferenceRequest, upload: _Upload) -> _Source:
     if kind == "image":
         if page != 0:
             raise _bad(f"an image has one page (page 0); got page {page}")
-        width, height = decoding._image_size(upload.raw)
+        width, height = decoding.image_size(upload.raw)
     elif kind == "svg":
         if page != 0:
             raise _bad(f"an SVG has one page (page 0); got page {page}")
@@ -385,7 +385,7 @@ def _resolve_document(model: ReferenceRequest, upload: _Upload) -> _Source:
             width, height = pdf_page_size(upload.raw, page, render_dpi=PDF_RENDER_DPI)
         except UnsupportedDocumentError as exc:
             raise _bad(f"document {upload.filename!r}: {exc}")
-    loading._validate_image_dimensions(width, height)
+    loading.validate_image_dimensions(width, height)
     return _Source(
         raw=upload.raw, filename=upload.filename, declared=upload.declared, kind=kind,
         pages=pages, page=page, width=width, height=height,

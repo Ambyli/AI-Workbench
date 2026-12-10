@@ -1,8 +1,10 @@
-"""The strict base model of the YAML and the request-body keys the body builders own (refused in
-extra_body).
+"""The strict base model of the YAML, the request-body keys the body builders own (refused in
+extra_body) and refuse_reserved (every block's reserved-key refusal).
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict
 
@@ -23,6 +25,15 @@ _RESERVED_BODY_KEYS = frozenset({
 
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+def refuse_reserved(where: str, body: Any, reserved: frozenset[str], why: str) -> None:
+    """Refuse a body that sets a ``reserved`` key: ``ValueError("<where> may not set [<keys>] —
+    <why>")``, the keys sorted — every block's reserved-key check (extra_body, the confidence
+    request / extras, fast.extra_body, fast.prefill.extra_body)."""
+    clash = sorted(reserved & set(body))
+    if clash:
+        raise ValueError(f"{where} may not set {clash} — {why}")
 
 
 # Body keys a confidence block may not set on top of the reserved ones: the

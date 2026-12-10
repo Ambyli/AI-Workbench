@@ -1,12 +1,12 @@
 """Loading and holding the registry: parse_registry / load_registry (the load checks), Registry
 (resolve, fast_ids, escalation, …), get_registry / use_registry, startup_check, DEFAULT_PATH, the
-default entry (_model / _spec), check_model_id (known AND available) and _dotted_host (is a URL's
-host a dotted name: the plain-http key check).
+default entry (spec_or_default), which entry a unit runs on (model_for), a request's model-id field
+(model_id_field) and check_model_id (known AND available); the plain-http key check asks
+common.net.locality.dotted_host.
 """
 
 from __future__ import annotations
 
-import ipaddress
 import os
 from pathlib import Path
 from typing import Any, Mapping, Optional
@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 
 import yaml
 from common import validation
-from pydantic import ValidationError
+from common.net.locality import dotted_host
+from pydantic import Field, ValidationError
 
 from models._schema import ModelEntry, ReasoningConfig, RegistryFile
 from models.runtime import ModelSpec
@@ -137,16 +138,6 @@ class Registry:
         }
 
 
-def _dotted_host(host: str) -> bool:
-    """A host that is an IP literal or a dotted (public / LAN) name — anything
-    but a single-label service name on the Docker network or localhost."""
-    try:
-        ipaddress.ip_address(host)
-        return True
-    except ValueError:
-        return "." in host
-
-
 def _build(model_id: str, entry: ModelEntry, env: Mapping[str, str]) -> ModelSpec:
     reasoning = (entry.reasoning or ReasoningConfig()).model_dump(exclude_none=True)
     looks_muse = "muse" in model_id.lower() or "muse" in entry.served_name.lower()
@@ -161,7 +152,7 @@ def _build(model_id: str, entry: ModelEntry, env: Mapping[str, str]) -> ModelSpe
     available, reason = True, None
     if entry.api_key_env is not None:
         host = urlsplit(entry.url).hostname or ""
-        if urlsplit(entry.url).scheme == "http" and _dotted_host(host):
+        if urlsplit(entry.url).scheme == "http" and dotted_host(host):
             raise RegistryError(
                 f"models.yaml: {model_id}: api_key_env {entry.api_key_env} on plain "
                 f"http:// to {host!r} would send the key in clear text — use https, or a "
@@ -309,14 +300,25 @@ def startup_check() -> Registry:
     return registry
 
 
-def _model(model: Optional[ModelSpec]) -> ModelSpec:
-    """``model``, or the registry default when None."""
+def model_for(option_model: Optional[str], job_model: Optional[str]) -> ModelSpec:
+    """The registry entry a unit runs on: its criterion's ``options.model``, else the job's
+    model, else the registry default — the one precedence rule the evaluator
+    (``analysis.llm_eval``) and the submit-side checks (``api.schemas``, ``api.assess``) share.
+    An id no longer in the registry is ``Registry.resolve``'s KeyError."""
+    return get_registry().resolve(option_model or job_model)
+
+
+def spec_or_default(model: Optional[ModelSpec]) -> ModelSpec:
+    """``model``, or the registry default when None — the registry read at call time, so
+    ``use_registry`` (tests) reaches every caller."""
     return model if model is not None else get_registry().default
 
 
-def _spec(model: Optional[ModelSpec]) -> ModelSpec:
-    """``model``, or the registry default when None."""
-    return model if model is not None else get_registry().default
+def model_id_field(description: str, **kwargs: Any) -> Any:
+    """A request's ``model`` field: a registry id of 1 to 64 characters, ``description`` and the
+    field's other keywords (``default=None`` where it has one). Known AND available is
+    :func:`check_model_id`'s, which each model's validator runs."""
+    return Field(min_length=1, max_length=64, description=description, **kwargs)
 
 
 def check_model_id(value: Optional[str]) -> Optional[str]:

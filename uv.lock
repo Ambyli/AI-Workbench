@@ -659,6 +659,10 @@ dependencies = [
 apidocs = [
     { name = "jsonschema" },
 ]
+detector = [
+    { name = "httpx" },
+    { name = "opencv-python-headless" },
+]
 documents = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -671,6 +675,9 @@ documents = [
 ]
 net = [
     { name = "httpx" },
+]
+postgres = [
+    { name = "asyncpg" },
 ]
 signals = [
     { name = "httpx" },
@@ -701,11 +708,14 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "asyncpg", marker = "extra == 'postgres'" },
+    { name = "httpx", marker = "extra == 'detector'", specifier = ">=0.27" },
     { name = "httpx", marker = "extra == 'net'", specifier = ">=0.27" },
     { name = "httpx", marker = "extra == 'signals'", specifier = ">=0.27" },
     { name = "jsonschema", marker = "extra == 'apidocs'", specifier = ">=4.23" },
     { name = "numpy", marker = "extra == 'documents'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'documents'", specifier = ">=1.22.0" },
+    { name = "opencv-python-headless", marker = "extra == 'detector'", specifier = ">=4.10,<5" },
     { name = "opencv-python-headless", marker = "extra == 'vision'", specifier = ">=4.10,<5" },
     { name = "pillow", marker = "extra == 'documents'", specifier = ">=11.3.0" },
     { name = "pillow-heif", marker = "extra == 'documents'", specifier = ">=1.8.1,<2" },
@@ -717,7 +727,7 @@ requires-dist = [
     { name = "requests", specifier = ">=2.33" },
     { name = "websocket-client", specifier = ">=1.9" },
 ]
-provides-extras = ["documents", "net", "signals", "apidocs", "vision"]
+provides-extras = ["documents", "net", "signals", "postgres", "detector", "apidocs", "vision"]
 
 [package.metadata.requires-dev]
 dev = [

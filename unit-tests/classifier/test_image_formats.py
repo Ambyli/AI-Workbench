@@ -12,7 +12,7 @@ pinned here — none of it needs Postgres:
     portrait is) decodes to the same upright page as ``photo_of_letter.png``;
   * orientation applied exactly once — an EXIF-oriented HEIC, AVIF and JPEG
     of the same picture decode to the same frame, for all eight orientations;
-  * ``documents.decoding._image_size`` — the submit-time size read from the
+  * ``documents.decoding.image_size`` — the submit-time size read from the
     header alone — agrees with the decoder for every format and orientation;
   * the refusals — no cv2 fallback for an undecodable HEIC (OpenCV cannot
     read one, and the fallback would hide PIL's message), none for a
@@ -156,13 +156,13 @@ def test_reference_image_size_agrees_with_the_decoder(fmt, orientation) -> None:
     """The submit reads a reference photo's size from its header; the worker
     decodes it. A HEIC opens with the container's rotation already applied
     and its EXIF tag reset to 1, an AVIF at its stored size with the
-    rotation reported AS the EXIF tag — the one swap in _image_size has to
+    rotation reported AS the EXIF tag — the one swap in image_size has to
     land on the decoded frame for both."""
-    from documents.decoding import _image_size
+    from documents.decoding import image_size
 
     raw = {"jpeg": _jpeg, "heic": _heic, "avif": _avif}[fmt](_picture(), orientation)
     height, width = decoding._decode_image_bgr(raw).shape[:2]
-    assert _image_size(raw) == (width, height)
+    assert image_size(raw) == (width, height)
 
 
 def test_the_heic_fixture_is_the_png_fixture_turned_upright() -> None:
@@ -170,13 +170,13 @@ def test_the_heic_fixture_is_the_png_fixture_turned_upright() -> None:
     "rotate 90° clockwise" twice over — its irot/imir and its EXIF tag — as a
     portrait iPhone photo does. Decoded, it is the PNG's upright page."""
     pytest.importorskip("pillow_heif")
-    from documents.decoding import _image_size
+    from documents.decoding import image_size
 
     heic = (DOCS / "photo_of_letter.heic").read_bytes()
     png = decoding._decode_image_bgr((DOCS / "photo_of_letter.png").read_bytes())
     got = decoding._decode_image_bgr(heic)
     assert got.shape == png.shape == (1300, 1000, 3)
-    assert _image_size(heic) == (1000, 1300)
+    assert image_size(heic) == (1000, 1300)
     # Lossy, but the same picture: a wrong rotation would differ everywhere.
     assert np.abs(got.astype(np.int16) - png.astype(np.int16)).mean() < 6
 

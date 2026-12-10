@@ -129,8 +129,9 @@ from cv import get_detector
 # A module, not names: is_configured() reads DETECTOR_URL at call time.
 from detector import client as detector_client
 from documents import intake, loading
+from documents import ocr as documents_ocr
 from documents import svg as documents_svg
-from documents.receipt import SubmittedDocument, _json_filename, _label, _Upload
+from documents.receipt import SubmittedDocument, Upload, document_label, json_filename
 from documents.settings import MAX_ITEMS, OCR_ENGINE
 from jobs.payloads import build_assess_payload
 from jobs.queue import queue
@@ -224,7 +225,7 @@ def _validate(body: Any, model: type[CriteriaRequest] = AssessRequest) -> Criter
         raise _bad(f"Invalid request: {validation.validation_message(exc)}")
 
 
-async def _from_json(request: Request) -> tuple[AssessRequest, list[_Upload]]:
+async def _from_json(request: Request) -> tuple[AssessRequest, list[Upload]]:
     """JSON body → (model, one upload per document, in order)."""
     body = await _json_object(
         request, "Request body must be a JSON object with 'documents' and 'criteria'")
@@ -232,11 +233,11 @@ async def _from_json(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     uploads = []
     for doc in model.documents:
         raw = await intake.load_input_bytes(doc.data, doc.type)
-        uploads.append(_Upload(raw=raw, filename=_json_filename(doc), declared=None))
+        uploads.append(Upload(raw=raw, filename=json_filename(doc), declared=None))
     return model, uploads
 
 
-async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
+async def _from_form(request: Request) -> tuple[AssessRequest, list[Upload]]:
     """Multipart form → the SAME model, each upload a base64 document."""
     form = await request.form()
     keys = list(form.keys())
@@ -255,7 +256,7 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     if len(form.getlist("model")) > 1:
         raise _bad("Send 'model' once — one registry id for the job (GET /models)")
 
-    uploads: list[_Upload] = []
+    uploads: list[Upload] = []
     documents: list[dict] = []
     for key, value in form.multi_items():
         if key == "file":
@@ -269,7 +270,7 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
             if not raw:
                 raise _bad(f"Empty document file {value.filename or '(unnamed)'!r}")
             filename = value.filename or "upload"
-            uploads.append(_Upload(raw=raw, filename=filename, declared=value.content_type))
+            uploads.append(Upload(raw=raw, filename=filename, declared=value.content_type))
             documents.append({
                 "type": "base64",
                 "data": base64.b64encode(raw).decode("ascii"),
@@ -279,7 +280,7 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
             text = value if isinstance(value, str) else (await value.read()).decode("utf-8")
             if not text:
                 raise _bad("A 'text' field is empty; drop it or give it the document text")
-            uploads.append(_Upload(raw=text.encode("utf-8"), filename="inline.txt", declared=None))
+            uploads.append(Upload(raw=text.encode("utf-8"), filename="inline.txt", declared=None))
             documents.append({"type": "text", "data": text, "filename": "inline.txt"})
     if not uploads:
         raise _bad(
@@ -351,7 +352,7 @@ def _check_detector(model: CriteriaRequest) -> None:
             )
 
 
-def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[SubmittedDocument]:
+def _check_documents(model: AssessRequest, uploads: list[Upload]) -> list[SubmittedDocument]:
     """Kind and page count per document, the item cap, and the rules that
     depend on what was uploaded. Returns one ``SubmittedDocument`` each."""
     submitted: list[SubmittedDocument] = []
@@ -359,16 +360,16 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
         try:
             kind = detect_kind(up.raw, filename=up.filename, content_type=up.declared)
         except UnsupportedDocumentError as exc:
-            logger.warning("assess: rejected document %s: %s", _label(index, up.filename), exc)
-            raise _bad(f"document {_label(index, up.filename)}: {exc}")
+            logger.warning("assess: rejected document %s: %s", document_label(index, up.filename), exc)
+            raise _bad(f"document {document_label(index, up.filename)}: {exc}")
         pages = 1
         if kind == "pdf":
             try:
                 pages = pdf_page_count(up.raw)
             except UnsupportedDocumentError as exc:
-                raise _bad(f"document {_label(index, up.filename)}: {exc}")
+                raise _bad(f"document {document_label(index, up.filename)}: {exc}")
             if pages < 1:
-                raise _bad(f"document {_label(index, up.filename)}: the PDF has no pages")
+                raise _bad(f"document {document_label(index, up.filename)}: the PDF has no pages")
         submitted.append(SubmittedDocument(
             raw=up.raw, filename=up.filename, content_type=up.declared, kind=kind, pages=pages,
         ))
@@ -376,7 +377,7 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
     total = sum(d.pages for d in submitted)
     if total > MAX_ITEMS:
         breakdown = ", ".join(
-            f"{_label(i, d.filename)}: {d.pages} page{'s' if d.pages != 1 else ''}"
+            f"{document_label(i, d.filename)}: {d.pages} page{'s' if d.pages != 1 else ''}"
             for i, d in enumerate(submitted)
         )
         raise _bad(
@@ -394,7 +395,7 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
     # once it is loaded; that case fails the unit at run time instead.) An
     # adaptive criterion's escalation model must answer its items too: a
     # text-only one is checked the same way.
-    photos = [_label(i, d.filename) for i, d in enumerate(submitted) if d.kind == "image"]
+    photos = [document_label(i, d.filename) for i, d in enumerate(submitted) if d.kind == "image"]
     if photos:
         registry = models_registry.get_registry()
         no_ocr = not OCR_ENGINE or OCR_ENGINE == "none"
@@ -404,7 +405,8 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
             if c.answered_by_model()
             and (no_ocr or c.resolved_options().get("ocr") == "never")
             for role, spec in (
-                (TEXT_ONLY_MODEL_ROLES["model"], registry.resolve(c.model_id(model.model))),
+                (TEXT_ONLY_MODEL_ROLES["model"],
+                 models_registry.model_for(c.resolved_options().get("model"), model.model)),
                 *(((TEXT_ONLY_MODEL_ROLES["escalation"], registry.escalation),)
                   if c.is_adaptive() else ()),
             )
@@ -414,7 +416,7 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
             raise _bad(
                 f"criteria {blind_text} run on a text-only model, and the photo(s) "
                 f"{photos} have no text for it to read without OCR (CLASSIFIER_OCR_ENGINE="
-                f"{OCR_ENGINE or 'none'}, or options.ocr 'never'). Use a vision "
+                f"{documents_ocr.configured_engine()}, or options.ocr 'never'). Use a vision "
                 "model, or OCR."
             )
     return submitted
@@ -467,7 +469,7 @@ async def assess(request: Request):
     resolved = await _resolve(model)
     model = resolved.request
     submitted = _check_documents(model, uploads)
-    await documents_svg._inline_svg_images(submitted)
+    await documents_svg.inline_svg_images(submitted)
     logger.info(
         "assess: %d document(s) %s, %d item(s), criteria=%s",
         len(submitted),
@@ -548,7 +550,10 @@ def _dry_run(resolved: Resolved) -> dict[str, Any]:
     request = resolved.request
     criteria = []
     for c in request.criteria:
-        spec = registry.resolve(c.model_id(request.model)) if c.answered_by_model() else None
+        spec = (
+            models_registry.model_for(c.resolved_options().get("model"), request.model)
+            if c.answered_by_model() else None
+        )
         criteria.append({
             "name": c.name,
             "model": None if spec is None else spec.id,

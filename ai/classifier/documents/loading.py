@@ -47,7 +47,7 @@ def validate_content_type(content_type: str | None) -> None:
         )
 
 
-def _validate_image_dimensions(w: int, h: int) -> None:
+def validate_image_dimensions(w: int, h: int) -> None:
     """Reject page images that are too small to produce meaningful assessments.
 
     Images below MIN_IMAGE_WIDTH × MIN_IMAGE_HEIGHT pixels cannot provide
@@ -123,20 +123,8 @@ def load_document_bytes(
         content_type,
         keep_source,
     )
-    try:
-        doc = load_document(
-            raw,
-            filename=filename,
-            content_type=content_type,
-            max_pages=max(1, int(max_pages)),
-            render_dpi=PDF_RENDER_DPI,
-            image_decoder=decoding._decode_image_bgr,
-            keep_source=keep_source,
-            max_warning_url_chars=documents_settings.SVG_WARNING_URL_MAX_CHARS,
-        )
-    except UnsupportedDocumentError as exc:
-        logger.warning("load_document_bytes: rejected %s: %s", filename, exc)
-        raise HTTPException(status_code=400, detail=str(exc))
+    doc = _load(raw, filename, content_type, max_pages=max(1, int(max_pages)),
+                keep_source=keep_source, warnings=warnings, caller="load_document_bytes")
 
     if doc.truncated_pages:
         # Submit counted the pages; a document that has more than that by the
@@ -149,8 +137,6 @@ def load_document_bytes(
                 f"{max_pages} counted at submit"
             ),
         )
-    if warnings:
-        doc.warnings = list(warnings) + doc.warnings
     logger.info(
         "load_document_bytes: kind=%s pages=%d has_text=%s has_image=%s warnings=%d",
         doc.kind,
@@ -187,20 +173,8 @@ def load_document_page(
             .docx have no page image to show the model), or a page index the
             document does not have.
     """
-    try:
-        doc = load_document(
-            raw,
-            filename=filename,
-            content_type=content_type,
-            max_pages=max(1, int(page) + 1),
-            render_dpi=PDF_RENDER_DPI,
-            image_decoder=decoding._decode_image_bgr,
-            keep_source=keep_source,
-            max_warning_url_chars=documents_settings.SVG_WARNING_URL_MAX_CHARS,
-        )
-    except UnsupportedDocumentError as exc:
-        logger.warning("load_document_page: rejected %s: %s", filename, exc)
-        raise HTTPException(status_code=400, detail=str(exc))
+    doc = _load(raw, filename, content_type, max_pages=max(1, int(page) + 1),
+                keep_source=keep_source, warnings=warnings, caller="load_document_page")
     if doc.kind not in ("image", "pdf", "svg"):
         raise HTTPException(
             status_code=400,
@@ -213,9 +187,38 @@ def load_document_page(
             detail=f"page {page} is not in {filename or 'the document'} "
                    f"({len(doc.pages) + doc.truncated_pages} page(s))",
         )
-    return replace(
-        doc,
-        pages=[doc.pages[page]],
-        truncated_pages=0,
-        warnings=list(warnings or []) + doc.warnings,
-    )
+    return replace(doc, pages=[doc.pages[page]], truncated_pages=0)
+
+
+def _load(
+    raw: bytes,
+    filename: str | None,
+    content_type: str | None,
+    *,
+    max_pages: int,
+    keep_source: bool,
+    warnings: Optional[list[str]],
+    caller: str,
+) -> Document:
+    """``common.documents.load_document`` with this service's settings (the PDF render DPI, the
+    image decoder, the SVG warning URL cut) — the load both loaders share: an unsupported or
+    unparseable upload is a 400 (logged as ``caller``'s: the name, a code constant, is written into
+    the format string, as each loader wrote it), and the submit's ``warnings`` go ahead of the
+    loader's own."""
+    try:
+        doc = load_document(
+            raw,
+            filename=filename,
+            content_type=content_type,
+            max_pages=max_pages,
+            render_dpi=PDF_RENDER_DPI,
+            image_decoder=decoding._decode_image_bgr,
+            keep_source=keep_source,
+            max_warning_url_chars=documents_settings.SVG_WARNING_URL_MAX_CHARS,
+        )
+    except UnsupportedDocumentError as exc:
+        logger.warning(f"{caller}: rejected %s: %s", filename, exc)
+        raise HTTPException(status_code=400, detail=str(exc))
+    if warnings:
+        doc.warnings = list(warnings) + doc.warnings
+    return doc

@@ -1521,9 +1521,9 @@ def test_depends_on_a_score_false_gate_and_never_a_verdictless_one(checked_in):
 
 def test_a_text_only_request_takes_an_unjudged_typed_answer(checked_in):
     from api.assess import _check_documents
-    from documents.receipt import _Upload
+    from documents.receipt import Upload
 
-    text = [_Upload(raw=b"Total due $5", filename="t.txt", declared=None)]
+    text = [Upload(raw=b"Total due $5", filename="t.txt", declared=None)]
     req = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
         _c("kind", score=False, answer=_choice_answer(_LABELS))]})
     _check_documents(req, text)                          # a label needs no page image

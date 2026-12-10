@@ -1,6 +1,6 @@
-"""A document as received at submit: _Upload (its bytes and the name the caller gave it; the api
-routes build it), SubmittedDocument, its recorded file name (_json_filename), its '#i filename'
-label in a 400 (_label).
+"""A document as received at submit: Upload (its bytes and the name the caller gave it; the api
+routes build it), SubmittedDocument, its recorded file name (json_filename), its '#i filename'
+label in a 400 (document_label).
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 
 @dataclass
-class _Upload:
+class Upload:
     """One document as submitted: its bytes and what the caller called it."""
 
     raw: bytes
@@ -21,7 +21,7 @@ class _Upload:
     declared: Optional[str]
 
 
-def _json_filename(doc: DocumentInput) -> str:
+def json_filename(doc: DocumentInput) -> str:
     """The filename recorded for a JSON document: given, derived, or a placeholder."""
     if doc.filename:
         return doc.filename
@@ -32,7 +32,7 @@ def _json_filename(doc: DocumentInput) -> str:
     return "inline"
 
 
-def _label(index: int, filename: str) -> str:
+def document_label(index: int, filename: str) -> str:
     return f"#{index} {filename}"
 
 

@@ -1,6 +1,10 @@
-"""The llm_calls SQL that is not a statement of UsageStore's: the DDL (_SCHEMA), the column lists
-(COLUMNS, TOKEN_COLUMNS), the aggregate / day fragments and the $n WHERE builder (_Where).
-UsageStore's eight statements are written inline in usage.ledger.
+"""Every llm_calls SQL text: the DDL (SCHEMA), UsageStore's statements (INSERT_CALL,
+DELETE_JOB_CALLS, SELECT_JOB_CALLS, SELECT_JOB_SPAN) and the builders of its filtered ones
+(aggregate_sql, models_sql, count_jobs_sql — over the $n WHERE clause _Where builds from the
+predicates JOB_ID_IS, STARTED_FROM, STARTED_BEFORE, JOB_TYPE_IS, MODEL_ID_IS), the grouping
+columns (BY_KIND, BY_OUTCOME, BY_CRITERION, BY_MODEL_ID, BY_DAY), the column lists (COLUMNS,
+TOKEN_COLUMNS) and the aggregate fragment. usage.ledger only runs them: it writes no SQL of its
+own.
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ from typing import Any
 # Token columns are INTEGER (a per-call count never nears 2^31) so a SUM over
 # them is a BIGINT — a Python int — rather than NUMERIC, which asyncpg would
 # hand back as Decimal.
-_SCHEMA = """
+SCHEMA = """
 CREATE TABLE IF NOT EXISTS llm_calls (
     id                BIGSERIAL PRIMARY KEY,
     job_id            TEXT,
@@ -73,10 +77,15 @@ _AGGREGATES = (
     + ", ".join(f"SUM({c}) AS {c}" for c in TOKEN_COLUMNS)
 )
 
+# The columns the job and summary views group by (aggregate_sql's ``group_by``).
+BY_KIND = "kind"
+BY_OUTCOME = "outcome"
+BY_CRITERION = "criterion"
+BY_MODEL_ID = "model_id"
 # The UTC calendar day of a call — GET /usage's per-day grouping. Explicitly
 # UTC: date_trunc / ::date on a TIMESTAMPTZ use the SESSION time zone, which
 # is whatever the server or the role was configured with.
-_DAY = "to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
+BY_DAY = "to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD')"
 
 
 class _Where:
@@ -97,3 +106,61 @@ class _Where:
     @property
     def sql(self) -> str:
         return " AND ".join(self.clauses) if self.clauses else "TRUE"
+
+
+# The predicates the readers filter on, each added through _Where (its ``{}`` is the value's
+# $n): one job's calls, a started_at window (from inclusive, before exclusive), a job type, a
+# registry id.
+JOB_ID_IS = "job_id = {}"
+STARTED_FROM = "started_at >= {}"
+STARTED_BEFORE = "started_at < {}"
+JOB_TYPE_IS = "job_type = {}"
+MODEL_ID_IS = "model_id = {}"
+
+
+# One call's row: every column of COLUMNS, as $1..$n — the usage column cast to JSONB.
+INSERT_CALL = (
+    f"INSERT INTO llm_calls ({', '.join(COLUMNS)}) VALUES ("
+    + ", ".join(
+        f"${n}::jsonb" if column == "usage" else f"${n}"
+        for n, column in enumerate(COLUMNS, start=1)
+    )
+    + ")"
+)
+
+# Every call of one job ($1), and only that job's, removed.
+DELETE_JOB_CALLS = "DELETE FROM llm_calls WHERE job_id = $1"
+
+# Every call of one job ($1), in the order they were made.
+SELECT_JOB_CALLS = "SELECT * FROM llm_calls WHERE job_id = $1 ORDER BY started_at, id"
+
+# One job's ($1) first and last call.
+SELECT_JOB_SPAN = (
+    "SELECT MIN(started_at) AS first, MAX(started_at) AS last "
+    "FROM llm_calls WHERE job_id = $1"
+)
+
+
+def aggregate_sql(where_sql: str, group_by: str | None = None) -> str:
+    """The totals block (_AGGREGATES) of the rows matching ``where_sql``, as one row (``grp``
+    NULL), or one row per ``group_by`` value (``grp``) ordered by it, NULL first."""
+    select = f"{group_by} AS grp, " if group_by else "NULL AS grp, "
+    sql = f"SELECT {select}{_AGGREGATES} FROM llm_calls WHERE {where_sql}"
+    if group_by:
+        sql += f" GROUP BY {group_by} ORDER BY {group_by} NULLS FIRST"
+    return sql
+
+
+def models_sql(where_sql: str) -> str:
+    """The distinct models that answered the rows matching ``where_sql`` (reported name, else
+    requested), sorted."""
+    return (
+        "SELECT DISTINCT COALESCE(model_reported, model_requested) AS model "
+        f"FROM llm_calls WHERE {where_sql} "
+        "AND COALESCE(model_reported, model_requested) IS NOT NULL ORDER BY 1"
+    )
+
+
+def count_jobs_sql(where_sql: str) -> str:
+    """How many distinct jobs the rows matching ``where_sql`` belong to."""
+    return f"SELECT COUNT(DISTINCT job_id) FROM llm_calls WHERE {where_sql}"

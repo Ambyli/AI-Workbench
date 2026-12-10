@@ -28,6 +28,10 @@ between them (DNS rebinding). See ``ssrf.py``.
 
 Process flow position: called by a service's URL-input path; the service
 maps ``BlockedURLError`` / ``FetchError`` to its own error shape.
+
+:func:`error_detail` reads the other side of a call to a FastAPI service: the
+``detail`` its error body carries, as a suffix for the caller's own message
+(the detector client, ``common.detector.client``).
 """
 
 from __future__ import annotations
@@ -166,3 +170,17 @@ async def fetch_url(
         raise FetchError(
             f"timed out: the fetch took longer than {deadline:g}s", reason="timed out"
         ) from exc
+
+
+def error_detail(response: "httpx.Response") -> str:
+    """The ``detail`` out of a FastAPI error body, as a parenthesised suffix.
+
+    Best effort — a 502 from something that is not the service at all has no
+    JSON body, and an empty suffix is better than a traceback in the caller's
+    message.
+    """
+    try:
+        detail = response.json().get("detail")
+    except Exception:
+        return ""
+    return f" ({detail})" if detail else ""

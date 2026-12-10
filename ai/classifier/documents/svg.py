@@ -1,5 +1,5 @@
 """SVG <image> inlining at submit (opt-in): resolve_svg_images, one image fetch, the warning URL
-cut, and the submit-side pass over the request's documents (_inline_svg_images).
+cut, and the submit-side pass over the request's documents (inline_svg_images).
 """
 
 from __future__ import annotations
@@ -132,7 +132,7 @@ async def resolve_svg_images(raw: bytes) -> tuple[bytes, list[str]]:
     return replace_refs(raw, replacements), warnings
 
 
-async def _inline_svg_images(submitted: list[SubmittedDocument]) -> None:
+async def inline_svg_images(submitted: list[SubmittedDocument]) -> None:
     """POST /assess's step 3b (``api.assess``): each SVG's external images fetched and inlined,
     in place.
 

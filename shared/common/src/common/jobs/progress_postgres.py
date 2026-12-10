@@ -59,8 +59,8 @@ without it a cancelled job would read "running 43%" for good.
 
 Like ``PostgresRegistry(pool=...)`` it borrows a pool it never creates or
 closes: an ``asyncpg.Pool``, or anything whose ``acquire()`` is an async
-context manager yielding an asyncpg connection (the classifier's
-``db.Database`` facade).
+context manager yielding an asyncpg connection (the classifier's: a
+``common.postgres.pool.Database``).
 
 Process flow position: the store behind ``common.jobs.progress``; depends on
 the ``jobs`` table of ``common.jobs.postgres``.
@@ -76,6 +76,7 @@ from typing import Any, Optional, Sequence
 
 import asyncpg
 
+from ..postgres.row import iso_utc
 from .progress import CANCELLED, QUEUED, RUNNING, Stage, now_iso, queued_snapshot
 
 _log = logging.getLogger("common.jobs.progress")
@@ -118,16 +119,6 @@ def _ts(value: Any) -> datetime:
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed
-
-
-def _iso(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
-    return str(value)
 
 
 def _int_or_none(value: Any) -> Optional[int]:
@@ -381,7 +372,7 @@ class PostgresProgressStore:
         events = [
             {
                 "seq": r["seq"],
-                "at": _iso(r["at"]),
+                "at": iso_utc(r["at"]),
                 "stage": r["stage"],
                 "label": r["label"],
                 "index": r["idx"],

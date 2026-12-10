@@ -15,7 +15,14 @@ import socket
 
 import pytest
 
-from common.net import LocalityVerdict, check_locality, locality_problem, resolve_host, resolves_locally
+from common.net import (
+    LocalityVerdict,
+    check_locality,
+    dotted_host,
+    locality_problem,
+    resolve_host,
+    resolves_locally,
+)
 
 
 def answers(*addresses):
@@ -84,3 +91,17 @@ def test_the_default_resolver_uses_getaddrinfo(monkeypatch):
     assert resolve_host("signals") == ["172.18.0.5", "172.18.0.9"]
     assert locality_problem("signals") is None
     assert locality_problem("elsewhere") == "host 'elsewhere' could not be resolved (gaierror)"
+
+
+# ---------------------------------------------------------------------------
+# dotted_host: an IP literal or a dotted name — never a bare service name
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("host, want", [
+    ("10.0.0.5", True), ("8.8.8.8", True), ("::1", True), ("fe80::1", True),
+    ("api.example.com", True), ("box.lan", True), ("a.", True),
+    ("vllm-muse", False), ("localhost", False), ("", False), ("1234", False),
+])
+def test_dotted_host(host, want):
+    assert dotted_host(host) is want

@@ -316,13 +316,14 @@ def test_the_detector_path_scores_from_boxes(monkeypatch):
 
 
 def test_a_detector_outage_fails_only_its_criterion(monkeypatch):
+    from common.detector.client import DetectorUnavailable
     from detector import client as detector_client
     from detector import settings as detector_settings
 
     monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(*args, **kwargs):
-        raise detector_client.DetectorUnavailable("the detector at stub could not be reached")
+        raise DetectorUnavailable("the detector at stub could not be reached")
 
     monkeypatch.setattr(detector_client, "detect_page", detect_page)
     result = _run([CriterionInput(name="has bicycle", type="detector"),

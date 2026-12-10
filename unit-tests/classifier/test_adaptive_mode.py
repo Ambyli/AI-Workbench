@@ -541,10 +541,10 @@ def test_a_text_only_escalation_model_is_refused_on_a_photo_without_ocr(use):
     from fastapi import HTTPException
 
     from api.assess import _check_documents
-    from documents.receipt import _Upload
+    from documents.receipt import Upload
 
     use("reasonertext")
-    photo = _Upload(raw=_png(), filename="p.png", declared="image/png")
+    photo = Upload(raw=_png(), filename="p.png", declared="image/png")
     req = AssessRequest.model_validate({"documents": [TXT], "criteria": [
         {"name": "q", "options": {"model": "quick", "mode": "adaptive"}}]})
     with pytest.raises(HTTPException) as info:
@@ -553,7 +553,7 @@ def test_a_text_only_escalation_model_is_refused_on_a_photo_without_ocr(use):
     assert "'q' (escalation model 'reasonertext')" in info.value.detail
     assert "text-only model" in info.value.detail
     # A text document is fine; so is the same photo with a vision escalation model.
-    _check_documents(req, [_Upload(raw=b"Total due $5", filename="t.txt", declared=None)])
+    _check_documents(req, [Upload(raw=b"Total due $5", filename="t.txt", declared=None)])
     use("reasoner")
     _check_documents(AssessRequest.model_validate({"documents": [TXT], "criteria": [
         {"name": "q", "options": {"model": "quick", "mode": "adaptive"}}]}), [photo])

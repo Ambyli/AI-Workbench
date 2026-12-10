@@ -1,5 +1,5 @@
 """A document's pages' text joined for a document-scope search: PAGE_SEPARATOR, JoinedText,
-JoinedSink, _join and _split_hits (hits back to pages).
+JoinedSink, join_pages and split_hits (hits back to pages).
 """
 
 from __future__ import annotations
@@ -75,7 +75,7 @@ class JoinedText:
         }
 
 
-def _join(
+def join_pages(
     key: str, settings: dict, pairs: list[tuple[DocumentContext, TextLayer]]
 ) -> JoinedText:
     parts: list[str] = []
@@ -101,7 +101,7 @@ def _join(
     )
 
 
-def _split_hits(joined: JoinedText, hits: list[TextHit]) -> dict[int, list[TextHit]]:
+def split_hits(joined: JoinedText, hits: list[TextHit]) -> dict[int, list[TextHit]]:
     """Joined-text hits → per-item hits in each page's OWN layer offsets.
 
     A hit crossing a page break yields one part per page it covers; the

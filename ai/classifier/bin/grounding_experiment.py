@@ -503,6 +503,7 @@ from typing import Any
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from common.chat import completion  # noqa: E402
+from common.detector.client import DetectorUnavailable  # noqa: E402
 from common.vision import PageGeometry, Region  # noqa: E402
 from common.vision import codec  # noqa: E402
 
@@ -751,7 +752,7 @@ async def _detector_boxes(working, labels: list[str], geometry: PageGeometry):
         return {}
     try:
         return await detector_client.detect_page(working, labels, geometry)
-    except detector_client.DetectorUnavailable as exc:
+    except DetectorUnavailable as exc:
         print(f"    detector unavailable: {exc}", file=sys.stderr)
         return {}
 

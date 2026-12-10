@@ -50,10 +50,11 @@ from typing import Any, Iterable, Optional
 
 import asyncpg
 
+from common.postgres.pool import Database, create_schema
 from common.vision import ArtifactStore
 
 from config import REFERENCE_DIR
-from database.connection import Database, create_schema, database
+from database.connection import database
 from metrics import reference_bytes, reference_dirs, references_by_status
 from references.model import STATUSES, Reference
 from service.log import logger
@@ -147,8 +148,9 @@ class ReferenceRegistry:
     """The ``reference_examples`` table.
 
     Args:
-        db: The classifier's :class:`database.connection.Database` — the one pool shared with
-            the jobs table (which ``jobs_using`` reads) and ``llm_calls``.
+        db: The classifier's pool (``database.connection.database``, a
+            :class:`common.postgres.pool.Database`) — the one pool shared with the jobs table
+            (which ``jobs_using`` reads) and ``llm_calls``.
     """
 
     def __init__(self, db: Database) -> None:

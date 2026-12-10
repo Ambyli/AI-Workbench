@@ -11,9 +11,11 @@ per text layer by ``common.documents.needs_recognition`` (called from
                           "already tried and unavailable" cache value.
     ocr_engine_status() — the introspection blob GET /document-kinds and
                           ``document_info.ocr`` both read.
+    configured_engine() — ``CLASSIFIER_OCR_ENGINE`` as configured (``"none"``
+                          when empty), never loading the engine.
 
 Also here: ``OCR_PASSES`` (the process-wide limit on concurrent OCR passes),
-``OcrMode`` (the OCR modes a criterion may ask for) and ``_engine_name`` (the
+``OcrMode`` (the OCR modes a criterion may ask for) and ``running_engine_name`` (the
 running engine's name).
 
 Process flow position: read by ``analysis.context`` when a text layer needs
@@ -83,10 +85,17 @@ def get_ocr_engine():
     return engine
 
 
+def configured_engine() -> str:
+    """The CONFIGURED engine — ``CLASSIFIER_OCR_ENGINE``, ``"none"`` when empty — as GET
+    /document-kinds, a text layer's memo key, a document's ``document_info`` and the OCR notes
+    report it. Never loads the engine; the RUNNING engine's name is :func:`running_engine_name`."""
+    return OCR_ENGINE or "none"
+
+
 def ocr_engine_status() -> dict:
     """Small introspection blob for GET /document-kinds and document_info."""
     return {
-        "engine": OCR_ENGINE or "none",
+        "engine": configured_engine(),
         "available": get_ocr_engine() is not None,
         "min_native_chars": OCR_MIN_NATIVE_CHARS,
     }
@@ -97,7 +106,7 @@ def ocr_engine_status() -> dict:
 OCR_PASSES = ConcurrencyLimit(OCR_WORKERS, name="ocr-passes")
 
 
-def _engine_name(engine: Any) -> str:
+def running_engine_name(engine: Any) -> str:
     """"rapidocr" for the bundled engine, the class name for anything else."""
     return "rapidocr" if isinstance(engine, RapidOCREngine) else type(engine).__name__
 

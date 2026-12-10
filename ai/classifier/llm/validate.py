@@ -55,7 +55,7 @@ from config import (
     STATED_CONFIDENCE_DEFAULT,
     STATED_SCORE_DEFAULT,
 )
-from inference.measurement import _PASS_THROUGH
+from inference.measurement import PASS_THROUGH
 from llm import answers as llm_answers
 from scoring import banding
 from scoring import clamping as scoring_clamping
@@ -104,7 +104,7 @@ def clamp_answer(entry: dict, rating_pass: Mapping[str, Any]) -> dict:
         "reason": str(reason) if reason is not None else "",
         "stated_defaulted": stated_defaulted,
     }
-    for key in _PASS_THROUGH:
+    for key in PASS_THROUGH:
         if key in entry:
             out[key] = entry[key]
     return out

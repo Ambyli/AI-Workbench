@@ -1,6 +1,7 @@
 """Confidence measured inside a scoring call: _SCORING_KINDS, the logprob distribution, repeat
 sampling, _measure, and the private answer keys (PRIVATE_KEYS): it writes DIST_KEY / SAMPLES_KEY /
-NOTE_KEY and defines EXACT_SCORE_KEY / POOLED_CALIBRATED_KEY, which llm.confidence writes.
+NOTE_KEY (PASS_THROUGH: the three llm.validate carries through) and defines EXACT_SCORE_KEY /
+POOLED_CALIBRATED_KEY, which llm.confidence writes.
 """
 
 from __future__ import annotations
@@ -149,6 +150,7 @@ def _measure(responses: list[dict], validator, measure: Optional[str], spec: Mod
 
 
 # The private keys _measure attaches to a scoring answer (the measured
-# confidence — PRIVATE_KEYS above); carried through llm.validate's clamping so a
-# validator that rebuilds the answer does not drop them.
-_PASS_THROUGH = ("_score_dist", "_samples", "_confidence_note")
+# confidence — the first three of PRIVATE_KEYS above); carried through llm.validate's
+# clamping so a validator that rebuilds the answer does not drop them. Not the other two:
+# llm.confidence writes those after validation, and one the model wrote itself must not pass.
+PASS_THROUGH: tuple[str, ...] = (DIST_KEY, SAMPLES_KEY, NOTE_KEY)

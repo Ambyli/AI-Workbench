@@ -31,7 +31,7 @@ from service.log import logger
 from units.settings import DETAIL_FLOAT_DECIMALS
 
 
-def _beside(value: float, threshold: float, *, below: bool) -> str:
+def beside(value: float, threshold: float, *, below: bool) -> str:
     """``value`` printed with the fewest decimals (2 to 6) that keep it on
     the side of ``threshold`` the check found it on — strictly under it
     (``below``), else over it or equal to it — so a refusal message never
@@ -45,7 +45,7 @@ def _beside(value: float, threshold: float, *, below: bool) -> str:
     return repr(value)
 
 
-async def _readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
+async def readout_data(prompt: dict, *, label: str, spec: ModelSpec) -> dict:
     """A readout's request (``call_readout``'s, ``call_hits_readout``'s first readout and each
     continuation, and ``call_written``'s greedy answer): ONE ``_post``, never retried; the
     response checked to be a chat completion.
@@ -121,7 +121,7 @@ async def call_readout(
 
     Either refusal is counted in ``classifier_readout_incomplete_total{model,
     kind, reason}``; its message prints the measured value with enough
-    decimals to show it on the threshold's far side (:func:`_beside`).
+    decimals to show it on the threshold's far side (:func:`beside`).
 
     Raises:
         ReadoutIncomplete / ReadoutCapped: As above.
@@ -132,15 +132,14 @@ async def call_readout(
             counted ``llm_calls_total{status="failed"}``, and none is
             retried.
     """
-    spec = models_registry._spec(model)
-    if spec.fast is None:
-        raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
+    spec = models_registry.spec_or_default(model)
+    spec.require_fast(LLMCallError)
     if codes is not None and tuple(labels) != tuple(str(c) for c in range(codes[0], codes[1] + 1)):
         raise ValueError(f"a codes readout's labels are the codes {codes[0]}-{codes[1]} as strings")
     fast = spec.fast
     kind = inference_naming.call_kind(label)
     cfg = spec.confidence.logprobs
-    data = await _readout_data(prompt, label=label, spec=spec)
+    data = await readout_data(prompt, label=label, spec=spec)
     try:
         entries = resolve_path(data, cfg.entries_path)
         if codes is not None:
@@ -168,7 +167,7 @@ async def call_readout(
             model=spec.id, kind=kind, reason="coverage",
         ).inc()
         coverage = (
-            f"readout incomplete: coverage {_beside(readout.coverage, fast.min_coverage, below=True)}"
+            f"readout incomplete: coverage {beside(readout.coverage, fast.min_coverage, below=True)}"
             f" < {fast.min_coverage} (models.yaml fast.min_coverage"
         )
         summary = f"{coverage}; the model wrote {readout.first_token!r})"
@@ -186,7 +185,7 @@ async def call_readout(
                             readout=readout)
     if readout.unseen_bound >= fast.max_unseen_mass:
         inference_metrics.readout_incomplete.labels(model=spec.id, kind=kind, reason="cap").inc()
-        bound = _beside(readout.unseen_bound, fast.max_unseen_mass, below=False)
+        bound = beside(readout.unseen_bound, fast.max_unseen_mass, below=False)
         summary = (
             f"probability cap reached: {readout.n_unseen} of {len(readout.labels)} labels were "
             f"not among the top {fast.top_logprobs} alternatives and could hold up to "
@@ -235,7 +234,7 @@ async def call_written(
     answer's fast readout (label ``fast/<name>``, call kind ``fast``): ``prompt``
     is a ``ModelSpec.fast_body`` (greedy, logprobs, reasoning off, ``max_tokens`` a ceiling).
 
-    Posted ONCE through the readout's request path (``_readout_data``) — greedy, so a retry
+    Posted ONCE through the readout's request path (``readout_data``) — greedy, so a retry
     would write the same — holding a slot, timed, token-counted and written as one
     ``llm_calls`` row like every call. The entries are read at the entry's
     ``confidence.logprobs.entries_path`` with ``common.logprobs.written_tokens`` and the
@@ -247,10 +246,9 @@ async def call_written(
             logprobs named, as for a readout); a body that is not JSON or has no choices.
             Counted ``llm_calls_total{status="failed"}``; never retried.
     """
-    spec = models_registry._spec(model)
-    if spec.fast is None:
-        raise LLMCallError(f"model {spec.id!r} has no fast block in models.yaml")
-    data = await _readout_data(prompt, label=label, spec=spec)
+    spec = models_registry.spec_or_default(model)
+    spec.require_fast(LLMCallError)
+    data = await readout_data(prompt, label=label, spec=spec)
     choice = data["choices"][0]
     if not isinstance(choice, dict):
         inference_metrics.llm_calls_total.labels(status="failed", model=spec.id).inc()

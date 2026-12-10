@@ -1,6 +1,6 @@
 """The artifact file-name grammar both ways: layer_name, base_image_name, artifact_url,
-REFERENCES_NAME, the parser regexes and suffix maps (the writers' and the routes' copies, side by
-side).
+REFERENCES_NAME, and the parsers — LAYER_FILE_RE and FORMAT_FOR_SUFFIX (the labeler's and the
+routes'), _BASE_FILE_RE and _TEXT_FILE_RE (the labeler's), TEXT_TXT_RE (the routes').
 """
 
 from __future__ import annotations
@@ -37,26 +37,21 @@ def layer_name(fmt: str, slug: Optional[str] = None, page: int = 0) -> str:
     return f"p{page}.{middle}{_SUFFIX[fmt]}"
 
 
-# The name grammar of this directory. ``n`` is the global item, ``i`` the
-# document; a slug is common.vision's lowercase [a-z0-9-] (always ending in
-# a hash, so it can never be "base" or "layer").
-_LAYER_FILE_RE = re.compile(
+# The name grammar of this directory. ``n`` is the global item, ``i`` the document; a slug is
+# common.vision's lowercase [a-z0-9-] (always ending in a hash, so it can never be "base" or
+# "layer").
+# A layer (artifacts._labelling's and api.artifacts'): p{n}.svg | p{n}.layer.png |
+# p{n}.preview.jpg, optionally with a criterion slug in the middle: p{n}.<slug>.svg.
+LAYER_FILE_RE = re.compile(
     r"^p(?P<item>\d+)\.(?:(?P<slug>[a-z0-9][a-z0-9-]*)\.)?"
     r"(?P<suffix>svg|layer\.png|preview\.jpg)$"
 )
+# The base image and a text layer's JSON (artifacts._labelling's).
 _BASE_FILE_RE = re.compile(r"^p(?P<item>\d+)\.base\.jpg$")
 _TEXT_FILE_RE = re.compile(
     r"^text\.(?:p(?P<item>\d+)|d(?P<document>\d+))\.[A-Za-z0-9_-]+\.json$"
 )
-_FORMAT_FOR_SUFFIX = {suffix: fmt for fmt, suffix in LAYER_FILE_SUFFIXES}
-
-# p{n}.svg | p{n}.layer.png | p{n}.preview.jpg, optionally with a criterion
-# slug in the middle: p{n}.<slug>.svg. Slugs are lowercase [a-z0-9-]
-# (common.vision); n is the item.
-_SUFFIX_TO_FORMAT = {suffix: fmt for fmt, suffix in LAYER_FILE_SUFFIXES}
-_LAYER_RE = re.compile(
-    r"^p(?P<page>\d+)\.(?:(?P<slug>[a-z0-9][a-z0-9-]*)\.)?"
-    r"(?P<suffix>svg|layer\.png|preview\.jpg)$"
-)
-# text.p{n}.<key>.txt / text.d{i}.<key>.txt → the matching .json's text.
-_TEXT_TXT_RE = re.compile(r"^text\.(?P<key>[A-Za-z0-9_.-]+)\.txt$")
+# A layer file's suffix → its format (artifacts._labelling's and api.artifacts').
+FORMAT_FOR_SUFFIX = {suffix: fmt for fmt, suffix in LAYER_FILE_SUFFIXES}
+# text.p{n}.<key>.txt / text.d{i}.<key>.txt → the matching .json's text (api.artifacts').
+TEXT_TXT_RE = re.compile(r"^text\.(?P<key>[A-Za-z0-9_.-]+)\.txt$")

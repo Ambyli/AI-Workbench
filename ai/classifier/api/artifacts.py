@@ -61,7 +61,7 @@ from common.vision import PageGeometry, Region, content_type_for
 from artifacts import serving, sweeping
 from artifacts import settings as artifacts_settings
 from artifacts import store as artifacts_store
-from artifacts.naming import _LAYER_RE, _SUFFIX_TO_FORMAT, _TEXT_TXT_RE, base_image_name, layer_name
+from artifacts.naming import FORMAT_FOR_SUFFIX, LAYER_FILE_RE, TEXT_TXT_RE, base_image_name, layer_name
 from service.log import logger
 
 
@@ -77,7 +77,7 @@ async def _resolve(registry: Any, job_id: str) -> None:
         raise HTTPException(status_code=404, detail=f"no job {job_id!r}")
     if artifacts_store.store.exists(job_id):
         return
-    if serving._had_artifacts(job):
+    if serving.had_artifacts(job):
         raise HTTPException(
             status_code=410,
             detail=(
@@ -99,7 +99,7 @@ async def _resolve(registry: Any, job_id: str) -> None:
 def _render(job_id: str, fmt: str, geometry: PageGeometry, regions: list[Region],
             cache_name: Optional[str]) -> Response:
     """Render one layer, cache it under ``cache_name`` when given, return it."""
-    payload = serving._render_bytes(job_id, fmt, geometry, regions, cache_name)
+    payload = serving.render_bytes(job_id, fmt, geometry, regions, cache_name)
     if payload is None:
         raise HTTPException(
             status_code=404,
@@ -145,11 +145,11 @@ def build_artifacts_router(registry: Any) -> APIRouter:
         and ``filter``. **400** for an unknown slug.
         """
         await _resolve(registry, job_id)
-        manifest, labeler = serving._labelled_manifest(job_id)
+        manifest, labeler = serving.labelled_manifest(job_id)
         if criterion:
-            names = serving._names_for_slugs(serving._load_regions(job_id), criterion)
+            names = serving.names_for_slugs(serving.load_regions(job_id), criterion)
             slugs = list(dict.fromkeys(criterion))
-            manifest = serving._scoped_manifest(job_id, manifest, labeler, names, slugs)
+            manifest = serving.scoped_manifest(job_id, manifest, labeler, names, slugs)
         return JSONResponse(content=manifest)
 
     @api.get("/jobs/{job_id}/artifacts.zip")
@@ -174,7 +174,7 @@ def build_artifacts_router(registry: Any) -> APIRouter:
             # runs in a thread — otherwise one scoped zip of a 20-page job would
             # stall every OCR pass and model call in flight.
             names, extra = await asyncio.to_thread(
-                serving._scoped_zip_parts, job_id, list(dict.fromkeys(criterion))
+                serving.scoped_zip_parts, job_id, list(dict.fromkeys(criterion))
             )
         logger.info("get_zip: streaming artifacts for job %s%s", job_id,
                     f" (criterion={criterion})" if criterion else "")
@@ -225,10 +225,10 @@ def build_artifacts_router(registry: Any) -> APIRouter:
 
         sources = {s.strip() for s in source.split(",") if s.strip()} if source else None
         filtering = bool(criterion or sources or attempt is not None or accepted is not None)
-        layer = _LAYER_RE.match(name)
+        layer = LAYER_FILE_RE.match(name)
 
         # The text a criterion searched, as plain text.
-        text_match = _TEXT_TXT_RE.match(name)
+        text_match = TEXT_TXT_RE.match(name)
         if text_match and not filtering:
             data = artifacts_store.store.read_json(job_id, f"text.{text_match.group('key')}.json")
             if data is None:
@@ -251,20 +251,20 @@ def build_artifacts_router(registry: Any) -> APIRouter:
                     detail=f"{name!r} is not in job {job_id!r}'s artifact directory",
                 )
             # A layer nobody has fetched yet: render it now and cache it.
-            data = serving._load_regions(job_id)
-            page = int(layer.group("page"))
+            data = serving.load_regions(job_id)
+            page = int(layer.group("item"))
             slug = layer.group("slug")
-            fmt = _SUFFIX_TO_FORMAT[layer.group("suffix")]
-            _, regions = serving._filtered(data, [slug] if slug else [], None, None, None)
-            geometry = serving._geometry_for(data, page)
+            fmt = FORMAT_FOR_SUFFIX[layer.group("suffix")]
+            _, regions = serving.filtered(data, [slug] if slug else [], None, None, None)
+            geometry = serving.geometry_for(data, page)
             logger.debug("get_artifact: first fetch of %s for job %s — rendering", name, job_id)
             # Off the event loop, for the same reason as the scoped zip.
             return await asyncio.to_thread(
                 _render, job_id, fmt, geometry, [r for r in regions if r.page == page], name
             )
 
-        data = serving._load_regions(job_id)
-        kept, regions = serving._filtered(data, criterion, sources, attempt, accepted)
+        data = serving.load_regions(job_id)
+        kept, regions = serving.filtered(data, criterion, sources, attempt, accepted)
         if name == "regions.json":
             return JSONResponse(
                 content={"job_id": data.get("job_id", job_id),
@@ -279,9 +279,9 @@ def build_artifacts_router(registry: Any) -> APIRouter:
                     "the combined layers p{n}.svg / p{n}.layer.png / p{n}.preview.jpg"
                 ),
             )
-        page = int(layer.group("page"))
-        fmt = _SUFFIX_TO_FORMAT[layer.group("suffix")]
-        geometry = serving._geometry_for(data, page)
+        page = int(layer.group("item"))
+        fmt = FORMAT_FOR_SUFFIX[layer.group("suffix")]
+        geometry = serving.geometry_for(data, page)
         page_regions = [r for r in regions if r.page == page]
         # Only the plain "this criterion, default subset" render is cached,
         # under the criterion's own layer name. A source or attempt filter is
@@ -312,7 +312,7 @@ def build_artifacts_router(registry: Any) -> APIRouter:
                 status_code=404, detail=f"job {job_id!r} has no artifact directory"
             )
         logger.info("delete_artifacts: removed the artifact directory for job %s", job_id)
-        sweeping._refresh_gauges()
+        sweeping.refresh_artifact_gauges()
         return Response(status_code=204)
 
     return api

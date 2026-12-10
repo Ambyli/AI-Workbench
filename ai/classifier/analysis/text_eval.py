@@ -77,7 +77,7 @@ from config import (
     TEXT_REASON_NO_TEXT,
     TEXT_REGION_MAX_HITS,
 )
-from documents.joining import JoinedText, _split_hits
+from documents.joining import JoinedText, split_hits
 from results import registry as results_registry
 from results.evaluation import Outcome
 from results.specification import (
@@ -357,7 +357,7 @@ async def evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
     res = _match(flat, c, opts, locate=True)
     score, verdict, reason, unit = judge(res.count, res.best_ratio, opts, res.searched_chars)
     detail = _detail(res, opts, joined.source())
-    per_item = _split_hits(joined, res.hits)
+    per_item = split_hits(joined, res.hits)
     detail["scope"] = "document"
     detail["separator"] = joined.payload(group.index)["separator"]
     detail["items_with_hits"] = sorted(per_item)

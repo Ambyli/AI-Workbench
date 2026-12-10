@@ -296,14 +296,6 @@ def _budgeted(text: str, budget: int) -> tuple[str, bool]:
     return text, False
 
 
-def model_for(opts: dict, ctx: DocumentContext) -> ModelSpec:
-    """The registry entry a unit runs on: ``options.model``, else the job's
-    model, else the registry default."""
-    return models_registry.get_registry().resolve(
-        opts.get("model") or getattr(ctx, "default_model", None)
-    )
-
-
 # The keys of detail.escalations — the adaptive tally LLM_RESULT's
 # `escalations` field describes — and of its `why`: the reasons a unit
 # escalated or tried to, the `why` label values of
@@ -643,7 +635,7 @@ async def evaluate_with(
             escalation failed, or a hits or label answer's readout scheme no
             longer fits the model (the registry changed).
     """
-    spec = model_for(opts, ctx)
+    spec = models_registry.model_for(opts.get("model"), getattr(ctx, "default_model", None))
     _, layer = await ctx.text_document(opts["ocr"])
     text, truncated = _budgeted(layer.text, spec.text_char_budget)
     # A text-only model is never shown the page: build_llm_prompt drops the

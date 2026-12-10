@@ -889,7 +889,7 @@ def test_a_non_json_2xx_fails_its_unit_with_the_model_named(registry, monkeypatc
     (0.0200001, 0.02, False, "0.0200001"),
 ])
 def test_refusal_messages_print_the_value_across_the_threshold(value, threshold, below, shown):
-    assert inference_reading._beside(value, threshold, below=below) == shown
+    assert inference_reading.beside(value, threshold, below=below) == shown
 
 
 def test_a_near_threshold_refusal_reads_consistently(registry, monkeypatch):

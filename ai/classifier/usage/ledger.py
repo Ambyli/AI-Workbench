@@ -3,46 +3,40 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any, Optional
 
 import asyncpg
+from common.postgres.pool import Database, create_schema
+from common.postgres.row import iso_utc, utc_datetime
 
-from database.connection import Database, create_schema, database
+from database.connection import database
 from service.log import logger
 from usage import accounting
 from usage.metrics import llm_usage_write_errors
-from usage.queries import _AGGREGATES, _DAY, _SCHEMA, COLUMNS, TOKEN_COLUMNS, _Where
-
-
-def _ts(value: Any) -> Optional[datetime]:
-    """An ISO-8601 string (or a datetime) → an aware UTC datetime for a
-    ``TIMESTAMPTZ`` parameter; a naive value is read as UTC. ``None`` passes
-    through.
-
-    Raises:
-        ValueError: Not an ISO-8601 date or datetime.
-    """
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        parsed = value
-    else:
-        parsed = datetime.fromisoformat(str(value).strip().replace("Z", "+00:00"))
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
-    return parsed.astimezone(timezone.utc)
-
-
-def _iso(value: Any) -> Optional[str]:
-    """A ``TIMESTAMPTZ`` as asyncpg returns it → ``common.jobs.progress.now_iso``'s format."""
-    if value is None:
-        return None
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            value = value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
-    return str(value)
+from usage.queries import (
+    BY_CRITERION,
+    BY_DAY,
+    BY_KIND,
+    BY_MODEL_ID,
+    BY_OUTCOME,
+    COLUMNS,
+    DELETE_JOB_CALLS,
+    INSERT_CALL,
+    JOB_ID_IS,
+    JOB_TYPE_IS,
+    MODEL_ID_IS,
+    SCHEMA,
+    SELECT_JOB_CALLS,
+    SELECT_JOB_SPAN,
+    STARTED_BEFORE,
+    STARTED_FROM,
+    TOKEN_COLUMNS,
+    _Where,
+    aggregate_sql,
+    count_jobs_sql,
+    models_sql,
+)
 
 
 def _block(row: asyncpg.Record) -> dict[str, Any]:
@@ -62,7 +56,7 @@ def _call(row: asyncpg.Record) -> dict[str, Any]:
     """One ``llm_calls`` row → the API's call entry (``started_at`` as an ISO
     string, ``usage`` decoded)."""
     out = {key: row[key] for key in row.keys() if key != "usage"}
-    out["started_at"] = _iso(row["started_at"])
+    out["started_at"] = iso_utc(row["started_at"])
     usage = row["usage"]
     if isinstance(usage, str):
         try:
@@ -82,8 +76,9 @@ class UsageStore:
     logging an "undefined table" warning per call.
 
     Args:
-        db: The classifier's :class:`database.connection.Database` — the one pool shared with
-            the jobs table and ``reference_examples``.
+        db: The classifier's pool (``database.connection.database``, a
+            :class:`common.postgres.pool.Database`) — the one pool shared with the jobs table
+            and ``reference_examples``.
     """
 
     def __init__(self, db: Database) -> None:
@@ -93,7 +88,7 @@ class UsageStore:
     async def init(self) -> None:
         """Create the table and its indexes. Idempotent."""
         async with self.db.acquire() as conn:
-            await create_schema(conn, "classifier.llm_calls", _SCHEMA)
+            await create_schema(conn, "classifier.llm_calls", SCHEMA)
         self._ready = True
 
     async def _ensure(self) -> None:
@@ -120,29 +115,21 @@ class UsageStore:
     async def _insert(self, row: dict[str, Any]) -> None:
         await self._ensure()
         values: list[Any] = []
-        marks: list[str] = []
-        for n, column in enumerate(COLUMNS, start=1):
+        for column in COLUMNS:
             value = row.get(column)
             if column == "started_at":
-                value = _ts(value)
+                value = utc_datetime(value)
             elif column == "usage":
                 value = json.dumps(value) if value is not None else None
-                marks.append(f"${n}::jsonb")
-                values.append(value)
-                continue
-            marks.append(f"${n}")
             values.append(value)
         async with self.db.acquire() as conn:
-            await conn.execute(
-                f"INSERT INTO llm_calls ({', '.join(COLUMNS)}) VALUES ({', '.join(marks)})",
-                *values,
-            )
+            await conn.execute(INSERT_CALL, *values)
 
     async def delete_job(self, job_id: str) -> int:
         """Remove every call of one job; the number removed."""
         await self._ensure()
         async with self.db.acquire() as conn:
-            status = await conn.execute("DELETE FROM llm_calls WHERE job_id = $1", job_id)
+            status = await conn.execute(DELETE_JOB_CALLS, job_id)
         try:
             return int(status.rsplit(" ", 1)[-1])
         except ValueError:
@@ -153,9 +140,7 @@ class UsageStore:
         """Every call of one job, in the order they were made."""
         await self._ensure()
         async with self.db.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT * FROM llm_calls WHERE job_id = $1 ORDER BY started_at, id", job_id,
-            )
+            rows = await conn.fetch(SELECT_JOB_CALLS, job_id)
         return [_call(row) for row in rows]
 
     async def _aggregate(
@@ -168,23 +153,14 @@ class UsageStore:
         (selection, describe) first.
         """
         await self._ensure()
-        select = f"{group_by} AS grp, " if group_by else "NULL AS grp, "
-        sql = f"SELECT {select}{_AGGREGATES} FROM llm_calls WHERE {where.sql}"
-        if group_by:
-            sql += f" GROUP BY {group_by} ORDER BY {group_by} NULLS FIRST"
         async with self.db.acquire() as conn:
-            rows = await conn.fetch(sql, *where.args)
+            rows = await conn.fetch(aggregate_sql(where.sql, group_by), *where.args)
         return [(row["grp"], _block(row)) for row in rows]
 
     async def _models(self, where: _Where) -> list[str]:
         """The distinct models that answered (reported name, else requested)."""
         async with self.db.acquire() as conn:
-            rows = await conn.fetch(
-                "SELECT DISTINCT COALESCE(model_reported, model_requested) AS model "
-                f"FROM llm_calls WHERE {where.sql} "
-                "AND COALESCE(model_reported, model_requested) IS NOT NULL ORDER BY 1",
-                *where.args,
-            )
+            rows = await conn.fetch(models_sql(where.sql), *where.args)
         return [row["model"] for row in rows]
 
     async def _by_model(self, where: _Where) -> list[dict[str, Any]]:
@@ -193,7 +169,7 @@ class UsageStore:
         ``null`` cannot be a JSON object key."""
         return [
             {"model": model_id, **block}
-            for model_id, block in await self._aggregate(where, "model_id")
+            for model_id, block in await self._aggregate(where, BY_MODEL_ID)
         ]
 
     async def totals(self, job_id: str) -> dict[str, Any]:
@@ -208,23 +184,19 @@ class UsageStore:
         object key; ``by_model`` is a list of blocks each with its ``model``
         (the registry id) for the same reason.
         """
-        where = _Where().add("job_id = {}", job_id)
+        where = _Where().add(JOB_ID_IS, job_id)
         ((_, totals),) = await self._aggregate(where)
         totals["models"] = await self._models(where)
         async with self.db.acquire() as conn:
-            span = await conn.fetchrow(
-                "SELECT MIN(started_at) AS first, MAX(started_at) AS last "
-                "FROM llm_calls WHERE job_id = $1",
-                job_id,
-            )
-        totals["first_call_at"], totals["last_call_at"] = _iso(span["first"]), _iso(span["last"])
+            span = await conn.fetchrow(SELECT_JOB_SPAN, job_id)
+        totals["first_call_at"], totals["last_call_at"] = iso_utc(span["first"]), iso_utc(span["last"])
         return {
             "totals": totals,
-            "by_kind": dict(await self._aggregate(where, "kind")),
-            "by_outcome": dict(await self._aggregate(where, "outcome")),
+            "by_kind": dict(await self._aggregate(where, BY_KIND)),
+            "by_outcome": dict(await self._aggregate(where, BY_OUTCOME)),
             "by_criterion": [
                 {"criterion": name, **block}
-                for name, block in await self._aggregate(where, "criterion")
+                for name, block in await self._aggregate(where, BY_CRITERION)
             ],
             "by_model": await self._by_model(where),
         }
@@ -248,27 +220,25 @@ class UsageStore:
         """
         where = _Where()
         if since is not None:
-            where.add("started_at >= {}", _ts(since))
+            where.add(STARTED_FROM, utc_datetime(since))
         if until is not None:
-            where.add("started_at < {}", _ts(until))
+            where.add(STARTED_BEFORE, utc_datetime(until))
         if job_type is not None:
-            where.add("job_type = {}", job_type)
+            where.add(JOB_TYPE_IS, job_type)
         if model is not None:
-            where.add("model_id = {}", model)
+            where.add(MODEL_ID_IS, model)
         ((_, totals),) = await self._aggregate(where)
         totals["models"] = await self._models(where)
         async with self.db.acquire() as conn:
-            jobs = await conn.fetchval(
-                f"SELECT COUNT(DISTINCT job_id) FROM llm_calls WHERE {where.sql}", *where.args,
-            )
+            jobs = await conn.fetchval(count_jobs_sql(where.sql), *where.args)
         totals["jobs"] = int(jobs or 0)
         return {
             "totals": totals,
-            "by_kind": dict(await self._aggregate(where, "kind")),
+            "by_kind": dict(await self._aggregate(where, BY_KIND)),
             "by_model": await self._by_model(where),
             "by_day": [
                 {"day": day, **block}
-                for day, block in await self._aggregate(where, _DAY)
+                for day, block in await self._aggregate(where, BY_DAY)
             ],
         }
 

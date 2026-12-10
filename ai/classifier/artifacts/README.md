@@ -11,7 +11,7 @@ A job's artifact directory (was regions/): the store, the file-name grammar, the
 | `_rendering.py` (internal to the package) | render_layer (the one layer renderer) and visible_regions (what an unfiltered layer shows). |
 | `inlining.py` | inline_regions — the capped inline copy of a criterion's regions in the result. |
 | `metrics.py` | classifier_artifact_bytes / classifier_artifact_dirs. |
-| `naming.py` | The artifact file-name grammar both ways: layer_name, base_image_name, artifact_url, REFERENCES_NAME, the parser regexes and suffix maps (the writers' and the routes' copies, side by side). |
+| `naming.py` | The artifact file-name grammar both ways: layer_name, base_image_name, artifact_url, REFERENCES_NAME, and the parsers — LAYER_FILE_RE and FORMAT_FOR_SUFFIX (the labeler's and the routes'), _BASE_FILE_RE and _TEXT_FILE_RE (the labeler's), TEXT_TXT_RE (the routes'). |
 | `serving.py` | The read side of GET /jobs/{id}/artifacts: the 410 rule, regions.json / geometry / slug lookups, filters, render-and-cache, the scoped manifest and zip (moved out of api/; it still raises fastapi's HTTPException). |
 | `settings.py` | ARTIFACT_DIR, ARTIFACT_SWEEP_INTERVAL_S, ARTIFACT_MAX_BYTES, JOB_TTL_HOURS, INLINE_REGIONS_MAX, REGION_LAYER_FORMATS, PREVIEW_JPEG_QUALITY, LAYER_FILE_SUFFIXES. |
 | `store.py` | `store`, the process-wide job ArtifactStore (the test seam: tests replace artifacts.store.store). |

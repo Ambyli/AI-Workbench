@@ -11,7 +11,7 @@ expired job rows themselves.
                                  row rather than leaving files nothing points
                                  at (and the cleanup after a running job is
                                  deleted takes what it wrote since).
-    _refresh_gauges()          — point ``classifier_artifact_bytes`` /
+    refresh_artifact_gauges()  — point ``classifier_artifact_bytes`` /
                                  ``_dirs`` at what is actually on disk. Called
                                  on every sweep, write, cache and delete.
     ArtifactSweeper            — the background task: one pass at startup (a
@@ -52,10 +52,10 @@ def delete_artifacts_for_job(job_id: str) -> None:
     """
     if artifacts_store.store.delete(job_id):
         logger.info("delete_artifacts_for_job: removed artifacts for job %s", job_id)
-        _refresh_gauges()
+        refresh_artifact_gauges()
 
 
-def _refresh_gauges() -> None:
+def refresh_artifact_gauges() -> None:
     """Point ``classifier_artifact_bytes`` / ``_dirs`` at what is on disk."""
     stats = artifacts_store.store.stats()
     artifact_bytes.set(stats["bytes"])
@@ -114,7 +114,7 @@ class ArtifactSweeper:
                 "the %sh TTL", out["dirs_removed"], out["jobs_removed"],
                 artifacts_settings.JOB_TTL_HOURS,
             )
-        _refresh_gauges()
+        refresh_artifact_gauges()
         return out
 
     async def _loop(self) -> None:

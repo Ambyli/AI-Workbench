@@ -1,17 +1,17 @@
 # `models`
 
-The model registry, models.yaml: its schema (each block beside its keys: models.confidence for confidence:, models._fast for fast:, the entry and the file), the load checks, Registry / get_registry / use_registry (models.registry), ModelSpec (an entry ready to call, its reasoning line included), check_model_id. Which model a unit runs on is analysis.llm_eval.model_for; the system prompt that carries a reasoning line is llm.prompts._system_prompt.
+The model registry, models.yaml: its schema (each block beside its keys: models.confidence for confidence:, models._fast for fast:, the entry and the file), the load checks, Registry / get_registry / use_registry (models.registry), ModelSpec (an entry ready to call, its reasoning line included), check_model_id and model_id_field. Which model a unit runs on is models.registry.model_for; the system prompt that carries a reasoning line is llm.prompts._system_prompt.
 
 ## Modules
 
 | Module | What it holds |
 |---|---|
-| `_base.py` (internal to the package) | The strict base model of the YAML and the request-body keys the body builders own (refused in extra_body). |
+| `_base.py` (internal to the package) | The strict base model of the YAML, the request-body keys the body builders own (refused in extra_body) and refuse_reserved (every block's reserved-key refusal). |
 | `_fast.py` (internal to the package) | The fast: block — FastConfig, PrefillConfig, the calibration leaves (FastCalibration, PlattCalibration, LabelCalibration, FastCalibrations) and the escalation thresholds (EscalateBelow, FastThresholds, LabelThresholds). |
 | `_schema.py` (internal to the package) | The rest of an entry and the file: ModelEntry, RegistryFile, ReasoningConfig, MaxTokens, the id / env-name grammars, TOKEN_KINDS. |
 | `confidence.py` | The confidence: block — ConfidenceConfig and its LogprobsConfig / SamplingConfig / CalibrationConfig leaves, SIGNALS_BY_METHOD, CONFIDENCE_METHODS. |
-| `registry.py` | Loading and holding the registry: parse_registry / load_registry (the load checks), Registry (resolve, fast_ids, escalation, …), get_registry / use_registry, startup_check, DEFAULT_PATH, the default entry (_model / _spec), check_model_id (known AND available) and _dotted_host (is a URL's host a dotted name: the plain-http key check). |
-| `runtime.py` | ModelSpec — one entry ready to call: its request bodies (body, fast_body, prefill_body), limits, capabilities and its reasoning line (reasoning_line, which llm.prompts._system_prompt appends); BODY_BUDGET_KIND. |
+| `registry.py` | Loading and holding the registry: parse_registry / load_registry (the load checks), Registry (resolve, fast_ids, escalation, …), get_registry / use_registry, startup_check, DEFAULT_PATH, the default entry (spec_or_default), which entry a unit runs on (model_for), a request's model-id field (model_id_field) and check_model_id (known AND available); the plain-http key check asks common.net.locality.dotted_host. |
+| `runtime.py` | ModelSpec — one entry ready to call: its request bodies (body, fast_body, prefill_body), limits, capabilities (require_fast: the no-fast-block refusal) and its reasoning line (reasoning_line, which llm.prompts._system_prompt appends); BODY_BUDGET_KIND. |
 | `settings.py` | Every models.yaml default and bound: the confidence: block's (CONFIDENCE_*), the fast: block's (FAST_DEFAULT_*, FAST_MIN_*, FAST_PREFILL_*, FAST_DEFAULT_RESOLVE_*, FAST_VERIFY_CALIBRATION), the escalation thresholds (ESCALATE_BELOW_MIN / _MAX, FAST_DEFAULT_ESCALATE_BELOW) and ESCALATION_MODEL_ENV. |
 
 ## Environment variables
@@ -25,7 +25,7 @@ The model registry, models.yaml: its schema (each block beside its keys: models.
 - Muse Glimmer reasoning rides as chat_template_kwargs; load refuses system_line on Muse (the line itself is appended by llm.prompts._system_prompt)
 - max_images_per_prompt never exceeds the server's image limit
 - DEFAULT_PATH = models.yaml in the service root (models/registry.py is one directory below it)
-- Which model a unit runs on: options.model -> the job's model -> the registry default (analysis.llm_eval.model_for)
+- Which model a unit runs on: options.model -> the job's model -> the registry default (models.registry.model_for — the evaluator and the submit-side checks)
 
 ## From llm/models.py
 

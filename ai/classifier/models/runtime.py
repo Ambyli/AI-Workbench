@@ -1,6 +1,6 @@
 """ModelSpec — one entry ready to call: its request bodies (body, fast_body, prefill_body), limits,
-capabilities and its reasoning line (reasoning_line, which llm.prompts._system_prompt appends);
-BODY_BUDGET_KIND.
+capabilities (require_fast: the no-fast-block refusal) and its reasoning line (reasoning_line, which
+llm.prompts._system_prompt appends); BODY_BUDGET_KIND.
 """
 
 from __future__ import annotations
@@ -111,8 +111,7 @@ class ModelSpec:
                 or for a ``kind`` other than ``box``.
         """
         if not reasoning:
-            if self.fast is None:
-                raise ValueError(f"model {self.id!r} has no fast block in models.yaml")
+            self.require_fast()
             if kind != "box":
                 raise ValueError(
                     f"a body with reasoning off is the box loop's fast ask (kind 'box'), not {kind!r}"
@@ -128,14 +127,12 @@ class ModelSpec:
         out.update(extra)
         if kind == "score":
             out.update(self.confidence.score_body())
-        kwargs = dict(self.extra_body.get("chat_template_kwargs") or {})
         if reasoning:
+            kwargs = dict(self.extra_body.get("chat_template_kwargs") or {})
             if self.reasoning.get("style") == "chat_template_kwargs":
                 kwargs[self.reasoning["key"]] = self.reasoning["value"]
         else:
-            if self.reasoning.get("style") == "chat_template_kwargs":
-                kwargs.pop(self.reasoning["key"], None)
-            kwargs.update(self.fast.chat_template_kwargs)
+            kwargs = self._fast_template_kwargs()
         if kwargs:
             out["chat_template_kwargs"] = kwargs
         return out
@@ -169,8 +166,7 @@ class ModelSpec:
             ValueError: The entry has no ``fast:`` block, or ``max_tokens``
                 is under 1.
         """
-        if self.fast is None:
-            raise ValueError(f"model {self.id!r} has no fast block in models.yaml")
+        self.require_fast()
         if isinstance(max_tokens, bool) or int(max_tokens) < 1:
             raise ValueError(f"a readout writes at least one token, got max_tokens {max_tokens!r}")
         out: dict[str, Any] = {
@@ -184,13 +180,20 @@ class ModelSpec:
         out["logprobs"] = True
         out["top_logprobs"] = int(self.fast.top_logprobs)
         out.update(self.fast.extra_body)
+        kwargs = self._fast_template_kwargs()
+        if kwargs:
+            out["chat_template_kwargs"] = kwargs
+        return out
+
+    def _fast_template_kwargs(self) -> dict[str, Any]:
+        """``chat_template_kwargs`` with reasoning OFF — :meth:`fast_body`'s, and :meth:`body`'s
+        for ``reasoning=False``: the entry's own WITHOUT its reasoning key, then
+        ``fast.chat_template_kwargs`` merged last."""
         kwargs = dict(self.extra_body.get("chat_template_kwargs") or {})
         if self.reasoning.get("style") == "chat_template_kwargs":
             kwargs.pop(self.reasoning["key"], None)
         kwargs.update(self.fast.chat_template_kwargs)
-        if kwargs:
-            out["chat_template_kwargs"] = kwargs
-        return out
+        return kwargs
 
     def prefill_body(self, messages: list[dict], text: str, *, max_tokens: int) -> dict[str, Any]:
         """A hits readout's CONTINUATION body (``llm.client.call_hits_readout``): the same
@@ -233,6 +236,13 @@ class ModelSpec:
     def supports_fast(self) -> bool:
         """Whether ``options.mode: "fast"`` may run here (a ``fast:`` block)."""
         return self.fast is not None
+
+    def require_fast(self, error: type[Exception] = ValueError) -> None:
+        """Raise ``error`` ("model '<id>' has no fast block in models.yaml") when the entry has no
+        ``fast:`` block — the check every fast body builder and readout makes first (a readout's
+        failure is an ``LLMCallError``, a builder's a ``ValueError``)."""
+        if self.fast is None:
+            raise error(f"model {self.id!r} has no fast block in models.yaml")
 
     def public(self) -> dict[str, Any]:
         """The GET /models entry. Never a key value — only whether there is one.

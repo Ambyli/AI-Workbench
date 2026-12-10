@@ -1,5 +1,5 @@
 # The classifier's model registry — every model a job or a criterion may
-# select by id, validated at startup by llm/models.py and served (without
+# select by id, validated at startup by models/registry.py and served (without
 # secrets) as GET /models.
 #
 #   POST /assess {"model": "<id>"}            the job's model

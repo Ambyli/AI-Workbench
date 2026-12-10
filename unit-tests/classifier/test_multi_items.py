@@ -19,7 +19,7 @@ one ITEM; the unit of work is (criterion, item). What is pinned here:
     bound, and the artifact item map with per-item text-layer files.
 
 No network and no live model: the model is scripted at the transport
-(``llm.client._send``) or an evaluator is replaced outright.
+(``inference.transport._send``) or an evaluator is replaced outright.
 
 Run with::
 
@@ -41,13 +41,14 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import analysis
 from analysis import aggregate, scheduler
+from analysis import pipeline as analysis_pipeline
 from analysis.aggregate import Member, aggregate_criterion, aggregate_level
 from api.schemas import CriterionInput
 from common.vision import Region
-from llm import client as llm_client
-from llm.models import get_registry
+from documents import loading
+from inference import transport
+from models.registry import get_registry
 from results.evaluation import Outcome, skipped
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -138,16 +139,16 @@ class Model:
 @pytest.fixture
 def model(monkeypatch):
     fake = Model()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     return fake
 
 
 def _txt_docs(*texts):
-    return [analysis.load_document_bytes(t.encode(), f"d{i}.txt", None) for i, t in enumerate(texts)]
+    return [loading.load_document_bytes(t.encode(), f"d{i}.txt", None) for i, t in enumerate(texts)]
 
 
 def _analyze(docs, criteria, **kw):
-    return asyncio.run(analysis.analyze_document(docs, criteria, **kw))
+    return asyncio.run(analysis_pipeline.analyze_document(docs, criteria, **kw))
 
 
 # ---------------------------------------------------------------------------
@@ -193,7 +194,7 @@ def test_a_two_page_pdf_and_two_photos_are_four_items(client, model):
 
 
 def test_exactly_the_cap_is_accepted(client, model):
-    from config import MAX_ITEMS
+    from documents.settings import MAX_ITEMS
 
     assert MAX_ITEMS == 20  # the default this test is about
     docs = [{"type": "text", "data": f"page {i} mentions Net 30"} for i in range(20)]
@@ -597,7 +598,7 @@ def test_document_scope_has_no_pages_level():
 
 def test_depends_on_is_gated_per_item(monkeypatch):
     fake = Model(score_for={"alpha": 9, "beta": 2})
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     result = _analyze(_txt_docs("page alpha", "page beta"), [
         CriterionInput(name="gate", type="llm"),
         CriterionInput(name="after", type="llm", depends_on="gate"),
@@ -613,7 +614,7 @@ def test_depends_on_is_gated_per_item(monkeypatch):
 
 
 def test_a_criterion_skipped_on_every_item_is_skipped(monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Model(default=2))
+    monkeypatch.setattr(transport, "_send", Model(default=2))
     result = _analyze(_txt_docs("a", "b"), [
         CriterionInput(name="gate", type="llm"),
         CriterionInput(name="after", type="llm", depends_on="gate"),
@@ -624,7 +625,7 @@ def test_a_criterion_skipped_on_every_item_is_skipped(monkeypatch):
 
 
 def test_per_item_scores_and_the_overall_from_the_aggregates(monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Model(score_for={"alpha": 9, "beta": 2}))
+    monkeypatch.setattr(transport, "_send", Model(score_for={"alpha": 9, "beta": 2}))
     worst = _analyze(_txt_docs("alpha", "beta"), [CriterionInput(name="q", type="llm")])
     assert [(i["overall_score"], i["overall_verdict"]) for i in worst["items"]] == [
         (9, "PASS"), (2, "FAIL")
@@ -639,7 +640,7 @@ def test_per_item_scores_and_the_overall_from_the_aggregates(monkeypatch):
 
 
 def test_one_failed_unit_fails_alone_and_the_job_is_incomplete(monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Model(fail_on=("beta",)))
+    monkeypatch.setattr(transport, "_send", Model(fail_on=("beta",)))
     result = _analyze(_txt_docs("alpha", "beta"), [CriterionInput(name="q", type="llm")])
     entry = _entries(result)["q"]
     assert [u["status"] for u in entry["items"]] == ["ok", "error"]
@@ -653,7 +654,7 @@ def test_one_failed_unit_fails_alone_and_the_job_is_incomplete(monkeypatch):
 
 def test_the_unit_cap_bounds_a_job(monkeypatch):
     fake = Model(delay=0.05)
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     monkeypatch.setattr(get_registry().default.limit, "limit", 16)
     criteria = [CriterionInput(name=f"c{i}", type="llm") for i in range(2)]
     monkeypatch.setattr(scheduler, "MAX_UNITS_PER_JOB", 2)
@@ -661,7 +662,7 @@ def test_the_unit_cap_bounds_a_job(monkeypatch):
     assert len(fake.prompts) == 6 and fake.peak == 2  # 2 criteria × 3 items, 2 at once
 
     fake = Model(delay=0.05)
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     monkeypatch.setattr(scheduler, "MAX_UNITS_PER_JOB", 6)
     _analyze(_txt_docs("a", "b", "c"), criteria)
     assert fake.peak == 6  # units of ONE criterion run in parallel too
@@ -722,8 +723,8 @@ def test_a_phrase_broken_over_a_page_break_matches_with_document_scope(client):
 
 def test_document_scope_on_ocr_text_maps_hits_to_line_polygons(monkeypatch):
     """Two photographed pages; the phrase is split over their OCR lines."""
-    from analysis import ocr
     from common.documents import OCRResult
+    from documents import ocr as documents_ocr
 
     class TwoPageOCR:
         def __init__(self):
@@ -738,7 +739,7 @@ def test_document_scope_on_ocr_text_maps_hits_to_line_polygons(monkeypatch):
 
     from common.documents import Document, Page
 
-    monkeypatch.setattr(ocr, "_ocr_engine", TwoPageOCR())
+    monkeypatch.setattr(documents_ocr, "_ocr_engine", TwoPageOCR())
     criterion = CriterionInput(name="s", type="text",
                                options={"pattern": SPLIT_PHRASE, "scope": "document"})
 
@@ -757,7 +758,7 @@ def test_document_scope_on_ocr_text_maps_hits_to_line_polygons(monkeypatch):
 
     # Two photos are two DOCUMENTS; a document-scope search is per document,
     # so the same halves must NOT match across them.
-    docs = [analysis.load_document_bytes(_png(v), f"{v}.png", None) for v in (40, 90)]
+    docs = [loading.load_document_bytes(_png(v), f"{v}.png", None) for v in (40, 90)]
     result = _analyze(docs, [criterion])
     assert _entries(result)["s"]["verdict"] == "FAIL"
     assert [u["verdict"] for u in _entries(result)["s"]["items"]] == ["FAIL", "FAIL"]
@@ -790,7 +791,8 @@ def test_mixed_scope_dependencies(client):
 
 
 def test_document_kinds_reports_items_and_units(client):
-    from config import MAX_ITEMS, MAX_UNITS_PER_JOB
+    from config import MAX_UNITS_PER_JOB
+    from documents.settings import MAX_ITEMS
 
     body = client.get("/document-kinds").json()
     limits = body["limits"]
@@ -889,7 +891,8 @@ def test_every_artifact_file_is_labelled(client):
 
 
 def test_file_labeler_never_says_other_for_a_name_the_service_writes():
-    from regions.artifacts import FileLabeler, base_image_name, layer_name
+    from artifacts._labelling import FileLabeler
+    from artifacts.naming import base_image_name, layer_name
 
     doc = {
         "criteria": {"a": {"slug": "a-1234", "regions": [{"page": 2}],

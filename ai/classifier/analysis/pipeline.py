@@ -7,7 +7,7 @@ so nothing below this line branches on the uploaded file type or on how many
 files there were. This module is the ORCHESTRATION; the work lives in its
 siblings:
 
-  1. Check each page image is not a thumbnail          analysis.loading
+  1. Check each page image is not a thumbnail          documents.loading
   2. Build one context per item (working image,        analysis.context
      geometry; text layers memoised per item and OCR
      setting, stored as text.p{n}.<key>.json) and one
@@ -20,7 +20,7 @@ siblings:
      documents → per request
   5. Weigh: once per item, and once over the           analysis.weighting
      aggregates (the overall score and verdict)
-  6. Store references.json (when the request listed    regions.artifacts
+  6. Store references.json (when the request listed    artifacts.writing
      references), regions.json, the base images, the
      manifest
   7. Assemble the ``schema_version: 3`` result (with ``request.criteria``,
@@ -55,29 +55,20 @@ from analysis.aggregate import Aggregated, aggregate_criterion
 from analysis.context import (
     DocumentContext,
     DocumentGroup,
-    document_text_file,
-    item_text_file,
 )
-from analysis.loading import _validate_image_dimensions
 from analysis.outcome import empty_localization
 from analysis.references import JobReferences
 from analysis.scheduler import CriterionUnits, run_units
 from analysis.weighting import compute_weighted_score
 from api.schemas import CriterionInput
-from config import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from artifacts import inlining
+from artifacts import textlayer as artifacts_textlayer
+from artifacts.writing import ItemInfo, prepare_job_dir, write_job_artifacts, write_references_json
 # A module, not names: detector_client.status() reads DETECTOR_URL at call time.
 from detector import client as detector_client
-from llm.models import get_registry
-from regions.artifacts import (
-    ItemInfo,
-    prepare_job_dir,
-    text_layer_payload,
-    text_link,
-    write_job_artifacts,
-    write_references_json,
-    write_text_layer,
-)
-from regions.collect import inline_regions
+from documents import loading
+from documents.settings import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from models import registry as models_registry
 from results.evaluation import Outcome
 from service.log import logger
 
@@ -113,7 +104,7 @@ async def analyze_document(
         The ``schema_version: 3`` result — see API.md § Result shape.
     """
     documents = [docs] if isinstance(docs, Document) else list(docs)
-    job_spec = get_registry().resolve(default_model)
+    job_spec = models_registry.get_registry().resolve(default_model)
     logger.info(
         "analyze_document: %d document(s) %s criteria=%s job=%s model=%s",
         len(documents),
@@ -127,7 +118,7 @@ async def analyze_document(
     for doc in documents:
         for page in doc.pages:
             if page.image_bgr is not None:
-                _validate_image_dimensions(page.width, page.height)
+                loading._validate_image_dimensions(page.width, page.height)
 
     if job_id:
         await asyncio.to_thread(prepare_job_dir, job_id)
@@ -137,14 +128,18 @@ async def analyze_document(
     def item_sink(n: int):
         async def store(key: str, settings: dict, layer: TextLayer, engine: Optional[str]) -> None:
             await asyncio.to_thread(
-                write_text_layer, job_id, item_text_file(n, key),
-                text_layer_payload(key, settings, layer, engine, item=n),
+                artifacts_textlayer.write_text_layer, job_id,
+                artifacts_textlayer.item_text_file(n, key),
+                artifacts_textlayer.text_layer_payload(key, settings, layer, engine, item=n),
             )
         return store
 
     def joined_sink(i: int):
         async def store(key: str, payload: dict) -> None:
-            await asyncio.to_thread(write_text_layer, job_id, document_text_file(i, key), payload)
+            await asyncio.to_thread(
+                artifacts_textlayer.write_text_layer, job_id,
+                artifacts_textlayer.document_text_file(i, key), payload,
+            )
         return store
 
     detector_stats = detector_client.DetectorStats()
@@ -321,7 +316,7 @@ def _item_entry(
         # `artifacts.items`.
         regions=len(o.regions),
         text_layer=(
-            text_link(job_id, o.text_layer) if (job_id and o.text_layer)
+            artifacts_textlayer.text_link(job_id, o.text_layer) if (job_id and o.text_layer)
             else (dict(o.text_layer) if o.text_layer else None)
         ),
     )
@@ -341,7 +336,7 @@ def _entry(
 ) -> dict[str, Any]:
     """One criterion's result — the same keys for every type and status."""
     o = agg.final
-    regions, truncated = inline_regions(o.regions)
+    regions, truncated = inlining.inline_regions(o.regions)
     localization = None
     if _is_llm(c, o):
         localization = o.localization or empty_localization()
@@ -405,7 +400,7 @@ def _document_entry(group: DocumentGroup, text_char_budget: int) -> dict[str, An
         if future.done() and not future.cancelled() and future.exception() is None:
             j = future.result()
             joined.append({"key": key, "source": j.source(), "chars": len(j.text),
-                           "file": document_text_file(group.index, key)})
+                           "file": artifacts_textlayer.document_text_file(group.index, key)})
     return {
         "index": group.index,
         "filename": doc.filename,

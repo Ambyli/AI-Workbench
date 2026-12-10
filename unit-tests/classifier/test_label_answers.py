@@ -6,7 +6,7 @@ answers module serves for every type (``GET /answer-types``). The hits answer's 
 The pure layer first (``llm/answers.py``: no model, no request), then the
 ``llm`` layer that carries it (the call kinds and bodies, ``call_readout``'s
 number codes, the reasoned validator, the prompts), then the request
-(``api/``), end to end through ``analysis.analyze_document`` with a scripted
+(``api/``), end to end through ``analysis.pipeline.analyze_document`` with a scripted
 model, aggregation through ``analysis.aggregate.aggregate_level``, and
 discovery (``GET /answer-types``, ``GET /criterion-types``, the published
 schema).
@@ -76,13 +76,19 @@ import typing
 from types import SimpleNamespace
 
 import pytest
+from common import logprobs as common_logprobs
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 import config
 from common.logprobs import code_distribution, option_distribution
+from inference import calling, exceptions, transport
+from inference import measurement as inference_measurement
+from inference import metrics as inference_metrics
+from inference import naming as inference_naming
+from inference import reading as inference_reading
+from inference import settings as inference_settings
+from inference import wording as inference_wording
 from llm import answers as llm_answers
-from llm import client as llm_client
-from llm import models as llm_models
 from llm.answers import (
     AnswerSchemeError,
     check_answer,
@@ -97,9 +103,11 @@ from llm.answers import (
     stated_label_detail,
     wants_boxes,
 )
-from llm.models import load_registry, parse_registry
 from llm.prompts import ANSWER_SCAFFOLD, build_llm_prompt
 from llm.validate import label_validator
+from models import _schema, runtime
+from models import settings as models_settings
+from models.registry import load_registry, parse_registry, use_registry
 from scoring import settings as scoring_settings
 from units import answering
 from units import combining as units_combining
@@ -147,7 +155,7 @@ def _resolved(answer) -> dict:
     return resolve(_ok(answer), criterion_type="llm")
 
 
-def _fast(label_cap: int, alphabet: str = config.FAST_DEFAULT_ALPHABET):
+def _fast(label_cap: int, alphabet: str = models_settings.FAST_DEFAULT_ALPHABET):
     return SimpleNamespace(alphabet=alphabet, label_cap=label_cap)
 
 
@@ -424,7 +432,9 @@ def test_labels_and_pass_of_a_resolved_answer():
 @pytest.mark.parametrize("cap", [52, 19])
 def test_letters_up_to_the_label_cap_then_codes(cap):
     at_cap = readout_scheme(_resolved(_choice(cap)), _fast(cap))
-    assert at_cap.kind == "letters" and at_cap.symbols == tuple(config.FAST_DEFAULT_ALPHABET[:cap])
+    assert (
+        at_cap.kind == "letters"
+        and at_cap.symbols == tuple(models_settings.FAST_DEFAULT_ALPHABET[:cap]))
     assert at_cap.max_tokens == 1
     over = readout_scheme(_resolved(_choice(cap + 1)), _fast(cap))
     assert over.kind == "codes" and (over.code_lo, over.code_hi, over.width) == (10, 10 + cap, 2)
@@ -896,17 +906,17 @@ LLM_REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(LLM_REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
 def checked_in():
     reg = load_registry()
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 class _Script:
@@ -942,8 +952,8 @@ def test_an_answer_body_spends_the_score_budget_and_asks_for_no_confidence(regis
     for key in ("logprobs", "top_logprobs", "n"):
         assert key not in answer
     assert ("logprobs" in score) if model_id == "lp" else (score["n"] == 3)
-    assert llm_models.BODY_BUDGET_KIND == {"answer": "score"}
-    assert "answer" not in llm_models.TOKEN_KINDS        # no budget of its own in models.yaml
+    assert runtime.BODY_BUDGET_KIND == {"answer": "score"}
+    assert "answer" not in _schema.TOKEN_KINDS        # no budget of its own in models.yaml
 
 
 @pytest.mark.parametrize("model_id", ["lp", "np"])
@@ -952,27 +962,27 @@ def test_an_answer_call_holds_one_slot_and_is_never_measured(registry, monkeypat
     spec.limit.reset_peak()
     answer = _resolved(UTILITY)
     script = _Script(lambda p: _json_reply({"answer": "Permit", "confidence": 70, "reason": "a stamp"}))
-    monkeypatch.setattr(llm_client, "_send", script)
-    result = asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    result = asyncio.run(calling.call_model(
         spec.body([{"role": "user", "content": "q"}], "answer"), label="answer/q",
         validator=label_validator("q", answer, True), model=spec))
     assert len(script.calls) == 1 and spec.limit.peak == 1
     assert result == {"score": scoring_settings.SCORE_LO, "verdict": "FAIL", "confidence": 70,
                       "reason": "a stamp", "stated_defaulted": False, "label": "permit", "index": 1}
-    assert llm_client.call_kind("answer/q") == "answer"
-    assert {"answer", "escalate_answer"} <= set(llm_client.CALL_KINDS)
-    assert not {"answer", "escalate_answer"} & llm_client._SCORING_KINDS
+    assert inference_naming.call_kind("answer/q") == "answer"
+    assert {"answer", "escalate_answer"} <= set(inference_naming.CALL_KINDS)
+    assert not {"answer", "escalate_answer"} & inference_measurement._SCORING_KINDS
 
 
 def test_an_unknown_label_is_retried_then_unparsed(registry, monkeypatch):
     spec = registry.get("st")
     script = _Script(lambda p: _json_reply({"answer": "invoice", "confidence": 90, "reason": "r"}))
-    monkeypatch.setattr(llm_client, "_send", script)
-    with pytest.raises(llm_client.AnswerUnparsed):
-        asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    with pytest.raises(exceptions.AnswerUnparsed):
+        asyncio.run(calling.call_model(
             spec.body([{"role": "user", "content": "q"}], "answer"), label="escalate_answer/q",
             validator=label_validator("q", _resolved(UTILITY), True), model=spec))
-    assert len(script.calls) == config.MAX_LLM_RETRIES
+    assert len(script.calls) == inference_settings.MAX_LLM_RETRIES
 
 
 # ── the reasoned validator ────────────────────────────────────────────────
@@ -1041,10 +1051,11 @@ def test_a_codes_readout_is_read_digit_by_digit(registry, monkeypatch):
     assert (scheme.kind, scheme.code_lo, scheme.code_hi, scheme.max_tokens) == ("codes", 10, 69, 3)
     script = _Script(lambda p: _codes_reply([("3", 0.995), ("2", 0.003), ("4", 0.002)],
                                             [("7", 0.99), ("6", 0.01)]))
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     prompt = spec.fast_body([{"role": "user", "content": "x"}], max_tokens=scheme.max_tokens)
-    readout = asyncio.run(llm_client.call_readout(prompt, labels=scheme.symbols, label="fast/q", model=spec,
-                                                  codes=(scheme.code_lo, scheme.code_hi)))
+    readout = asyncio.run(inference_reading.call_readout(prompt, labels=scheme.symbols,
+                                                         label="fast/q", model=spec,
+                                                         codes=(scheme.code_lo, scheme.code_hi)))
     assert len(script.calls) == 1 and script.calls[0]["max_tokens"] == 3
     assert readout.sampled == "37" and readout.best() == "37" and readout.tokens == 2
     rated = rate_label(readout, scheme, answer, judged=True)
@@ -1056,33 +1067,39 @@ def test_a_torn_codes_readout_is_the_codes_cap(registry, monkeypatch):
     answer = _resolved(_choice(60))
     scheme = readout_scheme(answer, spec.fast)
     script = _Script(lambda p: _codes_reply([("2", 0.6), ("5", 0.35), ("3", 0.05)], [("3", 1.0)]))
-    monkeypatch.setattr(llm_client, "_send", script)
-    before = llm_client.readout_incomplete.labels(model="lp", kind="fast", reason="cap")._value.get()
-    with pytest.raises(llm_client.ReadoutCapped) as info:
-        asyncio.run(llm_client.call_readout({"messages": []}, labels=scheme.symbols, label="fast/q", model=spec,
-                                            codes=(scheme.code_lo, scheme.code_hi)))
+    monkeypatch.setattr(transport, "_send", script)
+    before = inference_metrics.readout_incomplete.labels(
+        model="lp", kind="fast", reason="cap")._value.get()
+    with pytest.raises(exceptions.ReadoutCapped) as info:
+        asyncio.run(inference_reading.call_readout({"messages": []}, labels=scheme.symbols,
+                                                   label="fast/q", model=spec,
+                                                   codes=(scheme.code_lo, scheme.code_hi)))
     summary = info.value.summary
     assert summary.startswith("probability cap reached: the number answer (60 labels, over this model's "
                               "one-token label_cap 19) was not settled — 0.4 went to number groups the model "
                               "did not write and up to 0.0 to numbers not listed (fast.max_unseen_mass 0.02)")
-    assert summary.endswith("; " + config.CODES_CAP_KNOBS) and len(script.calls) == 1
-    assert llm_client.readout_incomplete.labels(model="lp", kind="fast", reason="cap")._value.get() == before + 1
+    assert summary.endswith("; " + inference_wording.CODES_CAP_KNOBS) and len(script.calls) == 1
+    assert (
+        inference_metrics.readout_incomplete.labels(
+            model="lp", kind="fast", reason="cap")._value.get()
+        == before + 1)
 
 
 def test_a_codes_readout_needs_the_codes_as_labels(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _Script(lambda p: pytest.fail("posted")))
+    monkeypatch.setattr(transport, "_send", _Script(lambda p: pytest.fail("posted")))
     with pytest.raises(ValueError, match="codes 10-12 as strings"):
-        asyncio.run(llm_client.call_readout({}, labels=("A", "B", "C"), label="fast/q",
-                                            model=registry.get("lp"), codes=(10, 12)))
+        asyncio.run(inference_reading.call_readout({}, labels=("A", "B", "C"), label="fast/q",
+                                                   model=registry.get("lp"), codes=(10, 12)))
 
 
 def test_a_letters_readout_still_reads_one_token(registry, monkeypatch):
     spec = registry.get("lp")
     answer = _resolved(UTILITY)
     scheme = readout_scheme(answer, spec.fast)
-    monkeypatch.setattr(llm_client, "_send", _Script(lambda p: _codes_reply([("B", 0.97), ("A", 0.03)])))
-    readout = asyncio.run(llm_client.call_readout({}, labels=scheme.symbols, label="fast/q", model=spec))
-    assert readout.best() == "B" and isinstance(readout, llm_client.OptionReadout)
+    monkeypatch.setattr(transport, "_send", _Script(lambda p: _codes_reply([("B", 0.97), ("A", 0.03)])))
+    readout = asyncio.run(
+        inference_reading.call_readout({}, labels=scheme.symbols, label="fast/q", model=spec))
+    assert readout.best() == "B" and isinstance(readout, common_logprobs.OptionReadout)
 
 
 # ── the prompts ────────────────────────────────────────────────────────────
@@ -1503,7 +1520,8 @@ def test_depends_on_a_score_false_gate_and_never_a_verdictless_one(checked_in):
 
 
 def test_a_text_only_request_takes_an_unjudged_typed_answer(checked_in):
-    from api.assess import _check_documents, _Upload
+    from api.assess import _check_documents
+    from documents.receipt import _Upload
 
     text = [_Upload(raw=b"Total due $5", filename="t.txt", declared=None)]
     req = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
@@ -1532,7 +1550,8 @@ ROUND_TRIP = [
 
 
 def test_typed_criteria_round_trip_through_the_payload(checked_in):
-    from jobs.payloads import SubmittedDocument, build_assess_payload
+    from documents.receipt import SubmittedDocument
+    from jobs.payloads import build_assess_payload
 
     req = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": ROUND_TRIP})
     payload = build_assess_payload(req, [SubmittedDocument(b"x", "t.txt", None, "txt", 1)])
@@ -1669,10 +1688,11 @@ import re  # noqa: E402
 
 import httpx  # noqa: E402
 
-import analysis  # noqa: E402
-from llm import usage as llm_usage  # noqa: E402
 from test_fast_mode import _png, readout_response  # noqa: E402
+from analysis import pipeline as analysis_pipeline  # noqa: E402
+from documents import loading  # noqa: E402
 from results.specification import with_metric  # noqa: E402
+from usage import ledger  # noqa: E402
 
 E2E = {
     "default": "quick",
@@ -1691,8 +1711,8 @@ _LISTED = re.compile(r'^  - (".*?")(?: — .*)?$', re.M)
 def e2e(monkeypatch):
     from llm import boxes as llm_boxes
 
-    reg = parse_registry(E2E, env={config.ESCALATION_MODEL_ENV: "reasoner"})
-    previous = llm_models.use_registry(reg)
+    reg = parse_registry(E2E, env={models_settings.ESCALATION_MODEL_ENV: "reasoner"})
+    previous = use_registry(reg)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     rows: list[dict] = []
@@ -1701,9 +1721,9 @@ def e2e(monkeypatch):
         async def record(self, row):
             rows.append(row)
 
-    monkeypatch.setattr(llm_usage, "usage_store", Store())
+    monkeypatch.setattr(ledger, "usage_store", Store())
     yield rows
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 def _user_of(prompt: dict) -> str:
@@ -1735,7 +1755,7 @@ class Typed:
         return [(m, p) for m, p in self.calls if p.get("logprobs") is True and "response_format" not in p]
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         name = _name_of(prompt)
         if prompt.get("logprobs") is True and "response_format" not in prompt:
@@ -1761,8 +1781,9 @@ class Typed:
 
 
 def _run(criteria, raw=None, **kw) -> dict:
-    doc = analysis.load_document_bytes(raw or _png(), "p.png", None, keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [CriterionInput.model_validate(c) for c in criteria], **kw))
+    doc = loading.load_document_bytes(raw or _png(), "p.png", None, keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(
+        doc, [CriterionInput.model_validate(c) for c in criteria], **kw))
     return result["assessment"]["per_criterion_scores"]
 
 
@@ -1771,7 +1792,7 @@ UTILITY_LABELS = ["utility bill", "permit", {"label": "other", "means": "anythin
 
 def test_a_fast_judged_yesno(e2e, monkeypatch):
     model = Typed(tops={"q": {"yes": 0.9, "no": 0.1}})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="fast", answer={"type": "label", "kind": "yesno"})])["q"]
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 90)
     assert entry["reason"] == config.FAST_LABEL_REASON.format(
@@ -1792,7 +1813,7 @@ def test_a_fast_judged_yesno(e2e, monkeypatch):
 
 
 def test_a_fast_unjudged_choice_reports_its_label(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"utility bill": 0.15, "permit": 0.8, "other": 0.05}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"utility bill": 0.15, "permit": 0.8, "other": 0.05}}))
     entry = _run([_c(score=False, model="quick", mode="fast", answer=_choice_answer(UTILITY_LABELS))])["q"]
     # No pass.labels: no verdict (score and verdict null); its confidence is the label's own
     # probability — nothing is withheld.
@@ -1816,13 +1837,13 @@ def test_a_score_false_label_keeps_its_verdict_and_leaves_the_overall(e2e, monke
                                                                       verdict, score, confidence):
     """score: false only leaves the overall: a yesno, and a choice with pass.labels, keep their
     score, verdict, confidence, value and bands — and the overall is the other criterion's."""
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = [CriterionInput.model_validate(c) for c in (
         _c(score=False, model="quick", mode="fast", answer=answer),
         {"name": "counted", "options": {"model": "quick", "mode": "fast", "answer": {"type": "label", "kind": "yesno"}}},
     )]
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": probs, "counted": {"yes": 0.2, "no": 0.8}}))
-    result = asyncio.run(analysis.analyze_document(doc, criteria))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": probs, "counted": {"yes": 0.2, "no": 0.8}}))
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, criteria))
     assessment = result["assessment"]
     entry = assessment["per_criterion_scores"]["q"]
     assert entry["scored"] is False
@@ -1838,7 +1859,7 @@ def test_a_score_false_label_keeps_its_verdict_and_leaves_the_overall(e2e, monke
 
 def test_fast_levels_with_a_middle_band(e2e, monkeypatch):
     levels = {"type": "label", "kind": "levels", "levels": ["poor", "ok", "good", "great"], "pass": {"labels": ["ok", "good"]}}
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={
+    monkeypatch.setattr(transport, "_send", Typed(tops={
         "band": {"poor": 0.1, "ok": 0.35, "good": 0.3, "great": 0.25},
         "top": {"poor": 0.05, "ok": 0.1, "good": 0.25, "great": 0.6}}))
     entries = _run([_c("band", model="quick", mode="fast", answer=levels),
@@ -1852,7 +1873,7 @@ def test_fast_levels_with_a_middle_band(e2e, monkeypatch):
 
 def test_a_reasoned_choice_is_one_answer_call(e2e, monkeypatch):
     model = Typed(answers={"q": ("Permit", 77, "a city stamp")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", answer=_choice_answer(UTILITY_LABELS, ["utility bill"]))])["q"]
     assert (entry["score"], entry["verdict"], entry["confidence"], entry["reason"]) == (1, "FAIL", 77, "a city stamp")
     answer = entry["detail"]["answer"]
@@ -1870,8 +1891,8 @@ def test_a_reasoned_choice_is_one_answer_call(e2e, monkeypatch):
 
 def test_a_codes_readout_over_the_label_cap(e2e, monkeypatch):
     labels = [f"utility {i}" for i in range(25)]                   # quick: label_cap 19 → codes 10-34
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": [[("2", 0.995), ("1", 0.003), ("3", 0.002)],
-                                                               [("7", 0.99), ("6", 0.01)]]}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": [[("2", 0.995), ("1", 0.003), ("3", 0.002)],
+                                                              [("7", 0.99), ("6", 0.01)]]}))
     entry = _run([_c(model="quick", mode="fast", answer=_choice_answer(labels, ["utility 17"]))])["q"]
     answer = entry["detail"]["answer"]
     assert (entry["verdict"], answer["label"], answer["readout"], answer["tokens"]) == (
@@ -1881,8 +1902,8 @@ def test_a_codes_readout_over_the_label_cap(e2e, monkeypatch):
 
 def test_a_torn_codes_readout_fails_the_unit(e2e, monkeypatch):
     labels = [f"utility {i}" for i in range(25)]
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": [[("2", 0.6), ("1", 0.38), ("3", 0.02)],
-                                                               [("7", 1.0)]]}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": [[("2", 0.6), ("1", 0.38), ("3", 0.02)],
+                                                              [("7", 1.0)]]}))
     entry = _run([_c(model="quick", mode="fast", answer=_choice_answer(labels, ["utility 17"]))])["q"]
     assert entry["status"] == "error"
     assert entry["error"].startswith("probability cap reached: the number answer (25 labels, over this "
@@ -1896,10 +1917,11 @@ def test_the_scheme_is_recomputed_at_run_time(e2e, monkeypatch):
     # Valid at submit on `wide` (label_cap 52: letters); the registry then
     # shrinks its top_logprobs to 20 (label_cap 19: codes 10-39, and "23" is one).
     changed = {**E2E, "models": {**E2E["models"], "wide": _model_entry("wide", fast=QUICK)}}
-    llm_models.use_registry(parse_registry(changed, env={config.ESCALATION_MODEL_ENV: "reasoner"}))
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"23": 1.0}}))
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
-    entry = asyncio.run(analysis.analyze_document(doc, [criterion]))["assessment"]["per_criterion_scores"]["q"]
+    use_registry(parse_registry(changed, env={models_settings.ESCALATION_MODEL_ENV: "reasoner"}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"23": 1.0}}))
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    entry = asyncio.run(analysis_pipeline.analyze_document(
+        doc, [criterion]))["assessment"]["per_criterion_scores"]["q"]
     assert entry["status"] == "error"
     why = config.ANSWER_READOUT_CODE_COLLIDES.format(name="q", n=30, model="wide", cap=19, lo=10, hi=39, label="23")
     assert entry["error"] == config.READOUT_SCHEME_CHANGED.format(model="wide", why=why) + config.FAST_UNIT_ERROR_FIX
@@ -1918,7 +1940,7 @@ def test_the_scheme_is_recomputed_at_run_time(e2e, monkeypatch):
 def test_the_typed_box_gate_reads_the_answer(e2e, monkeypatch, score, pass_, said, located, verdict):
     answer = {"type": "label", "kind": "yesno", **({"pass": {"labels": pass_}} if pass_ else {})}
     other = "no" if said == "yes" else "yes"
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {said: 0.9, other: 0.1}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {said: 0.9, other: 0.1}}))
     entry = _run([_c(score=score, model="quick", mode="fast", boxes=True, answer=answer)])["q"]
     assert entry["verdict"] == verdict
     assert (entry["localization"]["calls"] > 0) is located, entry["localization"]
@@ -1927,7 +1949,7 @@ def test_the_typed_box_gate_reads_the_answer(e2e, monkeypatch, score, pass_, sai
 
 def test_an_escalated_yesno_gates_on_the_escalations_answer(e2e, monkeypatch):
     model = Typed(tops={"q": {"no": 0.55, "yes": 0.45}}, answers={"q": ("yes", 90, "a logo")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="adaptive", boxes=True, answer={"type": "label", "kind": "yesno"})])["q"]
     assert entry["detail"]["escalation"]["escalated"] is True
     assert entry["detail"]["escalation"]["fast"]["label"] == "no"
@@ -1942,7 +1964,7 @@ def test_an_escalated_yesno_gates_on_the_escalations_answer(e2e, monkeypatch):
 
 def test_a_label_readout_that_is_sure_stands(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.9, "permit": 0.05, "other": 0.05}})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS, ["utility bill"]))])["q"]
     escalation = entry["detail"]["escalation"]
     assert (escalation["escalated"], escalation["signal"], escalation["threshold"]) == (False, 90, 80)
@@ -1953,7 +1975,7 @@ def test_a_label_readout_that_is_sure_stands(e2e, monkeypatch):
 def test_an_unsure_label_readout_escalates_to_a_label_call(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.6, "permit": 0.3, "other": 0.1}},
                   answers={"q": ("utility bill", 88, "a meter number")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS, ["utility bill"]))])["q"]
     detail = entry["detail"]
     assert (entry["verdict"], entry["confidence"], entry["reason"]) == ("PASS", 88, "a meter number")
@@ -1972,7 +1994,7 @@ def test_an_unsure_label_readout_escalates_to_a_label_call(e2e, monkeypatch):
 def test_an_unjudged_typed_escalation_keeps_its_signal(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.5, "permit": 0.4, "other": 0.1}},
                   answers={"q": ("permit", 70, "a stamp")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(score=False, model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS))])["q"]
     escalation = entry["detail"]["escalation"]
     # A choice without pass.labels has no verdict: score / verdict null; the signal, the
@@ -1987,7 +2009,7 @@ def test_an_unjudged_typed_escalation_keeps_its_signal(e2e, monkeypatch):
 
 
 def test_a_failed_typed_escalation_keeps_the_readout(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"yes": 0.6, "no": 0.4}}, fail={"reasoner"}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"yes": 0.6, "no": 0.4}}, fail={"reasoner"}))
     entry = _run([_c(model="quick", mode="adaptive", answer={"type": "label", "kind": "yesno"})])["q"]
     assert entry["status"] == "ok" and entry["verdict"] == "PASS"
     assert entry["detail"]["escalation"]["escalated"] is False and entry["detail"]["escalation"]["error"]
@@ -1995,8 +2017,8 @@ def test_a_failed_typed_escalation_keeps_the_readout(e2e, monkeypatch):
 
 
 def test_an_unreadable_label_readout_whose_escalation_failed_errors(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"maybe": 0.9, "yes": 0.06, "no": 0.04}},
-                                                   fail={"reasoner"}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"maybe": 0.9, "yes": 0.06, "no": 0.04}},
+                                                  fail={"reasoner"}))
     entry = _run([_c(model="quick", mode="adaptive", answer={"type": "label", "kind": "yesno"})])["q"]
     assert entry["status"] == "error" and entry["error"].startswith("readout incomplete")
     assert "the escalation to model 'reasoner' failed" in entry["error"]
@@ -2004,15 +2026,17 @@ def test_an_unreadable_label_readout_whose_escalation_failed_errors(e2e, monkeyp
 
 def test_the_threshold_is_the_answer_types(e2e, monkeypatch):
     sure = {"utility bill": 0.9, "permit": 0.05, "other": 0.05}
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"choice": sure, "yesno": {"yes": 0.9, "no": 0.1}},
-                                                   answers={"choice": ("utility bill", 99, "x")}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"choice": sure, "yesno": {"yes": 0.9, "no": 0.1}},
+                                                  answers={"choice": ("utility bill", 99, "x")}))
     entries = _run([_c("choice", model="picky", mode="adaptive",
                        answer=_choice_answer(UTILITY_LABELS, ["utility bill"])),
                     _c("yesno", model="picky", mode="adaptive", answer={"type": "label", "kind": "yesno"})])
     # picky: fast.escalate_below.choice 95, the other types the default 80.
     assert entries["choice"]["detail"]["escalation"]["threshold"] == 95
     assert entries["choice"]["detail"]["escalation"]["escalated"] is True
-    assert entries["yesno"]["detail"]["escalation"]["threshold"] == config.FAST_DEFAULT_ESCALATE_BELOW
+    assert (
+        entries["yesno"]["detail"]["escalation"]["threshold"]
+        == models_settings.FAST_DEFAULT_ESCALATE_BELOW)
     assert entries["yesno"]["detail"]["escalation"]["escalated"] is False
 
 
@@ -2034,7 +2058,7 @@ def test_a_typed_answer_is_guided_only_with_options_reference(e2e, monkeypatch):
         _c(score=False, reference={}, answer=_choice_answer(UTILITY_LABELS)))
     # A verdict-less choice's combine defaults to its type's own: mean.
     assert unjudged.resolved_options()["reference"]["combine"] == "mean"
-    monkeypatch.setattr(llm_client, "_send", Typed())
+    monkeypatch.setattr(transport, "_send", Typed())
     entry = _run([_c(answer=_choice_answer(UTILITY_LABELS, ["permit"]))],
                  references_plan={"mode": "explicit", "criteria": {}})["q"]
     assert "reference" not in entry["detail"]
@@ -2075,10 +2099,10 @@ def test_from_job_copies_a_typed_answer_whole(client, monkeypatch):
 
     from test_fast_mode import _wait
 
-    previous = llm_models.use_registry(load_registry(env={}))
+    previous = use_registry(load_registry(env={}))
     try:
         model = Typed(tops={"fastq": {"yes": 0.9, "no": 0.1}})
-        monkeypatch.setattr(llm_client, "_send", model)
+        monkeypatch.setattr(transport, "_send", model)
         doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"), "filename": "p.png"}
         r = client.post("/assess", json={"document": doc, "criteria": [
             {"name": "kind", "options": {"answer": _choice_answer(UTILITY_LABELS, ["utility bill"])}},
@@ -2115,7 +2139,7 @@ def test_from_job_copies_a_typed_answer_whole(client, monkeypatch):
         assert entries["plain"]["expected"]["answer"] == {"type": "rating", "score": 8}
         assert model.calls == []
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
 
 
 # ===========================================================================
@@ -2364,17 +2388,18 @@ def test_typed_results_validate_against_the_published_schema(e2e, monkeypatch):
 
     root = __import__("pathlib").Path(__file__).resolve().parents[2]
     schema_file = apidocs_schemas.load_schemas(root / "ai" / "classifier" / "classifier.schemas.json")
-    monkeypatch.setattr(llm_client, "_send", Typed(
+    monkeypatch.setattr(transport, "_send", Typed(
         tops={"fast": {"yes": 0.7, "no": 0.3},
               "adaptive": {"utility bill": 0.5, "permit": 0.499, "other": 0.001}},
         answers={"adaptive": ("other", 61, "none shown")}))
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = [CriterionInput.model_validate(c) for c in (
         _c("fast", model="quick", mode="fast", boxes=True, answer={"type": "label", "kind": "yesno"}),
         _c("adaptive", score=False, model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS)),
         _c("reasoned", answer={"type": "label", "kind": "levels", "levels": ["poor", "ok"], "pass": {"labels": ["ok"]}}),
     )]
-    result = asyncio.run(analysis.analyze_document(doc, criteria, job_id=__import__("uuid").uuid4().hex[:12]))
+    result = asyncio.run(analysis_pipeline.analyze_document(
+        doc, criteria, job_id=__import__("uuid").uuid4().hex[:12]))
     errors = apidocs_schemas.validate(
         apidocs_schemas.standalone({"$ref": "#/$defs/assess_result"}, schema_file.defs), result)
     assert errors == [], errors
@@ -2439,7 +2464,8 @@ _MARKERS = ["<|think_on|>", "<|think_low|>"]
 
 
 def _fast_markers(label_cap: int = 52):
-    return SimpleNamespace(alphabet=config.FAST_DEFAULT_ALPHABET, label_cap=label_cap, strip_markers=_MARKERS)
+    return SimpleNamespace(
+        alphabet=models_settings.FAST_DEFAULT_ALPHABET, label_cap=label_cap, strip_markers=_MARKERS)
 
 
 def test_the_readout_reads_the_labels_as_the_fast_prompt_shows_them():

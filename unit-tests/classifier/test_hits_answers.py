@@ -4,7 +4,7 @@ The label answers' tests are ``test_label_answers.py``; the text criterion's hit
 ``test_units.py`` / ``test_units_goldens.py``.
 
 Pinned here (the llm layer, and — ``analysis.llm_eval``'s hits paths — end to end through
-``analysis.analyze_document``):
+``analysis.pipeline.analyze_document``):
 
   * **The path** — ``units.answering.hits_need`` / ``llm.answers.hits_scheme``: every count read
     in full (``up_to`` none) or up to ``up_to`` (5 / 9 / 10 / 50) — whatever ``pass.min`` or
@@ -54,13 +54,19 @@ from prometheus_client import REGISTRY
 
 import config
 from common.logprobs import NumberReadout, OpenMass
+from inference import calling, exceptions, transport
+from inference import measurement as inference_measurement
+from inference import metrics as inference_metrics
+from inference import naming as inference_naming
+from inference import settings as inference_settings
 from llm import answers as llm_answers
 from llm import client as llm_client
-from llm import models as llm_models
 from llm.answers import HitsScheme, HitsSchemeError, hits_scheme, rate_hits, resolve
-from llm.models import load_registry, parse_registry
 from llm.prompts import HITS_SCAFFOLD, build_llm_prompt
 from llm.validate import hits_validator
+from models import _fast
+from models import settings as models_settings
+from models.registry import DEFAULT_PATH, load_registry, parse_registry, use_registry
 from scoring import settings as scoring_settings
 from units import answering
 from units import combining as units_combining
@@ -102,17 +108,17 @@ HITS_REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(HITS_REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
 def checked_in():
     reg = load_registry()
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
@@ -121,18 +127,18 @@ def with_prefill():
     probe passed; qwen3.5-4b's failed, so it has none)."""
     reg = load_registry()
     assert reg.prefill_ids() == ["qwen3.8-solo"]
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 def _without_prefill(model_id: str):
     """``model_id``'s checked-in entry with its ``fast.prefill`` taken away — the one-digit path
     on a vision entry (the first readout's body never reads the block, so its bytes are the
     same as with it)."""
-    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8"))
     data["models"][model_id]["fast"].pop("prefill", None)
-    return parse_registry(data, path=llm_models.DEFAULT_PATH).get(model_id)
+    return parse_registry(data, path=DEFAULT_PATH).get(model_id)
 
 
 def _resolved(answer) -> dict:
@@ -355,7 +361,7 @@ def test_a_capped_number_reads_its_bucket():
 def test_calibration_on_the_digit_path_only():
     resolved = _resolved({"type": "hits", "pass": {"min": 3}})
     readout = _nr({3: 0.8, 2: 0.15, 4: 0.05}, cap=9)
-    cal = llm_models.FastCalibration(temperature=2.0)
+    cal = _fast.FastCalibration(temperature=2.0)
     rated = rate_hits(readout, DIGIT, resolved, calibration=cal)
     root = {d: math.sqrt(p) for d, p in {3: 0.8, 2: 0.15, 4: 0.05}.items()}
     z = sum(root.values())
@@ -456,9 +462,9 @@ def _json_reply(body: dict) -> dict:
 def test_a_reasoned_count_is_one_answer_call(registry, monkeypatch):
     spec = registry.get("dg")
     script = _Script(lambda p: _json_reply({"count": "3", "confidence": 75, "reason": "three"}))
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     resolved = _resolved({"type": "hits", "pass": {"min": 2}})
-    out = asyncio.run(llm_client.call_model(
+    out = asyncio.run(calling.call_model(
         spec.body([{"role": "user", "content": "q"}], "answer"), label="answer/q",
         validator=hits_validator("q", resolved), model=spec))
     assert len(script.calls) == 1 and out["count"] == 3 and out["verdict"] == "PASS"
@@ -468,12 +474,12 @@ def test_a_reasoned_count_is_one_answer_call(registry, monkeypatch):
 def test_a_count_in_words_is_retried_then_unparsed(registry, monkeypatch):
     spec = registry.get("dg")
     script = _Script(lambda p: _json_reply({"count": "three", "confidence": 90}))
-    monkeypatch.setattr(llm_client, "_send", script)
-    with pytest.raises(llm_client.AnswerUnparsed):
-        asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    with pytest.raises(exceptions.AnswerUnparsed):
+        asyncio.run(calling.call_model(
             spec.body([{"role": "user", "content": "q"}], "answer"), label="escalate_answer/q",
             validator=hits_validator("q", _resolved({"type": "hits"})), model=spec))
-    assert len(script.calls) == config.MAX_LLM_RETRIES
+    assert len(script.calls) == inference_settings.MAX_LLM_RETRIES
 
 
 # ===========================================================================
@@ -587,10 +593,13 @@ def test_a_continuation_body_is_the_readout_plus_the_prefill(with_prefill):
     body = spec.prefill_body(first["messages"], "[4", max_tokens=5)
     assert body["messages"][:-1] == first["messages"]                              # the prefix, byte for byte
     assert body["messages"][-1] == {"role": "assistant", "content": "[4"}          # the prefill last
-    for key, value in config.FAST_PREFILL_DEFAULT_BODY.items():
+    for key, value in models_settings.FAST_PREFILL_DEFAULT_BODY.items():
         assert body[key] == value
     assert list(body)[-1] == "chat_template_kwargs" and body["max_tokens"] == 5
-    assert {k: v for k, v in body.items() if k not in ("messages", "max_tokens", *config.FAST_PREFILL_DEFAULT_BODY)} \
+    assert {
+        k: v for k, v in body.items()
+        if k not in ("messages", "max_tokens", *models_settings.FAST_PREFILL_DEFAULT_BODY)
+    } \
         == {k: v for k, v in first.items() if k not in ("messages", "max_tokens")}
     for bad in ("", " 4", "\n4"):
         with pytest.raises(ValueError, match="must not be empty or start with whitespace"):
@@ -678,21 +687,23 @@ def _seconds(kind: str, model: str, outcome: str = "ok") -> float:
 
 
 def _incomplete(model: str, reason: str) -> float:
-    return llm_client.readout_incomplete.labels(model=model, kind="fast", reason=reason)._value.get()
+    return inference_metrics.readout_incomplete.labels(
+        model=model, kind="fast", reason=reason,
+    )._value.get()
 
 
 def _run(spec, scheme, tree, monkeypatch, label="fast/q") -> tuple:
     """``tree``: a dict (a new ``_Tree``) or a ``_Tree`` the caller keeps."""
     send = tree if isinstance(tree, _Tree) else _Tree(tree)
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     readout = asyncio.run(llm_client.call_hits_readout(_first_prompt(spec, scheme), scheme, label=label, model=spec))
     return readout, send
 
 
 def test_the_resolve_call_kind():
-    assert llm_client.call_kind("resolve/q#1") == "resolve"
-    assert "resolve" in llm_client.CALL_KINDS
-    assert "resolve" not in llm_client._SCORING_KINDS
+    assert inference_naming.call_kind("resolve/q#1") == "resolve"
+    assert "resolve" in inference_naming.CALL_KINDS
+    assert "resolve" not in inference_measurement._SCORING_KINDS
 
 
 def test_a_digit_readout(registry, monkeypatch):
@@ -726,7 +737,7 @@ def test_a_digit_that_runs_past_is_incomplete(registry, monkeypatch):
     spec = registry.get("dg")
     scheme = hits_scheme(_resolved({"type": "hits", "up_to": 9}), spec.fast)
     before = _incomplete("dg", "coverage")
-    with pytest.raises(llm_client.ReadoutIncomplete) as info:
+    with pytest.raises(exceptions.ReadoutIncomplete) as info:
         _run(spec, scheme, {"": _stream([("1", 0.9), ("2", 0.1)], [("2", 0.6), (END, 0.4)])}, monkeypatch)
     # "12" written: the run-past digit's 0.54 is outside coverage, leaving 0.36 + 0.1.
     assert info.value.summary == config.HITS_READOUT_INCOMPLETE.format(
@@ -738,7 +749,7 @@ def test_a_digit_that_runs_past_is_incomplete(registry, monkeypatch):
 def test_an_answer_that_is_not_a_number_is_incomplete(registry, monkeypatch):
     spec = registry.get("pf")
     scheme = hits_scheme(_resolved({"type": "hits"}), spec.fast)
-    with pytest.raises(llm_client.ReadoutIncomplete) as info:
+    with pytest.raises(exceptions.ReadoutIncomplete) as info:
         _run(spec, scheme, {"": _stream([("There", 0.7), ("3", 0.3)], [(" are", 1.0)])}, monkeypatch)
     assert info.value.summary.startswith("readout incomplete: coverage 0.30 < 0.5")
     assert config.HITS_READOUT_RUN_PAST not in info.value.summary
@@ -860,7 +871,7 @@ def test_max_calls_stops_the_resolution_and_the_cap_decides(registry, monkeypatc
         "2": _stream([(END, 1.0)]),
         "3": _stream([(END, 1.0)]),
     })
-    with pytest.raises(llm_client.ReadoutCapped) as info:
+    with pytest.raises(exceptions.ReadoutCapped) as info:
         _run(spec, scheme, send, monkeypatch)
     assert send.prefills == ["2", "3"]                                  # the largest first, then by text
     part = config.HITS_CAP_PARTS["unfollowed"].format(mass=0.1, calls=2, max_calls=2,
@@ -883,7 +894,7 @@ def test_a_failed_continuation_is_left_open(registry, monkeypatch):
     assert send.prefills == ["4"]                                       # posted once, never retried
     assert [(u.text, u.resolvable) for u in readout.unresolved] == [("4", False)]
     assert readout.steps == 1 and _seconds("resolve", "pf", "error") == errors + 1
-    with pytest.raises(llm_client.ReadoutCapped):
+    with pytest.raises(exceptions.ReadoutCapped):
         _run(spec, scheme, {"": _stream([("1", 0.9), ("4", 0.1)], [(END, 1.0)]),
                             "4": httpx.ConnectError("refused")}, monkeypatch)
 
@@ -891,7 +902,7 @@ def test_a_failed_continuation_is_left_open(registry, monkeypatch):
 def test_a_digit_cap_names_the_unlisted_digits(registry, monkeypatch):
     spec = registry.get("dg")
     scheme = hits_scheme(_resolved({"type": "hits", "up_to": 9}), spec.fast)
-    with pytest.raises(llm_client.ReadoutCapped) as info:
+    with pytest.raises(exceptions.ReadoutCapped) as info:
         # 0.9 on digits, a non-number's 0.1 outside coverage — the unlisted digits could hold it.
         _run(spec, scheme, {"": _stream([("1", 0.6), ("2", 0.3), ("x", 0.1)], [(END, 1.0)])}, monkeypatch)
     part = config.HITS_CAP_PARTS["unlisted"].format(mass=0.1, top_logprobs=spec.fast.top_logprobs)
@@ -906,7 +917,7 @@ def test_a_digit_run_past_under_the_coverage_line_is_the_cap(registry, monkeypat
     scheme = hits_scheme(_resolved(H_DIGIT), spec.fast)
     before = _incomplete("dg", "cap")
     first = [("1", 0.81), ("9", 0.12)] + [(d, 0.00875) for d in "02345678"]
-    with pytest.raises(llm_client.ReadoutCapped) as info:
+    with pytest.raises(exceptions.ReadoutCapped) as info:
         _run(spec, scheme, {"": _stream(first, [(END, 0.85), ("2", 0.15)])}, monkeypatch)
     readout = info.value.readout
     assert readout.run_past == pytest.approx(0.81 * 0.15) and readout.coverage > spec.fast.min_coverage
@@ -922,7 +933,7 @@ def test_a_lead_token_leaves_room_to_see_a_run_past(registry, monkeypatch):
     spec = registry.get("dg")
     scheme = hits_scheme(_resolved({"type": "hits", "up_to": 9}), spec.fast)
     assert scheme.max_tokens == config.HITS_DIGIT_MAX_TOKENS == 3
-    with pytest.raises(llm_client.ReadoutIncomplete):
+    with pytest.raises(exceptions.ReadoutIncomplete):
         _run(spec, scheme, {"": _stream([("[", 1.0)], [("1", 0.95), ("9", 0.05)], [("2", 0.99), ("]", 0.01)])},
              monkeypatch)
 
@@ -933,7 +944,7 @@ def test_a_cap_names_each_part_with_what_moves_it(registry, monkeypatch):
     spec = registry.get("pf")
     scheme = hits_scheme(_resolved({"type": "hits"}), spec.fast)
     digits = [[(d, 1.0)] for d in "1234"]
-    with pytest.raises(llm_client.ReadoutCapped) as info:
+    with pytest.raises(exceptions.ReadoutCapped) as info:
         _run(spec, scheme, {"": _stream([("1", 0.9), (" 7", 0.1)], *digits, [(END, 1.0)])}, monkeypatch)
     summary = info.value.summary
     ceiling = config.HITS_CAP_PARTS["ceiling"].format(
@@ -952,10 +963,10 @@ def test_a_continuation_that_reads_no_number_is_incomplete_whichever_digit_was_w
     # reads it. Both are incomplete: the closed coverage (0.43) is checked as the first one is.
     spec = registry.get("pf")
     scheme = hits_scheme(_resolved({"type": "hits", "pass": {"min": 5}}), spec.fast)
-    with pytest.raises(llm_client.ReadoutIncomplete) as one:
+    with pytest.raises(exceptions.ReadoutIncomplete) as one:
         _run(spec, scheme, {"": _stream([("1", 0.6), ("2", 0.4)], [(",", 0.95), (END, 0.05)])}, monkeypatch)
     assert one.value.readout.coverage == pytest.approx(0.43)
-    with pytest.raises(llm_client.ReadoutIncomplete) as two:
+    with pytest.raises(exceptions.ReadoutIncomplete) as two:
         _run(spec, scheme, {"": _stream([("2", 0.4), ("1", 0.6)], [(END, 1.0)]),
                             "1": _stream([(",", 0.95), (END, 0.05)])}, monkeypatch)
     assert two.value.readout.coverage == pytest.approx(0.43)
@@ -967,7 +978,7 @@ def test_a_continuation_that_reads_no_number_is_incomplete_whichever_digit_was_w
 def test_the_number_path_needs_prefill(registry, monkeypatch):
     spec = registry.get("dg")
     scheme = HitsScheme(kind="number", cap=None, max_tokens=config.HITS_NUMBER_MAX_TOKENS, need=None)
-    monkeypatch.setattr(llm_client, "_send", _Tree({}))
+    monkeypatch.setattr(transport, "_send", _Tree({}))
     with pytest.raises(ValueError, match="no fast.prefill block"):
         asyncio.run(llm_client.call_hits_readout({"messages": []}, scheme, label="fast/q", model=spec))
 
@@ -1022,8 +1033,8 @@ def test_any_keeps_the_chosen_member():
 
 
 # ===========================================================================
-# End to end — analysis.analyze_document over a scripted _send (llm_eval's hits paths, the
-# aggregate, detail.unit)
+# End to end — analysis.pipeline.analyze_document over a scripted _send (llm_eval's hits
+# paths, the aggregate, detail.unit)
 # ===========================================================================
 
 
@@ -1047,7 +1058,7 @@ class _Answers(_Tree):
 
 
 class _Rows:
-    """``llm.usage.usage_store`` that keeps each ``llm_calls`` row in memory."""
+    """``usage.ledger.usage_store`` that keeps each ``llm_calls`` row in memory."""
 
     def __init__(self):
         self.rows: list[dict] = []
@@ -1064,11 +1075,12 @@ def _png(value: int = 170) -> bytes:
 
 
 def _analyze(criteria, documents: int = 1) -> dict:
-    import analysis
+    from analysis import pipeline as analysis_pipeline
+    from documents import loading
 
-    docs = [analysis.load_document_bytes(_png(170 + i), f"p{i}.png", None, keep_source=True)
+    docs = [loading.load_document_bytes(_png(170 + i), f"p{i}.png", None, keep_source=True)
             for i in range(documents)]
-    return asyncio.run(analysis.analyze_document(docs, criteria))
+    return asyncio.run(analysis_pipeline.analyze_document(docs, criteria))
 
 
 def _hits(answer: dict, *, score: bool = True, **options):
@@ -1084,7 +1096,7 @@ def _entry(result) -> dict:
 
 def test_a_fast_judged_digit_end_to_end(registry, monkeypatch):
     send = _Answers({"": _stream([("3", 0.8), ("2", 0.15), ("4", 0.05)], [(END, 1.0)])})
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entry(_analyze([_hits(H_DIGIT, model="dg", mode="fast")]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 85)
     assert entry["options_used"]["answer"] == {"type": "hits", "pass": {"min": 3}, "up_to": 9}
@@ -1106,7 +1118,7 @@ def test_a_score_false_digit_end_to_end_keeps_its_verdict(registry, monkeypatch)
     # overall: the count is judged (pass.min 1) and reported in full — score, verdict,
     # confidence, value and bands.
     send = _Answers({"": _stream([("9", 0.7), ("8", 0.3)], [(END, 1.0)])})
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     result = _analyze([_hits({"type": "hits", "up_to": 9}, score=False, model="dg", mode="fast")])
     entry = _entry(result)
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 100)
@@ -1123,7 +1135,7 @@ def test_a_score_false_digit_end_to_end_keeps_its_verdict(registry, monkeypatch)
 
 
 def test_a_digit_that_runs_past_errors_the_fast_unit(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _Answers(
+    monkeypatch.setattr(transport, "_send", _Answers(
         {"": _stream([("1", 0.9), ("2", 0.1)], [("2", 0.6), (END, 0.4)])}))
     entry = _entry(_analyze([_hits({"type": "hits", "up_to": 9}, model="dg", mode="fast")]))
     assert entry["status"] == "error" and entry["detail"] is None
@@ -1132,17 +1144,17 @@ def test_a_digit_that_runs_past_errors_the_fast_unit(registry, monkeypatch):
 
 
 def test_the_number_path_end_to_end_resolves_by_continuations(registry, monkeypatch):
-    from llm import usage as llm_usage
+    from usage import ledger
 
     rows = _Rows()
-    monkeypatch.setattr(llm_usage, "usage_store", rows)
+    monkeypatch.setattr(ledger, "usage_store", rows)
     resolves = _seconds("resolve", "pf")
     send = _Answers({
         "": _stream([("1", 0.85), ("4", 0.15)], [("2", 0.8), (END, 0.2)], [(END, 1.0)]),
         "4": _stream([(END, 0.9), ("0", 0.1)]),
         "40": _stream([(END, 1.0)]),
     })
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entry(_analyze([_hits({"type": "hits"}, score=False, model="pf", mode="fast")]))
     assert entry["status"] == "ok", entry["error"]
     assert send.prefills == ["4", "40"]
@@ -1165,7 +1177,7 @@ def test_up_to_ten_is_the_number_path_ten_or_more(registry, monkeypatch):
         "": _stream([("1", 0.6), ("3", 0.4)], [("2", 0.9), (END, 0.1)], [(END, 1.0)]),
         "3": _stream([(END, 1.0)]),
     })
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entry(_analyze([_hits({"type": "hits", "up_to": 10}, score=False, model="pf", mode="fast")]))
     assert entry["status"] == "ok", entry["error"]
     assert send.prefills == ["3"] and send.calls[0]["max_tokens"] == config.HITS_NUMBER_MAX_TOKENS
@@ -1177,7 +1189,7 @@ def test_up_to_ten_is_the_number_path_ten_or_more(registry, monkeypatch):
 
 def test_the_number_path_cap_errors_the_fast_unit(registry, monkeypatch):
     spec = registry.get("tight")
-    monkeypatch.setattr(llm_client, "_send", _Answers({
+    monkeypatch.setattr(transport, "_send", _Answers({
         "": _stream([("1", 0.5), ("2", 0.2), ("3", 0.2), ("4", 0.1)], [(END, 1.0)]),
         "2": _stream([(END, 1.0)]),
         "3": _stream([(END, 1.0)]),
@@ -1193,9 +1205,9 @@ def test_a_registry_without_prefill_at_run_is_a_scheme_change(registry, monkeypa
     criterion = _hits({"type": "hits"}, score=False, model="pf", mode="fast")   # submitted: pf prefills
     data = json.loads(json.dumps(HITS_REGISTRY))
     del data["models"]["pf"]["fast"]["prefill"]
-    llm_models.use_registry(parse_registry(data, env={}))                       # the fixture restores it
+    use_registry(parse_registry(data, env={}))                       # the fixture restores it
     send = _Answers({})
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entry(_analyze([criterion]))
     assert entry["status"] == "error" and not send.calls
     assert config.READOUT_SCHEME_CHANGED.split("{why}")[0].format(model="pf") in entry["error"]
@@ -1203,12 +1215,12 @@ def test_a_registry_without_prefill_at_run_is_a_scheme_change(registry, monkeypa
 
 
 def test_a_reasoned_count_end_to_end(registry, monkeypatch):
-    from llm import usage as llm_usage
+    from usage import ledger
 
     rows = _Rows()
-    monkeypatch.setattr(llm_usage, "usage_store", rows)
+    monkeypatch.setattr(ledger, "usage_store", rows)
     send = _Answers({}, stated={"count": 4, "confidence": 70, "reason": "I count four meters."})
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entry(_analyze([_hits({"type": "hits", "pass": {"min": 3}}, model="dg")]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 70)
     answer = entry["detail"]["answer"]
@@ -1235,7 +1247,7 @@ def test_a_reasoned_count_end_to_end(registry, monkeypatch):
 ])
 def test_adaptive_hits(registry, monkeypatch, tree, stated, mode, escalated, why):
     send = _Answers(tree, stated=stated)
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entry(_analyze([_hits(H_DIGIT, model="dg", mode="adaptive")]))
     assert entry["status"] == "ok", entry["error"]
     detail = entry["detail"]
@@ -1262,7 +1274,7 @@ def test_a_fast_sum_over_two_documents(registry, monkeypatch):
     # path. Each page reads 3 (0.8) or 2 (0.2): FAIL alone, at its own confidence 100 (P(count <
     # 5)). The documents' counts add to 6, PASS; the level's confidence is the members' lowest
     # (text hits' rule) and its unit the rule and the count -- each member's own is handed up.
-    monkeypatch.setattr(llm_client, "_send", _Answers(
+    monkeypatch.setattr(transport, "_send", _Answers(
         {"": _stream([("3", 0.8), ("2", 0.2)], [(END, 1.0)])}))
     entry = _entry(_analyze([_hits({"type": "hits", "pass": {"min": 5}, "up_to": 5}, model="dg", mode="fast",
                                    aggregate={"pages": "sum", "documents": "sum"})], documents=2))

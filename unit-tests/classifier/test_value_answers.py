@@ -53,17 +53,18 @@ import pytest
 from pydantic import ValidationError
 
 import config
+from inference import calling, exceptions, transport
+from inference import settings as inference_settings
 from llm import answers as llm_answers
-from llm import client as llm_client
-from llm import models as llm_models
-from llm import usage as llm_usage
-from llm.models import load_registry, parse_registry
 from llm.prompts import VALUE_SCAFFOLD, build_llm_prompt
 from llm.validate import value_validator
+from models import settings as models_settings
+from models.registry import load_registry, parse_registry, use_registry
 from units import answering
 from units import detail as units_detail
 from units import settings as units_settings
 from units import unit as units_unit
+from usage import attribution, ledger
 from vocabulary import ruleset, taxonomy
 
 
@@ -101,17 +102,17 @@ VALUE_REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(VALUE_REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
 def checked_in():
     reg = load_registry()
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 def _resolved(answer) -> dict:
@@ -125,7 +126,7 @@ END = "<|im_end|>"
 
 
 class _Written:
-    """``llm.client.Written`` as a test builds one."""
+    """``inference.reading.Written`` as a test builds one."""
 
     def __init__(self, text, tokens, finish="stop"):
         self.text = text
@@ -158,7 +159,8 @@ class _Script:
     the metrics stay real). A written (fast) answer — a body without ``response_format`` — is
     ``written[item]`` (or ``written[None]``); a reasoned one ``stated[item]`` (or
     ``stated[None]``), a JSON body, or an exception raised. The unit's item is read from
-    ``llm.usage.unit_var`` (units run concurrently). Records ``(model, label kind, prompt)``."""
+    ``usage.attribution.unit_var`` (units run concurrently). Records ``(model, label kind,
+    prompt)``."""
 
     def __init__(self, written=None, stated=None):
         self.written = written or {}
@@ -170,10 +172,10 @@ class _Script:
         return table[item] if item in table else table[None]
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         await asyncio.sleep(0.001)
-        item = (llm_usage.unit_var.get() or {}).get("item")
+        item = (attribution.unit_var.get() or {}).get("item")
         if "response_format" in prompt:
             got = self._pick(self.stated, item)
             if isinstance(got, BaseException):
@@ -192,7 +194,7 @@ class _Script:
 
 
 class _Rows:
-    """``llm.usage.usage_store`` that keeps each ``llm_calls`` row in memory."""
+    """``usage.ledger.usage_store`` that keeps each ``llm_calls`` row in memory."""
 
     def __init__(self):
         self.rows: list[dict] = []
@@ -212,15 +214,16 @@ DOCS = Path(__file__).resolve().parent / "documents"
 
 
 def _analyze(criteria, documents: int = 1, *, two_page: bool = False) -> dict:
-    import analysis
+    from analysis import pipeline as analysis_pipeline
+    from documents import loading
 
     if two_page:
         raw = (DOCS / "invoice_two_page.pdf").read_bytes()
-        docs = [analysis.load_document_bytes(raw, f"d{i}.pdf", None, keep_source=True) for i in range(documents)]
+        docs = [loading.load_document_bytes(raw, f"d{i}.pdf", None, keep_source=True) for i in range(documents)]
     else:
-        docs = [analysis.load_document_bytes(_png(170 + i), f"p{i}.png", None, keep_source=True)
+        docs = [loading.load_document_bytes(_png(170 + i), f"p{i}.png", None, keep_source=True)
                 for i in range(documents)]
-    return asyncio.run(analysis.analyze_document(docs, criteria))
+    return asyncio.run(analysis_pipeline.analyze_document(docs, criteria))
 
 
 NAME = "the electric meter's number as printed"
@@ -529,19 +532,19 @@ def test_the_value_validator():
 def test_a_reasoned_value_is_one_answer_call_and_unparseable_is_retried(registry, monkeypatch):
     spec = registry.get("rs")
     script = _Script(stated={None: {"value": "2024-02-29", "confidence": 75, "reason": "Issued 2024-02-29."}})
-    monkeypatch.setattr(llm_client, "_send", script)
-    out = asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    out = asyncio.run(calling.call_model(
         spec.body([{"role": "user", "content": "q"}], "answer"), label="answer/q",
         validator=value_validator("q", _resolved(V_DATE)), model=spec))
     assert len(script.calls) == 1 and out["value"] == "2024-02-29" and out["verdict"] == "PASS"
     assert "logprobs" not in script.calls[0][1]
     script = _Script(stated={None: {"value": "Feb 29, 2024", "confidence": 90, "reason": "x"}})
-    monkeypatch.setattr(llm_client, "_send", script)
-    with pytest.raises(llm_client.AnswerUnparsed):
-        asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    with pytest.raises(exceptions.AnswerUnparsed):
+        asyncio.run(calling.call_model(
             spec.body([{"role": "user", "content": "q"}], "answer"), label="escalate_answer/q",
             validator=value_validator("q", _resolved(V_DATE)), model=spec))
-    assert len(script.calls) == config.MAX_LLM_RETRIES
+    assert len(script.calls) == inference_settings.MAX_LLM_RETRIES
 
 
 # ===========================================================================
@@ -780,16 +783,16 @@ def test_the_value_prompt_refusals(checked_in):
 
 
 # ===========================================================================
-# End to end — analysis.analyze_document over a scripted _send
+# End to end — analysis.pipeline.analyze_document over a scripted _send
 # ===========================================================================
 
 
 def test_a_reasoned_value_end_to_end(registry, monkeypatch):
     rows = _Rows()
-    monkeypatch.setattr(llm_usage, "usage_store", rows)
+    monkeypatch.setattr(ledger, "usage_store", rows)
     script = _Script(stated={None: {"value": " 12345678 ", "confidence": 82,
                                     "reason": "The meter box reads 12345678."}})
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     entry = _entry(_analyze([_value(V_TEXT)]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 82)
     # The reason is the model's evidence, never the value's carrier.
@@ -806,7 +809,7 @@ def test_a_reasoned_value_end_to_end(registry, monkeypatch):
 
 
 def test_a_reasoned_value_not_found(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _Script(stated={None: {
+    monkeypatch.setattr(transport, "_send", _Script(stated={None: {
         "value": None, "confidence": 90, "reason": "No module rating is printed on this sheet."}}))
     entry = _entry(_analyze([_value(V_NUMBER)]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 1, "FAIL", 90)
@@ -817,17 +820,18 @@ def test_a_reasoned_value_not_found(registry, monkeypatch):
 
 def test_a_reasoned_value_that_never_parses_errors_the_unit(registry, monkeypatch):
     script = _Script(stated={None: {"value": "12.30 CR", "confidence": 90, "reason": "x"}})
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     entry = _entry(_analyze([_value(V_NUMBER)]))
-    assert entry["status"] == "error" and len(script.reasoned()) == config.MAX_LLM_RETRIES
+    assert (
+        entry["status"] == "error" and len(script.reasoned()) == inference_settings.MAX_LLM_RETRIES)
 
 
 def test_a_fast_value_end_to_end(registry, monkeypatch):
     rows = _Rows()
-    monkeypatch.setattr(llm_usage, "usage_store", rows)
+    monkeypatch.setattr(ledger, "usage_store", rows)
     tokens = [("1", 0.97), (",", 0.95), ("200", 0.99)]
     script = _Script(written={None: _written_reply(tokens)})
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     entry = _entry(_analyze([_value(V_NUMBER, model="fq", mode="fast")]))
     p = 0.97 * 0.95 * 0.99 * 1.0
     assert (entry["status"], entry["score"], entry["verdict"]) == ("ok", 10, "PASS")
@@ -849,7 +853,7 @@ def test_a_fast_value_end_to_end(registry, monkeypatch):
 def test_a_fast_value_not_found(registry, monkeypatch):
     """Not on the page: the model ends its answer at once — the end token alone, its probability
     listed — FAIL 1, confidence 100 × that probability, written ''."""
-    monkeypatch.setattr(llm_client, "_send", _Script(written={None: _written_reply([], end_p=0.9)}))
+    monkeypatch.setattr(transport, "_send", _Script(written={None: _written_reply([], end_p=0.9)}))
     entry = _entry(_analyze([_value(V_DATE, model="fq", mode="fast")]))
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 1, "FAIL", 90)
     assert entry["reason"] == config.FAST_VALUE_REASON_NONE.format(
@@ -870,7 +874,7 @@ def test_a_fast_value_not_found(registry, monkeypatch):
     (_written_reply([], logprobs=False), config.VALUE_READOUT_NO_PROBABILITIES),
 ])
 def test_an_unreadable_fast_value_errors_the_unit(registry, monkeypatch, reply, needle):
-    monkeypatch.setattr(llm_client, "_send", _Script(written={None: reply}))
+    monkeypatch.setattr(transport, "_send", _Script(written={None: reply}))
     entry = _entry(_analyze([_value(V_NUMBER, model="fq", mode="fast")]))
     assert entry["status"] == "error" and needle in entry["error"], entry["error"]
     assert entry["error"].endswith(config.FAST_UNIT_ERROR_FIX)
@@ -896,7 +900,7 @@ def test_an_unreadable_fast_value_errors_the_unit(registry, monkeypatch, reply, 
 ])
 def test_adaptive_value(registry, monkeypatch, model, written, stated, mode, escalated, why):
     script = _Script(written={None: written}, stated={None: stated})
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     entry = _entry(_analyze([_value(V_TEXT, model=model, mode="adaptive")]))
     assert entry["status"] == "ok", entry["error"]
     detail = entry["detail"]
@@ -927,7 +931,7 @@ def test_adaptive_an_empty_answer_is_not_found(registry, monkeypatch, end_p, esc
     when confident and escalates on its confidence like any readout."""
     script = _Script(written={None: _written_reply([], end_p=end_p)},
                      stated={None: {"value": "12345679", "confidence": 85, "reason": "r"}})
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     entry = _entry(_analyze([_value(V_TEXT, model="fq", mode="adaptive")]))
     assert entry["status"] == "ok", entry["error"]
     escalation = entry["detail"]["escalation"]
@@ -945,7 +949,7 @@ def test_adaptive_an_empty_answer_is_not_found(registry, monkeypatch, end_p, esc
 
 
 def test_adaptive_both_failed_errors_the_unit(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _Script(
+    monkeypatch.setattr(transport, "_send", _Script(
         written={None: _written_reply([("x", 0.9)], logprobs=False)}, stated={None: httpx.ConnectError("refused")}))
     entry = _entry(_analyze([_value(V_TEXT, model="fq", mode="adaptive")]))
     assert entry["status"] == "error"
@@ -963,11 +967,11 @@ def test_the_box_loop_runs_where_the_value_was_found(registry, monkeypatch):
         return [], llm_boxes.Localization()
 
     monkeypatch.setattr(llm_boxes, "locate_criterion", locate)
-    monkeypatch.setattr(llm_client, "_send", _Script(stated={
+    monkeypatch.setattr(transport, "_send", _Script(stated={
         None: {"value": "12345678", "confidence": 80, "reason": "r"}}))
     _entry(_analyze([_value(V_TEXT, name="found", boxes=True)], ), "found")
     assert located == ["found"]
-    monkeypatch.setattr(llm_client, "_send", _Script(stated={None: {"value": None, "confidence": 80, "reason": "r"}}))
+    monkeypatch.setattr(transport, "_send", _Script(stated={None: {"value": None, "confidence": 80, "reason": "r"}}))
     _entry(_analyze([_value(V_TEXT, name="absent", boxes=True)]), "absent")
     assert located == ["found"]                                # not found: never located
 
@@ -976,7 +980,7 @@ def test_depends_on_a_value_gate(registry, monkeypatch):
     from api.schemas import CriterionInput
 
     def run(found: bool) -> dict:
-        monkeypatch.setattr(llm_client, "_send", _Script(stated={None: (
+        monkeypatch.setattr(transport, "_send", _Script(stated={None: (
             {"value": "12345678" if found else None, "confidence": 80, "reason": "r"})}))
         dependant = CriterionInput.model_validate({"name": "after", "depends_on": NAME, "options": {
             "answer": V_TEXT}})
@@ -987,7 +991,7 @@ def test_depends_on_a_value_gate(registry, monkeypatch):
 
 
 def test_a_score_false_value_keeps_its_verdict(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _Script(stated={None: {"value": "7.6", "confidence": 70,
+    monkeypatch.setattr(transport, "_send", _Script(stated={None: {"value": "7.6", "confidence": 70,
                                                                        "reason": "r"}}))
     result = _analyze([_value(V_NUMBER, score=False)])
     entry = _entry(result)
@@ -1037,7 +1041,7 @@ def test_oa_every_aggregate_rule_over_pages_and_documents(registry, monkeypatch,
     confidence and reason all come from ONE page — the kept member (``detail.aggregate.from``, at
     each level); every page's own answer is in ``items[].detail.answer``; each level is
     recomputed from its ``aggregate.units`` alone."""
-    monkeypatch.setattr(llm_client, "_send", _pages(found))
+    monkeypatch.setattr(transport, "_send", _pages(found))
     entry = _entry(_analyze([_value(V_TEXT, aggregate={"pages": pages, "documents": documents})],
                             documents=2, two_page=True))
     assert entry["status"] == "ok", entry["error"]
@@ -1068,7 +1072,7 @@ def test_oa_a_single_page_value_sits_on_the_entry(registry, monkeypatch):
     additive; the Operations Assistant rejects every other version)."""
     from analysis import pipeline
 
-    monkeypatch.setattr(llm_client, "_send", _pages({0: "A"}))
+    monkeypatch.setattr(transport, "_send", _pages({0: "A"}))
     result = _analyze([_value(V_TEXT)])
     assert result["schema_version"] == pipeline.SCHEMA_VERSION == 3
     entry = _entry(result)
@@ -1094,11 +1098,11 @@ def test_oa_the_headline_answer_sits_on_the_entry_over_two_pages(registry, monke
         script = _Script(written={0: _written_reply([], end_p=0.95),
                                   1: _written_reply([("1234", 0.9), ("5678", 0.8)])})
         options = {"model": "fq", "mode": "fast"}
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     raw = (DOCS / "invoice_two_page.pdf").read_bytes()
-    import analysis
-    doc = analysis.load_document_bytes(raw, "bill.pdf", None, keep_source=True)
-    result = asyncio.run(analysis.analyze_document([doc], [_value(V_TEXT, aggregate={"pages": pages}, **options)]))
+    from documents import loading
+    doc = loading.load_document_bytes(raw, "bill.pdf", None, keep_source=True)
+    result = asyncio.run(pipeline.analyze_document([doc], [_value(V_TEXT, aggregate={"pages": pages}, **options)]))
     assert result["schema_version"] == pipeline.SCHEMA_VERSION == 3
     entry = _entry(result)
     assert entry["status"] == "ok" and len(entry["items"]) == 2
@@ -1164,7 +1168,9 @@ def test_get_models_shows_escalate_below_value(registry):
 
     payload = json.loads(list_models().body.decode("utf-8"))
     by_id = {m["id"]: m for m in payload["models"]}
-    assert by_id["fq"]["fast"]["escalate_below"]["value"] == config.FAST_DEFAULT_ESCALATE_BELOW
+    assert (
+        by_id["fq"]["fast"]["escalate_below"]["value"]
+        == models_settings.FAST_DEFAULT_ESCALATE_BELOW)
     assert by_id["fv"]["fast"]["escalate_below"]["value"] == 50
     assert by_id["fq"]["fast"]["calibrated"]["value"] is False
 
@@ -1189,9 +1195,9 @@ def test_from_job_copies_a_value_answer_whole(client, monkeypatch):
 
     from test_fast_mode import _wait
 
-    previous = llm_models.use_registry(load_registry(env={}))
+    previous = use_registry(load_registry(env={}))
     try:
-        monkeypatch.setattr(llm_client, "_send", _Script(stated={None: {
+        monkeypatch.setattr(transport, "_send", _Script(stated={None: {
             "value": "12345678", "confidence": 80, "reason": "r", "score": 8, "verdict": "PASS"}}))
         doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"), "filename": "p.png"}
         r = client.post("/assess", json={"document": doc, "criteria": [
@@ -1204,7 +1210,7 @@ def test_from_job_copies_a_value_answer_whole(client, monkeypatch):
         assert stored["meter"]["options"]["hint"] is None
         meter = job["result"]["assessment"]["per_criterion_scores"]["meter"]
         assert meter["detail"]["answer"]["value"] == "12345678"
-        model = llm_client._send
+        model = transport._send
         model.calls.clear()
         r = client.post("/references", json={"from_job": job["job_id"], "description": "x",
                                              "regions": {"meter": [], "plain": []}})
@@ -1221,4 +1227,4 @@ def test_from_job_copies_a_value_answer_whole(client, monkeypatch):
         assert entry["input"]["options"]["answer"] == {"type": "value", "format": None}
         assert entry["usable"] is True and model.calls == []
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)

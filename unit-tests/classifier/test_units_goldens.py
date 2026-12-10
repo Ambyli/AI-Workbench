@@ -54,13 +54,13 @@ import pytest
 
 from common import exactness
 
-import analysis
 import config
+from analysis import pipeline as analysis_pipeline
 from analysis.weighting import compute_weighted_score
 from api.schemas import CriterionInput
-from llm import client as llm_client
-from llm import models as llm_models
-from llm.models import parse_registry
+from documents import loading
+from inference import transport
+from models.registry import parse_registry, use_registry
 from results.evaluation import Outcome
 from scoring import banding
 from scoring import settings as scoring_settings
@@ -158,14 +158,15 @@ async def _send(prompt: dict) -> dict:
 def scripted(monkeypatch):
     from common.vision import Region
     from detector import client as detector_client
+    from detector import settings as detector_settings
     from llm import boxes as llm_boxes
 
     reg = parse_registry(REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
-    monkeypatch.setattr(llm_client, "_send", _send)
+    previous = use_registry(reg)
+    monkeypatch.setattr(transport, "_send", _send)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(image, labels, geometry, *, min_score, stats):
         stats.calls += 1
@@ -175,7 +176,7 @@ def scripted(monkeypatch):
 
     monkeypatch.setattr(detector_client, "detect_page", detect_page)
     yield
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -215,7 +216,7 @@ DOC_ONE = [(128, "Payment Terms: Net 30 MARK-7 LBL-0 TOP-0", 0.0)]
 
 
 def _docs(*pages_lists) -> list:
-    return [analysis.load_document_bytes(_pdf(pages), f"d{i}.pdf", None, keep_source=True)
+    return [loading.load_document_bytes(_pdf(pages), f"d{i}.pdf", None, keep_source=True)
             for i, pages in enumerate(pages_lists)]
 
 
@@ -323,7 +324,7 @@ def _criteria(raw: list[dict]) -> list[CriterionInput]:
 def run_scenario(name: str) -> dict:
     """The scenario's result: ``{"assessment", "items", "verdict"}``."""
     pages_lists, raw = SCENARIOS[name]
-    result = asyncio.run(analysis.analyze_document(_docs(*pages_lists), _criteria(raw)))
+    result = asyncio.run(analysis_pipeline.analyze_document(_docs(*pages_lists), _criteria(raw)))
     return {"assessment": result["assessment"], "items": result["items"], "verdict": result["verdict"]}
 
 

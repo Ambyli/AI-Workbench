@@ -25,7 +25,7 @@ through the app, a finished job's cancel is a 409, an unknown one a 404, and
 a long-poll on a cancelled job answers at once.
 
 The ``handle_job`` and cancel tests need the classifier's Postgres (the
-queue's registry is ``PostgresRegistry`` on ``db.database``, and
+queue's registry is ``PostgresRegistry`` on ``database.connection.database``, and
 ``handle_job`` reads the job's model-usage totals); they are marked
 ``postgres`` (or use the ``need_postgres`` app fixture) and skip without
 ``TEST_POSTGRES_DSN`` — see conftest.py.
@@ -53,20 +53,21 @@ from common.jobs import progress
 
 import config
 from api.schemas import AssessRequest, ClassifierMetadata
-from db import database
+from artifacts.store import store as artifact_store
+from database.connection import database
+from documents.receipt import SubmittedDocument
 from jobs import queue as queue_module
 from jobs import runners
-from jobs.payloads import PAYLOAD_SCHEMA, SubmittedDocument, build_assess_payload
-from llm import usage as llm_usage
+from jobs.payloads import PAYLOAD_SCHEMA, build_assess_payload
 from references.store import reference_files, reference_registry
-from regions.store import store as artifact_store
+from usage import attribution, ledger
 
 
 async def _make_queue():
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="classifier-queue-test-"))
     # The session database, as the container uses it: the registry borrows
-    # db.database (here, on pytest-asyncio's loop, one-off connections — see
-    # db.py). Every test enqueues its own fresh ids, so sharing the table
+    # database.connection.database (here, on pytest-asyncio's loop, one-off connections —
+    # see database/connection.py). Every test enqueues its own fresh ids, so sharing the table
     # with the rest of the session never makes a count here ambiguous. Its
     # result column is JSON, as jobs.queue's registry makes it: the first
     # registry to init creates the session's table, and a JSONB one would sort
@@ -409,14 +410,14 @@ async def test_a_running_job_deleted_loses_what_it_wrote_after_the_delete(monkey
     started, wrote = asyncio.Event(), asyncio.Event()
 
     async def writes_while_stopping(payload):
-        job_id = llm_usage.job_id_var.get()
+        job_id = attribution.job_id_var.get()
         started.set()
         try:
             await asyncio.Event().wait()
         finally:
             # A unit that finished as the job was deleted: its model call
             # recorded, its artifact directory written.
-            await llm_usage.usage_store.record({
+            await ledger.usage_store.record({
                 "job_id": job_id, "job_type": "assess", "started_at": progress.now_iso(),
                 "label": "score/late", "kind": "score", "outcome": "ok", "seconds": 0.1,
             })
@@ -435,7 +436,7 @@ async def test_a_running_job_deleted_loses_what_it_wrote_after_the_delete(monkey
 
         async def cleaned() -> bool:
             return (not artifact_store.exists(job_id)
-                    and await llm_usage.usage_store.calls(job_id) == [])
+                    and await ledger.usage_store.calls(job_id) == [])
 
         await _until(cleaned)
         assert await q.payloads.read(job_id) is None

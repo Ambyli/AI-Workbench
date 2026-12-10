@@ -59,10 +59,10 @@ asked of another model is the same criterion.
 ``mode`` (``llm`` only) is how the model answers: ``reasoned`` (null, the
 default — what every criterion always did), ``fast`` — reasoning off and
 ONE generated token, a digit read from its probabilities
-(``llm.client.call_readout``) — or ``adaptive``: that readout, then, when it
+(``inference.reading.call_readout``) — or ``adaptive``: that readout, then, when it
 is unsure (its confidence under the threshold) or could not be read, the
 reasoned scoring call on the registry's ESCALATION model
-(``CLASSIFIER_ESCALATION_MODEL``, ``llm.models.Registry.escalation``). Both
+(``CLASSIFIER_ESCALATION_MODEL``, ``models.registry.Registry.escalation``). Both
 readout modes (``reads_out``) run on a model with a ``models.yaml`` ``fast:``
 block only (``api.schemas.check_model_rules`` names the ones that have
 one), and adaptive needs an available escalation model. Per criterion only:
@@ -208,14 +208,9 @@ from config import (
     BOXES_NEED_LOCATABLE_HINT,
     DEFAULT_BOX_MODE,
     DEFAULT_HINT,
-    DETECTOR_MIN_SCORE,
-    ESCALATE_BELOW_MAX,
-    ESCALATE_BELOW_MIN,
     ESCALATE_BELOW_NEEDS_ADAPTIVE,
     ESCALATE_BELOW_RESOLUTION,
     ESCALATION_CATALOG,
-    ESCALATION_MODEL_ENV,
-    FAST_DEFAULT_ESCALATE_BELOW,
     HITS_CAP,
     LLM_BOXES_FIELD_DESCRIPTION,
     LLM_MODE_FIELD_DESCRIPTION,
@@ -269,11 +264,20 @@ from config import (
 import config
 from cv import get_detector
 from llm import answers as llm_answers
-# A module, not names: the registry is looked up at call time (tests swap it).
-from llm import models as llm_models
 # A module, not names: `detector_client.is_configured()` reads DETECTOR_URL at
 # call time, which is what lets a test point it at a stub.
 from detector import client as detector_client
+from detector.settings import DETECTOR_MIN_SCORE
+from documents.ocr import OcrMode
+# A module, not names: the registry is looked up at call time (tests swap it).
+from models import registry as models_registry
+from models.registry import check_model_id
+from models.settings import (
+    ESCALATE_BELOW_MAX,
+    ESCALATE_BELOW_MIN,
+    ESCALATION_MODEL_ENV,
+    FAST_DEFAULT_ESCALATE_BELOW,
+)
 from scoring import banding
 from units import answering
 from units import judging as units_judging
@@ -297,7 +301,6 @@ from vocabulary.taxonomy import (
     LABEL_KINDS,
 )
 
-OcrMode = Literal["auto", "always", "never"]
 RefineMode = Literal["grid", "marks"]
 # How the box loop's calls answer (options.boxes.mode), null = config.DEFAULT_BOX_MODE —
 # written out like vocabulary.modality.Mode; a test pins typing.get_args(BoxMode)
@@ -617,14 +620,6 @@ def _model_field(what: str) -> Any:
             "is a 400."
         ),
     )
-
-
-def check_model_id(value: Optional[str]) -> Optional[str]:
-    """A model id a request may select (known AND available), or ValueError —
-    the one check every `model` field runs, so the messages agree."""
-    if value is not None:
-        llm_models.get_registry().check_selectable(value)
-    return value
 
 
 class LLMOptions(_Options):
@@ -1264,7 +1259,7 @@ def _mode_block() -> dict[str, Any]:
     on THIS container, what ``adaptive`` escalates to (``escalation``: the
     registry's escalation model, ``CLASSIFIER_ESCALATION_MODEL``) and how its
     threshold resolves (``escalate_below``)."""
-    registry = llm_models.get_registry()
+    registry = models_registry.get_registry()
     escalation = registry.escalation
     return {
         "applies_to": MODE_APPLIES_TO,
@@ -1416,7 +1411,7 @@ def criterion_types() -> dict[str, Any]:
             "mode": {
                 "values": list(BOX_MODES),
                 "default": DEFAULT_BOX_MODE,
-                "fast_models": llm_models.get_registry().box_fast_ids(),
+                "fast_models": models_registry.get_registry().box_fast_ids(),
                 "fast": BOX_MODE_FAST_SUMMARY,
                 "identity": BOX_MODE_IDENTITY_NOTE,
             },
@@ -1433,8 +1428,8 @@ def criterion_types() -> dict[str, Any]:
         "model": {
             "applies_to": "llm criteria, and cv criteria answered by the llm fallback",
             "precedence": "options.model, then the request's `model`, then the registry default",
-            "default": llm_models.get_registry().default_id,
-            "models": llm_models.get_registry().ids(),
+            "default": models_registry.get_registry().default_id,
+            "models": models_registry.get_registry().ids(),
             "catalog": "GET /models",
             "identity": "options.model is not part of a criterion's identity: references "
                         "match across models",

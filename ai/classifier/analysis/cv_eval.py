@@ -42,8 +42,9 @@ from analysis import detector_eval, llm_eval
 from analysis.context import DocumentContext
 from api.criterion_options import LLMOptions
 from api.schemas import CriterionInput
-from config import CV_FALLBACK_NOTE, DETECTOR_MIN_SCORE
+from config import CV_FALLBACK_NOTE
 from cv import get_detector
+from detector.settings import DETECTOR_MIN_SCORE
 from results import registry as results_registry
 from results.evaluation import Outcome, skipped
 from results.specification import (

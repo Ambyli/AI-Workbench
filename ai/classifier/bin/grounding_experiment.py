@@ -226,7 +226,7 @@ setting (so a bare run measures what production does) and passed to
     --refine-mode grid|marks    CLASSIFIER_LLM_BBOX_REFINE_MODE: marks numbers
                                 the OCR lines in the refine window and asks
                                 which. The script OCRs each image ONCE
-                                (``analysis.ocr.get_ocr_engine``, as the
+                                (``documents.ocr.get_ocr_engine``, as the
                                 service's text layer does) and caches it;
                                 with no engine the attempts fall back to the
                                 grid and say so.
@@ -476,7 +476,7 @@ repeat), with the numbers above per run, and — to say WHY, not just how often:
 Process flow position: none — a standalone operator tool. It imports the same
 `llm.boxes` loop the pipeline runs, so what it measures is what production
 does, not a reimplementation of it. Usage rows are captured in-process (it has
-no job and no database): ``llm.usage.record_call`` is replaced for the run.
+no job and no database): ``usage.ledger.record_call`` is replaced for the run.
 """
 
 from __future__ import annotations
@@ -507,10 +507,10 @@ from common.vision import PageGeometry, Region  # noqa: E402
 from common.vision import codec  # noqa: E402
 
 from detector import client as detector_client  # noqa: E402
+from documents.settings import MAX_WORKING_DIMENSION  # noqa: E402
+from inference import naming as inference_naming  # noqa: E402
 from llm import boxes as llm_boxes  # noqa: E402
-from llm import client as llm_client  # noqa: E402
 from llm import confidence as llm_confidence  # noqa: E402
-from llm import usage as llm_usage  # noqa: E402
 from config import (  # noqa: E402
     BOX_ASK_NO_ANSWER,
     BOX_MODES,
@@ -521,7 +521,6 @@ from config import (  # noqa: E402
     FAST_MARKS_EMPTY,
     FAST_MARKS_NONE,
     FAST_MARKS_NOT_NUMBERS,
-    FAST_VERIFY_CALIBRATION,
     GROUNDING_DEFAULT_CRITERIA,
     GROUNDING_GATE_BOOTSTRAP_DRAWS,
     GROUNDING_GATE_BOOTSTRAP_SEED,
@@ -540,12 +539,14 @@ from config import (  # noqa: E402
     LLM_BBOX_VERIFY_PARTIAL,
     LLM_BBOX_VERIFY_PASS,
     MARKS_NO_ANSWER,
-    MAX_WORKING_DIMENSION,
     REFERENCE_BOX_TEXT,
 )
-from llm.models import ModelSpec, get_registry  # noqa: E402
 from llm.prompts import BoxExample  # noqa: E402
+from models.registry import get_registry  # noqa: E402
+from models.runtime import ModelSpec  # noqa: E402
+from models.settings import FAST_VERIFY_CALIBRATION  # noqa: E402
 from scoring.settings import FAST_SCORE_OFFSET  # noqa: E402
+from usage import ledger  # noqa: E402
 
 # Which of the loop's calls see the examples: (ask, refine, verify).
 CONFIGS: dict[str, tuple[bool, bool, bool]] = {
@@ -558,12 +559,12 @@ CONFIGS: dict[str, tuple[bool, bool, bool]] = {
 # The loop's three steps, in CONFIGS' flag order — what the summary zips with
 # a configuration's flags. A fixed tuple, so the zip can never mislabel a step.
 LOOP_STEPS: tuple[str, ...] = ("ask", "refine", "verify")
-# The loop's call kinds (llm.client.CALL_KINDS, in its order): the reasoned
+# The loop's call kinds (inference.naming.CALL_KINDS, in its order): the reasoned
 # loop's ask / refine / verify and boxes.mode fast's fast_ask / fast_refine /
 # fast_verify — what the per-kind call table counts.
 _LOOP_KIND_NAMES = frozenset({"ask", "refine", "verify", "fast_ask", "fast_refine", "fast_verify"})
-LOOP_KINDS: tuple[str, ...] = tuple(k for k in llm_client.CALL_KINDS if k in _LOOP_KIND_NAMES)
-# The readout kinds (llm.client.CALL_KINDS): the scoring readout `fast` (one token, or a
+LOOP_KINDS: tuple[str, ...] = tuple(k for k in inference_naming.CALL_KINDS if k in _LOOP_KIND_NAMES)
+# The readout kinds (inference.naming.CALL_KINDS): the scoring readout `fast` (one token, or a
 # number code's 2-3), a hits answer's continuation readouts `resolve` and the box loop's
 # `fast_verify`. A readout is cut by its max_tokens on purpose, so finish_reason "length"
 # is how it ends and its finish-length count says nothing — printed n/a, never as the
@@ -810,8 +811,8 @@ def _box_text(original, box: list[float]) -> str | None:
     says, as the service's caption would quote it — or None (no engine, no
     text, an OCR error: an example is shown without its sentence, never
     fatal)."""
-    from analysis.ocr import get_ocr_engine
     from analysis.references import region_text
+    from documents.ocr import get_ocr_engine
 
     try:
         return region_text(original, box, get_ocr_engine())
@@ -832,7 +833,7 @@ def _ocr_lines(path: pathlib.Path, original) -> list[dict] | None:
     refine then falls back to the grid, and each attempt records why."""
     key = str(path.resolve())
     if key not in _OCR_LINES:
-        from analysis.ocr import get_ocr_engine
+        from documents.ocr import get_ocr_engine
 
         engine = get_ocr_engine()
         if engine is None:
@@ -1235,8 +1236,8 @@ _TOKEN_CHARS = 8
 
 
 class _CallLog:
-    """Every model request the loop makes, as ``llm.client`` reports it to
-    ``llm.usage.record_call``: its kind, seconds, prompt tokens and
+    """Every model request the loop makes, as ``inference.transport._post`` reports it to
+    ``usage.ledger.record_call``: its kind, seconds, prompt tokens and
     ``finish_reason`` (``rows``), and what the model answered (``answers``).
     Installed in place of the usage writer for the run — the script has no
     job and no database pool, and the per-call cost is one of the numbers it
@@ -1291,7 +1292,7 @@ def _content(data) -> str | None:
 
 
 def _answer(fields: dict) -> dict:
-    """One request's answer: parsed the way ``llm.client`` parses it
+    """One request's answer: parsed the way ``inference.calling`` parses it
     (``common.chat.completion.parse_content``), else its raw content — or the error — cut to 400
     characters. A fast marks call (``refine_marks_fast/``) keeps its written
     content (``text``, 80 characters) and a fast verify readout
@@ -1502,7 +1503,7 @@ async def run(args) -> dict:
     print(f"images  : {len(paths)} under {directory}\n")
 
     log = _CallLog()
-    llm_usage.record_call = log.record
+    ledger.record_call = log.record
     records: list[dict] = []
     started = time.monotonic()
 

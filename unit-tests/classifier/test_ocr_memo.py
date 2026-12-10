@@ -24,11 +24,12 @@ import pytest
 
 from common.documents import Document, OCRResult, Page
 
-import analysis
-from analysis import context as context_module
-from analysis import ocr
-from analysis.context import DocumentContext, layer_key, ocr_settings
+from analysis import pipeline as analysis_pipeline
+from analysis.context import DocumentContext
 from api.schemas import CriterionInput
+from documents import loading
+from documents import ocr as documents_ocr
+from documents.textlayer import layer_key, ocr_settings
 
 
 class CountingEngine:
@@ -64,7 +65,7 @@ class CountingEngine:
 @pytest.fixture
 def engine(monkeypatch):
     fake = CountingEngine()
-    monkeypatch.setattr(ocr, "_ocr_engine", fake)
+    monkeypatch.setattr(documents_ocr, "_ocr_engine", fake)
     return fake
 
 
@@ -135,8 +136,8 @@ def test_auto_skips_recognition_when_native_text_is_enough(engine):
 
 def test_separate_passes_run_concurrently_within_the_ocr_limit(monkeypatch):
     fake = CountingEngine(delay=0.1)
-    monkeypatch.setattr(ocr, "_ocr_engine", fake)
-    monkeypatch.setattr(context_module.OCR_PASSES, "limit", 4)
+    monkeypatch.setattr(documents_ocr, "_ocr_engine", fake)
+    monkeypatch.setattr(documents_ocr.OCR_PASSES, "limit", 4)
     async def two_settings(ctx):
         # Two distinct recognising settings: "always" and a non-default "auto".
         await asyncio.gather(
@@ -147,15 +148,15 @@ def test_separate_passes_run_concurrently_within_the_ocr_limit(monkeypatch):
     assert fake.calls == 2 and fake.peak == 2
 
     fake = CountingEngine(delay=0.05)
-    monkeypatch.setattr(ocr, "_ocr_engine", fake)
-    monkeypatch.setattr(context_module.OCR_PASSES, "limit", 1)
+    monkeypatch.setattr(documents_ocr, "_ocr_engine", fake)
+    monkeypatch.setattr(documents_ocr.OCR_PASSES, "limit", 1)
     asyncio.run(two_settings(_ctx()))
     assert fake.calls == 2 and fake.peak == 1
 
 
 def test_a_failed_pass_fails_every_criterion_that_shares_it(monkeypatch):
     fake = CountingEngine(fail=True)
-    monkeypatch.setattr(ocr, "_ocr_engine", fake)
+    monkeypatch.setattr(documents_ocr, "_ocr_engine", fake)
     ctx = _ctx()
 
     async def main():
@@ -198,8 +199,8 @@ def _png():
 
 
 def _run(criteria):
-    doc = analysis.load_document_bytes(_png(), "p.png", None)
-    return asyncio.run(analysis.analyze_document(doc, criteria))
+    doc = loading.load_document_bytes(_png(), "p.png", None)
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria))
 
 
 def test_criteria_with_identical_settings_share_the_pass_in_a_job(engine):
@@ -233,15 +234,15 @@ def test_criteria_that_need_no_text_never_touch_the_engine(monkeypatch):
     def explode():
         raise AssertionError("the OCR engine was loaded")
 
-    monkeypatch.setattr(context_module, "get_ocr_engine", explode)
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", explode)
     result = _run([CriterionInput(name="sharpness", type="cv")])
     assert result["documents"][0]["document_info"]["ocr"]["layers"] == []
 
 
 def test_every_item_has_its_own_memo(engine):
     """Two photos, two criteria with one setting: one pass PER ITEM, not per job."""
-    docs = [analysis.load_document_bytes(_png(), f"p{i}.png", None) for i in range(2)]
-    result = asyncio.run(analysis.analyze_document(docs, [
+    docs = [loading.load_document_bytes(_png(), f"p{i}.png", None) for i in range(2)]
+    result = asyncio.run(analysis_pipeline.analyze_document(docs, [
         CriterionInput(name="NOTICE", type="text"),
         CriterionInput(name="OWNER", type="text"),
     ]))

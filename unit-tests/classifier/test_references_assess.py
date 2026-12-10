@@ -2,7 +2,7 @@
 
 Same harness as test_references_api.py — the app in-process through
 TestClient, its real queue and stores on the session temp directory, the
-model scripted at ``llm.client._send`` (so every call takes a real slot of
+model scripted at ``inference.transport._send`` (so every call takes a real slot of
 its model's ``max_concurrent`` limit). References are created with regions for
 every criterion and a description, their creation job answered by a model of
 its own (``_reference``), then given their answer key with ``PATCH answers``
@@ -174,11 +174,11 @@ class FakeModel:
 
 @pytest.fixture
 def model(monkeypatch):
+    from inference import transport
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
 
     fake = FakeModel()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     return fake
@@ -221,7 +221,7 @@ def _reference(client, *, criteria=None, score=10, reason="a two-storey house",
     POST takes no answer key: the creation job scores each criterion (on a FakeModel of its
     own, so the test's ``model`` never sees it — every criterion has regions, so no box loop,
     and a description, so no describe call), then ``PATCH answers`` sets the answer key."""
-    from llm import client as llm_client
+    from inference import transport
 
     criteria = criteria or [_house()]
     body = {
@@ -235,7 +235,7 @@ def _reference(client, *, criteria=None, score=10, reason="a two-storey house",
     if page is not None:
         body["page"] = page
     with pytest.MonkeyPatch.context() as mp:
-        mp.setattr(llm_client, "_send", FakeModel())
+        mp.setattr(transport, "_send", FakeModel())
         r = client.post("/references", json=body)
         assert r.status_code == 202, r.text
         rid = r.json()["reference_id"]
@@ -336,7 +336,7 @@ def test_static_refusals(client, model, body, needle):
 
 
 def test_a_one_image_model_refuses_references(client, model, monkeypatch):
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     monkeypatch.setattr(get_registry().default, "max_images_per_prompt", 1)
     detail = _refuse(client, {"criteria": [_guided()], "references": ["r000000000000"]})
@@ -638,7 +638,7 @@ def test_pass_and_fail_share_one_contrastive_call(client, model, refs):
 
 
 def test_a_two_image_model_sends_one_example_per_call(client, model, refs, monkeypatch):
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     monkeypatch.setattr(get_registry().default, "max_images_per_prompt", 2)
     job = _assess(client, {"criteria": [_guided()], "references": [refs["pass"], refs["fail"]]})
@@ -840,9 +840,10 @@ def test_a_reference_deleted_before_the_loop_drops_the_example_and_keeps_the_uni
 ):
     """Deleted after the scoring call read its composite and before the loop
     loaded anything: the scoring answer stands and the loop runs unguided."""
-    import analysis
+    from analysis import pipeline as analysis_pipeline
     from analysis.references import JobReferences
     from api.schemas import AssessRequest
+    from documents import loading
     from references.resolve import resolve_references
     from references.store import reference_files, reference_registry
 
@@ -861,8 +862,10 @@ def test_a_reference_deleted_before_the_loop_drops_the_example_and_keeps_the_uni
 
     monkeypatch.setattr(JobReferences, "box_examples", deleted_first)
     knobs()
-    doc = analysis.load_document_bytes(_png(), "p.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, request.criteria, references_plan=plan))
+    doc = loading.load_document_bytes(_png(), "p.png", "image/png", keep_source=True)
+    result = asyncio.run(
+        analysis_pipeline.analyze_document(doc, request.criteria, references_plan=plan),
+    )
     entry = result["assessment"]["per_criterion_scores"][HOUSE]
     assert entry["status"] == "ok" and entry["score"] == 9
     (ref,) = entry["localization"]["references"]
@@ -1012,8 +1015,9 @@ def test_every_call_failing_fails_the_unit(client, model, refs):
 
 
 def test_a_reference_deleted_after_submit_fails_that_criterion(client, model):
-    import analysis
+    from analysis import pipeline as analysis_pipeline
     from api.schemas import AssessRequest
+    from documents import loading
     from references.resolve import resolve_references
     from references.store import reference_registry
 
@@ -1026,8 +1030,10 @@ def test_a_reference_deleted_after_submit_fails_that_criterion(client, model):
     plan = asyncio.run(resolve_references(request, reference_registry)).plan
     assert client.delete(f"/references/{rid}").status_code == 204
 
-    doc = analysis.load_document_bytes(_png(), "p.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, request.criteria, references_plan=plan))
+    doc = loading.load_document_bytes(_png(), "p.png", "image/png", keep_source=True)
+    result = asyncio.run(
+        analysis_pipeline.analyze_document(doc, request.criteria, references_plan=plan),
+    )
     entries = result["assessment"]["per_criterion_scores"]
     assert entries[HOUSE]["status"] == "error"
     assert "was deleted after this job was submitted" in entries[HOUSE]["error"]
@@ -1426,7 +1432,7 @@ def test_references_that_would_guide_nothing_are_refused(references):
 
 def test_the_two_image_rule_fires_only_on_a_guided_criterion(monkeypatch):
     from config import REFERENCE_NEEDS_PAIR_MODEL
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     registry = get_registry()
     monkeypatch.setattr(registry.default, "max_images_per_prompt", 1)

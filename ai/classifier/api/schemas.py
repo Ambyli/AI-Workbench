@@ -70,9 +70,10 @@ may repeat on /assess; ``check_unique_keys`` is the reference-only rule.
 the per-job blob stored in ``jobs.metadata`` and echoed by GET /jobs.
 
 Process flow position: the bottom of the ``api`` package and the one module in
-it that everything else imports — ``analysis``, ``llm``, ``regions`` and
-``jobs`` all validate against these models, which is why ``api/__init__.py``
-imports nothing (a router import there would close the cycle).
+it that everything else imports — ``analysis`` and ``jobs`` validate against
+these models (``artifacts.writing`` and ``documents.receipt`` name them in
+annotations only), which is why ``api/__init__.py`` imports nothing (a router
+import there would close the cycle).
 """
 
 from __future__ import annotations
@@ -100,7 +101,6 @@ from api.criterion_options import (
     TextOptions,
     answer_of,
     answered_by_llm,
-    check_model_id,
     guided_by_references,
     is_adaptive,
     is_fast,
@@ -146,7 +146,7 @@ from config import (
 from cv import get_detector
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
-from llm import models as llm_models
+from models import registry as models_registry
 from scoring.settings import DEFAULT_RATING_PASS
 from units import answering, rubric
 from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
@@ -575,7 +575,7 @@ class CriteriaRequest(BaseModel):
     @field_validator("model", check_fields=False)
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
-        return check_model_id(value)
+        return models_registry.check_model_id(value)
 
     def criteria_given(self) -> bool:
         """Whether the caller sent ``criteria`` (False = the default, or —
@@ -847,7 +847,7 @@ def check_model_rules(
     The one rule that needs the uploaded documents (a text-only model on an
     image-only document with no OCR) is ``api.assess._check_documents``'s.
     """
-    registry = llm_models.get_registry()
+    registry = models_registry.get_registry()
     job_spec = registry.resolve(job_model)
     if require_vision and not job_spec.vision:
         raise ValueError(

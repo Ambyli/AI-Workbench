@@ -51,7 +51,7 @@ Response `200` (`application/json`):
       "type": "array",
       "items": {
         "type": "object",
-        "description": "One models.yaml entry (`llm.models.ModelSpec.public`)",
+        "description": "One models.yaml entry (`models.runtime.ModelSpec.public`)",
         "additionalProperties": false,
         "required": [
           "id",
@@ -4253,7 +4253,7 @@ Response `200` (`application/json`):
 ```json
 {
   "type": "object",
-  "description": "manifest.json, its files labelled (`regions.artifacts.FileLabeler`)",
+  "description": "manifest.json, its files labelled (`artifacts._labelling.FileLabeler`)",
   "additionalProperties": false,
   "required": [
     "job_id",
@@ -4345,7 +4345,7 @@ Response `200` (`application/json`):
       "type": "array",
       "items": {
         "type": "object",
-        "description": "One file of the artifact directory, labelled (`regions.artifacts.FileLabeler`); `format` only for a layer or a text file",
+        "description": "One file of the artifact directory, labelled (`artifacts._labelling.FileLabeler`); `format` only for a layer or a text file",
         "additionalProperties": false,
         "required": ["name", "bytes", "content_type", "url", "kind", "item", "document", "criteria"],
         "properties": {
@@ -5527,7 +5527,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "marks_tokens": {
       "type": "array",
-      "description": "A fast marks answer as written (`common.logprobs.written_tokens`, via `llm.client.call_written`): each generated token and its probability, in order, the end token included where the server lists it; the model's own words",
+      "description": "A fast marks answer as written (`common.logprobs.written_tokens`, via `inference.reading.call_written`): each generated token and its probability, in order, the end token included where the server lists it; the model's own words",
       "items": {
         "type": "object",
         "additionalProperties": false,
@@ -6817,7 +6817,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 ```json
 {
   "type": "object",
-  "description": "One file of the artifact directory, labelled (`regions.artifacts.FileLabeler`); `format` only for a layer or a text file",
+  "description": "One file of the artifact directory, labelled (`artifacts._labelling.FileLabeler`); `format` only for a layer or a text file",
   "additionalProperties": false,
   "required": ["name", "bytes", "content_type", "url", "kind", "item", "document", "criteria"],
   "properties": {

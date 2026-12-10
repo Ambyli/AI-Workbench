@@ -29,7 +29,7 @@ Two unit shapes, picked by ``options.scope``:
     "page"      (default) one unit per ITEM: this page's layer alone —
                 ``evaluate(c, ctx)``, the shared evaluator interface.
     "document"  one unit per DOCUMENT: its pages' layers joined in page order
-                with ``context.PAGE_SEPARATOR`` (``DocumentGroup.joined_text``,
+                with ``documents.joining.PAGE_SEPARATOR`` (``DocumentGroup.joined_text``,
                 stored as ``text.d{i}.<key>.json``), so a phrase broken over
                 a page break still matches — ``evaluate_document(c, group)``.
                 Each hit's character offsets are mapped back to the page they
@@ -68,14 +68,16 @@ from common.documents import (
 )
 from common.vision import Region
 
-from analysis.context import DocumentContext, DocumentGroup, JoinedText, document_text_file
+from analysis.context import DocumentContext, DocumentGroup
 from api.schemas import CriterionInput
+from artifacts import textlayer as artifacts_textlayer
 from config import (
     TEXT_AGGREGATE_MAX_SNIPPETS,
     TEXT_RATING_REASON,
     TEXT_REASON_NO_TEXT,
     TEXT_REGION_MAX_HITS,
 )
+from documents.joining import JoinedText, _split_hits
 from results import registry as results_registry
 from results.evaluation import Outcome
 from results.specification import (
@@ -338,7 +340,7 @@ async def evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
     joined = await group.joined_text(opts["ocr"])
     ref = {
         "key": joined.key,
-        "name": document_text_file(group.index, joined.key),
+        "name": artifacts_textlayer.document_text_file(group.index, joined.key),
         "source": joined.source(),
         "chars": len(joined.text),
     }
@@ -380,27 +382,6 @@ async def evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
         text_layer=ref,
         unit=unit,
     )
-
-
-def _split_hits(joined: JoinedText, hits: list[TextHit]) -> dict[int, list[TextHit]]:
-    """Joined-text hits → per-item hits in each page's OWN layer offsets.
-
-    A hit crossing a page break yields one part per page it covers; the
-    separator itself belongs to no page and is dropped.
-    """
-    out: dict[int, list[TextHit]] = {}
-    for hit in hits:
-        for start, end, ctx, offset in joined.segments:
-            lo, hi = max(hit.start, start), min(hit.end, end)
-            if lo >= hi:
-                continue
-            local_start = lo - start + offset
-            local_end = hi - start + offset
-            text = joined.text[lo:hi]
-            out.setdefault(ctx.item, []).append(
-                TextHit(ctx.page.index, local_start, local_end, hit.ratio, text)
-            )
-    return out
 
 
 def _document_regions(

@@ -3,7 +3,8 @@
     ReferenceRegistry   the ``reference_examples`` table, in the SAME
                         ``classifier-db`` database as the jobs table
                         (``references`` is a reserved SQL word, hence the
-                        name). asyncpg, through the one pool ``db.database``
+                        name). asyncpg, through the one pool
+                        ``database.connection.database``
                         owns and ``common.jobs.postgres.PostgresRegistry``
                         beside it shares.
     reference_registry  the process-wide instance.
@@ -52,7 +53,7 @@ import asyncpg
 from common.vision import ArtifactStore
 
 from config import REFERENCE_DIR
-from db import Database, create_schema, database
+from database.connection import Database, create_schema, database
 from metrics import reference_bytes, reference_dirs, references_by_status
 from references.model import STATUSES, Reference
 from service.log import logger
@@ -146,7 +147,7 @@ class ReferenceRegistry:
     """The ``reference_examples`` table.
 
     Args:
-        db: The classifier's :class:`db.Database` — the one pool shared with
+        db: The classifier's :class:`database.connection.Database` — the one pool shared with
             the jobs table (which ``jobs_using`` reads) and ``llm_calls``.
     """
 

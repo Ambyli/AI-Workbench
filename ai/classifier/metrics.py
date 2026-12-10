@@ -4,20 +4,17 @@ Kept in their own module so both the HTTP layer (api/, which counts
 submissions) and the worker glue (jobs/queue.py, which records outcomes and
 durations) import the same objects without either importing the other.
 
-The artifact gauges are refreshed by ai/classifier/regions/sweeper.py — on
-every sweep, and whenever a directory is written, cached into, or deleted — so
-"how much disk are the region layers holding?" is answerable from Prometheus
-rather than by exec-ing into the container.
-
 The reference gauges (``classifier_references{status}``, ``_reference_bytes``,
 ``_reference_dirs``) are refreshed by ai/classifier/references/store.py on every
 create, finish, fail and delete; the creation outcomes and the generated
 descriptions are counted by jobs/runners.py.
 
-``llm_bbox_attempts`` (llm/boxes.py) and ``llm_usage_write_errors``
-(llm/usage.py) live here for the same reason: each is produced in one module
-and read in none, so a counter defined next to its producer would be
-invisible to anyone looking for "what does this service measure".
+``llm_bbox_attempts`` (llm/boxes.py) lives here for the same reason: it is produced in one
+module and read in none. The packages the restructure has already moved define their
+metrics in their own ``metrics.py`` — ``inference.metrics`` (the model calls),
+``usage.metrics`` (a usage row that could not be written) and ``artifacts.metrics`` (the
+artifact gauges, refreshed by ``artifacts.sweeping`` on every sweep and whenever a directory
+is written, cached into, or deleted).
 
 Scraped by Prometheus (see prometheus.yml) and visualised in Grafana alongside
 LiteLLM metrics from the same Prometheus instance.
@@ -65,14 +62,6 @@ jobs_rejected = Counter(
 jobs_in_flight = Gauge(
     "classifier_jobs_in_flight",
     "Number of jobs currently being processed by a worker (<= CLASSIFIER_MAX_CONCURRENT)",
-)
-artifact_bytes = Gauge(
-    "classifier_artifact_bytes",
-    "Total bytes held in CLASSIFIER_ARTIFACT_DIR across all jobs",
-)
-artifact_dirs = Gauge(
-    "classifier_artifact_dirs",
-    "Number of per-job artifact directories currently on disk",
 )
 # References (references/store.py refreshes the gauges on every create,
 # finish, fail and delete; jobs/runners.py counts the outcomes).
@@ -133,14 +122,6 @@ escalations_total = Counter(
     #           failed: a complete readout's answer stands; after an
     #           incomplete / capped readout the unit errors)
     ["model", "why", "outcome"],
-)
-# Model usage records (llm/usage.py): a row that could not be written. The
-# model call it describes is unaffected — accounting never fails a call — so
-# this counter is the only sign that GET /jobs/{id}/usage is missing calls.
-llm_usage_write_errors = Counter(
-    "classifier_llm_usage_write_errors_total",
-    "Vision-model calls whose llm_calls usage row could not be written "
-    "(the call itself is unaffected)",
 )
 llm_bbox_attempts = Counter(
     "classifier_llm_bbox_attempts_total",

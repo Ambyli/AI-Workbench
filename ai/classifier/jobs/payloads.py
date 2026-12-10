@@ -29,7 +29,7 @@ already known here, and the runner needs it to name the artifact directory.
                              (resubmit) rather than half-running it. Drain
                              the queue before deploying a schema change —
                              see API.md § Deploying.
-    SubmittedDocument      — one document as the endpoint resolved it.
+    SubmittedDocument      — one document as the endpoint resolved it (documents.receipt).
     build_assess_payload() — an /assess job's payload.
     build_reference_payload() — a reference creation job's (POST
                              /references): ONE document and the page of it,
@@ -64,25 +64,12 @@ worker claims the row.
 """
 
 import base64
-from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from api.schemas import AssessRequest, CriterionInput
+from documents.receipt import SubmittedDocument
 
 PAYLOAD_SCHEMA = 7
-
-
-@dataclass
-class SubmittedDocument:
-    """One document as submitted: bytes, name, declared type, kind, pages,
-    and the submit's warnings about it (see the module docstring)."""
-
-    raw: bytes
-    filename: str
-    content_type: Optional[str]
-    kind: str
-    pages: int
-    warnings: list[str] = field(default_factory=list)
 
 
 def build_assess_payload(

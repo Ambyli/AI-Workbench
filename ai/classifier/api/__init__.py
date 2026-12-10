@@ -22,7 +22,10 @@ Each handler module exposes a ``router`` that ``main`` mounts; ``artifacts``
 exposes a factory instead, because every one of its routes has to look the job
 up first.
 
-Deliberately NOTHING is imported here. ``regions``, ``analysis`` and ``llm``
-all import ``api.schemas``, so a router import in this file would close a
-cycle back through ``jobs``. Import the submodule you mean.
+Deliberately NOTHING is imported here. ``analysis`` and ``jobs`` import
+``api.schemas`` (and ``api.criterion_options``) at run time, so a router import
+in this file would close a cycle back through ``jobs``. (``artifacts.writing`` and
+``documents.receipt`` name ``api.schemas`` in annotations only, under
+``TYPE_CHECKING``; ``documents.decoding`` imports ``api.references`` inside the
+one function that raises its 400.) Import the submodule you mean.
 """

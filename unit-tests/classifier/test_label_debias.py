@@ -48,16 +48,18 @@ from types import SimpleNamespace
 
 import pytest
 
-import analysis
 import config
+from analysis import pipeline as analysis_pipeline
 from api import criterion_options
 from api.schemas import AssessRequest, CriterionInput
 from common.logprobs import platt, softmax_temperature
+from documents import loading
+from inference import naming as inference_naming
+from inference import transport
 from llm import answers as llm_answers
-from llm import client as llm_client
-from llm import models as llm_models
 from llm.answers import rate_label, readout_scheme, resolve
-from llm.models import parse_registry
+from models import settings as models_settings
+from models.registry import parse_registry, use_registry
 from units import settings as units_settings
 
 from test_fast_mode import _png, readout_response
@@ -193,7 +195,9 @@ def _readout(probs: dict[str, float], *, coverage=1.0, unseen=0.0):
                            logprobs={k: math.log(v) for k, v in probs.items() if v > 0})
 
 
-FAST52 = SimpleNamespace(alphabet=config.FAST_DEFAULT_ALPHABET, label_cap=52, strip_markers=[])
+FAST52 = SimpleNamespace(
+    alphabet=models_settings.FAST_DEFAULT_ALPHABET, label_cap=52, strip_markers=[],
+)
 
 
 def test_label_probs_reads_a_reversed_readout_by_position():
@@ -313,13 +317,13 @@ class Leaning:
 
 def test_the_two_calls_their_labels_kinds_and_order(e2e, monkeypatch):
     model = Typed(tops={"q": {"yes": 0.9, "no": 0.1}})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="fast", answer=YESNO)])["q"]
     assert entry["status"] == "ok"
     assert [(r["kind"], r["label"]) for r in e2e] == [("fast", "fast/q"), ("fast", "fast_reversed/q")]
-    assert llm_client.call_kind("fast_reversed/q") == "fast"
+    assert inference_naming.call_kind("fast_reversed/q") == "fast"
     # A criterion NAMED "reversed/x" is a plain fast readout, never the reversed prefix.
-    assert llm_client.call_kind("fast/reversed/x") == "fast"
+    assert inference_naming.call_kind("fast/reversed/x") == "fast"
     first, second = (p for _, p in model.calls)
     assert "  A = yes" in _user_of(first) and "  B = no" in _user_of(first)
     assert "  A = no" in _user_of(second) and "  B = yes" in _user_of(second)
@@ -339,7 +343,7 @@ def test_the_two_calls_their_labels_kinds_and_order(e2e, monkeypatch):
 
 def test_the_symbols_are_reassigned_by_position(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.15, "permit": 0.8, "other": 0.05}})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(score=False, model="quick", mode="fast", answer={**_choice_answer(UTILITY_LABELS), "debias": True})])["q"]
     first, second = (_SYMBOL.findall(_user_of(p)) for _, p in model.calls)
     assert first == [("A", "utility bill"), ("B", "permit"), ("C", "other")]
@@ -349,7 +353,7 @@ def test_the_symbols_are_reassigned_by_position(e2e, monkeypatch):
 
 def test_a_first_position_lean_is_cancelled_and_the_box_gate_reads_the_mean(e2e, monkeypatch):
     model = Leaning(0.7)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entries = _run([_c("plain", model="quick", mode="fast", boxes=True, answer={"type": "label", "kind": "yesno"}),
                     _c("debiased", model="quick", mode="fast", boxes=True, answer=YESNO)])
     plain, debiased = entries["plain"], entries["debiased"]
@@ -379,7 +383,7 @@ def _refusing(order_to_refuse: str):
 
 @pytest.mark.parametrize("order, readouts", [("given", 1), ("reversed", 2)])
 def test_one_order_refused_fails_a_fast_unit(e2e, monkeypatch, order, readouts):
-    monkeypatch.setattr(llm_client, "_send", _refusing(order))
+    monkeypatch.setattr(transport, "_send", _refusing(order))
     entry = _run([_c(model="quick", mode="fast", answer=YESNO)])["q"]
     assert entry["status"] == "error"
     assert entry["error"].startswith("readout incomplete: coverage 0.10 < 0.5")
@@ -398,7 +402,7 @@ def test_one_order_refused_escalates_an_adaptive_unit(e2e, monkeypatch, order):
             return await reply(prompt)
         return await reasoned(prompt)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _run([_c(model="quick", mode="adaptive", answer=YESNO)])["q"]
     escalation = entry["detail"]["escalation"]
     assert entry["status"] == "ok" and escalation["escalated"] is True and escalation["signal"] is None
@@ -416,7 +420,7 @@ def test_adaptive_reads_the_debiased_confidence(e2e, monkeypatch):
             return readout_response({"A": 0.4, "B": 0.6} if reversed_ else {"A": 0.9, "B": 0.1})
         return await Typed(answers={"q": ("yes", 88, "a logo")})(prompt)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entries = _run([_c("q", model="quick", mode="adaptive", answer=YESNO),
                     _c("plain", model="quick", mode="adaptive", answer={"type": "label", "kind": "yesno"})])
     escalation = entries["q"]["detail"]["escalation"]
@@ -429,7 +433,7 @@ def test_adaptive_reads_the_debiased_confidence(e2e, monkeypatch):
 
 
 def test_a_debiased_adaptive_readout_that_stands_keeps_its_orders(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"utility bill": 0.9, "permit": 0.05, "other": 0.05}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"utility bill": 0.9, "permit": 0.05, "other": 0.05}}))
     entry = _run([_c(model="quick", mode="adaptive", answer=CHOICE)])["q"]
     assert entry["detail"]["mode"] == "fast" and entry["detail"]["escalation"]["escalated"] is False
     assert len(entry["detail"]["answer"]["orders"]) == 2
@@ -444,7 +448,7 @@ def test_number_codes_in_both_orders(e2e, monkeypatch):
         code = dict((label, symbol) for symbol, label in _SYMBOL.findall(_user_of(prompt)))["utility 17"]
         return _codes_reply([(code[0], 0.995), ("9", 0.005)], [(code[1], 0.99), ("0", 0.01)])
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _run([_c(model="quick", mode="fast", answer={**_choice_answer(labels, ["utility 17"]), "debias": True})])["q"]
     first, second = (dict((label, symbol) for symbol, label in _SYMBOL.findall(_user_of(p))) for p in calls)
     assert (first["utility 0"], first["utility 17"]) == ("10", "27")
@@ -465,7 +469,7 @@ def test_a_calibrated_entry_answers_a_debiased_criterion_with_the_raw_mean(monke
     t, bias = 2.0, -0.5
     fast = {**QUICK, "calibration": {"label": {"yesno": {"temperature": t, "bias": bias}}}}
     reg = parse_registry({**E2E, "models": {**E2E["models"], "cal": _model_entry("cal", fast=fast)}},
-                         env={config.ESCALATION_MODEL_ENV: "reasoner"})
+                         env={models_settings.ESCALATION_MODEL_ENV: "reasoner"})
 
     async def send(prompt):
         # Given: P(yes) 0.9; reversed (A = no): P(yes) 0.6 — an asymmetric pair.
@@ -473,20 +477,20 @@ def test_a_calibrated_entry_answers_a_debiased_criterion_with_the_raw_mean(monke
             return readout_response({"A": 0.4, "B": 0.6})
         return readout_response({"A": 0.9, "B": 0.1})
 
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     try:
-        monkeypatch.setattr(llm_client, "_send", send)
-        from llm import usage as llm_usage
+        monkeypatch.setattr(transport, "_send", send)
+        from usage import ledger
 
         class Store:
             async def record(self, row):
                 pass
 
-        monkeypatch.setattr(llm_usage, "usage_store", Store())
+        monkeypatch.setattr(ledger, "usage_store", Store())
         entries = _run([_c("q", model="cal", mode="fast", answer=YESNO),
                         _c("plain", model="cal", mode="fast", answer={"type": "label", "kind": "yesno"})])
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
     entry = entries["q"]
     answer = entry["detail"]["answer"]
     orders = answer["orders"]
@@ -507,7 +511,7 @@ def test_a_calibrated_entry_answers_a_debiased_criterion_with_the_raw_mean(monke
 
 
 def test_an_uncalibrated_entry_answers_the_same_raw_mean(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"yes": 0.8, "no": 0.2}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"yes": 0.8, "no": 0.2}}))
     entry = _run([_c(model="quick", mode="fast", answer=YESNO)])["q"]
     answer = entry["detail"]["answer"]
     assert answer["calibrated"] is False and all("calibrated" not in o for o in answer["orders"])
@@ -520,14 +524,16 @@ def test_a_debiased_result_validates_against_the_published_schema(e2e, monkeypat
 
     root = __import__("pathlib").Path(__file__).resolve().parents[2]
     schema_file = apidocs_schemas.load_schemas(root / "ai" / "classifier" / "classifier.schemas.json")
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"yesno": {"yes": 0.7, "no": 0.3},
-                                                         "choice": {"utility bill": 0.9, "permit": 0.05, "other": 0.05}}))
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    monkeypatch.setattr(transport, "_send", Typed(tops={"yesno": {"yes": 0.7, "no": 0.3},
+                                                        "choice": {"utility bill": 0.9, "permit": 0.05, "other": 0.05}}))
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = [CriterionInput.model_validate(c) for c in (
         _c("yesno", model="quick", mode="fast", boxes=True, answer=YESNO),
         _c("choice", score=False, model="quick", mode="adaptive", answer={**_choice_answer(UTILITY_LABELS), "debias": True}),
     )]
-    result = asyncio.run(analysis.analyze_document(doc, criteria, job_id=uuid.uuid4().hex[:12]))
+    result = asyncio.run(
+        analysis_pipeline.analyze_document(doc, criteria, job_id=uuid.uuid4().hex[:12]),
+    )
     errors = apidocs_schemas.validate(
         apidocs_schemas.standalone({"$ref": "#/$defs/assess_result"}, schema_file.defs), result)
     assert errors == [], errors

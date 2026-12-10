@@ -7,7 +7,7 @@ registry or the worker pool — that is ``jobs.queue``.
 
     run_assess()    — decode each document's bytes, re-validate the criteria,
                       load every page of every document, run
-                      ``analysis.analyze_document``.
+                      ``analysis.pipeline.analyze_document``.
     run_reference() — build one reference (POST /references): load its page,
                       run the pipeline on its criteria as sent (all but those
                       the ``from_job`` it was saved from fully supplied),
@@ -87,22 +87,23 @@ from common.jobs import progress
 from common.vision import PageGeometry, Region
 from common.vision import codec
 
-from analysis import analyze_document, load_document_bytes, load_document_page
-from analysis.geometry import page_geometry, working_image_of
+from analysis.pipeline import analyze_document
 from analysis.references import describe_page
 from api.criterion_options import BoxOptions
 from api.schemas import CriterionInput
-from config import MAX_ITEMS, REFERENCE_DESCRIBE, STALE_PAYLOAD, STALE_REFERENCE_PAYLOAD
+from artifacts import store as artifacts_store
+from config import REFERENCE_DESCRIBE, STALE_PAYLOAD, STALE_REFERENCE_PAYLOAD
+from documents import loading, scaling
+from documents.loading import load_document_page
+from documents.settings import MAX_ITEMS
+from inference.exceptions import LLMCallError
 from jobs.payloads import PAYLOAD_SCHEMA
-# A module, not names: tests script the model at `llm.client._send`.
-from llm import client as llm_client
-from llm.models import get_registry
 from metrics import reference_describe_total, references_created_total
+from models import registry as models_registry
 from references.finalize import could_locate, merge, observed_expected, observed_on
 from references.model import RECORD_FILE, RECORD_SCHEMA, REGIONS_FILE, file_url
 from references.render import regions_document, render_files
 from references.store import UNSET, reference_files, reference_registry, refresh_gauges
-from regions.store import store as artifact_store
 from service.log import logger
 
 
@@ -150,7 +151,7 @@ def _load(d: dict[str, Any]):
     """One stored document → ``Document``. Blocking; called via to_thread.
     One "load" step, credited however the load ends."""
     with progress.task("load", label=d.get("filename") or d.get("kind") or "document"):
-        return load_document_bytes(
+        return loading.load_document_bytes(
             base64.b64decode(d["file_b64"]),
             d.get("filename"),
             d.get("content_type"),
@@ -226,8 +227,8 @@ async def _build(payload: dict[str, Any], ref: Any, job_id: Optional[str]) -> di
     # reference (an empty `run`) ever does with them.
     progress.plan("finalize", 2)
 
-    working = working_image_of(page)
-    geometry = replace(page_geometry(doc, page, working), page=0)
+    working = scaling.working_image_of(page)
+    geometry = replace(scaling.page_geometry(doc, page, working), page=0)
     record_criteria, merge_warnings = merge(
         criteria, supplied, observed, observed_regions, geometry
     )
@@ -240,12 +241,12 @@ async def _build(payload: dict[str, Any], ref: Any, job_id: Optional[str]) -> di
         try:
             description = await describe_page(
                 codec.encode_image_to_base64(working), document_kind=doc.kind,
-                model=get_registry().resolve(job_model),
+                model=models_registry.get_registry().resolve(job_model),
             )
             description_source = "model"
             reference_describe_total.labels(outcome="ok").inc()
             described = "page described"
-        except llm_client.LLMCallError as exc:
+        except LLMCallError as exc:
             warnings.append(f"the page could not be described ({exc}); it has no description")
             reference_describe_total.labels(outcome="failed").inc()
             described = "page could not be described"
@@ -335,7 +336,7 @@ def _observations(
     """
     per = result["assessment"]["per_criterion_scores"]
     observed = {name: observed_on(e, 0, job_id) for name, e in per.items()}
-    stored = (artifact_store.read_json(job_id, "regions.json") or {}) if job_id else {}
+    stored = (artifacts_store.store.read_json(job_id, "regions.json") or {}) if job_id else {}
     entries = stored.get("criteria") or {}
     regions: dict[str, list[Region]] = {}
     for name, e in per.items():

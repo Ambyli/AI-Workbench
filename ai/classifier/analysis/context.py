@@ -45,15 +45,13 @@ their own pass, run concurrently (bounded by the process-wide
 CLASSIFIER_OCR_WORKERS). A criterion that needs no text never asks, so a job
 with no text / llm criteria never loads the OCR engine.
 
-    ocr_settings() the resolved settings a layer is keyed by — the mode, plus
-                   the server-level values that change the result
-                   (min_native_chars, the engine). Every one of them is in
-                   the memo key AND in the artifact file.
-    layer_key()    the short, filename-safe name for a settings dict: the
-                   mode alone when every other setting is the server default
-                   (``auto``, ``always``, ``never``), ``<mode>-<hash8>`` when
-                   one is not, so a future per-criterion OCR setting gets its
-                   own file instead of overwriting another's.
+A layer is keyed by ``documents.textlayer.ocr_settings()`` — the mode, plus the
+server-level values that change the result (min_native_chars, the engine); every one of
+them is in the memo key AND in the artifact file — and named by
+``documents.textlayer.layer_key()``: the mode alone when every other setting is the
+server default (``auto``, ``always``, ``never``), ``<mode>-<hash8>`` when one is not, so
+a future per-criterion OCR setting gets its own file instead of overwriting another's.
+
     text_layer()   the memoised ``TextLayer``, via
                    ``common.documents.recognize_text_layer`` in a worker
                    thread — it never mutates the page, which is what lets two
@@ -74,7 +72,7 @@ with no text / llm criteria never loads the OCR engine.
 Every layer, native or recognised, is handed to ``layer_sink`` the moment it
 is created — the pipeline wires that to the job's artifact directory, so the
 exact text a criterion searched is stored as ``text.p{n}.<key>.json`` once
-per item and distinct setting (see ``regions.artifacts.text_layer_payload``).
+per item and distinct setting (see ``artifacts.textlayer.text_layer_payload``).
 A document-scope search's joined text is stored the same way, once per
 document and setting, as ``text.d{i}.<key>.json`` (``DocumentGroup``).
 
@@ -85,90 +83,30 @@ handed to every evaluator by ``analysis.scheduler``.
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
 from dataclasses import dataclass, field, replace
-from typing import Any, Awaitable, Callable, Optional
+from typing import Any, Optional
 
 from common.documents import (
     Document,
     Page,
-    RapidOCREngine,
     TextLayer,
     needs_recognition,
     recognize_text_layer,
     with_text_layers,
 )
-from common.jobs.limits import ConcurrencyLimit
 from common.vision import PageGeometry
 from common.vision import codec
 
-from analysis.geometry import page_geometry, working_image_of
-from analysis.ocr import get_ocr_engine
-from config import OCR_ENGINE, OCR_MIN_NATIVE_CHARS, OCR_WORKERS
+from artifacts import textlayer as artifacts_textlayer
 # A module, not names: tests replace detector_client.detect_page.
 from detector import client as detector_client
+from documents import ocr as documents_ocr
+from documents import scaling
+from documents.joining import JoinedSink, JoinedText, _join
+from documents.ocr import OCR_PASSES, _engine_name
+from documents.settings import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from documents.textlayer import LayerSink, layer_key, ocr_settings
 from service.log import logger
-
-# OCR passes in flight across the whole process (every job's workers share
-# this one limit). Each pass is one ONNX inference in a worker thread.
-OCR_PASSES = ConcurrencyLimit(OCR_WORKERS, name="ocr-passes")
-
-# Called with (key, settings, layer, engine_name) once per distinct layer.
-LayerSink = Callable[[str, dict, TextLayer, Optional[str]], Awaitable[None]]
-# Called with (key, payload) once per distinct document-scope joined layer.
-JoinedSink = Callable[[str, dict], Awaitable[None]]
-
-# Joined between a document's pages (each stripped of its own leading and
-# trailing whitespace) for a document-scope text search. One plain space:
-# the last word of one page and the first word of the next stay two words —
-# nothing is glued into a new token — and a phrase that runs over the page
-# break reads exactly as it would mid-page. A word HYPHENATED across the
-# break ("installa-" / "tion") is not rejoined; the matcher sees "installa-
-# tion", which `fuzzy` still finds.
-PAGE_SEPARATOR = " "
-
-
-def _engine_name(engine: Any) -> str:
-    """"rapidocr" for the bundled engine, the class name for anything else."""
-    return "rapidocr" if isinstance(engine, RapidOCREngine) else type(engine).__name__
-
-
-def ocr_settings(mode: str, min_native_chars: int = OCR_MIN_NATIVE_CHARS) -> dict:
-    """Every setting that can change a text layer, resolved."""
-    return {
-        "mode": mode,
-        "min_native_chars": int(min_native_chars),
-        "engine": OCR_ENGINE or "none",
-    }
-
-
-def layer_key(settings: dict) -> str:
-    """A short, stable, filename-safe name for a settings dict.
-
-    The bare mode when everything else is this server's default — which today
-    is always — so the files are ``text.p0.auto.json`` /
-    ``text.p0.always.json`` / ``text.p0.never.json``. A non-default extra
-    setting adds an 8-hex hash of the whole dict, so two different settings
-    can never share a file name.
-    """
-    defaults = ocr_settings(settings["mode"])
-    if settings == defaults:
-        return settings["mode"]
-    digest = hashlib.sha1(
-        json.dumps(settings, sort_keys=True).encode("utf-8")
-    ).hexdigest()[:8]
-    return f"{settings['mode']}-{digest}"
-
-
-def item_text_file(item: int, key: str) -> str:
-    """``text.p{n}.<key>.json`` — one item's text layer under one setting."""
-    return f"text.p{item}.{key}.json"
-
-
-def document_text_file(document: int, key: str) -> str:
-    """``text.d{i}.<key>.json`` — one document's joined (scope: document) text."""
-    return f"text.d{document}.{key}.json"
 
 
 @dataclass
@@ -215,8 +153,8 @@ class DocumentContext:
         """
         page = page if page is not None else doc.pages[0]
         view = replace(doc, pages=[page], truncated_pages=0)
-        working = working_image_of(page)
-        geometry = page_geometry(doc, page, working)
+        working = scaling.working_image_of(page)
+        geometry = scaling.page_geometry(doc, page, working)
         if geometry is not None:
             geometry = replace(geometry, page=item)
         return cls(
@@ -317,7 +255,7 @@ class DocumentContext:
         """Recognise (or not) under ``settings``; record what happened."""
         mode, floor = settings["mode"], settings["min_native_chars"]
         wanted = needs_recognition(self.page, mode, floor)
-        engine = get_ocr_engine() if wanted else None
+        engine = documents_ocr.get_ocr_engine() if wanted else None
         if engine is None:
             layer = TextLayer.of_page(self.page)
             self.ocr_passes.append(
@@ -387,7 +325,7 @@ class DocumentContext:
         if image is None or getattr(image, "size", 0) == 0:
             return None
         try:
-            engine = get_ocr_engine()
+            engine = documents_ocr.get_ocr_engine()
             if engine is None:
                 return None
             height, width = image.shape[:2]
@@ -431,7 +369,7 @@ class DocumentContext:
         key = layer_key(ocr_settings(mode, min_native_chars))
         return {
             "key": key,
-            "name": item_text_file(self.item, key),
+            "name": artifacts_textlayer.item_text_file(self.item, key),
             "source": layer.source,
             "chars": len(layer.text),
         }
@@ -440,54 +378,6 @@ class DocumentContext:
 # ---------------------------------------------------------------------------
 # One document's items, and the text a document-scope search reads
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class JoinedText:
-    """A document's pages' text layers joined in page order.
-
-    ``segments`` maps the joined string back to the pages: segment
-    ``(start, end, item_ctx, offset)`` says that ``joined[start:end]`` is
-    ``item_ctx``'s layer text starting at character ``offset`` (the
-    whitespace each page was stripped of is what ``offset`` accounts for).
-    """
-
-    key: str
-    settings: dict
-    text: str
-    segments: list[tuple[int, int, DocumentContext, int]]
-    layers: dict[int, TextLayer]
-
-    def source(self) -> str:
-        """"native" / "ocr" / "none", or "mixed" when the pages differ."""
-        sources = {layer.source for layer in self.layers.values() if layer.text.strip()}
-        if not sources:
-            return "none"
-        return sources.pop() if len(sources) == 1 else "mixed"
-
-    def payload(self, document: int) -> dict[str, Any]:
-        """The ``text.d{i}.<key>.json`` body — the exact string searched."""
-        return {
-            "key": self.key,
-            "scope": "document",
-            "document": document,
-            "settings": dict(self.settings),
-            "separator": PAGE_SEPARATOR,
-            "source": self.source(),
-            "chars": len(self.text),
-            "text": self.text,
-            "segments": [
-                {
-                    "item": ctx.item,
-                    "page": ctx.page.index,
-                    "start": start,
-                    "end": end,
-                    "page_offset": offset,
-                    "file": item_text_file(ctx.item, self.key),
-                }
-                for start, end, ctx, offset in self.segments
-            ],
-        }
 
 
 @dataclass
@@ -503,7 +393,7 @@ class DocumentGroup:
     async def joined_text(
         self, mode: str, min_native_chars: int = OCR_MIN_NATIVE_CHARS
     ) -> JoinedText:
-        """Every page's layer under ``mode``, joined with PAGE_SEPARATOR.
+        """Every page's layer under ``mode``, joined with ``documents.joining.PAGE_SEPARATOR``.
 
         Reads each item's memoised layer (so a page-scope criterion with the
         same setting shares the pass), and is itself memoised per key, so
@@ -532,29 +422,3 @@ class DocumentGroup:
                 future.exception()
                 raise
         return await asyncio.shield(future)
-
-
-def _join(
-    key: str, settings: dict, pairs: list[tuple[DocumentContext, TextLayer]]
-) -> JoinedText:
-    parts: list[str] = []
-    segments: list[tuple[int, int, DocumentContext, int]] = []
-    cursor = 0
-    for ctx, layer in pairs:
-        stripped = layer.text.strip()
-        if not stripped:
-            continue
-        if parts:
-            parts.append(PAGE_SEPARATOR)
-            cursor += len(PAGE_SEPARATOR)
-        offset = len(layer.text) - len(layer.text.lstrip())
-        segments.append((cursor, cursor + len(stripped), ctx, offset))
-        parts.append(stripped)
-        cursor += len(stripped)
-    return JoinedText(
-        key=key,
-        settings=settings,
-        text="".join(parts),
-        segments=segments,
-        layers={ctx.item: layer for ctx, layer in pairs},
-    )

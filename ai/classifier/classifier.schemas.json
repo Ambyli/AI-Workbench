@@ -1,5 +1,5 @@
 {
-  "$comment": "Request/response JSON Schemas (draft 2020-12) for classifier.postman_collection.json, rendered into its items' descriptions and API_SCHEMAS.md (linked from API.md). Edit here, then: uv run --no-sync python scripts/api_schemas.py render. A schema whose $comment says `generated from …` is rewritten by unit-tests/classifier/test_api_schemas.py (API_SCHEMAS_UPDATE=1): never edit one — the JSON request models (AssessRequest, the dry run's AssessValidateRequest, ReferenceRequest, ReferencePatch), CriterionInput, the jobs models, each criterion type's `detail` (its ResultSpec, and the stable-keys variant a `mean` aggregate keeps) and each OpenCV detector's `measurements` (its DetectorSpec). The rest is hand-written from main.py, api/*.py, analysis/pipeline.py, regions/artifacts.py, llm/usage.py and common.jobs; that test validates real output against it (analysis.analyze_document with a scripted model, the artifact routes, the introspection routes). Every error is the generic `{\"detail\": \"<message>\"}`.",
+  "$comment": "Request/response JSON Schemas (draft 2020-12) for classifier.postman_collection.json, rendered into its items' descriptions and API_SCHEMAS.md (linked from API.md). Edit here, then: uv run --no-sync python scripts/api_schemas.py render. A schema whose $comment says `generated from …` is rewritten by unit-tests/classifier/test_api_schemas.py (API_SCHEMAS_UPDATE=1): never edit one — the JSON request models (AssessRequest, the dry run's AssessValidateRequest, ReferenceRequest, ReferencePatch), CriterionInput, the jobs models, each criterion type's `detail` (its ResultSpec, and the stable-keys variant a `mean` aggregate keeps) and each OpenCV detector's `measurements` (its DetectorSpec). The rest is hand-written from main.py, api/*.py, analysis/pipeline.py, artifacts/writing.py, artifacts/serving.py, usage/ledger.py and common.jobs; that test validates real output against it (analysis.pipeline.analyze_document with a scripted model, the artifact routes, the introspection routes). Every error is the generic `{\"detail\": \"<message>\"}`.",
   "service": "classifier",
   "doc": "API.md",
   "$defs": {
@@ -1043,7 +1043,7 @@
         },
         "marks_tokens": {
           "type": "array",
-          "description": "A fast marks answer as written (`common.logprobs.written_tokens`, via `llm.client.call_written`): each generated token and its probability, in order, the end token included where the server lists it; the model's own words",
+          "description": "A fast marks answer as written (`common.logprobs.written_tokens`, via `inference.reading.call_written`): each generated token and its probability, in order, the end token included where the server lists it; the model's own words",
           "items": {
             "type": "object",
             "additionalProperties": false,
@@ -2349,7 +2349,7 @@
     },
     "file_label": {
       "type": "object",
-      "description": "One file of the artifact directory, labelled (`regions.artifacts.FileLabeler`); `format` only for a layer or a text file",
+      "description": "One file of the artifact directory, labelled (`artifacts._labelling.FileLabeler`); `format` only for a layer or a text file",
       "additionalProperties": false,
       "required": [
         "name",
@@ -4356,7 +4356,7 @@
     },
     "model_entry": {
       "type": "object",
-      "description": "One models.yaml entry (`llm.models.ModelSpec.public`)",
+      "description": "One models.yaml entry (`models.runtime.ModelSpec.public`)",
       "additionalProperties": false,
       "required": [
         "id",
@@ -5016,7 +5016,7 @@
     },
     "manifest": {
       "type": "object",
-      "description": "manifest.json, its files labelled (`regions.artifacts.FileLabeler`)",
+      "description": "manifest.json, its files labelled (`artifacts._labelling.FileLabeler`)",
       "additionalProperties": false,
       "required": [
         "job_id",

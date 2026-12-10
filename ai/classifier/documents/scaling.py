@@ -16,12 +16,14 @@ Process flow position: called once per job by
 by every evaluator.
 """
 
+from __future__ import annotations
+
 from typing import Any, Optional
 
 from common.documents import Document, Page
 from common.vision import PageGeometry
 
-from config import MAX_WORKING_DIMENSION, PDF_RENDER_DPI
+from documents.settings import MAX_WORKING_DIMENSION, PDF_RENDER_DPI
 from service.log import logger
 
 

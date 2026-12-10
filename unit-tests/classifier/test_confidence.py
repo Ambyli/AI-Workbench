@@ -1,7 +1,7 @@
 """Measured confidence: llm/confidence.py, the client's extraction, the headline.
 
 No model server: responses are scripted at the bare transport
-``llm.client._send`` (so ``_post``'s slot, timer and usage row run for real),
+``inference.transport._send`` (so ``_post``'s slot, timer and usage row run for real),
 shaped like what the box returned on 2026-10-22 for
 ``logprobs: true, top_logprobs: 20``:
 
@@ -39,16 +39,16 @@ import numpy as np
 import pytest
 import yaml
 
-import analysis
+from analysis import pipeline as analysis_pipeline
 from api.schemas import CriterionInput
 from common.logprobs import Distribution, Unresolved, from_samples
-from llm import client as llm_client
+from documents import loading
+from inference import calling, transport
 from llm import confidence as conf_mod
-from llm import models as llm_models
-from llm import usage as llm_usage
-from llm.models import parse_registry
 from llm.validate import answer_validator, clamp_answer
+from models.registry import DEFAULT_PATH, parse_registry, use_registry
 from scoring.settings import DEFAULT_RATING_PASS
+from usage import ledger
 
 # ---------------------------------------------------------------------------
 # Probe-shaped responses
@@ -152,9 +152,9 @@ REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 # ---------------------------------------------------------------------------
@@ -172,9 +172,9 @@ MUSE_LOGPROBS = {"method": "logprobs", "logprobs": {"number_tokens": "single"}}
 def muse_logprobs_registry():
     """The checked-in models.yaml with muse-glimmer — its default — measuring
     confidence from logprobs (``MUSE_LOGPROBS``); every other key as checked in."""
-    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8"))
     data["models"]["muse-glimmer"]["confidence"] = dict(MUSE_LOGPROBS)
-    return parse_registry(data, path=llm_models.DEFAULT_PATH)
+    return parse_registry(data, path=DEFAULT_PATH)
 
 
 @pytest.fixture
@@ -184,9 +184,9 @@ def muse_logprobs():
     reg = muse_logprobs_registry()
     assert reg.default_id == "muse-glimmer" and reg.default.confidence.score_body() == {
         "logprobs": True, "top_logprobs": 20}
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 class Script:
@@ -198,7 +198,7 @@ class Script:
         self.calls: list[tuple[str, dict]] = []
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         await asyncio.sleep(0.005)
         return self.make(prompt, spec)
@@ -206,8 +206,8 @@ class Script:
 
 def _call(monkeypatch, spec, make, label="score/q"):
     script = Script(make if callable(make) else (lambda p, s, r=make: json.loads(json.dumps(r))))
-    monkeypatch.setattr(llm_client, "_send", script)
-    answer = asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    answer = asyncio.run(calling.call_model(
         spec.body([{"role": "user", "content": "q"}], "score"), label=label,
         validator=answer_validator("q", DEFAULT_RATING_PASS), model=spec))
     return answer, script
@@ -340,7 +340,7 @@ def test_the_logprob_payload_is_dropped_and_never_stored(registry, monkeypatch):
             rows.append(row)
             return True
 
-    monkeypatch.setattr(llm_usage, "usage_store", Capture())
+    monkeypatch.setattr(ledger, "usage_store", Capture())
     seen = []
 
     def make(prompt, spec):
@@ -445,9 +445,9 @@ def test_a_plain_answer_from_a_replaced_call_model_is_stated(registry):
 def test_only_score_calls_are_measured(registry, monkeypatch):
     spec = registry.get("nparam")
     script = Script(lambda p, s: {"choices": [{"message": {"content": '{"description": "d"}'}}]})
-    monkeypatch.setattr(llm_client, "_send", script)
-    out = asyncio.run(llm_client.call_model(spec.body([], "describe"),
-                                            label="reference/describe", model=spec))
+    monkeypatch.setattr(transport, "_send", script)
+    out = asyncio.run(calling.call_model(spec.body([], "describe"),
+                                         label="reference/describe", model=spec))
     assert out == {"description": "d"} and len(script.calls) == 1
     assert "n" not in script.calls[0][1]
 
@@ -462,9 +462,9 @@ def _png() -> bytes:
 
 
 def _analyze(model_id, criteria=None):
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = criteria or [CriterionInput(name="has a meter", type="llm")]
-    return asyncio.run(analysis.analyze_document(doc, criteria, default_model=model_id))
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria, default_model=model_id))
 
 
 def _detail(result, name="has a meter"):
@@ -479,7 +479,7 @@ def _detail(result, name="has a meter"):
 def test_the_headline_is_stated_until_calibrated(registry, monkeypatch, model_id,
                                                  calibrated, headline_kind):
     # PASS mass 0.8 → apply([[0, 10], [1, 90]], 0.8) = 74.
-    monkeypatch.setattr(llm_client, "_send",
+    monkeypatch.setattr(transport, "_send",
                         Script(lambda p, s: muse([("9", 0.6), ("8", 0.2), ("3", 0.2)])))
     result = _analyze(model_id)
     # The result is stored as JSON (jobs.result): the client's private keys
@@ -496,7 +496,7 @@ def test_the_headline_is_stated_until_calibrated(registry, monkeypatch, model_id
 
 
 def test_calibrated_headline_without_its_signal_is_stated_with_a_note(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Script(
+    monkeypatch.setattr(transport, "_send", Script(
         lambda p, s: _response([_e("9"), _e(",")], [], logprobs=False)))
     entry = _detail(_analyze("cal"))
     block = entry["detail"]["confidence"]
@@ -509,7 +509,7 @@ def test_score_false_keeps_the_confidence_block(registry, monkeypatch):
     exactly as with score: true."""
     entries = {}
     for score in (False, True):
-        monkeypatch.setattr(llm_client, "_send", Script(lambda p, s: muse([("9", 1.0)])))
+        monkeypatch.setattr(transport, "_send", Script(lambda p, s: muse([("9", 1.0)])))
         c = CriterionInput(name="has a meter", type="llm", score=score)
         entries[score] = _detail(_analyze("lp", [c]))
     entry = entries[False]

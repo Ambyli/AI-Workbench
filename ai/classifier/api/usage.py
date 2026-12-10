@@ -10,8 +10,8 @@
 A model filter is not checked against the registry: a model removed from
 ``models.yaml`` still has its rows, and asking for them is legitimate.
 
-Both read the ``llm_calls`` rows ``llm.client._post`` writes through
-``llm.usage`` (see that module for what a row holds and how it is attributed
+Both read the ``llm_calls`` rows ``inference.transport._post`` writes through
+``usage.ledger`` (see the usage package for what a row holds and how it is attributed
 to its job, criterion and item).
 
 **The rows outlive the job.** The TTL sweeper removes the job row and its
@@ -35,7 +35,7 @@ from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
 
-from llm import usage as llm_usage
+from usage import ledger
 
 
 def _bound(value: Optional[str], name: str) -> Optional[str]:
@@ -71,7 +71,7 @@ def build_usage_router(registry: Any) -> APIRouter:
     async def job_usage(job_id: str) -> dict:
         """One job's model calls, its totals, and the totals per kind,
         outcome and criterion."""
-        store = llm_usage.usage_store
+        store = ledger.usage_store
         job = await registry.get(job_id)
         calls = await store.calls(job_id)
         if job is None and not calls:
@@ -107,7 +107,7 @@ def build_usage_router(registry: Any) -> APIRouter:
         lower, upper = _bound(since, "since"), _bound(until, "until")
         if lower is not None and upper is not None and lower >= upper:
             raise HTTPException(status_code=400, detail="since must be before until")
-        summary = await llm_usage.usage_store.summary(
+        summary = await ledger.usage_store.summary(
             since=lower, until=upper, job_type=job_type or None, model=model or None,
         )
         return {

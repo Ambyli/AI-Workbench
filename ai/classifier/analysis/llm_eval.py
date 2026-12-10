@@ -12,7 +12,7 @@ registry id is ``detail.model``.
 **``options.mode: "fast"``** replaces that scoring call with ONE readout
 (``_fast``): the same prompt prefix asking for a digit 0-9 with reasoning off
 (``build_llm_prompt(style="fast")``, ``ModelSpec.fast_body``), read from the
-token's probabilities (``llm.client.call_readout`` — posted once, never
+token's probabilities (``inference.reading.call_readout`` — posted once, never
 retried) and rated by ``llm.confidence.rate_readout``: the band with the most
 mass is the verdict, the most probable score inside it the score,
 ``round(100 × that mass)`` the confidence, a service-written line of the
@@ -83,7 +83,7 @@ member's, a hits mean / sum and a label mean the level's result.
 asks for the value the criterion names and reports it (``detail.answer``): reasoned,
 ``build_llm_prompt(answer=…)`` and ``llm.validate.value_validator`` (label
 ``answer/<name>``, kind ``answer``; a value that does not parse as its format is a
-retry, never stored as text); fast, a WRITTEN answer (``llm.client.call_written``,
+retry, never stored as text); fast, a WRITTEN answer (``inference.reading.call_written``,
 label ``fast/<name>``, kind ``fast`` — greedy, posted once) read by
 ``llm.answers.read_written_value`` and rated by ``rate_written_value`` (its
 confidence the probability of the whole written answer, uncalibrated; an answer
@@ -203,8 +203,8 @@ imports ``analysis``) — left out under the criterion's ``options.ocr:
                        rows and the metric.
     _budgeted()      — the text layer truncated to the prompt budget.
 
-Every call goes through ``llm.client``, so the model's ``max_concurrent``
-limit bounds them all.
+Every call is posted by ``inference.transport._post``, which holds a slot of
+the model's ``max_concurrent`` limit, so that limit bounds them all.
 
 Progress: ``evaluate_with`` checkpoints ``"<name>: scored"`` on the job's
 gauge (``common.jobs.progress``) right after the scoring answer — the first
@@ -252,17 +252,21 @@ from config import (
     REFERENCE_READOUTS_FAILED_ESCALATED_NOTE,
 )
 # Modules, not names: a test scripts the model by replacing
-# `llm.client.call_model` / `call_model_json`, and must reach the one object
-# every caller uses; the registry is looked up at call time (tests swap it).
+# `inference.calling.call_model` / `call_model_json`, and must reach the one object
+# every caller uses.
+from inference import calling
+from inference import reading as inference_reading
+from inference.exceptions import LLMCallError, ReadoutIncomplete
 from llm import answers as llm_answers
 from llm import boxes as llm_boxes
 from llm import client as llm_client
 from llm import confidence as llm_confidence
-from llm import models as llm_models
-from llm.models import ModelSpec
 from llm.prompts import ReferenceExample, build_llm_prompt
 from llm.validate import answer_validator, hits_validator, label_validator, value_validator
 from metrics import escalations_total, reference_calls_total
+# A module, not names: the registry is looked up at call time (tests swap it).
+from models import registry as models_registry
+from models.runtime import ModelSpec
 from results import registry as results_registry
 from results.evaluation import EvaluationError, Outcome
 from results.specification import (
@@ -295,7 +299,7 @@ def _budgeted(text: str, budget: int) -> tuple[str, bool]:
 def model_for(opts: dict, ctx: DocumentContext) -> ModelSpec:
     """The registry entry a unit runs on: ``options.model``, else the job's
     model, else the registry default."""
-    return llm_models.get_registry().resolve(
+    return models_registry.get_registry().resolve(
         opts.get("model") or getattr(ctx, "default_model", None)
     )
 
@@ -629,7 +633,7 @@ async def evaluate_with(
     it locates only as a yesno answered yes or a value that was found.
 
     Raises:
-        llm.client.LLMCallError: The scoring call failed (HTTP error, or no
+        inference.exceptions.LLMCallError: The scoring call failed (HTTP error, or no
             parseable answer after MAX_LLM_RETRIES) — for guided calls, every
             one of them did; a readout's own request failed. The scheduler
             turns it into ``status: "error"``.
@@ -737,7 +741,7 @@ async def evaluate_with(
     elif typed:
         # A reasoned hits or label answer: the count / the label asked for and parsed as text
         # (call kind `answer`, never measured).
-        answer = await llm_client.call_model(
+        answer = await calling.call_model(
             build_llm_prompt(
                 page_b64, name, None, text, document_kind=ctx.doc.kind,
                 text_truncated=truncated, model=spec, answer=typed_answer,
@@ -757,7 +761,7 @@ async def evaluate_with(
             raise calls.first_error()
         reference_detail = _reference_detail(reference, calls, reference.options["combine"], rows)
     else:
-        answer = await llm_client.call_model(
+        answer = await calling.call_model(
             prompt(), label=f"score/{name}", validator=answer_validator(name, rating_pass), model=spec,
         )
     if reference is not None and reference_detail is None:
@@ -978,7 +982,7 @@ async def _readout(
 ) -> tuple[dict, Any]:
     """The one-token readout for one unit, rated: ``(rated, readout)``.
 
-    ONE ``llm.client.call_readout`` (label ``fast/<name>``, kind ``fast``) of
+    ONE ``inference.reading.call_readout`` (label ``fast/<name>``, kind ``fast``) of
     ``build_llm_prompt(style="fast")`` — the digits 0-9, score = digit + 1 —
     and ``llm.confidence.rate_readout`` over it under the criterion's ``rating_pass`` block,
     after the entry's ``fast.calibration.rating`` temperature when one is fitted. ``rated``
@@ -991,10 +995,10 @@ async def _readout(
     Raises:
         EvaluationError: The model has no ``fast:`` block any more (the
             registry changed after submit).
-        llm.client.ReadoutIncomplete / ReadoutCapped: The readout could not
+        inference.exceptions.ReadoutIncomplete / ReadoutCapped: The readout could not
             be believed — the caller decides (fast fails the unit, adaptive
             escalates).
-        llm.client.LLMCallError: The request failed (a server refusing
+        inference.exceptions.LLMCallError: The request failed (a server refusing
             ``top_logprobs`` is named).
     """
     if spec.fast is None:
@@ -1004,7 +1008,7 @@ async def _readout(
         document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
         references=references,
     )
-    readout = await llm_client.call_readout(
+    readout = await inference_reading.call_readout(
         prompt, labels=FAST_DIGITS, label=f"fast/{name}{label_suffix}", model=spec,
     )
     rated = llm_confidence.rate_readout(readout, rating_pass, spec.fast.calibration_for("rating"))
@@ -1037,12 +1041,12 @@ async def _answer_readout(
     Each scheme is computed on the RUN-TIME spec by the same function the submit check called:
 
       * value — no scheme: ONE written answer (``build_llm_prompt(style="fast")`` for the
-        value, ``llm.client.call_written``, label ``fast/<name>``, kind ``fast``; greedy, posted
-        once, at most ``config.VALUE_FAST_MAX_TOKENS``), read by
+        value, ``inference.reading.call_written``, label ``fast/<name>``, kind ``fast``;
+        greedy, posted once, at most ``config.VALUE_FAST_MAX_TOKENS``), read by
         ``llm.answers.read_written_value`` — an empty answer (the end token alone, its
         probability listed) is not found; an answer that reached the ceiling, carries no token
         probabilities (an empty one included) or does not parse as the format raises
-        ``llm.client.ReadoutIncomplete`` with its sentence (fast fails the unit, adaptive
+        ``inference.exceptions.ReadoutIncomplete`` with its sentence (fast fails the unit, adaptive
         escalates) — and rated by ``rate_written_value`` (never calibrated). ``rated`` is
         ``{score, verdict, confidence, reason, value, found, signal, detail, unit}``; the
         ``readout`` returned is the ``Written`` answer;
@@ -1074,9 +1078,9 @@ async def _answer_readout(
             scheme cannot read the answer on it now
             (``config.READOUT_SCHEME_CHANGED`` — the registry changed after
             submit).
-        llm.client.ReadoutIncomplete / ReadoutCapped: The readout could not
+        inference.exceptions.ReadoutIncomplete / ReadoutCapped: The readout could not
             be believed — the caller decides.
-        llm.client.LLMCallError: The request failed.
+        inference.exceptions.LLMCallError: The request failed.
     """
     if spec.fast is None:
         raise _no_fast_block(spec)
@@ -1086,14 +1090,14 @@ async def _answer_readout(
             document_kind=document_kind, text_truncated=text_truncated, model=spec, style="fast",
             answer=answer, references=references,
         )
-        written = await llm_client.call_written(prompt, label=f"fast/{name}{label_suffix}",
-                                                model=spec)
+        written = await inference_reading.call_written(prompt, label=f"fast/{name}{label_suffix}",
+                                                       model=spec)
         try:
             read = llm_answers.read_written_value(written, answer)
         except llm_answers.ValueUnreadable as exc:
             # The readout's refusal, as an unreadable one-token readout's: fast fails the unit,
             # adaptive escalates (`why` the sentence, counted as incomplete).
-            raise llm_client.ReadoutIncomplete(exc.summary, summary=exc.summary) from exc
+            raise ReadoutIncomplete(exc.summary, summary=exc.summary) from exc
         rated = llm_answers.rate_written_value(read, answer)
         logger.info(
             "llm_eval: '%s' value fast readout (%s) on %s → found %s (%s, confidence %d)",
@@ -1104,7 +1108,7 @@ async def _answer_readout(
         try:
             scheme = llm_answers.hits_scheme(answer, spec.fast)
         except llm_answers.HitsSchemeError as exc:
-            why = exc.message(name, spec.id, llm_models.get_registry().prefill_ids())
+            why = exc.message(name, spec.id, models_registry.get_registry().prefill_ids())
             raise EvaluationError(READOUT_SCHEME_CHANGED.format(model=spec.id, why=why)
                                   + FAST_UNIT_ERROR_FIX) from exc
         prompt = build_llm_prompt(
@@ -1140,7 +1144,7 @@ async def _answer_readout(
         )
 
     if not llm_answers.is_debiased(answer):
-        readout = await llm_client.call_readout(
+        readout = await inference_reading.call_readout(
             label_prompt(False), labels=scheme.symbols, label=f"fast/{name}{label_suffix}",
             model=spec, codes=codes,
         )
@@ -1180,13 +1184,13 @@ async def _answer_readout(
 async def _order_readout(prompt: dict, scheme: Any, *, label: str, spec: ModelSpec,
                          codes: Optional[tuple[int, int]], order: str) -> Any:
     """One readout of a debiased label answer (``order``: ``config.DEBIAS_ORDERS``):
-    ``llm.client.call_readout``, its refusal re-raised as the same class (so fast and
+    ``inference.reading.call_readout``, its refusal re-raised as the same class (so fast and
     adaptive treat it as any refused readout: ``reason``, the readout) with its summary —
     and its ``service_summary`` — naming the order (``config.DEBIAS_READOUT_REFUSED``)."""
     try:
-        return await llm_client.call_readout(prompt, labels=scheme.symbols, label=label,
-                                             model=spec, codes=codes)
-    except llm_client.ReadoutIncomplete as exc:
+        return await inference_reading.call_readout(prompt, labels=scheme.symbols, label=label,
+                                                    model=spec, codes=codes)
+    except ReadoutIncomplete as exc:
         summary = DEBIAS_READOUT_REFUSED.format(summary=exc.summary, order=order)
         raise type(exc)(summary, summary=summary, readout=exc.readout,
                         service_summary=DEBIAS_READOUT_REFUSED.format(
@@ -1218,11 +1222,12 @@ class _GuidedCalls:
 
     def failure(self) -> Optional[BaseException]:
         """What a guided READOUT stage whose every call failed raises: the first REFUSED readout
-        (``llm.client.ReadoutIncomplete`` / ``ReadoutCapped``) when any call was refused —
-        whatever the call order, so adaptive escalates (its trigger) and a fast unit's error is
+        (``inference.exceptions.ReadoutIncomplete`` / ``ReadoutCapped``) when any call was
+        refused — whatever the call order, so adaptive escalates (its trigger) and a fast unit's
+        error is
         that refusal's — else the first error (every call a transport error: the unit errors,
         as an unguided readout's does)."""
-        refused = next((r for r in self.results if isinstance(r, llm_client.ReadoutIncomplete)),
+        refused = next((r for r in self.results if isinstance(r, ReadoutIncomplete)),
                        None)
         return refused if refused is not None else self.first_error()
 
@@ -1433,7 +1438,7 @@ async def _guided_rating(
     — a pooled answer carries its pooled headline for ``llm.confidence.assess``."""
 
     async def one(k: int, shown: list[ReferenceExample]) -> dict:
-        return await llm_client.call_model(
+        return await calling.call_model(
             build_llm_prompt(page_b64, name, opts["hint"], text, document_kind=ctx.doc.kind,
                              text_truncated=truncated, references=shown, model=spec),
             label=f"{label}/{name}/ref{k}", validator=answer_validator(name, rating_pass),
@@ -1475,7 +1480,7 @@ async def _guided_answer(
     failed, the calls, the rows, the resolved options the rows' units were reported under)``."""
 
     async def one(k: int, shown: list[ReferenceExample]) -> dict:
-        parsed = await llm_client.call_model(
+        parsed = await calling.call_model(
             build_llm_prompt(page_b64, name, None, text, document_kind=ctx.doc.kind,
                              text_truncated=truncated, model=spec, answer=answer,
                              references=shown),
@@ -1583,7 +1588,7 @@ async def _fast_answer(
         EvaluationError: As :func:`_answer_readout`, or the readout was
             incomplete or capped (``config.FAST_UNIT_ERROR_FIX`` appended) — guided, every
             readout failed and the first REFUSED one is named (whatever the call order).
-        llm.client.LLMCallError: The request failed (guided: every one, none refused).
+        inference.exceptions.LLMCallError: The request failed (guided: every one, none refused).
     """
     reference_detail = None
     try:
@@ -1599,7 +1604,7 @@ async def _fast_answer(
                 name, opts, spec, page_b64, text, document_kind=ctx.doc.kind,
                 text_truncated=text_truncated, answer=answer, judged=judged,
             )
-    except llm_client.ReadoutIncomplete as exc:
+    except ReadoutIncomplete as exc:
         raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
     return scoring_headline.headline_of(rated), rated["detail"], rated["unit"], reference_detail
 
@@ -1626,7 +1631,7 @@ async def _fast(
             capped — the message ends "— use mode 'reasoned' for this
             criterion" (``config.FAST_UNIT_ERROR_FIX``); guided, every readout failed and the
             first REFUSED one is named (whatever the call order).
-        llm.client.LLMCallError: The request failed (a server refusing
+        inference.exceptions.LLMCallError: The request failed (a server refusing
             ``top_logprobs`` is named); guided, every one, none refused.
     """
     reference_detail = None
@@ -1643,7 +1648,7 @@ async def _fast(
                 name, opts, spec, page_b64, text,
                 document_kind=ctx.doc.kind, text_truncated=text_truncated, rating_pass=rating_pass,
             )
-    except llm_client.ReadoutIncomplete as exc:
+    except ReadoutIncomplete as exc:
         raise EvaluationError(f"{exc.summary}{FAST_UNIT_ERROR_FIX}") from exc
     return (
         scoring_headline.headline_of(rated), rated["block"], rated["confidence"], rated["unit"],
@@ -1749,7 +1754,7 @@ async def _adaptive(
         EvaluationError: The model has no ``fast:`` block any more, a hits or
             label answer's scheme no longer fits it, or the readout and the
             escalation both failed.
-        llm.client.LLMCallError: The readout's own request failed (a
+        inference.exceptions.LLMCallError: The readout's own request failed (a
             transport error is not "unsure": the unit errors as in fast).
     """
     if spec.fast is None:
@@ -1761,8 +1766,8 @@ async def _adaptive(
         # chosen on CALIBRATED given-order readouts, applied to the raw mean (API.md § Debias).
         threshold = (spec.fast.escalate_below_for(answer["type"], answering.kind_of(answer))
                      if typed else spec.fast.escalate_below_for("rating"))
-    escalation = llm_models.get_registry().escalation
-    refused: Optional[llm_client.ReadoutIncomplete] = None
+    escalation = models_registry.get_registry().escalation
+    refused: Optional[ReadoutIncomplete] = None
     rated: Optional[dict] = None
     readout = None
     reference_detail: Optional[dict] = None
@@ -1788,7 +1793,7 @@ async def _adaptive(
             )
             # The rating's signal is its headline confidence; it has no label or count.
             rated = {**rated, "signal": rated["confidence"], "label": None}
-    except llm_client.ReadoutIncomplete as exc:
+    except ReadoutIncomplete as exc:
         refused = exc
         readout = exc.readout
     detail = {
@@ -1822,7 +1827,7 @@ async def _adaptive(
             name, opts, escalation, ctx, page_b64, layer, answer=answer, judged=judged,
             rating_pass=rating_pass, guide=guide, trace=trace,
         )
-    except (llm_client.LLMCallError, _EscalationFailed) as exc:
+    except (LLMCallError, _EscalationFailed) as exc:
         escalations_total.labels(model=escalation.id, why=metric_why, outcome="failed").inc()
         logger.warning(
             "llm_eval: '%s' adaptive: the escalation to %s failed (%s): %s",
@@ -1952,7 +1957,7 @@ async def _escalate(
 
     A hits, label or value ``answer`` (resolved) asks its reasoned prompt instead,
     label ``escalate_answer/<name>`` (call kind ``escalate_answer`` — never
-    measured, so ``llm.client`` neither asks for logprobs / samples nor looks
+    measured, so ``inference.calling`` neither asks for logprobs / samples nor looks
     for a ``score``), parsed by ``llm.validate.hits_validator`` /
     ``label_validator`` / ``value_validator`` (``judged`` whether a label has a
     verdict); its result carries ``detail`` (the stated ``detail.answer``) and ``unit``. A
@@ -1970,7 +1975,7 @@ async def _escalate(
             submit), it is text-only and the page has no text, or — guided — it takes
             fewer than two images now (``config.REFERENCE_NO_ROOM_AT_RUN``: the
             registry changed since submit).
-        llm.client.LLMCallError: The call failed (HTTP, timeout, no parseable
+        inference.exceptions.LLMCallError: The call failed (HTTP, timeout, no parseable
             answer after the retries) — guided, every one of them.
     """
     if not escalation.available:
@@ -2013,7 +2018,7 @@ async def _escalate(
             page_b64, name, None, text,
             document_kind=ctx.doc.kind, text_truncated=truncated, model=escalation, answer=answer,
         )
-        result = await llm_client.call_model(
+        result = await calling.call_model(
             prompt, label=f"escalate_answer/{name}",
             validator=_answer_validator(name, answer, judged), model=escalation,
         )
@@ -2024,7 +2029,7 @@ async def _escalate(
             page_b64, name, opts["hint"], text,
             document_kind=ctx.doc.kind, text_truncated=truncated, model=escalation,
         )
-        result = await llm_client.call_model(
+        result = await calling.call_model(
             prompt, label=f"escalate/{name}", validator=answer_validator(name, rating_pass),
             model=escalation,
         )

@@ -1,7 +1,7 @@
-"""The model registry (models.yaml, llm/models.py) and per-model routing.
+"""The model registry (models.yaml, the models package) and per-model routing.
 
 No model server: requests are scripted at the bare transport
-``llm.client._send`` — which reads the target model from the ContextVar
+``inference.transport._send`` — which reads the target model from the ContextVar
 ``_post`` sets — so the per-model limit, URL and recording are all real.
 
 Pinned:
@@ -40,12 +40,12 @@ import numpy as np
 import pytest
 from fastapi import HTTPException
 
-import analysis
+from analysis import pipeline as analysis_pipeline
 from api.schemas import AssessRequest, CriterionInput
-from llm import client as llm_client
-from llm import models as llm_models
-from llm.models import RegistryError, get_registry, load_registry, parse_registry
+from documents import loading
+from inference import calling, transport
 from llm.prompts import build_llm_prompt
+from models.registry import RegistryError, get_registry, load_registry, parse_registry, use_registry
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -85,9 +85,9 @@ THREE = _data(
 def registry():
     """THREE swapped in as the process registry (and the file's back after)."""
     reg = parse_registry(THREE, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 class Transport:
@@ -101,7 +101,7 @@ class Transport:
         self.peak: dict[str, int] = {}
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, spec.url, prompt, spec.headers()))
         self.in_flight[spec.id] = self.in_flight.get(spec.id, 0) + 1
         self.peak[spec.id] = max(self.peak.get(spec.id, 0), self.in_flight[spec.id])
@@ -130,8 +130,8 @@ def _pdf_with_text(text: str = "Total due $5 on the account") -> bytes:
 
 
 def _analyze(raw: bytes, name: str, criteria, **kw) -> dict:
-    doc = analysis.load_document_bytes(raw, name, None, keep_source=True)
-    return asyncio.run(analysis.analyze_document(doc, criteria, **kw))
+    doc = loading.load_document_bytes(raw, name, None, keep_source=True)
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria, **kw))
 
 
 def _entries(result):
@@ -286,11 +286,11 @@ def test_a_calibrated_entry_loads_and_get_models_says_so():
     })), env={})
     spec = reg.default
     assert spec.confidence.calibration.points == [(0.2, 30.0), (0.9, 85.0)]
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     try:
         payload = json.loads(list_models().body.decode("utf-8"))
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
     block = payload["models"][0]["confidence"]
     assert block == {"method": "logprobs", "headline": "calibrated", "calibrated": True}
     assert "points" not in json.dumps(payload) and "top_logprobs" not in json.dumps(payload)
@@ -399,11 +399,11 @@ def test_keys_reach_the_headers_and_never_get_models():
     assert reg.get("raw").headers() == {"x-api-key": secret}
     assert secret not in repr(reg.get("bearer"))
 
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     try:
         body = list_models().body.decode("utf-8")
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
     assert secret not in body
     payload = json.loads(body)
     by_id = {m["id"]: m for m in payload["models"]}
@@ -423,7 +423,7 @@ def test_keys_reach_the_headers_and_never_get_models():
 
 def test_precedence_criterion_then_job_then_default(registry, monkeypatch):
     fake = Transport()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     criteria = [
         CriterionInput(name="plain", type="llm"),
         CriterionInput(name="own", type="llm", options={"model": "other"}),
@@ -451,7 +451,7 @@ def test_precedence_criterion_then_job_then_default(registry, monkeypatch):
 
 def test_the_cv_llm_fallback_uses_the_cv_criterions_model(registry, monkeypatch):
     fake = Transport()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     c = CriterionInput(name="has a bicycle", type="cv",
                        options={"fallback": "llm", "model": "other"})
     result = _analyze(_png(), "p.png", [c])
@@ -467,7 +467,7 @@ def test_a_job_payload_model_reaches_the_pipeline(registry, monkeypatch):
     from jobs.payloads import PAYLOAD_SCHEMA
 
     fake = Transport()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     raw = _png()
     payload = {
         "schema": PAYLOAD_SCHEMA,
@@ -482,7 +482,8 @@ def test_a_job_payload_model_reaches_the_pipeline(registry, monkeypatch):
 
 
 def test_the_payload_carries_model_only_when_given(registry):
-    from jobs.payloads import SubmittedDocument, build_assess_payload
+    from documents.receipt import SubmittedDocument
+    from jobs.payloads import build_assess_payload
 
     req = AssessRequest.model_validate({"documents": [TXT]})
     doc = SubmittedDocument(raw=b"x", filename="t.txt", content_type=None, kind="txt", pages=1)
@@ -498,7 +499,7 @@ def test_the_payload_carries_model_only_when_given(registry):
 def test_unknown_and_unavailable_models_are_refused(monkeypatch):
     data = _data(a=_entry("http://a:1/x", "a"),
                  ext=_entry("https://api.example.com/x", "ext", api_key_env="EXT_KEY"))
-    previous = llm_models.use_registry(parse_registry(data, env={}))
+    previous = use_registry(parse_registry(data, env={}))
     try:
         assert "unknown model 'nope'" in _refusal({"documents": [TXT], "model": "nope"})
         assert "valid models: ['a', 'ext']" in _refusal({"documents": [TXT], "model": "nope"})
@@ -509,7 +510,7 @@ def test_unknown_and_unavailable_models_are_refused(monkeypatch):
             "documents": [TXT],
             "criteria": [{"name": "q", "type": "text", "options": {"model": "a"}}]})
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
 
 
 def test_text_only_refusals(registry):
@@ -546,17 +547,18 @@ def test_text_only_refusals(registry):
 
 def test_a_one_image_model_refuses_references(registry):
     data = _data(one=_entry("http://one:1/x", "one", max_images_per_prompt=1))
-    previous = llm_models.use_registry(parse_registry(data, env={}))
+    previous = use_registry(parse_registry(data, env={}))
     try:
         assert "takes 1 image per prompt" in _refusal({
             "documents": [TXT], "criteria": [{"name": "q", "options": {"reference": {}}}],
             "references": ["r000000000000"]})
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
 
 
 def test_a_photo_without_ocr_is_refused_for_a_text_only_model(registry):
-    from api.assess import _check_documents, _Upload
+    from api.assess import _check_documents
+    from documents.receipt import _Upload
 
     photo = _Upload(raw=_png(), filename="p.png", declared="image/png")
     req = AssessRequest.model_validate({"documents": [TXT], "model": "cpu",
@@ -602,10 +604,10 @@ def test_each_model_has_its_own_concurrency_limit(monkeypatch):
                  two=_entry("http://two:1/x", "two", max_concurrent=2))
     reg = parse_registry(data, env={})
     fake = Transport(delay=0.03)
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
 
     async def run():
-        calls = [llm_client.call_model({"n": i}, label="score/x", model=reg.get(mid))
+        calls = [calling.call_model({"n": i}, label="score/x", model=reg.get(mid))
                  for i, mid in enumerate(["one"] * 4 + ["two"] * 4)]
         await asyncio.gather(*calls)
 
@@ -637,7 +639,7 @@ def test_a_text_only_prompt_has_no_image_and_says_so(registry):
 
 def test_text_only_scoring_reads_the_text_and_sends_no_image(registry, monkeypatch):
     fake = Transport()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     result = _analyze(_pdf_with_text(), "bill.pdf", [CriterionInput(name="mentions a total")],
                       default_model="cpu")
     entry = _entries(result)["mentions a total"]
@@ -652,7 +654,7 @@ def test_text_only_scoring_reads_the_text_and_sends_no_image(registry, monkeypat
 
 def test_a_text_only_model_fails_a_page_with_no_text(registry, monkeypatch):
     fake = Transport()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     result = _analyze(_png(), "p.png", [CriterionInput(name="q")], default_model="cpu")
     entry = _entries(result)["q"]
     assert entry["status"] == "error"
@@ -667,30 +669,30 @@ def test_a_text_only_model_fails_a_page_with_no_text(registry, monkeypatch):
 
 @pytest.mark.postgres
 def test_usage_records_model_id_and_url_per_model(registry, monkeypatch):
-    from db import database
-    from llm import usage as llm_usage
+    from database.connection import database
+    from usage import attribution, ledger
 
     async def setup():
-        fresh = llm_usage.UsageStore(database)
+        fresh = ledger.UsageStore(database)
         await fresh.init()
         async with database.acquire() as conn:
             await conn.execute("TRUNCATE llm_calls")
         return fresh
 
     store = asyncio.run(setup())
-    monkeypatch.setattr(llm_usage, "usage_store", store)
-    monkeypatch.setattr(llm_client, "_send", Transport())
+    monkeypatch.setattr(ledger, "usage_store", store)
+    monkeypatch.setattr(transport, "_send", Transport())
 
     async def job():
-        token = llm_usage.job_id_var.set("job-models")
+        token = attribution.job_id_var.set("job-models")
         try:
-            await llm_client.call_model({"model": "gpu-model"}, label="score/a")
-            await llm_client.call_model({"model": "other-model"}, label="score/b",
+            await calling.call_model({"model": "gpu-model"}, label="score/a")
+            await calling.call_model({"model": "other-model"}, label="score/b",
                                        model=registry.get("other"))
-            await llm_client.call_model({"model": "other-model"}, label="score/c",
+            await calling.call_model({"model": "other-model"}, label="score/c",
                                        model=registry.get("other"))
         finally:
-            llm_usage.job_id_var.reset(token)
+            attribution.job_id_var.reset(token)
 
     asyncio.run(job())
     rows = asyncio.run(store.calls("job-models"))

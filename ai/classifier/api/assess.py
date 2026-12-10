@@ -58,7 +58,7 @@ request rather than a job that fails in a worker a minute later:
      adaptive one whose escalation model is text-only) is refused when a
      photo would give it no text (OCR off, or ``options.ocr: never``);
   3b. with CLASSIFIER_SVG_FETCH_IMAGES on, fetch each SVG's external
-     ``<image>`` links and inline them (``analysis.resolve_svg_images``) —
+     ``<image>`` links and inline them (``documents.svg.resolve_svg_images``) —
      here, because the worker never touches the network. A link that cannot
      be fetched is blanked and becomes a ``documents[].warnings`` line; it
      never fails the request;
@@ -97,10 +97,8 @@ to ``jobs.queue``.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
-from dataclasses import dataclass
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -112,7 +110,6 @@ from common.correlation.context import request_id_var
 from common.documents import UnsupportedDocumentError, detect_kind, pdf_page_count
 from common import validation
 
-from analysis import load_input_bytes, resolve_svg_images, validate_content_type
 from analysis.references import JobReferences
 from api.schemas import (
     AssessRequest,
@@ -120,13 +117,8 @@ from api.schemas import (
     ClassifierMetadata,
     CriteriaRequest,
     CriterionInput,
-    DocumentInput,
 )
-# A module, not names: SVG_FETCH_IMAGES is read at call time, so a test (or a
-# future live-reload) can flip it without re-importing this module.
-import config
 from config import (
-    MAX_ITEMS,
     MODE_NOT_REQUEST_LEVEL,
     TEXT_ONLY_MODEL_ROLES,
     VALIDATE_BODY_NOT_OBJECT,
@@ -136,13 +128,17 @@ from config import (
 from cv import get_detector
 # A module, not names: is_configured() reads DETECTOR_URL at call time.
 from detector import client as detector_client
-from jobs.payloads import SubmittedDocument, build_assess_payload
+from documents import intake, loading
+from documents import svg as documents_svg
+from documents.receipt import SubmittedDocument, _json_filename, _label, _Upload
+from documents.settings import MAX_ITEMS, OCR_ENGINE
+from jobs.payloads import build_assess_payload
 from jobs.queue import queue
 from llm import answers as llm_answers
-# A module, not names: the registry is looked up at call time (tests swap it).
-from llm import models as llm_models
-from llm.models import ModelSpec
 from metrics import jobs_total
+# A module, not names: the registry is looked up at call time (tests swap it).
+from models import registry as models_registry
+from models.runtime import ModelSpec
 from references.resolve import ReferenceResolutionError, RequestT, Resolved, resolve_references
 from references.store import reference_registry
 from scoring.settings import FAST_DIGITS
@@ -202,15 +198,6 @@ _VALIDATE_OPENAPI = {
 _PLAN_KEYS = ("mode", "requested", "pool", "pool_truncated", "inherited", "criteria")
 
 
-@dataclass
-class _Upload:
-    """One document as submitted: its bytes and what the caller called it."""
-
-    raw: bytes
-    filename: str
-    declared: Optional[str]
-
-
 def _bad(detail: str) -> HTTPException:
     return HTTPException(status_code=400, detail=detail)
 
@@ -237,17 +224,6 @@ def _validate(body: Any, model: type[CriteriaRequest] = AssessRequest) -> Criter
         raise _bad(f"Invalid request: {validation.validation_message(exc)}")
 
 
-def _json_filename(doc: DocumentInput) -> str:
-    """The filename recorded for a JSON document: given, derived, or a placeholder."""
-    if doc.filename:
-        return doc.filename
-    if doc.type == "url":
-        return doc.data.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1][:120] or "download"
-    if doc.type == "text":
-        return "inline.txt"
-    return "inline"
-
-
 async def _from_json(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     """JSON body → (model, one upload per document, in order)."""
     body = await _json_object(
@@ -255,7 +231,7 @@ async def _from_json(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     model = _validate(body)
     uploads = []
     for doc in model.documents:
-        raw = await load_input_bytes(doc.data, doc.type)
+        raw = await intake.load_input_bytes(doc.data, doc.type)
         uploads.append(_Upload(raw=raw, filename=_json_filename(doc), declared=None))
     return model, uploads
 
@@ -288,7 +264,7 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
                     "'file' must be a file part, not a plain form value "
                     "(use 'text' for inline text)"
                 )
-            validate_content_type(value.content_type)
+            loading.validate_content_type(value.content_type)
             raw = await value.read()
             if not raw:
                 raise _bad(f"Empty document file {value.filename or '(unnamed)'!r}")
@@ -353,10 +329,6 @@ async def _resolve(model: RequestT) -> Resolved[RequestT]:
     except ReferenceResolutionError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail)
     return resolved
-
-
-def _label(index: int, filename: str) -> str:
-    return f"#{index} {filename}"
 
 
 def _check_detector(model: CriteriaRequest) -> None:
@@ -424,8 +396,8 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
     # text-only one is checked the same way.
     photos = [_label(i, d.filename) for i, d in enumerate(submitted) if d.kind == "image"]
     if photos:
-        registry = llm_models.get_registry()
-        no_ocr = not config.OCR_ENGINE or config.OCR_ENGINE == "none"
+        registry = models_registry.get_registry()
+        no_ocr = not OCR_ENGINE or OCR_ENGINE == "none"
         blind_text = [
             f"{c.name!r} ({role} {spec.id!r})"
             for c in model.criteria
@@ -442,29 +414,10 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
             raise _bad(
                 f"criteria {blind_text} run on a text-only model, and the photo(s) "
                 f"{photos} have no text for it to read without OCR (CLASSIFIER_OCR_ENGINE="
-                f"{config.OCR_ENGINE or 'none'}, or options.ocr 'never'). Use a vision "
+                f"{OCR_ENGINE or 'none'}, or options.ocr 'never'). Use a vision "
                 "model, or OCR."
             )
     return submitted
-
-
-async def _inline_svg_images(submitted: list[SubmittedDocument]) -> None:
-    """Step 3b: each SVG's external images fetched and inlined, in place.
-
-    A no-op unless CLASSIFIER_SVG_FETCH_IMAGES is on. Every SVG — and every
-    image inside each — is fetched concurrently, so the added submit latency
-    is about one CLASSIFIER_SVG_FETCH_TIMEOUT_S however many SVGs the request
-    carries (one after another, 20 SVGs could hold the submit for 20 of
-    them). In flight at once: at most CLASSIFIER_MAX_ITEMS ×
-    CLASSIFIER_SVG_FETCH_MAX_IMAGES, both caps the submit already enforced.
-    """
-    if not config.SVG_FETCH_IMAGES:
-        return
-    svgs = [d for d in submitted if d.kind == "svg"]
-    outcomes = await asyncio.gather(*(resolve_svg_images(d.raw) for d in svgs))
-    for d, (raw, warnings) in zip(svgs, outcomes):
-        d.raw = raw
-        d.warnings.extend(warnings)
 
 
 async def _enqueue(job_id: str, payload: dict) -> int:
@@ -514,7 +467,7 @@ async def assess(request: Request):
     resolved = await _resolve(model)
     model = resolved.request
     submitted = _check_documents(model, uploads)
-    await _inline_svg_images(submitted)
+    await documents_svg._inline_svg_images(submitted)
     logger.info(
         "assess: %d document(s) %s, %d item(s), criteria=%s",
         len(submitted),
@@ -591,7 +544,7 @@ def _dry_run(resolved: Resolved) -> dict[str, Any]:
     its readout (``_readout``); and the references plan's submit-time part (``_PLAN_KEYS`` of
     ``JobReferences.summary``, the job result's ``references`` block), None without
     references."""
-    registry = llm_models.get_registry()
+    registry = models_registry.get_registry()
     request = resolved.request
     criteria = []
     for c in request.criteria:

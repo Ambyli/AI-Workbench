@@ -44,7 +44,7 @@ answer is checked here, so every consumer of an ``llm`` result can assume a
 The weighted overall score is not computed here — that is
 ``analysis.weighting.compute_weighted_score``, over every criterion.
 
-Process flow position: passed to ``llm.client.call_model`` as its
+Process flow position: passed to ``inference.calling.call_model`` as its
 ``validator`` by ``analysis.llm_eval``.
 """
 
@@ -55,6 +55,7 @@ from config import (
     STATED_CONFIDENCE_DEFAULT,
     STATED_SCORE_DEFAULT,
 )
+from inference.measurement import _PASS_THROUGH
 from llm import answers as llm_answers
 from scoring import banding
 from scoring import clamping as scoring_clamping
@@ -76,12 +77,6 @@ def find_answer(raw: Any, name: str) -> dict:
     if SCORE_KEY in raw:
         return raw
     raise ValueError(f"no {SCORE_KEY!r} for {name!r} in the answer: {str(raw)[:200]}")
-
-
-# The private keys llm.client attaches to a scoring answer (the measured
-# confidence — llm.confidence.PRIVATE_KEYS); carried through clamping so a
-# validator that rebuilds the answer does not drop them.
-_PASS_THROUGH = ("_score_dist", "_samples", "_confidence_note")
 
 
 def clamp_answer(entry: dict, rating_pass: Mapping[str, Any]) -> dict:

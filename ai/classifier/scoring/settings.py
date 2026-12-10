@@ -17,7 +17,7 @@ from __future__ import annotations
 # bands (cv/features.py, cv/quality.py: the curve is the detector's own, only
 # its clamp to the scale reads these). Change all of them together. A clamp
 # to the scale reads SCORE_LO / SCORE_HI (llm/validate.py, llm/boxes.py,
-# llm/confidence.py, llm/client.py, analysis/aggregate.py, analysis/weighting.py,
+# llm/confidence.py, inference/measurement.py, analysis/aggregate.py, analysis/weighting.py,
 # analysis/references.py, analysis/text_eval.py, analysis/detector_eval.py,
 # api/reference_schemas.py, cv/quality.py, cv/features.py); a line that IS the
 # PASS line reads SCORE_PASS_MIN (config.LLM_BBOX_VERIFY_PASS's default, a
@@ -52,7 +52,7 @@ CONFIDENCE_MAX: int = 100
 
 # The fast readout's scale (config.py § Prompt wording, "The fast readout",
 # spells it out): the labels read from the answer token
-# (llm.client.call_readout) and what llm.confidence.rate_readout adds to a
+# (inference.reading.call_readout) and what llm.confidence.rate_readout adds to a
 # digit to make the 1-10 score. A DEFINITION, not a knob: it is tied to the
 # score scale (SCORE_LO / SCORE_HI — ten digits for ten scores, digit 0 is
 # SCORE_LO) and the verdict bands (SCORE_PASS_MIN / SCORE_MARGINAL_MIN, above),

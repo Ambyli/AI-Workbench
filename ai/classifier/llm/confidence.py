@@ -8,10 +8,10 @@ into signals, and — once a calibration is fitted — into a 0-100 number that
 means "right about this often".
 
 Where the measurement comes from is per-model configuration
-(``models.yaml`` ``confidence.method``, parsed by ``llm.models``; no code here
+(``models.yaml`` ``confidence.method``, parsed by ``models.confidence``; no code here
 branches on a model's name):
 
-    logprobs   the score token's distribution, read by ``llm.client`` from the
+    logprobs   the score token's distribution, read by ``inference.measurement`` from the
                response's token log-probabilities through
                ``common.logprobs.int_field_distribution`` (both whole-number
                and split-digit tokenizers, reasoning prefixes skipped)
@@ -62,7 +62,7 @@ Every result carries the block :func:`assess` builds as
 
 **A fast readout** (``options.mode: "fast"``) is its own measurement: the
 digit 0-9 the model would write, read from one token's probabilities
-(``llm.client.call_readout``), becomes the score distribution (score = digit
+(``inference.reading.call_readout``), becomes the score distribution (score = digit
 + 1) and :func:`rate_readout` decides from it — the band with the most mass
 is the verdict, its mass the headline confidence (after the entry's
 ``fast.calibration.rating`` temperature, when one is fitted: headline
@@ -90,9 +90,9 @@ monotone piecewise-linear interpolation), shared by the harness and the
 runtime so a fitted curve is applied exactly as it was fitted.
 
 Process flow position: called by ``analysis.llm_eval`` with the scoring
-answer ``llm.client.call_model`` returned (its private ``_score_dist`` /
-``_samples`` / ``_confidence_note`` keys); imports ``llm.models`` (the
-config) and ``common.logprobs`` only.
+answer ``inference.calling.call_model`` returned (its private ``_score_dist`` /
+``_samples`` / ``_confidence_note`` keys, ``inference.measurement``'s); imports
+``models.confidence`` (the config) and ``common.logprobs``.
 """
 
 from __future__ import annotations
@@ -112,7 +112,14 @@ from config import (
     FAST_REASON,
     FAST_REASON_TWO_BANDS,
 )
-from llm.models import ConfidenceConfig
+from inference.measurement import (
+    DIST_KEY,
+    EXACT_SCORE_KEY,
+    NOTE_KEY,
+    POOLED_CALIBRATED_KEY,
+    SAMPLES_KEY,
+)
+from models.confidence import ConfidenceConfig
 from scoring import clamping as scoring_clamping
 from scoring.banding import BANDS, rating_lines
 from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET, SCORE_HI, SCORE_LO
@@ -122,22 +129,6 @@ from units import pooling, rounding
 from units import unit as units_unit
 from units.settings import DETAIL_FLOAT_DECIMALS
 from units.unit import Unit
-
-# The private keys llm.client puts on a scoring answer for this module. They
-# never reach a result: analysis.llm_eval builds the Outcome from named keys.
-DIST_KEY = "_score_dist"
-SAMPLES_KEY = "_samples"
-NOTE_KEY = "_confidence_note"
-# A guided `combine: mean` answer (mean_stated, rule C): the EXACT mean of its winning band's
-# scores its stored `score` was rounded from (ZT-603 phase 3b) — the unit's point. Its measured
-# distribution is DIST_KEY, the mixture of the calls' (combined_answer).
-EXACT_SCORE_KEY = "_score_exact"
-# The same answer's calibrated headline, POOLED (mean_stated: the winning band's support in
-# the calls' calibrated numbers, or None when not every call had one) — assess reports it as
-# `calibrated` instead of applying the curve again to the pooled stated number.
-POOLED_CALIBRATED_KEY = "_calibrated_pooled"
-PRIVATE_KEYS: tuple[str, ...] = (DIST_KEY, SAMPLES_KEY, NOTE_KEY, EXACT_SCORE_KEY,
-                                 POOLED_CALIBRATED_KEY)
 
 # The detail.confidence keys, in order (declared in analysis.llm_eval's
 # LLM_RESULT; checked by unit-tests/classifier/test_result_specs.py).
@@ -324,7 +315,7 @@ def assess(answer: dict[str, Any], conf: ConfidenceConfig,
 
     ``answer`` is a clamped scoring answer (``llm.validate.clamp_answer``:
     score, verdict, confidence, stated_defaulted) with the private keys
-    ``llm.client.call_model`` attached when it measured something. An answer
+    ``inference.calling.call_model`` attached when it measured something. An answer
     without them (a test that replaces ``call_model``) reports source
     ``stated``. Never raises for a missing signal: the fallback is reported,
     and the block's ``note`` says why. A guided mean's POOLED answer
@@ -405,7 +396,7 @@ def rate_readout(readout: OptionReadout, rating_pass: Mapping[str, Any],
     digit + ``scoring.settings.FAST_SCORE_OFFSET``, i.e. digit + 1).
 
     ``calibration`` is the entry's ``fast.calibration["rating"]`` (a
-    ``llm.models.FastCalibration``) or None. When given, the digits' raw
+    ``models._fast.FastCalibration``) or None. When given, the digits' raw
     logprobs are temperature-scaled (``common.logprobs.softmax_temperature``)
     before anything is decided; a digit the readout never saw stays 0.
 

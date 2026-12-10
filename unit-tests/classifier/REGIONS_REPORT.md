@@ -358,7 +358,7 @@ on the 0-1000 grid of the upright page, and write the two entries.
 this script's own `main(["--local", "--pipeline", "utility-bill", "--out", …])`
 on `utility_bill.jpeg` — the real app, queue, enforcement loop, artifact
 download, drawing, zoom, checks and HTML — with only the vision model
-replaced, at the bare transport `llm.client._send`. The scripted model reads
+replaced, at the bare transport `inference.transport._send`. The scripted model reads
 each prompt and answers from the hand-measured header line in
 `regions_expected.json`: presence 9 to the scoring call, a loose box to the
 ask on the gridded page, the line on the **crop's own grid** to the refine

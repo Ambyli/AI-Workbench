@@ -39,9 +39,10 @@ What is pinned (so far — phase 4 grows this file step by step):
     ``partial=True``, reasoned ``question="partial"``, an unknown style or question); a
     fast prompt takes examples (ZT-603 phase 7b, D — ``test_reference_guidance.py``'s
     ``FAST_BOX_GUIDED_GOLDEN`` pins them).
-  * **llm/models.py** — ``ModelSpec.body(reasoning=False)``'s refusals and its
-    kwargs merge order; ``Registry.box_fast_ids()`` (available, fast AND vision).
-  * **llm/client.py** — the loop's labels (``llm.boxes._LABELS``) → their call kinds
+  * **models/** — ``ModelSpec.body(reasoning=False)``'s refusals and its
+    kwargs merge order (models.runtime); ``Registry.box_fast_ids()`` (available, fast AND
+    vision; models.registry).
+  * **inference/** — the loop's labels (``llm.boxes._LABELS``) → their call kinds
     (``bbox_fast/`` fast_ask, ``refine_fast/`` and ``refine_marks_fast/`` fast_refine,
     ``verify_fast/`` and ``verify_partial_fast/`` fast_verify; a reasoned criterion NAMED
     ``fast/x`` keeps its reasoned kind), ``CALL_KINDS`` without a duplicate, and
@@ -114,19 +115,22 @@ import config
 from api import criterion_options
 from api.criterion_options import box_loop_settings, identity
 from api.schemas import AssessRequest, CriterionInput
+from inference import calling, exceptions, transport
+from inference import measurement as inference_measurement
+from inference import metrics as inference_metrics
+from inference import naming as inference_naming
+from inference import reading as inference_reading
 from llm import answers as llm_answers
 from llm import boxes as llm_boxes
-from llm import client as llm_client
 from llm import confidence as llm_confidence
-from llm import models as llm_models
 from llm import prompts as llm_prompts
-from llm import usage as llm_usage
-from llm.models import load_registry, parse_registry
 from llm.prompts import BoxExample, build_bbox_prompt, build_marks_prompt, build_verify_prompt
+from models.registry import DEFAULT_PATH, get_registry, load_registry, parse_registry, use_registry
 from scoring import settings as scoring_settings
 from test_llm_box_marks import LINES
 from units import answering
 from units import judging as units_judging
+from usage import ledger
 from vocabulary import modality, taxonomy
 
 
@@ -327,7 +331,7 @@ class _Scripted:
 
 
 def _loop(monkeypatch, answers, *, page, working=None, refine=False):
-    monkeypatch.setattr(llm_client, "call_model_json", _Scripted(answers))
+    monkeypatch.setattr(calling, "call_model_json", _Scripted(answers))
     _, loc = asyncio.run(llm_boxes.locate_criterion(
         "has solar panels", image_b64="ZmFrZQ==", original_image=page, geometry=GEOMETRY,
         working_image=working, gridlines=False, refine=refine, max_attempts=1,
@@ -453,9 +457,9 @@ def _without_verify(model_id: str):
     """``model_id``'s checked-in entry with its ``fast.calibration.verify`` taken away — the box
     loop's fast verify read raw, as before ZT-603 phase 5 fitted the leaf; every other key as
     checked in (``test_hits_answers._without_prefill``'s way)."""
-    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8"))
     data["models"][model_id]["fast"]["calibration"].pop("verify")
-    return parse_registry(data, path=llm_models.DEFAULT_PATH).get(model_id)
+    return parse_registry(data, path=DEFAULT_PATH).get(model_id)
 
 
 @pytest.fixture(scope="module")
@@ -641,7 +645,8 @@ def test_the_fast_box_prompts_refuse(checked_in, solo):
 
 
 # ---------------------------------------------------------------------------
-# llm/models.py — ModelSpec.body(reasoning=False), Registry.box_fast_ids()
+# models/ — ModelSpec.body(reasoning=False) (models.runtime), Registry.box_fast_ids()
+# (models.registry)
 # ---------------------------------------------------------------------------
 
 
@@ -718,7 +723,8 @@ def test_a_body_with_reasoning_off(registry):
 
 
 # ---------------------------------------------------------------------------
-# llm/client.py — the loop's labels and call kinds, call_written
+# inference/ — the loop's labels and call kinds (inference.naming), call_written
+# (inference.reading)
 # ---------------------------------------------------------------------------
 
 # Each loop step's call kind (llm.boxes._LABELS' steps), reasoned and fast.
@@ -737,27 +743,27 @@ def test_the_loop_labels_and_their_call_kinds():
         for step in steps:
             label = llm_boxes._label(mode, step, "has solar panels", 2)
             assert label == f"{steps[step]}/has solar panels#2"
-            assert llm_client.call_kind(label) == _STEP_KINDS[mode][step]
+            assert inference_naming.call_kind(label) == _STEP_KINDS[mode][step]
     # A reasoned criterion NAMED like a fast prefix keeps its reasoned kind (B1).
     for step in ("ask", "refine", "marks", "verify"):
         for name in ("fast/x", "bbox_fast/x", "verify_partial_fast/x"):
-            assert llm_client.call_kind(llm_boxes._label("reasoned", step, name, 1)) == (
+            assert inference_naming.call_kind(llm_boxes._label("reasoned", step, name, 1)) == (
                 _STEP_KINDS["reasoned"][step])
     # None of the fast kinds is a scoring kind (nothing is measured).
-    assert not {"fast_ask", "fast_refine", "fast_verify"} & llm_client._SCORING_KINDS
+    assert not {"fast_ask", "fast_refine", "fast_verify"} & inference_measurement._SCORING_KINDS
 
 
 def test_call_kinds_list_each_kind_once():
-    kinds = llm_client.CALL_KINDS
+    kinds = inference_naming.CALL_KINDS
     assert len(kinds) == len(set(kinds))
     assert kinds[-1] == "other"
-    assert set(kinds) == {kind for _, kind in llm_client._KIND_PREFIXES} | {"other"}
+    assert set(kinds) == {kind for _, kind in inference_naming._KIND_PREFIXES} | {"other"}
     assert kinds.index("verify") < kinds.index("fast_ask") < kinds.index("fast_refine") < (
         kinds.index("fast_verify"))
 
 
 class _Rows:
-    """A ``llm.usage.usage_store`` stand-in: every ``llm_calls`` row ``_post`` writes."""
+    """A ``usage.ledger.usage_store`` stand-in: every ``llm_calls`` row ``_post`` writes."""
 
     def __init__(self):
         self.rows: list[dict] = []
@@ -792,12 +798,13 @@ def test_call_written_returns_what_was_written_posted_once(solo, monkeypatch):
         return response
 
     store = _Rows()
-    monkeypatch.setattr(llm_client, "_send", send)
-    monkeypatch.setattr(llm_usage, "usage_store", store)
+    monkeypatch.setattr(transport, "_send", send)
+    monkeypatch.setattr(ledger, "usage_store", store)
     ok = PROMETHEUS.get_sample_value("classifier_llm_calls_total",
                                      {"status": "success", "model": solo.id}) or 0.0
     prompt = build_marks_prompt("ZmFrZQ==", "the amount due", marks=12, model=solo, style="fast")
-    written = asyncio.run(llm_client.call_written(prompt, label="refine_marks_fast/x#1", model=solo))
+    written = asyncio.run(
+        inference_reading.call_written(prompt, label="refine_marks_fast/x#1", model=solo))
     assert written.text == "12, 13" and written.finish_reason == "stop"
     assert [t for t, _ in written.tokens] == [t for t, _ in TWELVE_THIRTEEN]
     assert [p for _, p in written.tokens] == pytest.approx([p for _, p in TWELVE_THIRTEEN])
@@ -814,9 +821,10 @@ def test_call_written_without_logprobs_or_content(solo, monkeypatch):
     async def send(prompt):
         return {"choices": [{"message": {"reasoning_content": "12"}, "finish_reason": "length"}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    written = asyncio.run(llm_client.call_written({}, label="refine_marks_fast/x#1", model=solo))
-    assert written == llm_client.Written(text=None, finish_reason="length", tokens=None)
+    monkeypatch.setattr(transport, "_send", send)
+    written = asyncio.run(
+        inference_reading.call_written({}, label="refine_marks_fast/x#1", model=solo))
+    assert written == inference_reading.Written(text=None, finish_reason="length", tokens=None)
 
 
 @pytest.mark.parametrize("failure, message", [
@@ -840,9 +848,9 @@ def test_call_written_failures_are_call_errors_never_retried(solo, monkeypatch, 
             return {"choices": []}
         raise failure
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    with pytest.raises(llm_client.LLMCallError) as info:
-        asyncio.run(llm_client.call_written({}, label="refine_marks_fast/x#1", model=solo))
+    monkeypatch.setattr(transport, "_send", send)
+    with pytest.raises(exceptions.LLMCallError) as info:
+        asyncio.run(inference_reading.call_written({}, label="refine_marks_fast/x#1", model=solo))
     assert str(info.value).startswith(message)
     assert len(calls) == 1
 
@@ -851,14 +859,14 @@ def test_call_written_needs_a_fast_block(checked_in, monkeypatch):
     async def send(prompt):  # pragma: no cover — never reached
         raise AssertionError("posted")
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    with pytest.raises(llm_client.LLMCallError, match="no fast block"):
-        asyncio.run(llm_client.call_written({}, label="refine_marks_fast/x#1",
-                                            model=checked_in.get("muse-glimmer")))
+    monkeypatch.setattr(transport, "_send", send)
+    with pytest.raises(exceptions.LLMCallError, match="no fast block"):
+        asyncio.run(inference_reading.call_written({}, label="refine_marks_fast/x#1",
+                                                   model=checked_in.get("muse-glimmer")))
 
 
 # ---------------------------------------------------------------------------
-# The fast loop — scripted at llm.client._send, so the real client runs
+# The fast loop — scripted at inference.transport._send, so the real client runs
 # ---------------------------------------------------------------------------
 
 NAME = "has solar panels"
@@ -954,8 +962,8 @@ def _run(monkeypatch, model: BoxModel, spec, *, box_mode="fast", name=NAME, **kw
     """``locate_criterion`` on the scripted model: no grid on the ask, the refine off unless
     asked, one attempt unless asked. Returns ``(loc, rows)`` — rows the ``llm_calls`` rows."""
     store = _Rows()
-    monkeypatch.setattr(llm_client, "_send", model)
-    monkeypatch.setattr(llm_usage, "usage_store", store)
+    monkeypatch.setattr(transport, "_send", model)
+    monkeypatch.setattr(ledger, "usage_store", store)
     kwargs.setdefault("gridlines", False)
     kwargs.setdefault("refine", False)
     kwargs.setdefault("max_attempts", 1)
@@ -1045,7 +1053,7 @@ def test_a_parse_retry_of_the_fast_ask_is_one_call_two_posts(solo, monkeypatch):
 
 
 def _w(text, finish="stop", tokens=None):
-    return llm_client.Written(text=text, finish_reason=finish, tokens=tokens)
+    return inference_reading.Written(text=text, finish_reason=finish, tokens=tokens)
 
 
 @pytest.mark.parametrize("text, marks", [
@@ -1215,7 +1223,7 @@ def test_accepted_iff_the_score_reaches_the_line_on_random_readouts(monkeypatch)
 
 
 def _incomplete(spec, reason):
-    return llm_client.readout_incomplete.labels(
+    return inference_metrics.readout_incomplete.labels(
         model=spec.id, kind="fast_verify", reason=reason)._value.get()
 
 
@@ -1253,22 +1261,22 @@ def test_an_unreadable_verify_rejects_its_attempt(solo, monkeypatch, visible, ke
 def test_a_coverage_refusal_quotes_the_token_in_its_summary_only(solo, monkeypatch):
     # The unit-facing summary (a fast-scored unit's error) is unchanged; the box loop records
     # service_summary, the same sentence with no model-written text.
-    monkeypatch.setattr(llm_client, "_send", BoxModel(visible=[LOW_COVERAGE]))
-    monkeypatch.setattr(llm_usage, "usage_store", _Rows())
+    monkeypatch.setattr(transport, "_send", BoxModel(visible=[LOW_COVERAGE]))
+    monkeypatch.setattr(ledger, "usage_store", _Rows())
     prompt = build_verify_prompt("ZmFrZQ==", NAME, model=solo, style="fast")
-    with pytest.raises(llm_client.ReadoutIncomplete) as exc:
-        asyncio.run(llm_client.call_readout(prompt, labels=scoring_settings.FAST_DIGITS,
-                                            label=f"verify_fast/{NAME}#1", model=solo))
+    with pytest.raises(exceptions.ReadoutIncomplete) as exc:
+        asyncio.run(inference_reading.call_readout(prompt, labels=scoring_settings.FAST_DIGITS,
+                                                   label=f"verify_fast/{NAME}#1", model=solo))
     assert exc.value.summary == (
         "readout incomplete: coverage 0.20 < 0.5 (models.yaml fast.min_coverage; the model "
         "wrote 'I')")
     assert exc.value.service_summary == (
         "readout incomplete: coverage 0.20 < 0.5 (models.yaml fast.min_coverage)")
     # A refusal that quotes no model text has one summary.
-    monkeypatch.setattr(llm_client, "_send", BoxModel(visible=[SPREAD]))
-    with pytest.raises(llm_client.ReadoutCapped) as capped:
-        asyncio.run(llm_client.call_readout(prompt, labels=scoring_settings.FAST_DIGITS,
-                                            label=f"verify_fast/{NAME}#1", model=solo))
+    monkeypatch.setattr(transport, "_send", BoxModel(visible=[SPREAD]))
+    with pytest.raises(exceptions.ReadoutCapped) as capped:
+        asyncio.run(inference_reading.call_readout(prompt, labels=scoring_settings.FAST_DIGITS,
+                                                   label=f"verify_fast/{NAME}#1", model=solo))
     assert capped.value.service_summary == capped.value.summary
 
 
@@ -1613,7 +1621,7 @@ def test_fast_resolves_an_env_default_step_as_reasoned_does(monkeypatch):
     ({}, {}, "default"),
 ])
 def test_fast_needs_a_fast_block_on_the_effective_model(body, options, source):
-    registry = llm_models.get_registry()
+    registry = get_registry()
     assert registry.default_id == "muse-glimmer" and registry.box_fast_ids() == [SOLO]
     message = _assess_error(_box_criterion({"mode": "fast"}, **options), **body)
     assert message == config.BOX_MODE_NO_FAST_BLOCK.format(
@@ -1634,9 +1642,9 @@ def no_fast_vision():
     models["tslow"] = _entry("http://tslow:8000/v1/chat/completions", "tslow-model",
                              vision=False, max_images_per_prompt=0)
     reg = parse_registry({"default": "vslow", "models": models}, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 def test_the_fast_block_400_says_when_no_model_can(no_fast_vision):
@@ -1792,11 +1800,12 @@ def _pipeline(monkeypatch, criterion: dict, model: BoxModel, *, score=10, readou
     """The whole pipeline on a synthetic page: the reasoned scoring call answers ``score``,
     a fast / adaptive scoring readout (label ``fast/…``) reads ``readout``, and the box loop
     posts to ``model`` (scripted at ``_send``). Returns ``(entry, rows)``."""
-    import analysis
+    from analysis import pipeline as analysis_pipeline
+    from documents import loading
 
     from test_llm_boxes import _png_bytes, _scoring_call
 
-    real_readout = llm_client.call_readout
+    real_readout = inference_reading.call_readout
 
     async def call_readout(prompt, *, label, model=None, **kwargs):
         if label.startswith("fast/"):
@@ -1804,14 +1813,15 @@ def _pipeline(monkeypatch, criterion: dict, model: BoxModel, *, score=10, readou
         return await real_readout(prompt, label=label, model=model, **kwargs)
 
     store = _Rows()
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(score))
-    monkeypatch.setattr(llm_client, "call_readout", call_readout)
-    monkeypatch.setattr(llm_client, "_send", model)
-    monkeypatch.setattr(llm_usage, "usage_store", store)
+    monkeypatch.setattr(calling, "call_model", _scoring_call(score))
+    monkeypatch.setattr(inference_reading, "call_readout", call_readout)
+    monkeypatch.setattr(transport, "_send", model)
+    monkeypatch.setattr(ledger, "usage_store", store)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    doc = analysis.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [CriterionInput.model_validate(criterion)]))
+    doc = loading.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
+    result = asyncio.run(
+        analysis_pipeline.analyze_document(doc, [CriterionInput.model_validate(criterion)]))
     return result["assessment"]["per_criterion_scores"][criterion["name"]], store.rows
 
 

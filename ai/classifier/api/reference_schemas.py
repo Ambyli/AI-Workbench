@@ -58,7 +58,6 @@ from pydantic import (
     model_validator,
 )
 
-from api.criterion_options import check_model_id
 from api.schemas import (
     CriterionInput,
     DocumentInput,
@@ -86,6 +85,7 @@ from config import (
     REFERENCE_TAG_MAX_CHARS,
     REFERENCE_TITLE_MAX_CHARS,
 )
+from models import registry as models_registry
 from scoring.settings import SCORE_HI, SCORE_LO
 from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
 
@@ -254,7 +254,7 @@ class ReferenceRequest(_Meta):
     @field_validator("model")
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
-        return check_model_id(value)
+        return models_registry.check_model_id(value)
 
     @model_validator(mode="after")
     def _shape(self) -> "ReferenceRequest":

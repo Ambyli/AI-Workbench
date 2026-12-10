@@ -16,7 +16,7 @@ other:
                             prefix asks for ONE digit 0-9 instead (score =
                             digit + 1), reasoning off, read from the token's
                             probabilities (``ModelSpec.fast_body``,
-                            ``llm.client.call_readout``) — wording in
+                            ``inference.reading.call_readout``) — wording in
                             config.py § Prompt wording (``FAST_*``).
                             With ``answer=`` (a RESOLVED label
                             ``options.answer`` — yesno / choice / levels)
@@ -91,7 +91,7 @@ other:
                             the model's reasoning line, for the rare
                             ``system_line`` model).
 
-EVERY BUILDER TAKES ``model`` — the registry entry (``llm.models.ModelSpec``)
+EVERY BUILDER TAKES ``model`` — the registry entry (``models.runtime.ModelSpec``)
 the request is for; None means the registry default. The entry supplies the
 body's ``model`` (``served_name``), the token budget for the call kind under
 its ``token_param``, ``response_format`` when ``json_mode``, its
@@ -181,7 +181,7 @@ one criterion…" instruction) and the small calls' own sentences.
 Process flow position: called by ``analysis.llm_eval`` (the scoring prompt),
 ``llm.boxes`` (the loop's ask, refine — grid or marks — and verify) and
 ``analysis.references`` (the describe call, and ``example_text`` for an
-example's caption); the result goes to ``llm.client``.
+example's caption); the result goes to ``inference.calling`` / ``inference.reading``.
 """
 
 import json
@@ -263,7 +263,8 @@ from config import (
     VERIFY_SYSTEM_SENTENCE,
 )
 from llm import answers as llm_answers
-from llm.models import ModelSpec, get_registry
+from models import registry as models_registry
+from models.runtime import ModelSpec
 from scoring.headline import SCORE_KEY
 from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET
 from service.log import logger
@@ -315,11 +316,6 @@ _PARTIAL_ANSWER: dict = llm_answers.resolve({"type": "label", "kind": "yesno"}, 
 # What build_verify_prompt's `question` may ask: the visibility scale (both styles), or —
 # fast only — the partial readout's yes / no.
 _VERIFY_QUESTIONS: tuple[str, ...] = ("visible", "partial")
-
-
-def _model(model: Optional[ModelSpec]) -> ModelSpec:
-    """``model``, or the registry default when None."""
-    return model if model is not None else get_registry().default
 
 
 @dataclass(frozen=True)
@@ -572,7 +568,7 @@ def build_llm_prompt(
     line (``VALUE_FORMAT_LINES``), then — reasoned — ``VALUE_INSTRUCTION`` + ``VALUE_SCAFFOLD``
     (the label prompts' system prompt, body kind ``answer``) or — fast — a WRITTEN answer:
     ``FAST_VALUE_INSTRUCTION``, the fast system prompt ending in ``FAST_VALUE_SYSTEM_LINE``,
-    ``fast_body(max_tokens=VALUE_FAST_MAX_TOKENS)`` (``llm.client.call_written``; no scheme).
+    ``fast_body(max_tokens=VALUE_FAST_MAX_TOKENS)`` (``inference.reading.call_written``; no scheme).
     The hint's rubric is not used by a hits, label or value answer. ``reverse`` (a fast
     label answer only —
     ``options.answer.debias``'s second readout) lists the labels LAST FIRST with the
@@ -630,7 +626,7 @@ def build_llm_prompt(
             block; a fast hits / label ``answer`` without its ``scheme``; ``reverse``
             off a fast label answer.
     """
-    spec = _model(model)
+    spec = models_registry._model(model)
     if style not in PROMPT_STYLES:
         raise ValueError(f"style must be 'reasoned' or 'fast', got {style!r}")
     fast = style == "fast"
@@ -1138,7 +1134,7 @@ def _fast_value_prompt(
     text_only_page: bool,
     references: Optional[list[ReferenceExample]] = None,
 ) -> dict:
-    """``build_llm_prompt(style="fast", answer=<value>)``'s WRITTEN answer (``llm.client
+    """``build_llm_prompt(style="fast", answer=<value>)``'s WRITTEN answer (``inference.reading
     .call_written``): the prefix, ``CRITERION:``, ``VALUE_HEADING`` and the format's line,
     ``FAST_VALUE_INSTRUCTION`` (the value alone, or nothing — an empty answer — when it is not
     on the page); the fast system prompt (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only
@@ -1165,10 +1161,10 @@ def _system_prompt(instruction: str, model: Optional[ModelSpec] = None) -> str:
     chat template has no reasoning variable) has a line. Muse Glimmer's depth
     is ``chat_template_kwargs.reasoning_strength`` in the body, which its
     template renders into the system text itself — a line here would OVERRIDE
-    that variable, so it never gets one (``llm.models`` refuses the
+    that variable, so it never gets one (``models.registry`` refuses the
     combination at load).
     """
-    line = _model(model).reasoning_line
+    line = models_registry._model(model).reasoning_line
     if line:
         return f"{instruction}\n{line}"
     return instruction
@@ -1260,7 +1256,7 @@ def build_bbox_prompt(
         ValueError: ``style`` is unknown, or "fast" on a model without a ``fast:``
             block.
     """
-    spec = _model(model)
+    spec = models_registry._model(model)
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
@@ -1509,7 +1505,7 @@ def build_verify_prompt(
         ValueError: An unknown ``style`` or ``question``; "fast" with ``partial=True``
             or on a model without a ``fast:`` block; a reasoned ``question="partial"``.
     """
-    spec = _model(model)
+    spec = models_registry._model(model)
     fast = _box_style(style, spec)
     if question not in _VERIFY_QUESTIONS:
         raise ValueError(f"question must be 'visible' or 'partial', got {question!r}")
@@ -1561,7 +1557,7 @@ def build_verify_prompt(
         }
     )
     user_content.append({"type": "text", "text": user_text})
-    return _model(model).body(
+    return models_registry._model(model).body(
         [
             {"role": "system", "content": _system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
@@ -1629,7 +1625,7 @@ def build_marks_prompt(
         ValueError: ``style`` is unknown, or "fast" on a model without a ``fast:``
             block.
     """
-    spec = _model(model)
+    spec = models_registry._model(model)
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
@@ -1679,8 +1675,8 @@ def build_marks_prompt(
         name, int(marks), len(feedback or []), len(references or []), style,
     )
     if fast:
-        # Greedy, posted once (llm.client.call_written): the mark number(s) and the end, at
-        # most the ceiling — an answer that reaches it is never read.
+        # Greedy, posted once (inference.reading.call_written): the mark number(s) and the end,
+        # at most the ceiling — an answer that reaches it is never read.
         return spec.fast_body(
             [
                 {"role": "system", "content": system_prompt},
@@ -1689,7 +1685,7 @@ def build_marks_prompt(
             max_tokens=LLM_BBOX_FAST_MARKS_MAX_TOKENS,
         )
     # The same small budget as the ask it replaces (models.yaml max_tokens.box).
-    return _model(model).body(
+    return models_registry._model(model).body(
         [
             {"role": "system", "content": _system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
@@ -1728,7 +1724,7 @@ def build_describe_prompt(
         "Return ONLY this JSON object:\n\n"
         f"{scaffold}"
     )
-    return _model(model).body(
+    return models_registry._model(model).body(
         [
             {
                 "role": "system",
@@ -1805,7 +1801,7 @@ def build_reference_selection_prompt(
         "build_reference_selection_prompt: %d criteria, catalogue %d chars",
         len(criteria), len(catalogue),
     )
-    return _model(model).body(
+    return models_registry._model(model).body(
         [
             {
                 "role": "system",

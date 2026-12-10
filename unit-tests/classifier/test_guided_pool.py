@@ -6,8 +6,8 @@ averaged confidence).
 calls are several looks at the SAME page, so they POOL into one answer of the type, judged exactly
 as one answer is (``units.pooling.pool_readouts`` / ``units.pooling.pool_stated``) — it never
 reports a verdict no call supports, and its point always sits inside its verdict's band. Pinned
-here, without a model server or Postgres (the end-to-end cases script ``llm.client._send`` as
-``test_reference_guidance.py`` does):
+here, without a model server or Postgres (the end-to-end cases script
+``inference.transport._send`` as ``test_reference_guidance.py`` does):
 
   * **Readouts** (fast, adaptive's readout): each score / count bucket / label's probability
     averaged across the calls, then the type's OWN single-readout rule on that average — a rating
@@ -48,11 +48,13 @@ from types import SimpleNamespace
 import pytest
 
 import config
+from inference import measurement as inference_measurement
+from inference import transport
 from llm import answers as llm_answers
-from llm import client as llm_client
 from llm import confidence as llm_confidence
 from llm.answers import HitsScheme
-from llm.models import ConfidenceConfig, FastCalibration
+from models._fast import FastCalibration
+from models.confidence import ConfidenceConfig
 from scoring import settings as scoring_settings
 from test_fast_mode import _readout, readout_response
 from test_hits_answers import _stream
@@ -439,7 +441,7 @@ def test_a_headline_not_every_call_has_pools_every_calls_stated_number():
     conf = ConfidenceConfig.model_validate({
         "method": "logprobs", "headline": "calibrated",
         "calibration": {"signal": "verdict_probability", "points": [[0.0, 0.0], [1.0, 100.0]]}})
-    measured = {**_said(9, 95), llm_confidence.DIST_KEY: Distribution(
+    measured = {**_said(9, 95), inference_measurement.DIST_KEY: Distribution(
         probs={9: 0.3, 2: 0.7}, unresolved=(), coverage=1.0, sampled=9, lo=1, hi=10)}
     bare = _said(2, 60)
     one, top = llm_confidence.assess(measured, conf, BLOCK)
@@ -559,7 +561,7 @@ def test_pooled_support_rounds_half_to_even_over_every_call():
 
 
 # ===========================================================================
-# End to end (analyze_document; the model scripted at llm.client._send)
+# End to end (analyze_document; the model scripted at inference.transport._send)
 # ===========================================================================
 
 
@@ -571,7 +573,7 @@ def test_a_guided_reasoned_rating_mean_end_to_end(e2e, monkeypatch):
     ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
     said = {ex[0][1]: {"score": 9, "verdict": "PASS", "confidence": 95, "reason": "a house"},
             ex[2][1]: {"score": 2, "verdict": "FAIL", "confidence": 95, "reason": "no house"}}
-    monkeypatch.setattr(llm_client, "_send", _Model(
+    monkeypatch.setattr(transport, "_send", _Model(
         lambda prompt, _: _json(said[_user_images(prompt)[0]])))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
@@ -602,7 +604,7 @@ def test_a_guided_reasoned_rating_means_stored_score_end_to_end(e2e, monkeypatch
         score, reason = said[_user_images(prompt)[0]]
         return _json({"score": score, "verdict": "PASS", "confidence": 90, "reason": reason})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert len(entry["detail"]["reference"]["calls"]) == 3
@@ -626,7 +628,7 @@ def test_a_guided_escalations_reasoned_calls_pool_on_the_escalation_model(e2e, m
             return readout_response({"9": 0.4, "5": 0.3, "1": 0.3})         # unsure: escalates
         return _json(said[_user_images(prompt)[0]])
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["model"] == MUSE and entry["detail"]["mode"] == "reasoned"
@@ -658,7 +660,7 @@ def test_a_guided_fast_judged_label_mean_end_to_end(e2e, monkeypatch):
         symbols = _symbols(prompt)
         return readout_response({symbols[k]: p for k, p in tops[_user_images(prompt)[0]].items()})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     rows = entry["detail"]["reference"]["calls"]
@@ -692,7 +694,7 @@ def test_a_guided_fast_asymmetric_count_mean_end_to_end(e2e, monkeypatch):
             return _stream([("<|im_end|>", 1.0)])
         return _stream(first[_user_images(prompt)[0]], [("<|im_end|>", 1.0)])
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     assert (entry["detail"]["answer"]["count"], entry["verdict"], entry["confidence"]) == (2, "FAIL", 65)

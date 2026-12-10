@@ -1,17 +1,24 @@
 """Central configuration for the Document Classifier service.
 
 The tuneable values not yet moved to the package that owns them live here — environment-driven
-settings AND module-level constants (content-type allowlist, working image size, the LLM hint
-rubrics, prompt headings and the scoring prompt's system sentences, the reference examples'
-prompt wording, the fast readout's wording and defaults, a models.yaml `confidence:` block's
-defaults, the fetch User-Agent, the SSRF blocklist, the database pool's close timeout). Already
-in their own packages: the process settings (``service.settings``: DATA_DIR, LOG_LEVEL,
+settings AND module-level constants (the CV detectors' parameters, the LLM hint rubrics, prompt
+headings and the scoring prompt's system sentences, the reference examples' prompt wording, the
+fast readout's wording, the job queue's limits, the box loop's settings). Already in their own
+packages: the process settings (``service.settings``: DATA_DIR, LOG_LEVEL,
 HTTP_CONNECT_TIMEOUT), the names every layer shares (``vocabulary``: the modes and prompt
 styles, the answer-type tables, the aggregate rules, the criterion name cap), the score scale,
-the default bands and the confidence bounds (``scoring.settings``) and the unit constants and
-sentences (``units.settings`` / ``units.wording``); this module imports the ones its own
-constants are composed from. The other modules import from here and hold no constants of their
-own beyond those packages and the exceptions ai/classifier/CLAUDE.md § Rules lists under
+the default bands and the confidence bounds (``scoring.settings``), the unit constants and
+sentences (``units.settings`` / ``units.wording``), the models.yaml blocks' defaults and bounds
+and the escalation model's variable (``models.settings``), the classifier-db connection
+(``database.settings``: the DSN, the pool headroom and close timeout, the worker count), a
+model call's retries and refusal wording (``inference.settings`` / ``inference.wording``), the
+usage row's error cut (``usage.settings``), the detector client's (``detector.settings``), the
+document intake's (``documents.settings``: the image floor, the item cap, PDF DPI, OCR, the SVG
+fetch, the content-type allowlist, the working image size, the fetch timeout and User-Agent,
+the SSRF blocklist) and the artifact directory's (``artifacts.settings``); this module imports
+the ones its own constants are composed from. The other modules import from here and hold no
+constants of their own beyond those packages and the exceptions ai/classifier/CLAUDE.md § Rules
+lists under
 "Constants live in config.py" (function registries, result-shape declarations, metric
 definitions, the answer contracts the parsers read, ...). The section comments name the module
 that reads each group.
@@ -21,19 +28,16 @@ Docker image can be reconfigured without a rebuild. The rest are code
 constants — edit them here and rebuild.
 
 Process flow position: loaded early by most modules at import time. It imports only the
-standard library, ``common`` and the core packages' leaf modules (``service.settings``,
+standard library, ``common``, the core packages' leaf modules (``service.settings``,
 ``vocabulary.ruleset`` / ``taxonomy``, ``scoring.settings``, ``units.settings``), which import
-nothing of the service.
+nothing of the service, and ``models.settings``, which imports only ``scoring.settings``.
 """
 
-import ipaddress
 import os
-from typing import Optional
-from urllib.parse import quote
 
 from common import env
-from common.net import DEFAULT_BLOCKED_NETWORKS
 
+from models.settings import ESCALATE_BELOW_MAX, ESCALATE_BELOW_MIN, ESCALATION_MODEL_ENV
 from scoring.settings import (
     FAST_DIGITS,
     FAST_SCORE_OFFSET,
@@ -56,13 +60,13 @@ from vocabulary.taxonomy import (
 
 
 # ---------------------------------------------------------------------------
-# The models — see models.yaml and llm/models.py, not this file
+# The models — see models.yaml and models/, not this file
 # ---------------------------------------------------------------------------
 # Every model a request may select (endpoint, served name, API key variable,
 # vision or text-only, images per prompt, reasoning setting, token budgets
 # per call kind, timeout, concurrency, text budget) is an entry in the
 # checked-in registry ai/classifier/models.yaml, validated at startup by
-# llm/models.py and served as GET /models.
+# models.registry and served as GET /models.
 
 # ---------------------------------------------------------------------------
 # A model's stated score and confidence when it gave none (the score scale, the
@@ -89,20 +93,6 @@ BLUR_THRESHOLD: float = 100.0   # Laplacian variance below this → blurry → F
 BLUR_FULL_SCORE_MULTIPLE: float = 3.0
 EXPOSURE_LOW: float = 30.0      # Mean pixel intensity below this → underexposed → FAIL
 EXPOSURE_HIGH: float = 220.0    # Mean pixel intensity above this → overexposed → FAIL
-
-# ---------------------------------------------------------------------------
-# Input image validation
-# ---------------------------------------------------------------------------
-# Page images smaller than this on EITHER axis are rejected before any
-# processing (HTTP 400, "Image too small"). A thumbnail-catcher, nothing
-# more: OCR upscales small pages itself, the vision model takes any size,
-# and the working-image step only ever shrinks — so the floor is set where
-# an image stops being a document at all, not where it gets hard. It was
-# 100 × 100, which refused a legitimate input: a crop of one text line
-# submitted as its own document (the utility-bill pipeline's stage 3) is
-# often under 100 px tall and perfectly readable.
-MIN_IMAGE_WIDTH: int = env.env_int("CLASSIFIER_MIN_IMAGE_WIDTH", 32, minimum=1)
-MIN_IMAGE_HEIGHT: int = env.env_int("CLASSIFIER_MIN_IMAGE_HEIGHT", 32, minimum=1)
 
 # ---------------------------------------------------------------------------
 # Criterion input caps
@@ -167,119 +157,6 @@ VALIDATE_BODY_NOT_OBJECT: str = (
     "Request body must be a JSON object with 'criteria' (and, as on /assess, optionally "
     "'references' and 'model') — /assess's JSON body without its documents"
 )
-
-# ---------------------------------------------------------------------------
-# Document loading + OCR
-# ---------------------------------------------------------------------------
-# The classifier accepts JPEG/PNG/HEIC/HEIF/AVIF photos, PDF, SVG, plain text,
-# and .docx. Everything is normalised into a common.documents.Document — pages
-# that may carry an image, a text layer, or both — before any criterion runs.
-# A HEIC (an iPhone's default) or AVIF is the same one-item `image` kind as a
-# JPEG: decoded once (pillow-heif / Pillow's AVIF plugin), rotated upright
-# once, and re-encoded as JPEG/PNG for everything downstream. An SVG is one page
-# rendered by MuPDF like a one-page PDF (its <text> is native text), at
-# PDF_RENDER_DPI up to common.documents.DEFAULT_MAX_RENDER_PIXELS; MuPDF never
-# fetches what an SVG links to, and each external reference it did not draw is
-# reported in the result's documents[].warnings (see SVG_FETCH_* below for the
-# opt-in that fetches <image> links instead).
-#
-# OCR_ENGINE: "rapidocr" loads the bundled RapidOCR (PP-OCRv6 ONNX models,
-# baked into the image at build time); "none" disables OCR entirely, which
-# makes `text` criteria fail on any scan or photo and leaves the vision LLM
-# with no document text to read. There is no third option today.
-#
-# A request carries a LIST of documents, and every page of every document is
-# one ITEM: a photo, an SVG, a .txt and a .docx count 1 each, a PDF counts
-# its pages (read from the bytes at submit, without rendering). MAX_ITEMS caps
-# the total, INCLUSIVELY — 20 items are accepted, 21 are a 400 at submit whose
-# message gives the per-document breakdown. Each item costs a render (PDF/SVG),
-# possibly an OCR pass, and one unit of work per criterion, so this is the
-# knob that bounds one job's size.
-#
-# PDF_RENDER_DPI is the raster density for PDF page renders. 150 is the lowest
-# density at which 8-10pt body text survives OCR; 300 roughly quadruples the
-# pixel count (and the OCR time) for little accuracy gain on clean scans.
-#
-# How much extracted text is pasted into a scoring prompt is per MODEL
-# (models.yaml `text_char_budget`): a CPU model's prefill makes 60k characters
-# minutes, where muse-glimmer takes it in seconds.
-#
-# OCR_MIN_NATIVE_CHARS is the "does this page already have a text layer?"
-# threshold used by ocr mode "auto". Below it the page is treated as a scan.
-OCR_ENGINE: str = os.environ.get("CLASSIFIER_OCR_ENGINE", "rapidocr").strip().lower()
-MAX_ITEMS: int = env.env_int("CLASSIFIER_MAX_ITEMS", 20, minimum=1)
-PDF_RENDER_DPI: int = env.env_int("CLASSIFIER_PDF_RENDER_DPI", 150, minimum=72)
-OCR_MIN_NATIVE_CHARS: int = env.env_int("CLASSIFIER_OCR_MIN_NATIVE_CHARS", 20, minimum=0)
-
-# ---------------------------------------------------------------------------
-# SVG external images (analysis/loading.py resolve_svg_images, api/assess.py,
-# api/references.py)
-# ---------------------------------------------------------------------------
-# MuPDF draws an SVG's data: images and NOTHING it would have to fetch, so an
-# <image href="https://cdn.example/logo.png"> is a blank region plus a
-# "not rendered" warning. SVG_FETCH_IMAGES opts in to fetching those links
-# AT SUBMIT — never in the worker (jobs/payloads.py's invariant: the worker
-# never touches the network for its input) — and inlining each one as a
-# data: URI before the bytes are queued:
-#
-#   * every URL goes through common.net.fetch_url: the SSRF blocklist below
-#     (BLOCKED_NETWORKS), no redirects, at most SVG_FETCH_MAX_BYTES per image,
-#     at most SVG_FETCH_TIMEOUT_S per image (every image of every SVG in the
-#     request is fetched concurrently, so that is also roughly the added
-#     submit latency);
-#   * at most SVG_FETCH_MAX_IMAGES distinct URLs per document; the rest are
-#     not fetched;
-#   * the body must be a PNG or JPEG by its bytes (no nested SVG, no HTML
-#     error page, no HEIC/AVIF — MuPDF draws only JPEG and PNG data: images);
-#   * any failure blanks that href and becomes a documents[].warnings line
-#     naming the reason and the URL, cut to SVG_WARNING_URL_MAX_CHARS — it
-#     never fails the request. The loader's own "not rendered" lines cut
-#     their URLs to the same bound: analysis/loading.py passes it as
-#     common.documents.load_document's max_warning_url_chars (the library's
-#     own default, DEFAULT_MAX_WARNING_URL_CHARS, is also 200).
-#
-# OFF by default because every fetch is a beacon: it tells whoever wrote the
-# SVG when, and from where, the document was processed. On customer
-# documents that is a privacy cost the deployment should choose to pay.
-SVG_FETCH_IMAGES: bool = env.env_flag("CLASSIFIER_SVG_FETCH_IMAGES", "false")
-SVG_FETCH_MAX_IMAGES: int = env.env_int("CLASSIFIER_SVG_FETCH_MAX_IMAGES", 10, minimum=0)
-SVG_FETCH_MAX_BYTES: int = env.env_int("CLASSIFIER_SVG_FETCH_MAX_BYTES", 5000000, minimum=1)
-SVG_FETCH_TIMEOUT_S: float = env.env_float("CLASSIFIER_SVG_FETCH_TIMEOUT_S", 10, minimum=0.1)
-# The characters of a URL a "not fetched" warning quotes (analysis/loading.py
-# resolve_svg_images); a longer one is cut and ends in "…".
-SVG_WARNING_URL_MAX_CHARS: int = 200
-
-# ---------------------------------------------------------------------------
-# Document analysis constants (analysis/loading.py, analysis/text_eval.py)
-# ---------------------------------------------------------------------------
-# ACCEPTED_CONTENT_TYPES: declared upload types accepted on POST /assess. This
-# is a cheap early reject only — a caller can declare anything, so
-# common.documents.detect_kind re-checks the actual bytes and is the
-# authority. application/octet-stream is allowed precisely because many
-# clients send it for everything. Legacy Word (application/msword) is NOT
-# supported but is allowed through on purpose: detect_kind then sees the OLE2
-# magic and returns the specific "convert to .docx" message instead of a
-# generic content-type rejection. image/heic / image/heif are what an iPhone
-# (or a browser picking its photo) declares; image/avif is AVIF's.
-ACCEPTED_CONTENT_TYPES: frozenset[str] = frozenset({
-    "image/jpeg",
-    "image/jpg",
-    "image/png",
-    "image/heic",
-    "image/heif",
-    "image/avif",
-    "image/svg+xml",
-    "application/pdf",
-    "text/plain",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/octet-stream",
-    "application/msword",
-})
-
-# Long side every page image is resized to before CV detectors and the LLM
-# prompt. Keeps prompt size (and CV thresholds) consistent with the
-# single-image behaviour the detectors were tuned against.
-MAX_WORKING_DIMENSION: int = 1000
 
 # ---------------------------------------------------------------------------
 # LLM prompt text (llm/prompts.py)
@@ -807,7 +684,7 @@ FAST_VERIFY_PARTIAL_QUESTION_GUIDED: str = (
 # ── The fast readout (an llm criterion's options.mode "fast";
 #    build_llm_prompt(style="fast")) ─────────────────────────────────────
 # Reasoning off, ONE generated token: a digit 0-9 whose probabilities are the
-# answer (llm.client.call_readout; score = digit + FAST_SCORE_OFFSET, so the
+# answer (inference.reading.call_readout; score = digit + FAST_SCORE_OFFSET, so the
 # bands are the 1-10 rubric's moved down by one — 0-2 FAIL, 3-5 MARGINAL, 6-9
 # PASS). Only a fast criterion is sent any of this; the reasoned prompt is
 # untouched (pinned by hash). The prefix stays the reasoned prompt's layout — system
@@ -960,10 +837,11 @@ FAST_HITS_INSTRUCTION: dict[str, str] = {
 #    (the criterion's name is the question, its instructions included), VALUE_HEADING and the
 #    format's line (VALUE_FORMAT_LINES), then the reasoned VALUE_INSTRUCTION + VALUE_SCAFFOLD
 #    (llm/prompts.py; the label prompts' system prompt, body kind `answer`), or the fast
-#    FAST_VALUE_INSTRUCTION — a WRITTEN answer (llm.client.call_written: greedy, posted once, at
-#    most VALUE_FAST_MAX_TOKENS), its system prompt ending in FAST_VALUE_SYSTEM_LINE (the answer is
-#    neither one character nor one number). A text-only page uses the *_ANSWER_TEXT_ONLY_SENTENCE
-#    pair. Pinned by VALUE_GOLDEN / FAST_VALUE_GOLDEN (unit-tests/classifier/test_value_answers.py).
+#    FAST_VALUE_INSTRUCTION — a WRITTEN answer (inference.reading.call_written: greedy, posted
+#    once, at most VALUE_FAST_MAX_TOKENS), its system prompt ending in FAST_VALUE_SYSTEM_LINE (the
+#    answer is neither one character nor one number). A text-only page uses the
+#    *_ANSWER_TEXT_ONLY_SENTENCE pair. Pinned by VALUE_GOLDEN / FAST_VALUE_GOLDEN
+#    (unit-tests/classifier/test_value_answers.py).
 VALUE_HEADING: str = "Answer with the value the criterion names, read off the page."
 VALUE_FORMAT_LINES: dict[str, str] = {
     "text": "Write it exactly as printed.",
@@ -985,52 +863,10 @@ FAST_VALUE_INSTRUCTION: str = (
 FAST_VALUE_SYSTEM_LINE: str = "Answer with the value only, nothing else."
 
 # ---------------------------------------------------------------------------
-# LLM call behaviour (llm/client.py, llm/usage.py; the document fetch,
-# analysis/loading.py)
+# Measured confidence — a guided mean's note (a models.yaml `confidence:` block's
+# defaults and bounds are models.settings, the block models.confidence; read
+# through the parsed block by inference.measurement and llm/confidence.py)
 # ---------------------------------------------------------------------------
-# MAX_LLM_RETRIES: how many times to retry if the LLM returns unparseable JSON.
-# The seconds ONE model request may take are per model (models.yaml
-#   `timeout_s`). Responses are NOT streamed, so that bounds the WHOLE
-#   generation — queue, prefill, every reasoning token, the JSON answer — and
-#   a timeout is an HTTP error: NOT retried, it fails that criterion
-#   (call_model) or that localisation attempt (call_model_json). The wait for
-#   the model's concurrency slot is outside it.
-# FETCH_TIMEOUT: seconds to fetch a `type: "url"` document
-#   (analysis/loading.py). Separate from the model timeouts on purpose — a
-#   slow remote file server is not a reason to hold a submit request for four
-#   minutes.
-# FETCH_USER_AGENT: the User-Agent sent with every document-URL and SVG
-#   <image> fetch (analysis/loading.py) — some servers 403 httpx's default.
-# LLM_CALL_ERROR_MAX_CHARS: the llm_calls row's `error` (llm/usage.py
-#   build_row) is the exception's class and message, never a traceback, cut
-#   to this many characters.
-MAX_LLM_RETRIES: int = 3
-FETCH_TIMEOUT: float = 120.0
-FETCH_USER_AGENT: str = "Classifier/1.0"
-LLM_CALL_ERROR_MAX_CHARS: int = 500
-
-# ---------------------------------------------------------------------------
-# Measured confidence — a models.yaml `confidence:` block's defaults and
-# bounds (llm/models.py ConfidenceConfig / LogprobsConfig / SamplingConfig;
-# read through the parsed block by llm/client.py and llm/confidence.py)
-# ---------------------------------------------------------------------------
-# How a scoring call's confidence is measured is per model (API.md
-# § Confidence; models.yaml's header documents each knob). An entry's own
-# value wins over each default here, and an entry with no block is all of
-# them — method `stated`, which asks the server for nothing extra and is safe
-# on any provider. Constants, not env vars. The fast readout's own logprob
-# knobs are § Fast mode (FAST_DEFAULT_TOP_LOGPROBS, FAST_DEFAULT_MIN_COVERAGE):
-# the same values today, kept apart so raising one never changes the other's
-# body. The Literal types of method / headline / fallback / number_tokens /
-# via stay written out in llm/models.py.
-#
-# confidence.method: what is measured — logprobs | sampling | stated.
-CONFIDENCE_DEFAULT_METHOD: str = "stated"
-# confidence.headline: which number is the top-level `confidence` — stated |
-# calibrated (calibrated needs a fitted confidence.calibration).
-CONFIDENCE_DEFAULT_HEADLINE: str = "stated"
-# confidence.fallback: what is reported when the measurement is missing.
-CONFIDENCE_FALLBACK: str = "stated"
 # A guided `combine: mean` of reasoned rating calls (rule C) pools on ONE scale: the calls'
 # calibrated numbers when every call's headline is calibrated, else every call's STATED number —
 # never calibrated and stated numbers mixed (llm/confidence.py mean_stated). Under `headline:
@@ -1042,45 +878,21 @@ CONFIDENCE_POOLED_STATED_NOTE: str = (
     "headline calibrated on {signal!r}, which not every reference-guided call has; the calls' "
     "stated numbers are pooled and the pooled stated number is the headline"
 )
-# ── confidence.logprobs (LogprobsConfig: the score token's distribution) ──
-# Merged into a SCORE body; copied per entry, never shared. top_logprobs must
-# stay at or under the server's --max-logprobs (vLLM's default is 20).
-CONFIDENCE_LOGPROBS_DEFAULT_REQUEST: dict = {"logprobs": True, "top_logprobs": 20}
-# Where the response keeps the [{token, logprob, <top_key>}] list
-# (llm/client.py; the fast readout reads it at the same path).
-CONFIDENCE_LOGPROBS_DEFAULT_ENTRIES_PATH: str = "choices.0.logprobs.content"
-# The alternatives' key inside each entry.
-CONFIDENCE_LOGPROBS_DEFAULT_TOP_KEY: str = "top_logprobs"
-# How the tokenizer writes a number — auto | single | digits
-# (common.logprobs.NUMBER_TOKEN_MODES).
-CONFIDENCE_LOGPROBS_DEFAULT_NUMBER_TOKENS: str = "auto"
-# Below this numeric share of the score position the fallback is reported
-# (llm/confidence.py assess).
-CONFIDENCE_LOGPROBS_DEFAULT_MIN_COVERAGE: float = 0.5
-# ── confidence.sampling (SamplingConfig: the distribution of n answers) ───
-# Answers per score call, and the bounds an entry's `n` must stay inside (via
-# n_param one call holds n slots of the entry's max_concurrent).
-CONFIDENCE_SAMPLING_DEFAULT_N: int = 5
-CONFIDENCE_SAMPLING_MIN_N: int = 2
-CONFIDENCE_SAMPLING_MAX_N: int = 32
-# How the n answers are asked for — n_param (one request, `n` in the body) |
-# repeat (n requests, one slot each).
-CONFIDENCE_SAMPLING_DEFAULT_VIA: str = "n_param"
 
 # ---------------------------------------------------------------------------
-# Fast mode — an llm criterion's options.mode (api/, llm/models.py,
+# Fast mode — an llm criterion's options.mode (api/, models/,
 # llm/prompts.py, llm/confidence.py, analysis/llm_eval.py,
 # analysis/references.py, bin/confidence_calibration.py)
 # ---------------------------------------------------------------------------
 # The readout's prompt and scale are § Prompt wording, "The fast readout"
-# (its digits: scoring.settings FAST_DIGITS / FAST_SCORE_OFFSET). Here: a
-# models.yaml `fast:` block's defaults, the adaptive mode's escalation
-# (below), and the wording a CALLER reads (400s, a note, the result's reason,
-# an escalation's `why` — tests pin it verbatim). The mode's values are
-# vocabulary.modality.
+# (its digits: scoring.settings FAST_DIGITS / FAST_SCORE_OFFSET). Here: the
+# readout's code constants and the wording a CALLER reads (400s, a note, the
+# result's reason, an escalation's `why` — tests pin it verbatim); a models.yaml
+# `fast:` block's defaults and the adaptive mode's escalation settings are
+# models.settings. The mode's values are vocabulary.modality.
 # Constants, not env vars: a per-model value goes in the entry's `fast:`
-# block, which wins over these defaults (the one env var, the escalation
-# model, is read by llm/models.py from the name below).
+# block, which wins over the defaults (the one env var, the escalation
+# model, is read by models.registry from models.settings.ESCALATION_MODEL_ENV).
 
 # ── A label answer's debias (the answer-type tables are vocabulary.taxonomy, each type's
 #    aggregate rules vocabulary.ruleset; GET /answer-types)
@@ -1088,24 +900,11 @@ CONFIDENCE_SAMPLING_DEFAULT_VIA: str = "n_param"
 # kinds that take it — an ordered list a reversed reading cannot change the meaning of
 # (levels, lowest first, would) — and the orders a debiased answer reads, in call order
 # (detail.answer.orders[].order): the labels as listed, then reversed (its call label
-# `fast_reversed/<name>`, kind fast — llm/client.py _KIND_PREFIXES).
+# `fast_reversed/<name>`, kind fast — inference/naming.py _KIND_PREFIXES).
 DEBIAS_KINDS: tuple[str, ...] = ("yesno", "choice")
 DEBIAS_ORDERS: tuple[str, ...] = ("given", "reversed")
 
-# ── A `fast:` block's defaults and bounds (llm/models.py FastConfig) ──────
-# fast.calibration / fast.escalate_below are keyed by answer type, then a
-# label's kind ({rating, hits, label: {yesno, choice, levels}} — ANSWER_RULES'
-# types and LABEL_KINDS; llm/models.py FastCalibrations / FastThresholds; a value
-# answer has an escalate_below.value leaf and NO calibration leaf yet — its fast confidence
-# is the raw probability of the whole written answer, and the form a fitted leaf takes is
-# left to its fitting step, so fast.calibration.value is refused at load): a
-# hits or label calibration is applied at run time; bin/confidence_calibration.py
-# --mode fast fits the rating's and (ZT-603 phase 5, --answer yesno | choice) the
-# label yesno / choice ones. fast.calibration also takes FAST_VERIFY_CALIBRATION —
-# the BOX loop's fast verify readout (llm/boxes.py _verify_fast), a temperature that
-# bin/grounding_experiment.py --fit-verify fits — which is no answer type, so it has
-# no escalate_below (FastConfig.calibration_for reads it; escalate_below_for refuses it).
-FAST_VERIFY_CALIBRATION: str = "verify"
+# ── The fast readout's code constants (a `fast:` block's defaults: models.settings) ──
 # The temperatures a log-loss calibration fit tries (bin/confidence_calibration.py's
 # rating / choice temperature and its Platt grid's temperature axis,
 # bin/grounding_experiment.py --fit-verify): log-spaced from MIN to MAX, 1.0 — the raw
@@ -1119,14 +918,6 @@ CALIBRATION_TEMPERATURE_GRID: tuple[float, ...] = tuple(
           ** (i / (CALIBRATION_TEMPERATURE_STEPS - 1)), 4)
     for i in range(CALIBRATION_TEMPERATURE_STEPS)
 )
-# The readout letters a label answer is listed with (fast.alphabet's
-# default): the 26 capitals, then the 26 small letters — one token each on
-# both fast models (box probe 2026-11-13). A model's one-token label_cap is
-# min(len(alphabet), fast.top_logprobs - 1); above it the readout writes
-# number codes (ANSWER_CODE_TIERS).
-FAST_DEFAULT_ALPHABET: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-# The fewest characters a fast.alphabet may have (yes / no needs two).
-FAST_MIN_ALPHABET: int = 2
 # A number-code readout's token field = the code's width + this (a lead
 # token, or the end of the answer, has room).
 FAST_CODES_EXTRA_TOKENS: int = 1
@@ -1144,16 +935,6 @@ ANSWER_SIGNAL_FLOORS: dict[str, str] = {
     "value": "none — the signal is the probability of the whole written answer, a product over "
              "its tokens, which a long value can hold under half",
 }
-# The load-time floor on fast.top_logprobs: every digit, plus one more token.
-FAST_MIN_TOP_LOGPROBS: int = len(FAST_DIGITS) + 1
-# Alternatives asked for — vLLM's --max-logprobs default; never above the server's.
-FAST_DEFAULT_TOP_LOGPROBS: int = 20
-# Below this share of the answer position on the labels, the readout is incomplete.
-FAST_DEFAULT_MIN_COVERAGE: float = 0.5
-# The probability cap: an unseen_bound at or above it refuses the readout.
-FAST_DEFAULT_MAX_UNSEEN_MASS: float = 0.02
-# Merged into a fast body (greedy); copied per entry, never shared.
-FAST_DEFAULT_EXTRA_BODY: dict = {"temperature": 0}
 # A hits readout (llm/answers.hits_scheme, common.logprobs.codes): ONE digit when the answer's up_to
 # is at most it (every count below up_to read exactly) — HITS_DIGIT_TOP means "HITS_DIGIT_TOP or
 # more" — else the number written out, at most HITS_READOUT_MAX_DIGITS digits (one more digit reads
@@ -1165,43 +946,12 @@ HITS_NUMBER_MAX_TOKENS: int = HITS_READOUT_MAX_DIGITS + 2 * FAST_CODES_EXTRA_TOK
 # The one-digit path's readout: the digit with the same allowance — a lead token, then the position
 # after the digit, where a run past it is measured (with no room there a lead hid every run-past).
 HITS_DIGIT_MAX_TOKENS: int = 1 + 2 * FAST_CODES_EXTRA_TOKENS
-# A fast value answer's token ceiling (llm.client.call_written: the value WRITTEN out, greedy,
-# posted once). Sized for a long text value — a service address, two account holders, an inverter
-# make and model — with room to spare; an answer that reaches it (finish_reason length) is never
+# A fast value answer's token ceiling (inference.reading.call_written: the value WRITTEN out,
+# greedy, posted once). Sized for a long text value — a service address, two account holders, an
+# inverter make and model — with room to spare; an answer that reaches it (finish_reason length)
+# is never
 # read (VALUE_READOUT_CEILING: a unit error in mode fast, an escalation in mode adaptive).
 VALUE_FAST_MAX_TOKENS: int = 64
-# fast.prefill's defaults (llm/models.py PrefillConfig): the body keys that make the server continue
-# the final assistant message (vLLM v0.27.1 and llama.cpp b10840 both take these two — API.md § Answers),
-# the path probability under which an open digit branch stays unresolved, the extra calls per unit,
-# and the token texts that END a written number besides an empty / whitespace-only token (the box
-# probe reports each model's end entry; an entry whose end token differs sets its own end_tokens).
-FAST_PREFILL_DEFAULT_BODY: dict = {"continue_final_message": True, "add_generation_prompt": False}
-FAST_DEFAULT_RESOLVE_MIN_MASS: float = 0.005
-FAST_DEFAULT_RESOLVE_MAX_CALLS: int = 8
-FAST_PREFILL_DEFAULT_END_TOKENS: tuple[str, ...] = ("<|im_end|>", "<|endoftext|>")
-
-# ── Adaptive: the escalation model and the threshold (llm/models.py
-#    parse_registry / FastConfig.escalate_below, api/criterion_options.py
-#    LLMOptions.escalate_below, analysis/llm_eval.py _adaptive) ───────────
-# The env var naming the ONE models.yaml entry an adaptive criterion
-# escalates to — read by llm/models.py parse_registry from the env mapping it
-# is given (never at config import). Unset or empty = the registry `default`.
-# An id that is not in models.yaml stops startup (decided on static facts —
-# no DNS at load); an unavailable entry (its key unset) logs a startup WARN
-# and makes adaptive a 400 at submit. It may be external (an https entry
-# with a key): the operator designates it, and GET /models `escalation`
-# reports where adaptive may send pages.
-ESCALATION_MODEL_ENV: str = "CLASSIFIER_ESCALATION_MODEL"
-# The bounds of a threshold — options.escalate_below and an entry's
-# fast.escalate_below.<answer type>[.<label kind>]: the readout's 0-100 confidence under it
-# escalates (0 = never on confidence, only an incomplete / capped readout;
-# 100 = always, unless the readout says 100).
-ESCALATE_BELOW_MIN: int = 0
-ESCALATE_BELOW_MAX: int = 100
-# fast.escalate_below for an answer type the entry does not set. A guess
-# until bin/confidence_calibration.py --mode fast's escalation curve sets it
-# per model.
-FAST_DEFAULT_ESCALATE_BELOW: int = 80
 
 # ── The wording a caller reads ──────────────────────────────────────────
 # 400: a request-level `mode` (api/schemas.py, api/reference_schemas.py,
@@ -1603,19 +1353,6 @@ READOUT_SCHEME_CHANGED: str = (
 # service_summary — names the order ({order}: DEBIAS_ORDERS); then, as any refused readout,
 # a fast unit's error (FAST_UNIT_ERROR_FIX appended) or an adaptive escalation's `why`.
 DEBIAS_READOUT_REFUSED: str = "{summary} (the {order}-order readout of a debiased answer)"
-# A number-code readout's probability cap (llm/client.py call_readout): the
-# summary, then (after "; ") the knobs. The two together are the
-# ReadoutCapped summary, read both as a fast unit's error (FAST_UNIT_ERROR_FIX
-# appended) and as an adaptive escalation's `why` — worded for both.
-CODES_CAP_SUMMARY: str = (
-    "probability cap reached: the number answer ({n} labels, over this model's one-token "
-    "label_cap {label_cap}) was not settled — {unresolved} went to number groups the model "
-    "did not write and up to {unseen} to numbers not listed (fast.max_unseen_mass {cap})"
-)
-CODES_CAP_KNOBS: str = (
-    "raising fast.top_logprobs does not help a number answer; a reasoned answer settles it "
-    "(mode 'adaptive' escalates to one)"
-)
 # A label readout's `reason` (llm/answers.rate_label; a reference-guided `mean` of readouts
 # over their pool, the averaged distribution — guided_mean, rule C): the top labels by
 # probability (FAST_LABEL_REASON_TOP_N, ties in list order) and, judged,
@@ -1635,9 +1372,10 @@ FAST_LABEL_REASON_TOP_N: int = 3
 # empty answer; {p} the probability of that answer — its end token's).
 FAST_VALUE_REASON: str = "Fast readout (no reasoning): {written} {p:.{decimals}f}."
 FAST_VALUE_REASON_NONE: str = "Fast readout (no reasoning): not on the page (an empty answer, {p:.{decimals}f})."
-# A fast value answer that cannot be read (llm/answers.read_written_value → llm.client.ReadoutIncomplete,
-# raised by analysis/llm_eval.py): a unit error in mode fast (FAST_UNIT_ERROR_FIX appended), an
-# escalation in mode adaptive (its `why`, counted as `incomplete`). The answer's own text is never
+# A fast value answer that cannot be read (llm/answers.read_written_value →
+# inference.exceptions.ReadoutIncomplete, raised by analysis/llm_eval.py): a unit error in mode
+# fast (FAST_UNIT_ERROR_FIX appended), an escalation in mode adaptive (its `why`, counted as
+# `incomplete`). The answer's own text is never
 # quoted here (its shape only): the readout's written text is detail.answer.written when it is read.
 VALUE_READOUT_CEILING: str = (
     "readout incomplete: the written value reached its {n}-token ceiling (VALUE_FAST_MAX_TOKENS) "
@@ -1670,8 +1408,9 @@ VALUE_THOUSANDS_SEPARATOR: str = ","
 # and year alone, or another order, does not parse — such a facet uses format text).
 VALUE_DATE_PATTERN: str = r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
 # Why a value did not parse as its format (llm/answers.parse_value; a reasoned answer's retry —
-# llm.validate.value_validator, MAX_LLM_RETRIES, then the unit errors, never stored as text — and a
-# fast answer's VALUE_READOUT_UNPARSED {why}). Each names the rule, never the text.
+# llm.validate.value_validator, inference.settings.MAX_LLM_RETRIES, then the unit errors, never
+# stored as text — and a fast answer's VALUE_READOUT_UNPARSED {why}). Each names the rule, never
+# the text.
 VALUE_UNPARSED: dict[str, str] = {
     "number": "a number is digits with an optional sign, thousands separators (1,200) and decimal "
               "point — no unit, currency sign, credit marker or range (use format text for those)",
@@ -2138,52 +1877,6 @@ AGGREGATE_RULE_SUM: str = (
 )
 
 # ---------------------------------------------------------------------------
-# State: the classifier-db Postgres, and the files beside it on /data
-# ---------------------------------------------------------------------------
-# Every row the classifier keeps — the job queue (`jobs`), saved references
-# (`reference_examples`) and one row per vision-model request (`llm_calls`) —
-# lives in ONE Postgres database, the compose-managed `classifier-db`
-# container — a networked database, so Trino can federate all of it as the
-# `postgres_classifier` catalog and Superset can chart it. `db.py` owns the
-# one connection pool all three stores share.
-#
-# CLASSIFIER_DB_HOST is REQUIRED — there is no default and no other store:
-# `db.database.init()` (main's lifespan) refuses to start with a
-# message naming the variables when it is empty. The compose file sets it to
-# `classifier-db`; the unit tests point it at a throwaway database on
-# TEST_POSTGRES_DSN. User / password / name default to `classifier`, the
-# same dev-default convention as ROOFIX_DB_*.
-#
-# The DSN is built with urllib.parse.quote on the user and the password, so
-# a password containing `@`, `:` or `/` cannot break it.
-#
-# JOB_TTL_HOURS is the retention window the artifact sweeper enforces (see
-# § Region layers below): past it, a terminal job's artifact directory AND
-# its row are both deleted. A job still pending or processing is never
-# swept, however old.
-DB_HOST: str = os.environ.get("CLASSIFIER_DB_HOST", "").strip()
-DB_PORT: int = env.env_int("CLASSIFIER_DB_PORT", 5432, empty_is_default=True)
-DB_USER: str = os.environ.get("CLASSIFIER_DB_USER", "classifier")
-DB_PASSWORD: str = os.environ.get("CLASSIFIER_DB_PASSWORD", "classifier")
-DB_NAME: str = os.environ.get("CLASSIFIER_DB_NAME", "classifier")
-
-
-def build_dsn(host: str, port: int, user: str, password: str, name: str) -> str:
-    """``postgresql://user:password@host:port/name`` with the user, password
-    and database name percent-quoted (``safe=""``), so no character in a
-    credential can be read as DSN punctuation."""
-    auth = quote(user, safe="")
-    if password:
-        auth += ":" + quote(password, safe="")
-    return f"postgresql://{auth}@{host}:{int(port)}/{quote(name, safe='')}"
-
-
-DB_DSN: Optional[str] = (
-    build_dsn(DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME) if DB_HOST else None
-)
-JOB_TTL_HOURS: int = env.env_int("JOB_TTL_HOURS", 24)
-
-# ---------------------------------------------------------------------------
 # Job queue + workers
 # ---------------------------------------------------------------------------
 # The jobs table in classifier-db is the queue (see common.jobs.postgres.claim_next,
@@ -2209,10 +1902,10 @@ JOB_TTL_HOURS: int = env.env_int("JOB_TTL_HOURS", 24)
 #                         every call type — scoring, box ask, refine, verify,
 #                         select, describe. Per model: models.yaml
 #                         `max_concurrent`, one ConcurrencyLimit each,
-#                         acquired in llm/client.py around the HTTP request
+#                         acquired in inference/transport.py around the HTTP request
 #                         itself, so no call path can go around it.
-#   OCR_WORKERS          OCR passes at once. Each is one ONNX inference in a
-#                         worker thread; the engine is shared.
+#   OCR_WORKERS          OCR passes at once (documents.settings). Each is one
+#                         ONNX inference in a worker thread; the engine is shared.
 #
 # PAYLOAD_DIR holds one JSON file per queued job (document bytes + the
 # validated request) so a job survives a container restart. Files are
@@ -2229,7 +1922,8 @@ JOB_TTL_HOURS: int = env.env_int("JOB_TTL_HOURS", 24)
 # would make more is refused with a 429 and a Retry-After before anything is
 # queued (jobs/queue.py: check_room, then admit — common.jobs'
 # register(max_open=), atomic across connections). Counting running jobs is
-# what makes the three cases work:
+# what makes the three cases work (MAX_CONCURRENT is the worker count,
+# database.settings.MAX_CONCURRENT):
 #   = MAX_CONCURRENT   every accepted job starts at once; nothing waits.
 #   < MAX_CONCURRENT   at most QUEUE_LIMIT jobs ever run; the other workers
 #                      stay idle (startup logs a WARNING saying so).
@@ -2253,14 +1947,12 @@ JOB_TTL_HOURS: int = env.env_int("JOB_TTL_HOURS", 24)
 # QUEUE_RETRY_AFTER_DEFAULT_S (the edge's own 503 value) until a job has
 # finished since startup. Constants, not env vars: nothing about a deployment
 # changes them.
-MAX_CONCURRENT: int = env.env_int("CLASSIFIER_MAX_CONCURRENT", 4, minimum=1)
 QUEUE_LIMIT: int = env.env_int("CLASSIFIER_QUEUE_LIMIT", 0, minimum=0, empty_is_default=True)
 QUEUE_RETRY_AFTER_DEFAULT_S: int = 10
 QUEUE_RETRY_AFTER_MIN_S: int = 2
 QUEUE_RETRY_AFTER_MAX_S: int = 60
 QUEUE_RETRY_AFTER_HISTORY: int = 50
 MAX_UNITS_PER_JOB: int = env.env_int("CLASSIFIER_MAX_UNITS_PER_JOB", 6, minimum=1)
-OCR_WORKERS: int = env.env_int("CLASSIFIER_OCR_WORKERS", 4, minimum=1)
 PAYLOAD_DIR: str = os.environ.get(
     "PAYLOAD_DIR", os.path.join(DATA_DIR, "payloads")
 )
@@ -2294,8 +1986,9 @@ JOB_WAIT_MAX_S: float = 60.0
 # jobs/queue.py. A cancelled job's runner is cancelled within about this long,
 # which frees its worker, its model and OCR slots, and drops its HTTP request
 # to the model server. The cost is one primary-key read per second per RUNNING
-# job — at most CLASSIFIER_MAX_CONCURRENT at once — inside DB_POOL_HEADROOM
-# below. A constant, not an env var: nothing about a deployment changes it.
+# job — at most CLASSIFIER_MAX_CONCURRENT at once — inside the pool's headroom
+# (database.settings.DB_POOL_HEADROOM). A constant, not an env var: nothing
+# about a deployment changes it.
 CANCEL_CHECK_INTERVAL_S: float = 1.0
 
 # A job's failure when its row's metadata.type is not a type this container runs
@@ -2315,78 +2008,6 @@ STALE_PAYLOAD: str = (
 STALE_REFERENCE_PAYLOAD: str = (
     "this reference job's payload has schema {got!r} and type {type!r}, and this classifier "
     "runs schema {expected}, type 'reference'; POST /references again"
-)
-
-# The one asyncpg pool's ceiling is computed in db.py (``pool_max()``):
-# MAX_CONCURRENT + the model registry's Σ max_concurrent + DB_POOL_HEADROOM —
-# every worker, every model slot (each call writes one llm_calls row), plus
-# headroom. It needs the registry, which config.py does not load.
-#
-# The headroom is the connections that are neither a worker nor a model slot:
-# the HTTP routes (GET /jobs polls, /references, /usage), each running job's
-# progress flush and cancel check (CANCEL_CHECK_INTERVAL_S — a short read,
-# once a second), and the artifact sweeper. A round number, not a measured
-# one: a pool that is too small never errors (a caller waits for a
-# connection), and the whole ceiling sits far under Postgres's default
-# max_connections of 100 — classifier-db's only client is this service.
-DB_POOL_HEADROOM: int = 8
-
-# Seconds the pool's close() (db.Database.close, main's lifespan on shutdown)
-# waits for borrowed connections to come back before it terminates the pool.
-# Shutdown cancels the workers first, so this only bites on a request that is
-# still mid-query when the container stops.
-DB_POOL_CLOSE_TIMEOUT_S: float = 10.0
-
-# ---------------------------------------------------------------------------
-# Region layers and the artifact directory (regions/, api/artifacts.py)
-# ---------------------------------------------------------------------------
-# Regions answer "where" — a criterion result's list of boxes/polygons in
-# original page pixels, plus the rendered overlays a caller can look at.
-# Every job ALWAYS writes regions.json, manifest.json and the page's
-# un-annotated base image; the SVG / PNG / preview layers are rendered on
-# FIRST FETCH by the artifact endpoint and cached into the job directory.
-#
-# ARTIFACT_DIR is one directory per job on the classifier_data volume
-# (DATA_DIR), beside the payload store. ARTIFACT_SWEEP_INTERVAL_S is how often
-# the background sweeper runs; the TTL it enforces is JOB_TTL_HOURS above, which the sweeper
-# makes real for the first time — for both directories AND job rows.
-#
-# ARTIFACT_MAX_BYTES is the cap PER ITEM: a job's directory may hold
-# ARTIFACT_MAX_BYTES × its item count (a 20-page PDF gets 20× a photo's
-# allowance, since it has 20 base images and 20 sets of layers). When a render
-# would exceed it the PNG
-# layers are dropped first, then the previews (and the base images kept so a
-# FILTERED preview can be re-rendered); regions.json, manifest.json and the
-# SVGs are never dropped, and the manifest records what went.
-#
-# INLINE_REGIONS_MAX is how many regions per criterion are copied into the job
-# result itself. Past the cap the inline list is cut and `regions_truncated`
-# is set — the complete list is always in regions.json.
-ARTIFACT_DIR: str = os.environ.get(
-    "CLASSIFIER_ARTIFACT_DIR", os.path.join(DATA_DIR, "artifacts")
-)
-ARTIFACT_SWEEP_INTERVAL_S: float = env.env_float("CLASSIFIER_ARTIFACT_SWEEP_INTERVAL_S", 600,
-                                                  minimum=30.0)
-ARTIFACT_MAX_BYTES: int = env.env_int("CLASSIFIER_ARTIFACT_MAX_BYTES", 50000000, minimum=0)
-INLINE_REGIONS_MAX: int = env.env_int("CLASSIFIER_INLINE_REGIONS_MAX", 50, minimum=0)
-
-# Rendered layer formats the artifact endpoint can produce (lazily, on first
-# fetch).
-REGION_LAYER_FORMATS: frozenset[str] = frozenset({"svg", "png", "preview"})
-
-# JPEG quality for `p{n}.preview.jpg` and for the `p{n}.base.jpg` copies kept
-# alongside it. The base is what a filtered preview is re-rendered from — the
-# burned-in preview cannot be un-burned.
-PREVIEW_JPEG_QUALITY: int = 85
-
-# Layer file naming (regions/artifacts.py, api/artifacts.py). Every layer is
-# `p{n}.<suffix>`, n being the job's global ITEM index (every page of every
-# document, in order — the manifest's `items` map says which document and
-# page n is), or `p{n}.<slug>.<suffix>` for one criterion. LAYER_FILE_SUFFIXES maps a format to
-# the suffix it is written under, and it is the one table both the lazy
-# renderer and the per-criterion `artifacts` URLs are built from.
-LAYER_FILE_SUFFIXES: tuple[tuple[str, str], ...] = (
-    ("svg", "svg"), ("png", "layer.png"), ("preview", "preview.jpg")
 )
 
 # ── CV detectors (cv/) ─────────────────────────────────────────────────────
@@ -2490,40 +2111,10 @@ CV_REGION_POLY_EPSILON_FRAC: float = 0.01
 # silently. Do not lower it without checking those pairs.
 CV_NAME_FUZZY_CUTOFF: float = 0.8
 
-# ── Open-vocabulary detector service (detector/client.py) ──────────────────
-# The `ai/detector` container (OWLv2 by default) turns a free-text label into
-# boxes, which is what lets an arbitrary "has bicycle" criterion localise
-# without a vision LLM. Used by `detector` criteria, and by `cv` criteria with
-# no OpenCV detector when their `fallback` resolves to "detector".
-#
-# DETECTOR_URL empty = the feature is off. A `detector` criterion (or a `cv`
-# criterion whose `fallback` is explicitly "detector") is then refused at
-# submit with a 400, and a `cv` criterion's default fallback resolves to "llm"
-# instead. A detector that IS configured but fails at run time fails only the
-# criterion that asked it (status "error"), never the job.
-#
-# DETECTOR_MIN_SCORE is the default confidence floor (a `detector`
-# criterion's `options.threshold` overrides it) — sent as the detector's
-# `threshold` AND used to decide whether the criterion passes on the
-# detector's evidence alone. It is deliberately the same number: two floors
-# would mean boxes that count as regions but not as evidence.
-#
-# DETECTOR_TIMEOUT_S bounds one /detect call. A page image on the shared GPU
-# answers in a few hundred ms; the CPU fallback takes a few seconds, and 30 s
-# is generous for either without letting a wedged service hold a worker.
-#
-# DETECTOR_MAX_LABELS_PER_CALL bounds how many labels go in one request. The
-# detector embeds every label as its own query, so its cost is linear and its
-# own DETECTOR_MAX_LABELS caps the list; a page needing more labels than this
-# is split across several calls rather than rejected.
-DETECTOR_URL: str = os.environ.get("DETECTOR_URL", "").strip().rstrip("/")
-DETECTOR_MIN_SCORE: float = env.env_float("DETECTOR_MIN_SCORE", 0.25)
-DETECTOR_TIMEOUT_S: float = env.env_float("DETECTOR_TIMEOUT_S", 30)
-DETECTOR_MAX_LABELS_PER_CALL: int = env.env_int("DETECTOR_MAX_LABELS_PER_CALL", 16, minimum=1)
-
+# ── Open-vocabulary detector criteria (the service's client: detector/) ──────
 # Detector score at or above which a detector-scored `cv` criterion earns a
 # full SCORE_HI (10) rather than SCORE_PASS_MIN (7) (analysis/detector_eval.py).
-# Between DETECTOR_MIN_SCORE and this the finding is real but not confident,
+# Between detector.settings.DETECTOR_MIN_SCORE and this the finding is real but not confident,
 # which is what a 7 means everywhere else in this service (PASS, but do not
 # build on it).
 DETECTOR_STRONG_SCORE: float = 0.5
@@ -2564,7 +2155,7 @@ DETECTOR_STRONG_SCORE: float = 0.5
 # verify_score is the likeliest score on the winning side, so the acceptance
 # line `verify_score >= LLM_BBOX_VERIFY_PASS` is the reasoned one. Never the
 # criterion's pass block (the verify judges a location, not the criterion).
-# The entry's models.yaml fast.calibration.verify (FAST_VERIFY_CALIBRATION), when
+# The entry's models.yaml fast.calibration.verify (models.settings.FAST_VERIFY_CALIBRATION), when
 # fitted, scales the digits first (unset: the raw readout). The block is built at call time from the one
 # LLM_BBOX_VERIFY_PASS binding llm/boxes.py reads — never a second constant,
 # so the rule and the acceptance can never split.
@@ -2659,7 +2250,7 @@ LLM_BBOX_MARKS_MIN_INSIDE: float = 0.5
 # pins to BOX_MODES): how the loop's calls answer. reasoned = every call
 # reasons (unset = this, on every container — no env default); fast =
 # reasoning off on the criterion's own fast-capable model (llm/boxes.py; a
-# models.yaml `fast` block and vision — llm.models.Registry.box_fast_ids).
+# models.yaml `fast` block and vision — models.registry.Registry.box_fast_ids).
 BOX_MODES: tuple[str, ...] = ("reasoned", "fast")
 DEFAULT_BOX_MODE: str = "reasoned"
 # The fast marks answer's token ceiling (fast_body max_tokens): a ceiling, not
@@ -3002,7 +2593,7 @@ BOX_READOUT_NO_MASS: str = (
 #
 # REFERENCE_DIR is one directory per reference (page.jpg, working.jpg, the
 # per-criterion composites c.<slug>.jpg, regions.json, record.json). It is
-# deliberately NOT under ARTIFACT_DIR: the artifact sweeper deletes every
+# deliberately NOT under artifacts.settings.ARTIFACT_DIR: the artifact sweeper deletes every
 # directory whose job row is gone, and a reference must outlive the job that
 # created it. Nothing sweeps this root — a reference is kept until DELETE.
 #
@@ -3489,21 +3080,6 @@ GROUNDING_GATE_BOOTSTRAP_DRAWS: int = 10_000
 GROUNDING_GATE_BOOTSTRAP_SEED: int = 603        # fixed: a re-run prints the same bounds
 GROUNDING_GATE_BOUND: float = 0.95              # one-sided: the 5th / 95th percentiles of Δ
 GROUNDING_GATE_MIN_PAIRS: int = 10
-
-# ---------------------------------------------------------------------------
-# SSRF blocklist (analysis/loading.py)
-# ---------------------------------------------------------------------------
-# Private/internal IP ranges a caller-supplied document URL must never resolve
-# to. analysis.loading.validate_url() resolves the hostname and rejects the
-# fetch if any resolved address falls in one of these. The list is
-# common.net.DEFAULT_BLOCKED_NETWORKS — the same one the detector service
-# uses, so the two cannot drift. Append a network here to fence off more of
-# this deployment's infrastructure; never remove the RFC1918 or loopback
-# entries — on ai_shared that would let a URL reach litellm, the databases, or
-# the vLLM containers.
-BLOCKED_NETWORKS: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = list(
-    DEFAULT_BLOCKED_NETWORKS
-)
 
 # ---------------------------------------------------------------------------
 # Default criteria (used when the caller omits the criteria field)

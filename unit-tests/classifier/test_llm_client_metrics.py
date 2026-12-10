@@ -1,6 +1,7 @@
-"""Per-call token usage metrics and the per-request log line (llm/client.py).
+"""Per-call token usage metrics and the per-request log line (inference.metrics,
+inference.transport._post).
 
-No vLLM: the model is scripted at the bare transport ``llm.client._send`` —
+No vLLM: the model is scripted at the bare transport ``inference.transport._send`` —
 exactly where every other suite scripts it — so ``_post`` (the slot, the
 timer, the usage counters, the log line) runs for real.
 
@@ -25,8 +26,9 @@ from prometheus_client import REGISTRY
 
 from common.chat import completion
 
-import llm.client as llm_client
-from llm.models import get_registry
+from inference import calling, exceptions, transport
+from inference import naming as inference_naming
+from models.registry import get_registry
 from service.log import logger
 
 
@@ -81,8 +83,8 @@ FULL_USAGE = {
     ("has solar panels", "other"),  # a bare criterion name is never a kind
 ])
 def test_call_kind(label, kind):
-    assert llm_client.call_kind(label) == kind
-    assert kind in llm_client.CALL_KINDS
+    assert inference_naming.call_kind(label) == kind
+    assert kind in inference_naming.CALL_KINDS
 
 
 # ── usage_counts ───────────────────────────────────────────────────────────
@@ -122,7 +124,7 @@ def test_a_scoring_call_records_tokens_latency_and_one_log_line(monkeypatch, cap
     async def send(prompt):
         return _response(usage=FULL_USAGE)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     before = {
         "prompt": _sample("classifier_llm_prompt_tokens_total", kind="score"),
         "cached": _sample("classifier_llm_cached_prompt_tokens_total", kind="score"),
@@ -131,7 +133,7 @@ def test_a_scoring_call_records_tokens_latency_and_one_log_line(monkeypatch, cap
         "count": _sample("classifier_llm_call_seconds_count", kind="score", outcome="ok"),
     }
     with caplog.at_level(logging.INFO, logger=logger.name):
-        answer = asyncio.run(llm_client.call_model({}, label="score/has a house"))
+        answer = asyncio.run(calling.call_model({}, label="score/has a house"))
     # The default model's confidence is the stated number (models.yaml
     # muse-glimmer: method stated since ZT-603 phase 5): nothing is measured,
     # so the answer is the model's JSON exactly, with none of the private keys
@@ -160,10 +162,10 @@ def test_no_usage_records_no_tokens_and_does_not_raise(monkeypatch):
     async def send(prompt):
         return _response('{"bbox": null}')
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     before = _sample("classifier_llm_prompt_tokens_total", kind="ask")
     count = _sample("classifier_llm_call_seconds_count", kind="ask", outcome="ok")
-    assert asyncio.run(llm_client.call_model_json({}, label="bbox/x#1")) == {"bbox": None}
+    assert asyncio.run(calling.call_model_json({}, label="bbox/x#1")) == {"bbox": None}
     assert _sample("classifier_llm_prompt_tokens_total", kind="ask") == before
     assert _sample("classifier_llm_call_seconds_count", kind="ask", outcome="ok") - count == 1
 
@@ -175,11 +177,11 @@ def test_every_retry_is_its_own_request(monkeypatch, caplog):
     async def send(prompt):
         return next(answers)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     before = _sample("classifier_llm_completion_tokens_total", kind="verify")
     count = _sample("classifier_llm_call_seconds_count", kind="verify", outcome="ok")
     with caplog.at_level(logging.INFO, logger=logger.name):
-        assert asyncio.run(llm_client.call_model_json({}, label="verify/x#1")) == {"score": 3}
+        assert asyncio.run(calling.call_model_json({}, label="verify/x#1")) == {"score": 3}
     # The failed parse still spent tokens; both requests are counted.
     assert _sample("classifier_llm_completion_tokens_total", kind="verify") - before == 9
     assert _sample("classifier_llm_call_seconds_count", kind="verify", outcome="ok") - count == 2
@@ -191,9 +193,9 @@ def test_an_http_error_is_observed_as_error_and_still_fails_the_call(monkeypatch
     async def down(prompt):
         raise httpx.ReadTimeout("timed out")
 
-    monkeypatch.setattr(llm_client, "_send", down)
+    monkeypatch.setattr(transport, "_send", down)
     count = _sample("classifier_llm_call_seconds_count", kind="describe", outcome="error")
-    with pytest.raises(llm_client.LLMCallError):
-        asyncio.run(llm_client.call_model({}, label="reference/describe"))
+    with pytest.raises(exceptions.LLMCallError):
+        asyncio.run(calling.call_model({}, label="reference/describe"))
     assert (_sample("classifier_llm_call_seconds_count", kind="describe", outcome="error")
             - count) == 1

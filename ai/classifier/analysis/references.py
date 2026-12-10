@@ -114,7 +114,7 @@ guides (``rejudged`` — a rating's score under its bands, a count against its
 ``pass.min``, a label against its ``pass.labels``, a value by found), so a
 criterion with its own pass block sees its examples on it.
 
-Every model call goes through ``llm.client``, so its model's
+Every model call is posted by ``inference.transport._post``, so its model's
 ``max_concurrent`` limit bounds it like any scoring call. The selection call
 runs on the JOB's model (``DocumentContext.default_model``), the describe
 call on the creation job's.
@@ -135,8 +135,6 @@ from typing import Any, Optional
 from common.vision import Region
 from common.vision import codec
 
-from analysis.context import OCR_PASSES
-from analysis.ocr import get_ocr_engine
 from api.schemas import CriterionInput
 from api.criterion_options import rejudged_expected
 from config import (
@@ -164,12 +162,14 @@ from config import (
     REFERENCE_UNFIT_ITEM,
     REFERENCE_UNFIT_NOTE,
 )
-# A module, not names: tests script the model at `llm.client._send`, under
-# the limit, and every call must reach the one object they replaced.
+from documents import ocr as documents_ocr
+from documents.ocr import OCR_PASSES
+# A module, not names: tests script the model at `inference.transport._send` (under
+# the limit) or replace `inference.calling.call_model`, and every call must reach the
+# one object they replaced.
+from inference import calling
 from llm import answers as llm_answers
 from llm import boxes as llm_boxes
-from llm import client as llm_client
-from llm.models import ModelSpec, get_registry
 from llm.prompts import (
     BoxExample,
     build_describe_prompt,
@@ -178,6 +178,8 @@ from llm.prompts import (
 )
 from llm.validate import description_validator, selection_validator
 from metrics import reference_calls_total
+from models import registry as models_registry
+from models.runtime import ModelSpec
 from references.model import PAGE_FILE
 from references.render import catalogue_text
 from references.resolve import polarity_of
@@ -632,13 +634,13 @@ class JobReferences:
         names = list(self.plan.get("criteria") or {})
         # The JOB's model makes the selection: it serves every criterion on
         # the item, so no one criterion's options.model can speak for it.
-        spec = get_registry().resolve(getattr(ctx, "default_model", None))
+        spec = models_registry.get_registry().resolve(getattr(ctx, "default_model", None))
         prompt = build_reference_selection_prompt(
             image, catalogue_text(self.plan.get("catalogue") or []), names,
             document_kind=getattr(ctx.doc, "kind", "image"), model=spec,
         )
         try:
-            answer = await llm_client.call_model(
+            answer = await calling.call_model(
                 prompt, label=f"reference/select#{ctx.item}",
                 validator=selection_validator(pool), model=spec,
             )
@@ -775,7 +777,7 @@ class JobReferences:
         (``options.reference.boxes.text``), as its caption quotes it — the region
         of the reference's ORIGINAL page (``page.jpg``, the frame its regions
         are in) recognised by ``region_text`` with this process's OCR engine
-        (``analysis.ocr``), in a worker thread under the process-wide OCR
+        (``documents.ocr``), in a worker thread under the process-wide OCR
         limit. Once per job per ``(reference_id, criterion)``, None included.
 
         **Never raises**: no engine (CLASSIFIER_OCR_ENGINE=none), a missing or
@@ -787,7 +789,7 @@ class JobReferences:
             return self._texts[key]
         text: Optional[str] = None
         try:
-            engine = get_ocr_engine()
+            engine = documents_ocr.get_ocr_engine()
             raw = (
                 await asyncio.to_thread(reference_files.open, example["reference_id"], PAGE_FILE)
                 if engine is not None else None
@@ -963,10 +965,10 @@ async def describe_page(
     registry default) — always a vision model, the submit saw to that.
 
     Raises:
-        llm.client.LLMCallError: The call failed or never produced a
+        inference.exceptions.LLMCallError: The call failed or never produced a
             description (after MAX_LLM_RETRIES).
     """
-    return await llm_client.call_model(
+    return await calling.call_model(
         build_describe_prompt(image_b64, document_kind=document_kind, model=model),
         label="reference/describe",
         validator=description_validator(REFERENCE_DESCRIPTION_MAX_CHARS),

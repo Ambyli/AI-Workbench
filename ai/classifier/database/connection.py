@@ -5,7 +5,7 @@ Every row the classifier keeps lives in one database: the job queue
 progress history (``job_progress``,
 ``common.jobs.progress_postgres.PostgresProgressStore``), saved references
 (``reference_examples``, ``references.store.ReferenceRegistry``) and one row
-per vision-model request (``llm_calls``, ``llm.usage.UsageStore``). They share
+per vision-model request (``llm_calls``, ``usage.ledger.UsageStore``). They share
 ONE pool rather than one each, so the connection count is sized once
 (``pool_max()``) and the stores can never starve each other's
 connection budget separately.
@@ -13,7 +13,7 @@ connection budget separately.
     Database          the pool owner. ``init()`` / ``close()`` are driven by
                       ``main``'s lifespan; ``acquire()`` is what every store
                       calls (``async with database.acquire() as conn``).
-    database          the process-wide instance on ``config.DB_DSN``. Built at
+    database          the process-wide instance on ``database.settings.DB_DSN``. Built at
                       import time with no pool yet — the stores hold a
                       reference to it from their own import, and the pool
                       appears when the lifespan runs.
@@ -35,6 +35,8 @@ is opened and closed around its block instead, so a store can be driven from
 any loop without the caller knowing which one owns the pool. A one-off
 connection is the exception, never the hot path.
 
+``pool_max()`` sizes the pool (every worker, every model slot, the headroom).
+
 Process flow position: imported by the three stores; ``main`` calls
 ``database.init()`` first thing in its lifespan and ``database.close()`` last.
 """
@@ -47,7 +49,7 @@ from typing import Any, AsyncIterator, Optional
 
 import asyncpg
 
-from config import DB_DSN, DB_POOL_CLOSE_TIMEOUT_S, DB_POOL_HEADROOM, MAX_CONCURRENT
+from database.settings import DB_DSN, DB_POOL_CLOSE_TIMEOUT_S, DB_POOL_HEADROOM, MAX_CONCURRENT
 from service.log import logger
 
 
@@ -55,15 +57,15 @@ def pool_max() -> int:
     """The pool's ceiling: every worker (a claim or a write each), every model
     slot in the registry (each model call writes one ``llm_calls`` row after
     its slot is released), and ``DB_POOL_HEADROOM`` for the rest (the HTTP
-    routes, progress flushes, the sweeper — see config.py). A pool that is too small never errors; a caller just
-    waits for a connection.
+    routes, progress flushes, the sweeper — see ``database.settings``). A pool
+    that is too small never errors; a caller just waits for a connection.
 
     Read when the pool is created, not at import: it needs the model registry
-    (``llm.models``), which is loaded and validated at startup.
+    (``models.registry``), which is loaded and validated at startup.
     """
-    from llm.models import get_registry
+    from models import registry as models_registry
 
-    return MAX_CONCURRENT + get_registry().total_concurrency() + DB_POOL_HEADROOM
+    return MAX_CONCURRENT + models_registry.get_registry().total_concurrency() + DB_POOL_HEADROOM
 
 
 class DatabaseNotConfigured(RuntimeError):
@@ -146,7 +148,7 @@ class Database:
 
     async def close(self) -> None:
         """Close the pool. Idempotent. Waits up to
-        ``config.DB_POOL_CLOSE_TIMEOUT_S`` for borrowed connections, then
+        ``database.settings.DB_POOL_CLOSE_TIMEOUT_S`` for borrowed connections, then
         terminates the rest."""
         pool, loop = self._pool, self._loop
         self._pool, self._loop = None, None

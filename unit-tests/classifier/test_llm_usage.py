@@ -1,9 +1,9 @@
-"""Per-call model usage records (llm/usage.py) and the routes that read them.
+"""Per-call model usage records (the usage package) and the routes that read them.
 
-No vLLM: the model is scripted at the bare transport ``llm.client._send`` —
+No vLLM: the model is scripted at the bare transport ``inference.transport._send`` —
 where every other suite scripts it — so ``_post`` (the slot, the timer, the
 usage row) runs for real. Every test that writes rows swaps
-``llm.usage.usage_store`` for a fresh store on the session's Postgres
+``usage.ledger.usage_store`` for a fresh store on the session's Postgres
 database with ``llm_calls`` emptied first, so the counts here are exact. The
 whole module needs that database (``TEST_POSTGRES_DSN``; see conftest.py).
 
@@ -51,10 +51,10 @@ from prometheus_client import REGISTRY
 
 from common.jobs import progress
 
-import llm.client as llm_client
-from db import database
-from llm import usage as llm_usage
-from llm.models import get_registry
+from database.connection import database
+from inference import calling, exceptions, transport
+from models.registry import get_registry
+from usage import accounting, attribution, ledger
 
 pytestmark = pytest.mark.postgres
 
@@ -94,22 +94,22 @@ def store(monkeypatch):
     """A fresh usage store on an EMPTY ``llm_calls``, swapped in for the
     process one. The table is the session database's (the one every other
     test's model calls also write to), emptied first so counts are exact."""
-    fresh = llm_usage.UsageStore(database)
+    fresh = ledger.UsageStore(database)
     _run(fresh.init())
     _run(_sql("TRUNCATE llm_calls"))
-    monkeypatch.setattr(llm_usage, "usage_store", fresh)
+    monkeypatch.setattr(ledger, "usage_store", fresh)
     return fresh
 
 
 async def _in_job(job_id: str, coro_fn, *, job_type: str = "assess"):
     """Run ``coro_fn()`` with the job context set, as handle_job does."""
-    t1 = llm_usage.job_id_var.set(job_id)
-    t2 = llm_usage.job_type_var.set(job_type)
+    t1 = attribution.job_id_var.set(job_id)
+    t2 = attribution.job_type_var.set(job_type)
     try:
         return await coro_fn()
     finally:
-        llm_usage.job_type_var.reset(t2)
-        llm_usage.job_id_var.reset(t1)
+        attribution.job_type_var.reset(t2)
+        attribution.job_id_var.reset(t1)
 
 
 # ---------------------------------------------------------------------------
@@ -121,12 +121,12 @@ def test_an_ok_call_writes_one_row_with_every_field(store, monkeypatch):
     async def send(prompt):
         return _response(usage=FULL_USAGE)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     prompt = {"model": "muse-glimmer", "max_tokens": 8192, "messages": []}
 
     async def call():
-        with llm_usage.unit_scope(criterion="has a house", item=2, document=1):
-            return await llm_client.call_model(prompt, label="score/has a house")
+        with attribution.unit_scope(criterion="has a house", item=2, document=1):
+            return await calling.call_model(prompt, label="score/has a house")
 
     answer = _run(_in_job("job-ok", call))
     # The default model's confidence is the stated number (models.yaml
@@ -161,8 +161,8 @@ def test_every_parse_retry_is_its_own_row(store, monkeypatch):
     async def send(prompt):
         return next(answers)
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    _run(_in_job("job-retry", lambda: llm_client.call_model_json({}, label="verify/x#1")))
+    monkeypatch.setattr(transport, "_send", send)
+    _run(_in_job("job-retry", lambda: calling.call_model_json({}, label="verify/x#1")))
     rows = _run(store.calls("job-retry"))
     assert [(r["attempt"], r["completion_tokens"]) for r in rows] == [(1, 7), (2, 2)]
     assert {r["kind"] for r in rows} == {"verify"}
@@ -177,9 +177,9 @@ def test_an_http_error_is_recorded_and_still_raises(store, monkeypatch):
             response=httpx.Response(503, request=request),
         )
 
-    monkeypatch.setattr(llm_client, "_send", overloaded)
-    with pytest.raises(llm_client.LLMCallError):
-        _run(_in_job("job-503", lambda: llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", overloaded)
+    with pytest.raises(exceptions.LLMCallError):
+        _run(_in_job("job-503", lambda: calling.call_model(
             {"model": "muse-glimmer"}, label="score/x")))
     (row,) = _run(store.calls("job-503"))
     assert row["outcome"] == "error" and row["http_status"] == 503
@@ -192,8 +192,8 @@ def test_a_transport_error_has_no_status_but_is_recorded(store, monkeypatch):
     async def down(prompt):
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(llm_client, "_send", down)
-    assert _run(_in_job("job-down", lambda: llm_client.call_model_json(
+    monkeypatch.setattr(transport, "_send", down)
+    assert _run(_in_job("job-down", lambda: calling.call_model_json(
         {}, label="bbox/x#1"))) is None
     (row,) = _run(store.calls("job-down"))
     assert row["outcome"] == "error" and row["http_status"] is None
@@ -207,10 +207,10 @@ def test_a_failed_write_never_fails_the_call(store, monkeypatch):
     async def broken_insert(row):
         raise RuntimeError("database is locked")
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     monkeypatch.setattr(store, "_insert", broken_insert)
     before = _errors()
-    assert _run(llm_client.call_model({}, label="score/x")) == {"score": 9}
+    assert _run(calling.call_model({}, label="score/x")) == {"score": 9}
     assert _errors() - before == 1
 
 
@@ -221,10 +221,10 @@ def test_a_row_that_cannot_be_built_never_fails_the_call(store, monkeypatch):
     def broken_build(**_fields):
         raise ValueError("odd prompt")
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    monkeypatch.setattr(llm_usage, "build_row", broken_build)
+    monkeypatch.setattr(transport, "_send", send)
+    monkeypatch.setattr(accounting, "build_row", broken_build)
     before = _errors()
-    assert _run(llm_client.call_model({}, label="score/x")) == {"score": 9}
+    assert _run(calling.call_model({}, label="score/x")) == {"score": 9}
     assert _errors() - before == 1
 
 
@@ -240,9 +240,9 @@ def test_the_write_happens_after_the_slot_is_released(store, monkeypatch):
         seen.append(get_registry().default.limit.in_flight)
         return await original(row)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     monkeypatch.setattr(store, "record", record)
-    _run(llm_client.call_model({}, label="score/x"))
+    _run(calling.call_model({}, label="score/x"))
     assert seen == [0]
 
 
@@ -250,8 +250,8 @@ def test_a_call_outside_a_job_is_recorded_with_no_job(store, monkeypatch):
     async def send(prompt):
         return _response(usage={"prompt_tokens": 1, "completion_tokens": 1})
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    _run(llm_client.call_model({}, label="reference/describe"))
+    monkeypatch.setattr(transport, "_send", send)
+    _run(calling.call_model({}, label="reference/describe"))
     summary = _run(store.summary())
     assert summary["totals"]["calls"] == 1 and summary["totals"]["jobs"] == 0
 
@@ -273,12 +273,12 @@ def test_concurrent_units_never_cross_attribute(store, monkeypatch):
         await gate.wait()  # both requests are in flight before either returns
         return _response()
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
     async def unit(name: str, item: int):
-        with llm_usage.unit_scope(criterion=name, item=item, document=0):
+        with attribution.unit_scope(criterion=name, item=item, document=0):
             await asyncio.sleep(0)  # let the other unit set its own scope
-            return await llm_client.call_model({"who": name}, label=f"score/{name}")
+            return await calling.call_model({"who": name}, label=f"score/{name}")
 
     async def job():
         await asyncio.gather(unit("a", 0), unit("b", 1))
@@ -303,10 +303,10 @@ def test_the_scheduler_attributes_criterion_item_and_the_selection_call(store, m
     async def send(prompt):
         return _response(usage={"prompt_tokens": 10, "completion_tokens": 1})
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
     async def fake_llm(c, ctx):
-        await llm_client.call_model({}, label=f"score/{c.name}")
+        await calling.call_model({}, label=f"score/{c.name}")
         from units import unit as units_unit
 
         return Outcome(status="ok", method="llm", score=9, verdict="PASS",
@@ -324,7 +324,7 @@ def test_the_scheduler_attributes_criterion_item_and_the_selection_call(store, m
         async def select(self, ctx):
             if ctx.item not in self.selected:
                 self.selected[ctx.item] = asyncio.get_running_loop().create_future()
-                await llm_client.call_model({}, label=f"reference/select#{ctx.item}")
+                await calling.call_model({}, label=f"reference/select#{ctx.item}")
                 self.selected[ctx.item].set_result(None)
             return await self.selected[ctx.item]
 
@@ -442,13 +442,16 @@ def test_a_ttl_sweep_of_the_job_leaves_its_usage(store, monkeypatch):
     from common.vision import ArtifactStore
 
     from api.schemas import ClassifierMetadata
-    from regions import sweeper as sweeper_module
+    from artifacts import settings as artifacts_settings
+    from artifacts import store as artifacts_store
+    from artifacts import sweeping
 
-    # The sweeper's own artifact store, on a temp root: pass 1 deletes every
-    # directory whose job is not in THIS registry, and the session's shared
-    # artifact root holds other tests' jobs.
+    # The process's artifact store (artifacts.store.store, which the sweeper reads
+    # at call time), on a temp root: pass 1 deletes every directory whose job is
+    # not in THIS registry, and the session's shared artifact root holds other
+    # tests' jobs.
     root = pathlib.Path(tempfile.mkdtemp(prefix="classifier-usage-sweep-"))
-    monkeypatch.setattr(sweeper_module, "store", ArtifactStore(str(root)))
+    monkeypatch.setattr(artifacts_store, "store", ArtifactStore(str(root)))
 
     async def scenario():
         registry = PostgresRegistry(pool=database)  # the same database, as in the container
@@ -456,11 +459,11 @@ def test_a_ttl_sweep_of_the_job_leaves_its_usage(store, monkeypatch):
         job_id = await registry.register(ClassifierMetadata(type="assess", request_id="t"))
         await registry.set_result(job_id, {"ok": True})
         await store.record(_row(job_id))
-        monkeypatch.setattr(sweeper_module, "JOB_TTL_HOURS", 0)
+        monkeypatch.setattr(artifacts_settings, "JOB_TTL_HOURS", 0)
         # created_at is a TIMESTAMPTZ compared at microsecond resolution; a
         # short pause just keeps "created strictly before the cutoff" honest.
         await asyncio.sleep(0.05)
-        out = await sweeper_module.ArtifactSweeper(registry).sweep_once()
+        out = await sweeping.ArtifactSweeper(registry).sweep_once()
         return job_id, out, await registry.get(job_id)
 
     job_id, out, job = _run(scenario())
@@ -470,7 +473,7 @@ def test_a_ttl_sweep_of_the_job_leaves_its_usage(store, monkeypatch):
 
 def test_record_creates_the_table_on_first_use():
     _run(_sql("DROP TABLE IF EXISTS llm_calls"))
-    lazy = llm_usage.UsageStore(database)  # never init()-ed
+    lazy = ledger.UsageStore(database)  # never init()-ed
     assert _run(lazy.record(_row("j")))
     assert len(_run(lazy.calls("j"))) == 1
 
@@ -517,7 +520,7 @@ def test_end_to_end_result_usage_endpoints_and_delete(store, monkeypatch):
     import main
 
     model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     since = progress.now_iso()
 
     with TestClient(main.app) as client:

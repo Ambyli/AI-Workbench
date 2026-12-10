@@ -69,7 +69,7 @@ Everything here is pure (no I/O, no model call) and imports only ``config``, pyd
     parse_value() / read_stated_value() / read_written_value() / rate_written_value() /
     stated_value_detail()   a value answer: its format's parse (the one place a value is
                       normalised), a reasoned answer's value, a fast WRITTEN answer read
-                      (``llm.client.call_written``) and rated, ``detail.answer``.
+                      (``inference.reading.call_written``) and rated, ``detail.answer``.
     pick() / combine() an aggregate's ``detail.answer``.
     LABEL_DETAIL / HITS_DETAIL / VALUE_DETAIL   ``detail.answer``'s declared keys, per type.
     @answer_spec      each type's declaration (``AnswerSpec``; a label's kinds ``KindSpec``),
@@ -1717,7 +1717,7 @@ def _order_entry(order: str, raw: Sequence[float], readout: Any,
 
 def rate_label(readout: Any, scheme: ReadoutScheme, answer: Mapping[str, Any], *, judged: bool,
                calibration: Any = None, reversed_readout: Any = None) -> dict[str, Any]:
-    """A label answer from a believed readout (``llm.client.call_readout``'s
+    """A label answer from a believed readout (``inference.reading.call_readout``'s
     ``OptionReadout`` for letters / digits, ``CodeReadout`` for codes).
 
     ``answer`` is the RESOLVED answer; ``calibration`` the entry's
@@ -1977,7 +1977,7 @@ class ValueUnreadable(Exception):
     """A fast value answer that cannot be read (:func:`read_written_value`) — NOT a ``ValueError``:
     a written readout is posted once and never retried. ``summary`` is its sentence
     (``config.VALUE_READOUT_*``); ``analysis.llm_eval`` raises it as the readout's refusal
-    (``llm.client.ReadoutIncomplete``: fast fails the unit, adaptive escalates)."""
+    (``inference.exceptions.ReadoutIncomplete``: fast fails the unit, adaptive escalates)."""
 
     def __init__(self, summary: str) -> None:
         self.summary = summary
@@ -2074,8 +2074,9 @@ def _value_detail(**values: Any) -> dict:
 
 
 def read_written_value(written: Any, resolved: Mapping[str, Any]) -> dict[str, Any]:
-    """A fast value answer as the model WROTE it (``llm.client.call_written``'s ``Written``: the
-    text, the finish reason and each token's probability) → ``{written, text, value, found, p,
+    """A fast value answer as the model WROTE it (``inference.reading.call_written``'s
+    ``Written``: the text, the finish reason and each token's probability) → ``{written, text,
+    value, found, p,
     tokens}``: ``text`` trimmed, ``p`` the probability of the whole written answer (the product
     of its listed tokens', the end token included where listed). The first rule that applies
     wins:

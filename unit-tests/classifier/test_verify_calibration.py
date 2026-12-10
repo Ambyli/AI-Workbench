@@ -31,8 +31,10 @@ from pydantic import ValidationError
 import config
 from llm import boxes as llm_boxes
 from llm import confidence as llm_confidence
-from llm import models as llm_models
-from llm.models import FastCalibration, FastCalibrations, FastConfig, parse_registry
+from models._fast import FastCalibrations
+from models import settings as models_settings
+from models._fast import FastCalibration, FastConfig
+from models.registry import parse_registry, use_registry
 from scoring import settings as scoring_settings
 
 from test_box_mode import (
@@ -71,8 +73,8 @@ def test_the_leaf_loads_and_is_read_by_calibration_for():
     fast = {**QUICK, "calibration": {"verify": {"temperature": 1.7, "n": 1800, "fitted_on": "2026-12-01",
                                                 "ground_truth": "zt527"}}}
     block = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={}).default.fast
-    leaf = block.calibration_for(config.FAST_VERIFY_CALIBRATION)
-    assert config.FAST_VERIFY_CALIBRATION == "verify"
+    leaf = block.calibration_for(models_settings.FAST_VERIFY_CALIBRATION)
+    assert models_settings.FAST_VERIFY_CALIBRATION == "verify"
     assert (leaf.temperature, leaf.n, leaf.ground_truth) == (1.7, 1800, "zt527")
     assert block.calibrated() == {"rating": False, "hits": False,
                                   "label": {"yesno": False, "choice": False, "levels": False}, "value": False,
@@ -103,11 +105,11 @@ def test_get_models_reports_the_verify_leaf(checked_in):
     reg = parse_registry(_data(
         a=_entry("http://a:1/x", "a", fast={**QUICK, "calibration": {"verify": {"temperature": 1.3}}}),
         b=_entry("http://b:1/x", "b", fast=QUICK)), env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     try:
         payload = json.loads(list_models().body.decode("utf-8"))
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
     by_id = {m["id"]: m for m in payload["models"]}
     assert by_id["a"]["fast"]["calibrated"]["verify"] is True
     assert by_id["b"]["fast"]["calibrated"]["verify"] is False

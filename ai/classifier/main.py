@@ -4,7 +4,7 @@ This module does four things and nothing else:
   - Configures logging with correlation ID injection (common.correlation.context).
   - Builds the app, attaches the correlation ID middleware, and instruments
     every endpoint with Prometheus metrics.
-  - Owns the lifespan: open the one Postgres pool (``db.database``, the
+  - Owns the lifespan: open the one Postgres pool (``database.connection.database``, the
     classifier-db container), create the ``common.jobs`` jobs table and the
     references and model-usage tables beside it, fail references whose
     creation job is gone, requeue jobs a previous process left mid-flight,
@@ -81,7 +81,7 @@ layers are rendered on first fetch by the artifact routes. A background sweeper 
 expired job rows themselves, past JOB_TTL_HOURS.
 
 Every vision-model request is also written as one ``llm_calls`` row linked
-to its job (``llm.usage``). Those rows are NOT swept — they outlive the job,
+to its job (``usage.ledger``). Those rows are NOT swept — they outlive the job,
 so its cost stays readable at GET /jobs/{id}/usage — and only DELETE
 /jobs/{id} removes them.
 """
@@ -100,18 +100,18 @@ from api import artifacts as artifacts_api
 from api import assess, introspection, references as references_api
 from api import usage as usage_api
 from config import JOB_WAIT_MAX_S
-from db import database
+from database.connection import database
+from inference import transport
 from jobs.queue import QueueFullError, delete_job_side_data, jobs_registry, queue, sweeper
-from llm import client as llm_client
-from llm import models as llm_models
-from llm import usage as llm_usage
 from metrics import jobs_open, jobs_rejected
 from middleware import CorrelationIDMiddleware
+from models import registry as models_registry
 from references.store import reconcile as reconcile_references
 from references.store import reference_registry
 from references.store import refresh_gauges as refresh_reference_gauges
 from service.log import logger
 from service.settings import LOG_LEVEL
+from usage import ledger
 
 # ---------------------------------------------------------------------------
 # Logging setup
@@ -143,11 +143,10 @@ async def lifespan(app: FastAPI):
     """Manage resources that must exist for the full lifetime of the server.
 
     On startup:
-      - Load and validate the model registry (``llm.models.startup_check``,
+      - Load and validate the model registry (``models.registry.startup_check``,
         ``models.yaml``) FIRST: a file that does not validate, or a default
         model that is unavailable, stops the container here with the reason
-        in the log — and one WARNING names any replaced env var
-        (VISION_LLM_*, CLASSIFIER_MAX_LLM_CALLS, …) still set.
+        in the log.
       - Open the Postgres pool (``database.init()``), sized from the
         registry. No CLASSIFIER_DB_HOST,
         or a database that refuses the connection, fails startup here, with
@@ -176,16 +175,17 @@ async def lifespan(app: FastAPI):
         "processing" in the DB and are requeued by the next startup.
       - ``sweeper.stop()``: cancel the sweep loop. A sweep is idempotent, so
         an interrupted one is simply redone next boot.
-      - ``llm_client.aclose()``: close the pooled vision-model HTTP client.
+      - ``transport.aclose()`` (``inference.transport``): close the pooled
+        vision-model HTTP clients.
       - ``database.close()``: close the Postgres pool, last — the workers and
         the sweeper that borrow from it are already stopped.
     """
-    llm_models.startup_check()
+    models_registry.startup_check()
     await database.init()
     await jobs_registry.init()
     await queue.progress.init()
     await reference_registry.init()
-    await llm_usage.usage_store.init()
+    await ledger.usage_store.init()
     failed = await reconcile_references(jobs_registry)
     if failed:
         logger.warning("lifespan: %d pending reference(s) reconciled to failed", failed)
@@ -198,7 +198,7 @@ async def lifespan(app: FastAPI):
 
     await sweeper.stop()
     await queue.stop()
-    await llm_client.aclose()
+    await transport.aclose()
     await database.close()
     logger.info("lifespan: shutdown complete")
 

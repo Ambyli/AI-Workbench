@@ -5,7 +5,7 @@
     ask for it at the same time.
   * ``jobs.runners.run_assess`` — documents load in worker threads,
     concurrently, and a failure is reported in DOCUMENT order.
-  * ``llm.client._client`` — one pooled HTTP client per event loop, reused
+  * ``inference.transport._client`` — one pooled HTTP client per event loop, reused
     by every model call on it, closed by ``aclose``.
 
 Run with::
@@ -27,10 +27,11 @@ import pytest
 from common.documents import Document, Page
 
 from analysis.context import DocumentContext
+from documents import loading
+from inference import transport
 from jobs import runners
 from jobs.payloads import PAYLOAD_SCHEMA
 from llm import boxes
-from llm import client as llm_client
 
 
 def _ctx() -> DocumentContext:
@@ -125,7 +126,7 @@ def test_documents_load_concurrently_in_worker_threads(monkeypatch):
         seen.extend(docs)
         return {"ok": True}
 
-    monkeypatch.setattr(runners, "load_document_bytes", fake_load)
+    monkeypatch.setattr(loading, "load_document_bytes", fake_load)
     monkeypatch.setattr(runners, "analyze_document", fake_analyze)
 
     assert asyncio.run(runners.run_assess(_payload(["a", "b", "c"]))) == {"ok": True}
@@ -142,7 +143,7 @@ def test_first_failure_in_document_order_is_the_one_reported(monkeypatch):
             raise ValueError(f"bad {filename}")
         return filename
 
-    monkeypatch.setattr(runners, "load_document_bytes", fake_load)
+    monkeypatch.setattr(loading, "load_document_bytes", fake_load)
     with pytest.raises(ValueError, match="bad a"):
         asyncio.run(runners.run_assess(_payload(["a", "b", "c"])))
 
@@ -152,21 +153,21 @@ def test_first_failure_in_document_order_is_the_one_reported(monkeypatch):
 
 def test_http_client_is_reused_within_a_loop_and_closed_by_aclose():
     async def main():
-        first, second = llm_client._client(), llm_client._client()
+        first, second = transport._client(), transport._client()
         assert first is second
-        await llm_client.aclose()
+        await transport.aclose()
         assert first.is_closed
-        third = llm_client._client()
+        third = transport._client()
         assert third is not first and not third.is_closed
-        await llm_client.aclose()
+        await transport.aclose()
 
     asyncio.run(main())
 
 
 def test_each_event_loop_gets_its_own_client():
     async def grab():
-        c = llm_client._client()
-        await llm_client.aclose()
+        c = transport._client()
+        await transport.aclose()
         return c
 
     assert asyncio.run(grab()) is not asyncio.run(grab())

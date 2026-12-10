@@ -12,13 +12,22 @@ per text layer by ``common.documents.needs_recognition`` (called from
     ocr_engine_status() — the introspection blob GET /document-kinds and
                           ``document_info.ocr`` both read.
 
+Also here: ``OCR_PASSES`` (the process-wide limit on concurrent OCR passes),
+``OcrMode`` (the OCR modes a criterion may ask for) and ``_engine_name`` (the
+running engine's name).
+
 Process flow position: read by ``analysis.context`` when a text layer needs
 recognising; ``ocr_engine_status`` by ``api.introspection``.
 """
 
-from common.documents import RapidOCREngine
+from __future__ import annotations
 
-from config import OCR_ENGINE, OCR_MIN_NATIVE_CHARS
+from typing import Any, Literal
+
+from common.documents import RapidOCREngine
+from common.jobs.limits import ConcurrencyLimit
+
+from documents.settings import OCR_ENGINE, OCR_MIN_NATIVE_CHARS, OCR_WORKERS
 from service.log import logger
 
 # Process-wide OCR engine. Built on first use because loading three ONNX
@@ -81,3 +90,16 @@ def ocr_engine_status() -> dict:
         "available": get_ocr_engine() is not None,
         "min_native_chars": OCR_MIN_NATIVE_CHARS,
     }
+
+
+# OCR passes in flight across the whole process (every job's workers share
+# this one limit). Each pass is one ONNX inference in a worker thread.
+OCR_PASSES = ConcurrencyLimit(OCR_WORKERS, name="ocr-passes")
+
+
+def _engine_name(engine: Any) -> str:
+    """"rapidocr" for the bundled engine, the class name for anything else."""
+    return "rapidocr" if isinstance(engine, RapidOCREngine) else type(engine).__name__
+
+
+OcrMode = Literal["auto", "always", "never"]

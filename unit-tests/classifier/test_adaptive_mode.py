@@ -1,7 +1,7 @@
 """``options.mode: "adaptive"`` and the escalation model (ZT-603 phase 2).
 
 No model server: requests are scripted at the bare transport
-``llm.client._send`` (the model's limit, the label → kind mapping and the
+``inference.transport._send`` (the model's limit, the label → kind mapping and the
 usage row stay real), with ``test_fast_mode.py``'s helpers. What is pinned:
 
   * **The escalation model** — ``CLASSIFIER_ESCALATION_MODEL`` read by
@@ -74,16 +74,27 @@ import numpy as np
 import pytest
 import yaml
 
-import analysis
 import config
 from analysis import llm_eval, pipeline, scheduler
 from api.schemas import AssessRequest, CriterionInput
+from documents import loading
+from inference import naming as inference_naming
+from inference import reading as inference_reading
+from inference import transport
 from llm import client as llm_client
 from llm import confidence as llm_confidence
-from llm import models as llm_models
-from llm import usage as llm_usage
-from llm.models import RegistryError, load_registry, parse_registry
 from metrics import escalations_total
+from models import _fast
+from models import settings as models_settings
+from models.registry import (
+    DEFAULT_PATH,
+    RegistryError,
+    get_registry,
+    load_registry,
+    parse_registry,
+    startup_check,
+    use_registry,
+)
 from test_fast_mode import (
     CONFIDENT_9,
     LOW_COVERAGE,
@@ -104,9 +115,10 @@ from test_fast_mode import (
     readout_response,
 )
 from test_hits_answers import END, _stream
+from usage import ledger
 from vocabulary import taxonomy
 
-ENV = config.ESCALATION_MODEL_ENV
+ENV = models_settings.ESCALATION_MODEL_ENV
 UNSURE = {"9": 0.6, "1": 0.4}          # PASS 0.60 → confidence 60
 NINETY = {"9": 0.9, "1": 0.1}          # PASS 0.90 → confidence 90
 
@@ -141,16 +153,16 @@ def _registry(escalation: str | None = "reasoner", data=REGISTRY):
 def use():
     """``use(escalation)`` swaps the process registry for the test registry
     with that escalation model; restored afterwards."""
-    previous = llm_models.use_registry(None)
-    llm_models.use_registry(previous)
+    previous = use_registry(None)
+    use_registry(previous)
 
     def swap(escalation: str | None = "reasoner", data=REGISTRY):
         reg = _registry(escalation, data)
-        llm_models.use_registry(reg)
+        use_registry(reg)
         return reg
 
     yield swap
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
@@ -186,7 +198,7 @@ class Scripted:
         return [(m, p) for m, p in self.calls if not is_readout(p)]
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         if is_readout(prompt):
             return readout_response(self.tops.get(_criterion_of(prompt), self.top))
@@ -264,7 +276,7 @@ def test_parse_registry_never_resolves_a_host(monkeypatch):
 def test_an_unavailable_escalation_model_warns_at_startup(use, caplog):
     use("keyed")
     with caplog.at_level(logging.INFO, logger="classifier"):
-        llm_models.startup_check()
+        startup_check()
     lines = [r.getMessage() for r in caplog.records]
     assert any(line.startswith("models: keyed [escalation] →") for line in lines)
     assert any(line.startswith("models: slow [default] →") for line in lines)
@@ -278,7 +290,7 @@ def test_an_unavailable_escalation_model_warns_at_startup(use, caplog):
 def test_an_available_escalation_model_does_not_warn(use, caplog):
     use("reasoner")
     with caplog.at_level(logging.INFO, logger="classifier"):
-        llm_models.startup_check()
+        startup_check()
     assert not [r for r in caplog.records
                 if r.levelno == logging.WARNING and "escalation" in r.getMessage()]
     assert any(r.getMessage().startswith("models: reasoner [escalation] →")
@@ -306,7 +318,7 @@ def test_adaptive_is_a_400_while_the_escalation_model_is_unavailable(use):
 def _thresholds(rating=None, hits=None, value=None, **label):
     """A fast.escalate_below as GET /models serves it: every leaf, the default where unset
     (a value answer's leaf too, last)."""
-    d = config.FAST_DEFAULT_ESCALATE_BELOW
+    d = models_settings.FAST_DEFAULT_ESCALATE_BELOW
     return {"rating": d if rating is None else rating, "hits": d if hits is None else hits,
             "label": {k: label.get(k, d) for k in taxonomy.LABEL_KINDS},
             "value": d if value is None else value}
@@ -315,9 +327,9 @@ def _thresholds(rating=None, hits=None, value=None, **label):
 def test_escalate_below_defaults_per_answer_type_and_is_filled_in():
     """Keyed by answer type, then a label's kind; every leaf filled at load."""
     reg = _registry()
-    default = config.FAST_DEFAULT_ESCALATE_BELOW
+    default = models_settings.FAST_DEFAULT_ESCALATE_BELOW
     assert reg.get("quick").fast.escalate_below.model_dump() == _thresholds()
-    assert config.FAST_DEFAULT_ESCALATE_BELOW == 80
+    assert models_settings.FAST_DEFAULT_ESCALATE_BELOW == 80
     assert reg.get("thresholded").fast.escalate_below_for("rating") == 95
     assert reg.get("thresholded").fast.escalate_below_for("label", "yesno") == default
     assert reg.get("thresholded").fast.escalate_below_for("hits") == default
@@ -363,7 +375,7 @@ def test_invalid_escalate_below_refuses_to_load(value, needle):
 
 
 def test_escalate_below_bounds_are_accepted():
-    for value in (config.ESCALATE_BELOW_MIN, config.ESCALATE_BELOW_MAX):
+    for value in (models_settings.ESCALATE_BELOW_MIN, models_settings.ESCALATE_BELOW_MAX):
         fast = {**QUICK_FAST, "escalate_below": {"rating": value}}
         reg = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={})
         assert reg.default.fast.escalate_below.model_dump() == _thresholds(rating=value)
@@ -400,11 +412,11 @@ def test_get_models_reports_an_unavailable_external_escalation_model(use):
 def test_get_models_on_the_checked_in_registry_escalates_to_the_default():
     from api.introspection import list_models
 
-    previous = llm_models.use_registry(load_registry(env={}))
+    previous = use_registry(load_registry(env={}))
     try:
         payload = json.loads(list_models().body.decode("utf-8"))
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
     assert payload["escalation"] == {"id": "muse-glimmer", "host": "muse-glimmer",
                                      "authenticated": False, "available": True}
 
@@ -528,7 +540,8 @@ def test_adaptive_skips_the_references_image_rule(registry):
 def test_a_text_only_escalation_model_is_refused_on_a_photo_without_ocr(use):
     from fastapi import HTTPException
 
-    from api.assess import _check_documents, _Upload
+    from api.assess import _check_documents
+    from documents.receipt import _Upload
 
     use("reasonertext")
     photo = _Upload(raw=_png(), filename="p.png", declared="image/png")
@@ -547,7 +560,8 @@ def test_a_text_only_escalation_model_is_refused_on_a_photo_without_ocr(use):
 
 
 def test_criteria_round_trip_through_the_payload(registry):
-    from jobs.payloads import SubmittedDocument, build_assess_payload
+    from documents.receipt import SubmittedDocument
+    from jobs.payloads import build_assess_payload
 
     req = AssessRequest.model_validate({"documents": [TXT], "criteria": [
         {"name": "adaptive", "options": {"model": "quick", "mode": "adaptive",
@@ -581,14 +595,14 @@ def test_identity_drops_mode_and_escalate_below(registry):
 
 
 def test_the_escalate_label_is_its_own_scoring_call_kind():
-    assert llm_client.call_kind("escalate/has a house") == "escalate"
-    assert "escalate" in llm_client.CALL_KINDS
-    assert llm_client.call_kind("score/escalate/x") == "score"
+    assert inference_naming.call_kind("escalate/has a house") == "escalate"
+    assert "escalate" in inference_naming.CALL_KINDS
+    assert inference_naming.call_kind("score/escalate/x") == "score"
     # A rating criterion named "answer/x" escalates as a rating; a typed
     # answer escalates under its own prefix (never measured).
-    assert llm_client.call_kind("escalate/answer/x") == "escalate"
-    assert llm_client.call_kind("escalate_answer/x") == "escalate_answer"
-    labels = [p for p, _ in llm_client._KIND_PREFIXES]
+    assert inference_naming.call_kind("escalate/answer/x") == "escalate"
+    assert inference_naming.call_kind("escalate_answer/x") == "escalate_answer"
+    labels = [p for p, _ in inference_naming._KIND_PREFIXES]
     assert labels.index("escalate/") < labels.index("score/")
 
 
@@ -613,7 +627,7 @@ def _detail(entry: dict) -> dict:
 
 def test_a_confident_readout_stands(registry, monkeypatch):
     model = Scripted(CONFIDENT_9)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entries(_analyze(_png(), "p.png", [_ac(hint="presence")]))["has a house"]
     assert entry["status"] == "ok" and entry["score"] == 10 and entry["verdict"] == "PASS"
     assert entry["confidence"] == 98
@@ -630,14 +644,14 @@ def test_a_confident_readout_stands(registry, monkeypatch):
 
 def test_low_confidence_escalates_to_the_reasoned_call(registry, monkeypatch):
     model = Scripted(UNSURE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     rows = []
 
     class Store:
         async def record(self, row):
             rows.append(row)
 
-    monkeypatch.setattr(llm_usage, "usage_store", Store())
+    monkeypatch.setattr(ledger, "usage_store", Store())
     before = _escalations("reasoner", "confidence", "ok")
     entry = _entries(_analyze(_png(), "p.png", [_ac(hint="presence")]))["has a house"]
     assert entry["status"] == "ok"
@@ -678,7 +692,7 @@ def test_low_confidence_escalates_to_the_reasoned_call(registry, monkeypatch):
 ])
 def test_the_threshold_is_the_criterions_else_its_models(registry, monkeypatch, top,
                                                          escalate_below, model_id, escalated):
-    monkeypatch.setattr(llm_client, "_send", Scripted(top))
+    monkeypatch.setattr(transport, "_send", Scripted(top))
     options = {"model": model_id}
     if escalate_below is not None:
         options["escalate_below"] = escalate_below
@@ -699,7 +713,7 @@ def test_the_threshold_is_the_criterions_else_its_models(registry, monkeypatch, 
 ])
 def test_an_unreadable_readout_escalates(registry, monkeypatch, model_id, top, why, prefix):
     model = Scripted(top)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     before = _escalations("reasoner", why, "ok")
     entry = _entries(_analyze(_png(), "p.png", [_ac(model=model_id)]))["has a house"]
     assert entry["status"] == "ok" and entry["score"] == 2
@@ -721,14 +735,14 @@ def test_an_unreadable_readout_escalates(registry, monkeypatch, model_id, top, w
 
 def test_a_readout_without_logprobs_escalates_with_no_coverage(registry, monkeypatch):
     async def send(prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         if is_readout(prompt):
             return {"choices": [{"message": {"content": "9"}, "finish_reason": "length"}]}
         assert spec.id == "reasoner"
         return {"choices": [{"message": {"content": json.dumps(
             {"score": 8, "verdict": "PASS", "confidence": 75, "reason": "seen"})}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     escalation = _detail(entry)["escalation"]
     assert entry["score"] == 8 and escalation["escalated"] is True
@@ -738,7 +752,7 @@ def test_a_readout_without_logprobs_escalates_with_no_coverage(registry, monkeyp
 
 def test_a_failed_escalation_keeps_a_complete_readout(registry, monkeypatch):
     model = Scripted(UNSURE, fail={"reasoner"})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     before = _escalations("reasoner", "confidence", "failed")
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     assert entry["status"] == "ok" and entry["complete"] is not False
@@ -755,7 +769,7 @@ def test_a_failed_escalation_keeps_a_complete_readout(registry, monkeypatch):
 
 def test_an_unreadable_readout_whose_escalation_failed_errors_the_unit(registry, monkeypatch):
     model = Scripted(LOW_COVERAGE, fail={"reasoner"})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     before = _escalations("reasoner", "incomplete", "failed")
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     assert entry["status"] == "error"
@@ -768,7 +782,7 @@ def test_an_unreadable_readout_whose_escalation_failed_errors_the_unit(registry,
 def test_an_escalation_model_unavailable_at_run_time_keeps_the_readout(use, monkeypatch):
     use("keyed")                     # submitted elsewhere; unavailable when it runs
     model = Scripted(UNSURE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     escalation = _detail(entry)["escalation"]
     assert entry["status"] == "ok" and escalation["escalated"] is False
@@ -778,10 +792,10 @@ def test_an_escalation_model_unavailable_at_run_time_keeps_the_readout(use, monk
 
 def test_the_escalation_uses_its_models_text_budget(registry, monkeypatch):
     model = Scripted(UNSURE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     text = "Total due $5. " + "x" * 200
-    doc = analysis.load_document_bytes(text.encode(), "t.txt", None, keep_source=True)
-    entry = _entries(asyncio.run(analysis.analyze_document(doc, [_ac()])))["has a house"]
+    doc = loading.load_document_bytes(text.encode(), "t.txt", None, keep_source=True)
+    entry = _entries(asyncio.run(pipeline.analyze_document(doc, [_ac()])))["has a house"]
     assert _detail(entry)["escalation"]["escalated"] is True
     (_, readout), = model.readouts()
     (_, escalate), = model.reasoned()
@@ -796,7 +810,7 @@ def test_the_escalation_uses_its_models_text_budget(registry, monkeypatch):
 def test_the_escalation_sends_the_page_only_to_a_vision_model(use, monkeypatch):
     use("reasoner")
     model = Scripted(UNSURE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     (_, escalate), = model.reasoned()
     assert any(part["type"] == "image_url" for part in escalate["messages"][1]["content"])
@@ -805,7 +819,7 @@ def test_the_escalation_sends_the_page_only_to_a_vision_model(use, monkeypatch):
     # so the complete readout stands, saying why.
     use("reasonertext")
     model = Scripted(UNSURE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     escalation = _detail(entry)["escalation"]
     assert escalation["escalated"] is False
@@ -817,7 +831,7 @@ def test_the_escalation_sends_the_page_only_to_a_vision_model(use, monkeypatch):
 def test_the_escalation_is_measured_per_its_confidence_method(use, monkeypatch):
     use("slow")                      # confidence.method logprobs
     model = Scripted(UNSURE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entries(_analyze(_png(), "p.png", [_ac()]))["has a house"]
     (_, escalate), = model.reasoned()
     assert escalate["logprobs"] is True and escalate["top_logprobs"] == 20
@@ -831,7 +845,7 @@ def _same_but_scored(monkeypatch, make_send, score_false: dict, **override) -> t
     (ZT-603), so everything else an entry reports is the same."""
     entries = []
     for score in (False, True):
-        monkeypatch.setattr(llm_client, "_send", make_send())
+        monkeypatch.setattr(transport, "_send", make_send())
         c = CriterionInput.model_validate({**score_false, "score": score, **override})
         entries.append(_entries(_analyze(_png(), "p.png", [c]))[c.name])
     return entries[0], entries[1]
@@ -847,7 +861,7 @@ def test_score_false_keeps_the_escalations_judgement(registry, monkeypatch):
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     model = Scripted(UNSURE, answer=(9, "PASS", 70, "the escalation saw it"))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     raw = {"name": "has a house", "score": False, "options": {
         "hint": "presence", "boxes": True, "model": "quick", "mode": "adaptive"}}
     c = CriterionInput.model_validate(raw)
@@ -907,7 +921,7 @@ def _unparseable(top):
 def test_an_unparseable_escalation_is_quoted_whatever_score_says(registry, monkeypatch, score):
     """The parse failure's own message quotes the answer's start — its verdict and confidence —
     under score: false too (nothing is withheld); the readout's answer stands."""
-    monkeypatch.setattr(llm_client, "_send", _unparseable(UNSURE))
+    monkeypatch.setattr(transport, "_send", _unparseable(UNSURE))
     c = CriterionInput.model_validate({"name": "has a house", "score": score, "options": {
         "hint": "presence", "model": "quick", "mode": "adaptive"}})
     entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
@@ -921,7 +935,7 @@ def test_an_unparseable_escalation_is_quoted_whatever_score_says(registry, monke
 
 def test_an_unreadable_readout_with_an_unparseable_escalation_under_score_false(registry,
                                                                              monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _unparseable(LOW_COVERAGE))
+    monkeypatch.setattr(transport, "_send", _unparseable(LOW_COVERAGE))
     c = CriterionInput.model_validate({"name": "has a house", "score": False, "options": {
         "hint": "presence", "model": "quick", "mode": "adaptive"}})
     entry = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
@@ -936,7 +950,7 @@ def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
 
     spec = specs()["llm"]
     for top in (CONFIDENT_9, UNSURE):
-        monkeypatch.setattr(llm_client, "_send", Scripted(top))
+        monkeypatch.setattr(transport, "_send", Scripted(top))
         detail = _detail(_entries(_analyze(_png(), "p.png", [_ac()]))["has a house"])
         assert set(detail) <= set(spec.fields) and spec.required() <= set(detail)
         assert tuple(detail["escalation"]) == llm_eval.ESCALATION_KEYS
@@ -962,8 +976,8 @@ def test_the_adaptive_detail_matches_its_declaration(registry, monkeypatch):
 
 
 def test_a_criterion_without_adaptive_carries_no_new_key(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Scripted(CONFIDENT_9,
-                                                      answer=(9, "PASS", 80, "reasoned")))
+    monkeypatch.setattr(transport, "_send", Scripted(CONFIDENT_9,
+                                                     answer=(9, "PASS", 80, "reasoned")))
     result = _analyze(_png(), "p.png", [
         CriterionInput.model_validate({"name": "plain", "options": {"model": "quick"}}),
         CriterionInput.model_validate({"name": "fast", "options": {"model": "quick",
@@ -983,7 +997,7 @@ def test_a_criterion_without_adaptive_carries_no_new_key(registry, monkeypatch):
 @pytest.mark.parametrize("key, digest", sorted(REASONED_BODY_PINS.items()))
 def test_the_escalation_env_var_changes_no_body(key, digest):
     """Naming an escalation model changes nothing a request carries."""
-    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8"))
     reg = parse_registry(data, env={ENV: "qwen3.8-solo"})
     model_id, kind = key
     assert _hash(reg.get(model_id).body([{"role": "user", "content": "x"}], kind)) == digest
@@ -1031,7 +1045,7 @@ class PerPage:
 
 
 def _run(docs, criteria) -> dict:
-    return asyncio.run(analysis.analyze_document(docs, criteria))
+    return asyncio.run(pipeline.analyze_document(docs, criteria))
 
 
 # Five pages, two escalated: page 1 on confidence (60 < 80), page 3 on an
@@ -1050,7 +1064,7 @@ def test_a_criterion_over_five_pages_counts_its_escalations(registry, monkeypatc
     under every rule — never the chosen page's (any / worst / all keep that
     page's detail whole otherwise) nor the first's (mean keeps its stable
     keys)."""
-    monkeypatch.setattr(llm_client, "_send", PerPage(FIVE_PAGES))
+    monkeypatch.setattr(transport, "_send", PerPage(FIVE_PAGES))
     entry = _entries(_run(_marked_doc(0, 5), [_ac(aggregate=rule)]))["has a house"]
     assert entry["status"] == "ok" and entry["complete"] is True
     detail = _detail(entry)
@@ -1093,7 +1107,7 @@ def test_two_documents_add_their_pages_never_count_documents(registry, monkeypat
         return captured[-1]
 
     monkeypatch.setattr(pipeline, "aggregate_criterion", capture)
-    monkeypatch.setattr(llm_client, "_send", PerPage({0: UNSURE, 4: LOW_COVERAGE}))
+    monkeypatch.setattr(transport, "_send", PerPage({0: UNSURE, 4: LOW_COVERAGE}))
     docs = [_marked_doc(0, 3, "a.pdf"), _marked_doc(3, 2, "b.pdf")]
     entry = _entries(_run(docs, [_ac(aggregate=rules)]))["has a house"]
     detail = _detail(entry)
@@ -1113,7 +1127,7 @@ def test_two_documents_add_their_pages_never_count_documents(registry, monkeypat
 def test_a_single_page_criterion_reads_the_same_key(registry, monkeypatch):
     """One page passes straight through: the criterion's detail IS the
     page's, tally included (units 1, the singular noun)."""
-    monkeypatch.setattr(llm_client, "_send", PerPage({0: UNSURE}))
+    monkeypatch.setattr(transport, "_send", PerPage({0: UNSURE}))
     entry = _entries(_run(_marked_doc(0, 1), [_ac()]))["has a house"]
     detail = _detail(entry)
     assert "aggregate" not in detail and detail == entry["items"][0]["detail"]
@@ -1122,7 +1136,7 @@ def test_a_single_page_criterion_reads_the_same_key(registry, monkeypatch):
         "why": {"confidence": 1, "incomplete": 0, "cap": 0}, "models": ["reasoner"],
         "summary": "escalated on 1 of 1 page",
     }
-    monkeypatch.setattr(llm_client, "_send", PerPage({}))
+    monkeypatch.setattr(transport, "_send", PerPage({}))
     stood = _detail(_entries(_run(_marked_doc(0, 1), [_ac()]))["has a house"])
     assert stood["escalations"] == {
         "units": 1, "escalated": 0, "escalation_failed": 0, "readout_failed": 0,
@@ -1136,7 +1150,7 @@ def test_score_false_keeps_the_counts(registry, monkeypatch):
     and readout) and the counts all stay, as with ``score: true``."""
     entries = {}
     for score in (False, True):
-        monkeypatch.setattr(llm_client, "_send", PerPage(FIVE_PAGES))
+        monkeypatch.setattr(transport, "_send", PerPage(FIVE_PAGES))
         c = CriterionInput.model_validate({"name": "has a house", "score": score, "options": {
             "hint": "presence", "model": "quick", "mode": "adaptive"}})
         entries[score] = _entries(_run(_marked_doc(0, 5), [c]))["has a house"]
@@ -1158,7 +1172,7 @@ def test_a_failed_escalation_is_counted_and_an_errored_page_is_not(registry, mon
     stands: counted as escalation_failed); page 2 is incomplete and
     escalates; page 3 is incomplete AND its escalation fails — the page
     errors and, as from the aggregate's score and `values`, is excluded."""
-    monkeypatch.setattr(llm_client, "_send", PerPage(
+    monkeypatch.setattr(transport, "_send", PerPage(
         {1: UNSURE, 2: LOW_COVERAGE, 3: LOW_COVERAGE}, fail={1, 3}))
     entry = _entries(_run(_marked_doc(0, 4), [_ac(aggregate="mean")]))["has a house"]
     assert entry["status"] == "ok" and entry["complete"] is False
@@ -1213,8 +1227,8 @@ REASONED_TWO_DOCUMENTS = {
 
 @pytest.mark.parametrize("mode", [None, "reasoned", "fast"])
 def test_a_criterion_without_adaptive_has_no_tally_across_pages(registry, monkeypatch, mode):
-    monkeypatch.setattr(llm_client, "_send", PerPage({1: UNSURE},
-                                                     answer=(9, "PASS", 80, "reasoned")))
+    monkeypatch.setattr(transport, "_send", PerPage({1: UNSURE},
+                                                    answer=(9, "PASS", 80, "reasoned")))
     options = {"model": "quick", "aggregate": {"pages": "mean", "documents": "any"}}
     if mode is not None:
         options["mode"] = mode
@@ -1249,7 +1263,7 @@ def test_an_adaptive_criterion_without_options_reference_gets_no_guide(registry)
 
 def test_an_adaptive_unit_without_options_reference_in_a_request_with_references(registry,
                                                                               monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Scripted(UNSURE))
+    monkeypatch.setattr(transport, "_send", Scripted(UNSURE))
     entry = _entries(_analyze(_png(), "p.png", [_ac()],
                               references_plan={"mode": "explicit", "criteria": {}}))["has a house"]
     assert "reference" not in _detail(entry)
@@ -1319,13 +1333,13 @@ def client(need_postgres):
 def test_from_job_copies_an_adaptive_unit_whole_escalated_or_not(client, monkeypatch):
     from llm import boxes as llm_boxes
 
-    previous = llm_models.use_registry(load_registry(env={}))   # escalation: muse-glimmer
+    previous = use_registry(load_registry(env={}))   # escalation: muse-glimmer
     try:
         monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
         monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
         model = Scripted(tops={HOUSE: CONFIDENT_9, ROOF: UNSURE},
                          answer=(9, "PASS", 85, "the escalation reasoned"))
-        monkeypatch.setattr(llm_client, "_send", model)
+        monkeypatch.setattr(transport, "_send", model)
         doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"),
                "filename": "house.png"}
         options = {"hint": "presence", "boxes": True, "model": "qwen3.8-solo",
@@ -1379,7 +1393,7 @@ def test_from_job_copies_an_adaptive_unit_whole_escalated_or_not(client, monkeyp
         assert model.readouts()
         assert ref["record"]["criteria"][HOUSE]["observed"]["detail"]["escalation"]
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
 
 
 # ---------------------------------------------------------------------------
@@ -1435,11 +1449,11 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     model = Scripted(tops={HOUSE: CONFIDENT_9, ROOF: UNSURE, door: LOW_COVERAGE},
                      answers={HOUSE: (9, "PASS", 90, "y"), ROOF: (2, "FAIL", 80, "n"),
                               door: (8, "PASS", 85, "y")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     # The tool installs its meter and readout capture process-wide; restored here.
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     out = tmp_path / "out.json"
     args = argparse.Namespace(
         docs=str(docs), criteria=str(criteria), labels=str(labels), model="quick",
@@ -1462,7 +1476,7 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     # The default fits, under the entry's own cap.
     assert summary["temperature_source"] == "fitted"
     assert (summary["max_unseen_mass"], summary["max_unseen_mass_source"]) == (
-        config.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")
+        models_settings.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")
     # Each pass ran where it should: readouts on quick, reasoned calls on reasoner.
     assert {m for m, _ in model.readouts()} == {"quick"}
     assert {m for m, _ in model.reasoned()} == {"reasoner"}
@@ -1487,7 +1501,7 @@ def test_the_calibration_tool_fast_mode_on_a_scripted_model(use, monkeypatch, tm
     tail = printed[printed.index("      calibration:"):].splitlines()
     snippet = "\n".join(line for line in tail[:tail.index("")] if line.startswith("      "))
     loaded = yaml.safe_load(textwrap.dedent(snippet))
-    fast = llm_models.FastConfig.model_validate({**QUICK_FAST, **loaded})
+    fast = _fast.FastConfig.model_validate({**QUICK_FAST, **loaded})
     assert fast.calibration_for("rating").temperature == fit["temperature"]
     # The tool prints the rating's threshold only; hits and the label kinds load
     # with the default (FastConfig fills every leaf).
@@ -1539,10 +1553,10 @@ def test_the_calibration_tool_times_each_file_on_its_own(use, monkeypatch, tmp_p
         return await scripted(prompt)
 
     monkeypatch.setattr(cc, "time", argparse.Namespace(monotonic=lambda: clock[0]))
-    monkeypatch.setattr(llm_client, "_send", send)
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(transport, "_send", send)
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     out = tmp_path / "out.json"
     asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out)))
     records = json.loads(out.read_text(encoding="utf-8"))["records"]
@@ -1586,7 +1600,7 @@ def test_the_calibration_curve_and_baseline_count_the_same_units():
 
     args = types.SimpleNamespace(max_accuracy_loss=0.01, ground_truth="human")
     meter = types.SimpleNamespace(summary=lambda: {})
-    spec = types.SimpleNamespace(id="quick", fast=llm_models.FastConfig.model_validate(dict(QUICK_FAST)))
+    spec = types.SimpleNamespace(id="quick", fast=_fast.FastConfig.model_validate(dict(QUICK_FAST)))
     summary = cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
                                  meter, 0.0)
     rows = summary["rows"]
@@ -1643,10 +1657,10 @@ def _three_units(tmp_path, monkeypatch, **extra) -> tuple[dict, dict]:
     model = Scripted(tops={HOUSE: CONFIDENT_9, ROOF: UNSURE, DOOR: LOW_COVERAGE},
                      answers={HOUSE: (9, "PASS", 90, "y"), ROOF: (2, "FAIL", 80, "n"),
                               DOOR: (8, "PASS", 85, "y")})
-    monkeypatch.setattr(llm_client, "_send", model)
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(transport, "_send", model)
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     out = tmp_path / "out.json"
     summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out, **extra)))
     return summary, json.loads(out.read_text(encoding="utf-8"))
@@ -1726,11 +1740,11 @@ def test_a_fixed_temperature_is_used_everywhere_and_nothing_is_fitted(
         assert "Merge under" not in printed and "Holdout check" in printed
         assert "do NOT paste" in printed
         assert (f"Measured at T={temperature} under max_unseen_mass "
-                f"{config.FAST_DEFAULT_MAX_UNSEEN_MASS} (the entry's)") in printed
+                f"{models_settings.FAST_DEFAULT_MAX_UNSEEN_MASS} (the entry's)") in printed
     # --no-fit also checks the curve at the entry's own threshold (77 is off the grid).
     if extra.get("no_fit"):
         threshold = (TUNED_ESCALATE_BELOW if model == "tuned"
-                     else config.FAST_DEFAULT_ESCALATE_BELOW)
+                     else models_settings.FAST_DEFAULT_ESCALATE_BELOW)
         check = summary["checked_escalate_below"]
         point = cc._curve_point(labelled, temperature, threshold)
         assert {k: check[k] for k in point} == point and check["source"] == "configured"
@@ -1738,9 +1752,9 @@ def test_a_fixed_temperature_is_used_everywhere_and_nothing_is_fitted(
     else:
         assert "checked_escalate_below" not in summary
     loaded = _printed_block(printed)
-    fast = llm_models.FastConfig.model_validate({**QUICK_FAST, **loaded})
+    fast = _fast.FastConfig.model_validate({**QUICK_FAST, **loaded})
     if want is None:
-        assert fast.calibration.model_dump() == llm_models.FastCalibrations().model_dump()
+        assert fast.calibration.model_dump() == _fast.FastCalibrations().model_dump()
     else:
         assert fast.calibration_for("rating").temperature == temperature
     # The tool prints the rating's threshold only; hits and the label kinds load
@@ -1854,10 +1868,10 @@ def test_a_capped_readout_keeps_its_probabilities_and_the_cap_is_a_flag(
     criteria.write_text(json.dumps([HOUSE]), encoding="utf-8")
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
-    monkeypatch.setattr(llm_client, "_send", Scripted(SPREAD, answer=(9, "PASS", 90, "y")))
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(transport, "_send", Scripted(SPREAD, answer=(9, "PASS", 90, "y")))
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     out = tmp_path / "out.json"
     extra = {} if cap is None else {"max_unseen_mass": cap}
     summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out,
@@ -1869,7 +1883,7 @@ def test_a_capped_readout_keeps_its_probabilities_and_the_cap_is_a_flag(
     assert record["logprobs"] == pytest.approx({d: math.log(0.12) for d in "02468"}, abs=1e-6)
     assert record["coverage"] == pytest.approx(0.6, abs=1e-4)
     assert record["unseen_bound"] == pytest.approx(0.25, abs=1e-6)
-    expected_cap = config.FAST_DEFAULT_MAX_UNSEEN_MASS if cap is None else cap
+    expected_cap = models_settings.FAST_DEFAULT_MAX_UNSEEN_MASS if cap is None else cap
     assert (summary["max_unseen_mass"], summary["max_unseen_mass_source"]) == (
         expected_cap, source)
     assert summary["unreadable"] == ({"cap": 1} if readout == "cap" else {})
@@ -1881,7 +1895,7 @@ def test_a_capped_readout_keeps_its_probabilities_and_the_cap_is_a_flag(
         assert summary["fast_block"]["max_unseen_mass"] == cap
         assert _printed_block(printed)["max_unseen_mass"] == cap
     # For the run only: the entry itself is untouched.
-    assert reg.models["capped"].fast.max_unseen_mass == config.FAST_DEFAULT_MAX_UNSEEN_MASS
+    assert reg.models["capped"].fast.max_unseen_mass == models_settings.FAST_DEFAULT_MAX_UNSEEN_MASS
 
 
 SENTINEL = "Zq7 customer-text sentinel"
@@ -1901,12 +1915,12 @@ def test_a_run_puts_back_the_registry_and_the_service_so_its_cap_ends_with_it(
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
     scripted = Scripted(SPREAD, answer=(9, "PASS", 90, "y"))
-    monkeypatch.setattr(llm_client, "_send", scripted)
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(transport, "_send", scripted)
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     monkeypatch.setattr(scheduler, "_evaluate", scheduler._evaluate)
-    service = (llm_client.call_readout, llm_client.call_hits_readout, llm_usage.usage_store,
+    service = (inference_reading.call_readout, llm_client.call_hits_readout, ledger.usage_store,
                scheduler._evaluate)
 
     seen = []
@@ -1917,14 +1931,14 @@ def test_a_run_puts_back_the_registry_and_the_service_so_its_cap_ends_with_it(
         [record] = json.loads(out.read_text(encoding="utf-8"))["records"]
         seen.append((record["readout"], summary["max_unseen_mass"],
                      summary["max_unseen_mass_source"]))
-        assert llm_models.get_registry() is reg
-        assert llm_client._send is scripted
+        assert get_registry() is reg
+        assert transport._send is scripted
         assert all(a is b for a, b in zip(
-            (llm_client.call_readout, llm_client.call_hits_readout, llm_usage.usage_store,
+            (inference_reading.call_readout, llm_client.call_hits_readout, ledger.usage_store,
              scheduler._evaluate), service))
     # The SPREAD readout's unseen_bound 0.25: under 0.3 it stands; the entry's 0.02 caps it.
     assert seen == [("ok", 0.3, "given"),
-                    ("cap", config.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")]
+                    ("cap", models_settings.FAST_DEFAULT_MAX_UNSEEN_MASS, "configured")]
 
 
 COUNT = "how many doors"
@@ -1954,10 +1968,10 @@ def test_the_calibration_tool_captures_a_hits_readout(use, monkeypatch, tmp_path
             return _stream([("3", 0.8), ("2", 0.15), ("4", 0.05)], [(END, 1.0)])
         return await scripted(prompt)
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(transport, "_send", send)
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     service = llm_client.call_hits_readout
     out = tmp_path / "out.json"
     summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out)))
@@ -1975,7 +1989,7 @@ def test_a_fixed_temperature_with_no_complete_readout_prints_no_block(capsys):
     as in the default mode."""
     records = [_record("incomplete", "PASS", None, {"verdict": "PASS", "confidence": 90}),
                _record("cap", "FAIL", None, {"verdict": "FAIL", "confidence": 80})]
-    spec = types.SimpleNamespace(id="quick", fast=llm_models.FastConfig.model_validate(
+    spec = types.SimpleNamespace(id="quick", fast=_fast.FastConfig.model_validate(
         {**QUICK_FAST, "escalate_below": {"rating": 80}}))
     meter = types.SimpleNamespace(summary=lambda: {})
     for fixed in ({"temperature": 2.0}, {"no_fit": True}, {}):
@@ -2021,7 +2035,7 @@ def _check_summary(records: list[dict], loss: float = 0.01, configured: int = 95
                    **fixed) -> dict:
     """``_summarise_fast`` on ``records``: a readout entry whose own
     ``fast.escalate_below.rating`` is ``configured``; ``fixed`` the flags."""
-    spec = types.SimpleNamespace(id="quick", fast=llm_models.FastConfig.model_validate(
+    spec = types.SimpleNamespace(id="quick", fast=_fast.FastConfig.model_validate(
         {**QUICK_FAST, "escalate_below": {"rating": configured}}))
     args = types.SimpleNamespace(max_accuracy_loss=loss, ground_truth="human", **fixed)
     return cc._summarise_fast(records, spec, types.SimpleNamespace(id="reasoner"), args,
@@ -2087,7 +2101,7 @@ def test_escalate_below_needs_a_fixed_temperature(use, monkeypatch, capsys, tmp_
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"p.png": {HOUSE: "PASS"}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(llm_client, "_send", _failing_send(calls))
+    monkeypatch.setattr(transport, "_send", _failing_send(calls))
     with pytest.raises(SystemExit, match=re.escape(needs)):
         asyncio.run(real_run(_tool_args(tmp_path, docs, criteria, labels,
                                         escalate_below=value)))
@@ -2292,7 +2306,7 @@ def test_a_reasoned_baseline_of_zero_still_gets_a_verdict(capsys):
     ("quick", {"temperature": 2.0, "escalate_below": 77}, 77, "given", "PASS"),
     ("quick", {"temperature": 1.0, "escalate_below": 50}, 50, "given", "FAIL"),  # the roof stands
     ("tuned", {"no_fit": True}, TUNED_ESCALATE_BELOW, "configured", "PASS"),
-    ("quick", {"no_fit": True}, config.FAST_DEFAULT_ESCALATE_BELOW, "configured", "PASS"),
+    ("quick", {"no_fit": True}, models_settings.FAST_DEFAULT_ESCALATE_BELOW, "configured", "PASS"),
     ("tuned", {"no_fit": True, "escalate_below": 60}, 60, "given", "PASS"),    # the flag wins
     ("quick", {"temperature": 2.0}, None, None, None),                         # nothing checked
 ])
@@ -2368,18 +2382,18 @@ def test_no_criterion_text_in_any_printed_or_recorded_error(use, monkeypatch, tm
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"b.png": {SENTINEL: "PASS"}, "c.png": {SENTINEL: "PASS"}}),
                       encoding="utf-8")
-    load = analysis.load_document_bytes
+    load = loading.load_document_bytes
 
     def load_or_fail(raw, name, *args, **kwargs):
         if name == "c.png":
             raise ValueError(f"cannot read the page about {SENTINEL}")
         return load(raw, name, *args, **kwargs)
 
-    monkeypatch.setattr(analysis, "load_document_bytes", load_or_fail)
-    monkeypatch.setattr(llm_client, "_send", _failing_send([]))
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(loading, "load_document_bytes", load_or_fail)
+    monkeypatch.setattr(transport, "_send", _failing_send([]))
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
     out = tmp_path / "out.json"
     summary = asyncio.run(cc.run(_tool_args(tmp_path, docs, criteria, labels, out, mode=mode)))
     captured = capsys.readouterr()
@@ -2425,7 +2439,7 @@ def test_an_invalid_criterion_stops_the_run_before_any_model_call(
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"a.png": {HOUSE: "PASS"}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(llm_client, "_send", _failing_send(calls))
+    monkeypatch.setattr(transport, "_send", _failing_send(calls))
     with pytest.raises(SystemExit) as exc:
         asyncio.run(cc.run(_tool_args(tmp_path, docs, path, labels, mode=mode)))
     message = str(exc.value)
@@ -2454,7 +2468,7 @@ def test_a_criterion_only_one_pass_refuses_is_named_with_its_pass(use, monkeypat
     labels = tmp_path / "labels.json"
     labels.write_text(json.dumps({"a.png": {SENTINEL: "PASS"}}), encoding="utf-8")
     calls = []
-    monkeypatch.setattr(llm_client, "_send", _failing_send(calls))
+    monkeypatch.setattr(transport, "_send", _failing_send(calls))
     with pytest.raises(SystemExit) as exc:
         asyncio.run(cc.run(_tool_args(tmp_path, docs, path, labels)))
     assert calls == [] and SENTINEL not in str(exc.value)

@@ -28,12 +28,15 @@ other process-wide singletons and is started from ``main``'s lifespan;
 which ``main`` wires into the jobs router.
 """
 
+from __future__ import annotations
+
 import asyncio
 from typing import Any, Optional
 
-from config import ARTIFACT_DIR, ARTIFACT_SWEEP_INTERVAL_S, JOB_TTL_HOURS
-from metrics import artifact_bytes, artifact_dirs
-from regions.store import store
+from artifacts import settings as artifacts_settings
+from artifacts import store as artifacts_store
+from artifacts.metrics import artifact_bytes, artifact_dirs
+from artifacts.settings import ARTIFACT_DIR, ARTIFACT_SWEEP_INTERVAL_S
 from service.log import logger
 
 
@@ -47,14 +50,14 @@ def delete_artifacts_for_job(job_id: str) -> None:
     here are logged and swallowed by the caller — the caller asked for the
     row to be gone, and it will be.
     """
-    if store.delete(job_id):
+    if artifacts_store.store.delete(job_id):
         logger.info("delete_artifacts_for_job: removed artifacts for job %s", job_id)
         _refresh_gauges()
 
 
 def _refresh_gauges() -> None:
     """Point ``classifier_artifact_bytes`` / ``_dirs`` at what is on disk."""
-    stats = store.stats()
+    stats = artifacts_store.store.stats()
     artifact_bytes.set(stats["bytes"])
     artifact_dirs.set(stats["dirs"])
 
@@ -83,7 +86,7 @@ class ArtifactSweeper:
         self._task = asyncio.create_task(self._loop(), name="classifier-artifact-sweeper")
         logger.info(
             "ArtifactSweeper: started — every %.0fs, ttl=%sh, dir=%s",
-            ARTIFACT_SWEEP_INTERVAL_S, JOB_TTL_HOURS, ARTIFACT_DIR,
+            ARTIFACT_SWEEP_INTERVAL_S, artifacts_settings.JOB_TTL_HOURS, ARTIFACT_DIR,
         )
 
     async def stop(self) -> None:
@@ -101,14 +104,15 @@ class ArtifactSweeper:
     async def sweep_once(self) -> dict:
         """One pass: prune, then refresh the gauges."""
         try:
-            out = await store.sweep(self.registry, JOB_TTL_HOURS)
+            out = await artifacts_store.store.sweep(self.registry, artifacts_settings.JOB_TTL_HOURS)
         except Exception as exc:
             logger.error("ArtifactSweeper: sweep failed: %s", exc)
             return {"dirs_removed": 0, "jobs_removed": 0, "scanned": 0}
         if out["dirs_removed"] or out["jobs_removed"]:
             logger.info(
                 "ArtifactSweeper: removed %d director(ies) and %d job row(s) past "
-                "the %sh TTL", out["dirs_removed"], out["jobs_removed"], JOB_TTL_HOURS,
+                "the %sh TTL", out["dirs_removed"], out["jobs_removed"],
+                artifacts_settings.JOB_TTL_HOURS,
             )
         _refresh_gauges()
         return out

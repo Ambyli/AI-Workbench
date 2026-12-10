@@ -45,11 +45,11 @@ import httpx
 from common.vision import PageGeometry, Region, rescale_region
 from common.vision import codec
 
-from config import (
+from detector import settings as detector_settings
+from detector.settings import (
     DETECTOR_MAX_LABELS_PER_CALL,
     DETECTOR_MIN_SCORE,
     DETECTOR_TIMEOUT_S,
-    DETECTOR_URL,
 )
 from service.log import logger
 
@@ -96,7 +96,7 @@ class DetectorStats:
 
 def is_configured() -> bool:
     """True when ``DETECTOR_URL`` is set. Empty means the feature is off."""
-    return bool(DETECTOR_URL)
+    return bool(detector_settings.DETECTOR_URL)
 
 
 def _url_host() -> str | None:
@@ -105,11 +105,11 @@ def _url_host() -> str | None:
     A URL can carry credentials; a host cannot. ``GET /document-kinds`` and
     every job result echo this, and neither is a place to publish a secret.
     """
-    if not DETECTOR_URL:
+    if not detector_settings.DETECTOR_URL:
         return None
     from urllib.parse import urlparse
 
-    return urlparse(DETECTOR_URL).netloc or DETECTOR_URL
+    return urlparse(detector_settings.DETECTOR_URL).netloc or detector_settings.DETECTOR_URL
 
 
 def status() -> dict:
@@ -158,7 +158,7 @@ async def detect_page(
         DetectorUnavailable: Not configured, unreachable, or an unusable
             response. Callers catch this and carry on without regions.
     """
-    if not DETECTOR_URL:
+    if not detector_settings.DETECTOR_URL:
         raise DetectorUnavailable(
             "the open-vocabulary detector is not configured on this container "
             "(DETECTOR_URL is empty)"
@@ -182,7 +182,7 @@ async def detect_page(
         async with httpx.AsyncClient(timeout=timeout) as client:
             for chunk in chunks:
                 response = await client.post(
-                    f"{DETECTOR_URL}/detect",
+                    f"{detector_settings.DETECTOR_URL}/detect",
                     json={
                         "image": {"data": image_b64, "type": "base64"},
                         "labels": chunk,

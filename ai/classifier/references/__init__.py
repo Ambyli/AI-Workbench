@@ -34,7 +34,7 @@ and each criterion's key, expected answer and regions
                  working image with that criterion's regions drawn, which is
                  the exact image an example shows the model.
 
-Layering: this package sits beside ``cv`` / ``llm`` / ``regions`` — it may
+Layering: this package sits beside ``cv`` / ``llm`` / ``artifacts`` — it may
 import ``config``, ``api.schemas``, ``cv`` and ``common``, and must never
 import ``analysis`` or ``llm``. The runner (``jobs.runners``) is what joins it
 to the pipeline: it hands this package plain data (arrays, outcome dicts),

@@ -35,9 +35,13 @@ import yaml
 
 import config
 from common.logprobs import platt
+from inference import reading as inference_reading
+from inference import transport
 from llm import client as llm_client
-from llm import models as llm_models
-from llm import usage as llm_usage
+from models import _fast
+from models import registry as models_registry
+from models import settings as models_settings
+from usage import ledger
 
 from test_fast_mode import _png, readout_response
 from test_label_answers import E2E, QUICK, Typed, _model_entry, _user_of, e2e  # noqa: F401
@@ -66,9 +70,9 @@ def _args(tmp_path, docs, criteria, labels, **extra) -> argparse.Namespace:
 
 def _restore(monkeypatch):
     # The tool installs its meter and readout capture process-wide; restored here.
-    monkeypatch.setattr(llm_client, "call_readout", llm_client.call_readout)
+    monkeypatch.setattr(inference_reading, "call_readout", inference_reading.call_readout)
     monkeypatch.setattr(llm_client, "call_hits_readout", llm_client.call_hits_readout)
-    monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+    monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
 
 
 def _docs(tmp_path, names=("a.png", "b.png")):
@@ -89,7 +93,7 @@ class Biased(Typed):
 
     async def __call__(self, prompt):
         if prompt.get("logprobs") is True and "response_format" not in prompt and self.lean:
-            spec = llm_client._target.get()
+            spec = transport._target.get()
             self.calls.append((spec.id, prompt))
             from test_label_answers import _SYMBOL, _name_of
 
@@ -125,7 +129,7 @@ def test_the_yesno_path_end_to_end(e2e, monkeypatch, tmp_path, capsys):
     model = Biased(tops={SECRET_A: {"yes": 0.8, "no": 0.2}, SECRET_B: {"yes": 0.3, "no": 0.7},
                          SECRET_Q: {"yes": 0.5, "no": 0.5}},
                    lean=0.1, answers={SECRET_A: ("yes", 90, REASON), SECRET_B: ("no", 80, REASON)})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     _restore(monkeypatch)
     summary = asyncio.run(cc.run(_args(tmp_path, docs, criteria, labels, answer="yesno")))
 
@@ -170,7 +174,7 @@ def test_the_yesno_path_end_to_end(e2e, monkeypatch, tmp_path, capsys):
     tail = printed[printed.index("      calibration:"):].splitlines()
     snippet = "\n".join(line for line in tail[:tail.index("")] if line.startswith("      "))
     loaded = yaml.safe_load(textwrap.dedent(snippet))
-    fast = llm_models.FastConfig.model_validate({**QUICK, **loaded})
+    fast = _fast.FastConfig.model_validate({**QUICK, **loaded})
     leaf = fast.calibration_for("label", "yesno")
     assert (leaf.temperature, leaf.bias, leaf.n, leaf.ground_truth) == (
         fit["temperature"], fit["bias"], 3, "human")
@@ -179,9 +183,9 @@ def test_the_yesno_path_end_to_end(e2e, monkeypatch, tmp_path, capsys):
 
 def test_the_hints_flag_keeps_quality_too(e2e, monkeypatch, tmp_path):
     docs, criteria, labels = _yesno_setup(tmp_path)
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={SECRET_A: {"yes": 0.8, "no": 0.2},
-                                                         SECRET_B: {"yes": 0.3, "no": 0.7},
-                                                         SECRET_Q: {"yes": 0.6, "no": 0.4}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={SECRET_A: {"yes": 0.8, "no": 0.2},
+                                                        SECRET_B: {"yes": 0.3, "no": 0.7},
+                                                        SECRET_Q: {"yes": 0.6, "no": 0.4}}))
     _restore(monkeypatch)
     summary = asyncio.run(cc.run(_args(tmp_path, docs, criteria, labels, answer="yesno",
                                        hints="presence,quality")))
@@ -204,7 +208,7 @@ def test_the_choice_path(e2e, monkeypatch, tmp_path, capsys):
     model = Typed(tops={SECRET_A: {"Pacific Gas": 0.2, "Edison South": 0.7, "Somebody Else": 0.1},
                         SECRET_B: {"Pacific Gas": 0.6, "Edison South": 0.3, "Somebody Else": 0.1}},
                   answers={SECRET_A: ("Edison South", 85, REASON)})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     _restore(monkeypatch)
     summary = asyncio.run(cc.run(_args(tmp_path, docs, criteria, labels, answer="choice")))
     assert summary["answer"] == "choice" and summary["hints"] is None
@@ -354,10 +358,10 @@ def test_the_label_curve_is_productions_adaptive():
 
 def test_a_fixed_platt_calibration_and_threshold_holdout(e2e, monkeypatch, tmp_path, capsys):
     docs, criteria, labels = _yesno_setup(tmp_path)
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={SECRET_A: {"yes": 0.8, "no": 0.2},
-                                                         SECRET_B: {"yes": 0.3, "no": 0.7},
-                                                         SECRET_Q: {"yes": 0.5, "no": 0.5}},
-                                                   answers={SECRET_A: ("yes", 90, REASON)}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={SECRET_A: {"yes": 0.8, "no": 0.2},
+                                                        SECRET_B: {"yes": 0.3, "no": 0.7},
+                                                        SECRET_Q: {"yes": 0.5, "no": 0.5}},
+                                                  answers={SECRET_A: ("yes", 90, REASON)}))
     _restore(monkeypatch)
     summary = asyncio.run(cc.run(_args(tmp_path, docs, criteria, labels, answer="yesno",
                                        temperature=1.5, bias=-0.25, escalate_below=70)))
@@ -377,20 +381,20 @@ def test_a_fixed_platt_calibration_and_threshold_holdout(e2e, monkeypatch, tmp_p
 def test_no_fit_reads_the_entrys_label_leaf(monkeypatch, tmp_path):
     fast = {**QUICK, "calibration": {"label": {"yesno": {"temperature": 1.25, "bias": 0.5}}},
             "escalate_below": {"label": {"yesno": 65}}}
-    reg = llm_models.parse_registry(
+    reg = models_registry.parse_registry(
         {**E2E, "models": {**E2E["models"], "quick": _model_entry("quick", fast=fast)}},
-        env={config.ESCALATION_MODEL_ENV: "reasoner"})
-    previous = llm_models.use_registry(reg)
+        env={models_settings.ESCALATION_MODEL_ENV: "reasoner"})
+    previous = models_registry.use_registry(reg)
     try:
         docs, criteria, labels = _yesno_setup(tmp_path)
-        monkeypatch.setattr(llm_client, "_send", Typed(tops={SECRET_A: {"yes": 0.8, "no": 0.2},
-                                                             SECRET_B: {"yes": 0.3, "no": 0.7},
-                                                             SECRET_Q: {"yes": 0.5, "no": 0.5}}))
+        monkeypatch.setattr(transport, "_send", Typed(tops={SECRET_A: {"yes": 0.8, "no": 0.2},
+                                                            SECRET_B: {"yes": 0.3, "no": 0.7},
+                                                            SECRET_Q: {"yes": 0.5, "no": 0.5}}))
         _restore(monkeypatch)
-        monkeypatch.setattr(llm_usage, "usage_store", llm_usage.usage_store)
+        monkeypatch.setattr(ledger, "usage_store", ledger.usage_store)
         summary = asyncio.run(cc.run(_args(tmp_path, docs, criteria, labels, answer="yesno", no_fit=True)))
     finally:
-        llm_models.use_registry(previous)
+        models_registry.use_registry(previous)
     assert summary["temperature_source"] == "configured"
     assert summary["calibration"] == {"temperature": 1.25, "bias": 0.5}
     assert summary["checked_escalate_below"]["threshold"] == 65

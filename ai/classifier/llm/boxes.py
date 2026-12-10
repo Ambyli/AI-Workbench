@@ -92,7 +92,7 @@ validate, refine, verify, retry; the same validation, area checks, refine
 window, marks tiers and cap, reject sentences and attempts cap — on the
 criterion's own model, which must have a ``fast:`` block, with reasoning
 off. Each step's label has its own first segment (``_LABELS``; the call
-kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``llm.client``):
+kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``inference.naming``):
 
     ask      the same prompt, byte for byte, its body with reasoning off
              (``build_bbox_prompt(style="fast")`` →
@@ -101,13 +101,13 @@ kinds ``fast_ask`` / ``fast_refine`` / ``fast_verify`` in ``llm.client``):
              ``call_model_json`` with its parse retries — ``bbox_fast/``.
     refine   the grid refine the same way (``refine_fast/``). The marks
              refine writes the mark number(s) instead of JSON — greedy,
-             posted ONCE (``client.call_written``, ``FAST_MARKS_PROMPT``,
+             posted ONCE (``inference.reading.call_written``, ``FAST_MARKS_PROMPT``,
              at most LLM_BBOX_FAST_MARKS_MAX_TOKENS tokens;
              ``refine_marks_fast/``) — and :func:`read_fast_marks` reads the
              text into :func:`parse_marks`; a truncated, empty, "0" or
              non-numeric answer is a grid fallback (the fast grid refine)
              whose sentence describes the answer's SHAPE, never its text.
-    verify   a one-digit readout of the crop (``client.call_readout`` over
+    verify   a one-digit readout of the crop (``inference.reading.call_readout`` over
              FAST_DIGITS, ``build_verify_prompt(style="fast")``;
              ``verify_fast/``), rated by ``llm.confidence.rate_readout``
              under the two-band block :func:`_verify_fast_pass` builds at
@@ -209,8 +209,8 @@ is opt-in per criterion (``options.boxes``), capped per criterion
 (``options.boxes.max_attempts``, never above LLM_BBOX_MAX_ATTEMPTS) and gated
 on the presence score. Every call goes to the criterion's model (``model``, the
 same registry entry its scoring call used — a vision model: the submit
-refuses boxes on a text-only one) through ``llm.client``, so that model's
-``max_concurrent`` limit applies to each one.
+refuses boxes on a text-only one), each posted by ``inference.transport._post``,
+so that model's ``max_concurrent`` limit applies to each one.
 
 Process flow position: called by the ``llm`` evaluator
 (``analysis.llm_eval``) right after that criterion's scoring call.
@@ -250,7 +250,6 @@ from config import (
     FAST_MARKS_EMPTY,
     FAST_MARKS_NONE,
     FAST_MARKS_NOT_NUMBERS,
-    FAST_VERIFY_CALIBRATION,
     LLM_BBOX_CROP_PAD,
     LLM_BBOX_FAST_MARKS_MAX_TOKENS,
     LLM_BBOX_GRID,
@@ -269,21 +268,29 @@ from config import (
     LLM_BBOX_VERIFY_PARTIAL,
     LLM_BBOX_VERIFY_PASS,
     MARKS_NO_ANSWER,
-    MAX_WORKING_DIMENSION,
     REFERENCE_BOX_ASK,
     REFERENCE_BOX_REFINE,
     REFERENCE_BOX_VERIFY,
     REFERENCE_CALIBRATION_UNGUIDED,
     VERIFY_PARTIAL_REJECT,
 )
+from documents.settings import MAX_WORKING_DIMENSION
 # Imported as modules, not by name, so a test can script the model by
-# replacing `llm.client.call_model_json` (or `call_readout` / `call_written`)
-# — the same reason the pipeline imports `detector.client` as a module.
+# replacing `inference.calling.call_model_json` (or `inference.reading.call_readout`
+# / `call_written`) — the same reason the pipeline imports `detector.client` as a
+# module.
+from inference import calling
+from inference import metrics as inference_metrics
+from inference import naming as inference_naming
+from inference import reading as inference_reading
+from inference.exceptions import LLMCallError, ReadoutIncomplete
+from inference.reading import Written
 from llm import answers as llm_answers
-from llm import client, prompts
+from llm import prompts
 from llm import confidence as llm_confidence
-from llm.models import ModelSpec
 from metrics import llm_bbox_attempts
+from models.runtime import ModelSpec
+from models.settings import FAST_VERIFY_CALIBRATION
 from scoring import clamping as scoring_clamping
 from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET
 from service.log import logger
@@ -303,7 +310,7 @@ WindowLines = Callable[[tuple[int, int, int, int]], Awaitable[Optional[list[dict
 MARKS_TIERS = {"native": "native", "ocr": "OCR", "window": "window-OCR"}
 
 # Each call's label prefix, per box mode (config.BOX_MODES) and step; the
-# label is "<prefix>/<criterion name>#<attempt>". llm.client._KIND_PREFIXES
+# label is "<prefix>/<criterion name>#<attempt>". inference.naming._KIND_PREFIXES
 # maps each prefix to its call kind (ask / refine / verify; fast_ask /
 # fast_refine / fast_verify). A fast prefix is its own first segment, so a
 # reasoned criterion NAMED "fast/x" never reads as a fast call.
@@ -886,7 +893,7 @@ async def locate_criterion(
                           step shows examples only when its flag is on AND
                           its list is non-empty; otherwise its prompt is the
                           unguided one, byte for byte. The labels never
-                          change (``llm.client`` maps their prefixes to the
+                          change (``inference.naming`` maps their prefixes to the
                           call kind); what carried examples is ``guided`` /
                           ``guided_calls`` on the Localization.
         text_lines:       The page's OCR text lines — ``common.documents
@@ -999,7 +1006,7 @@ async def locate_criterion(
 
         # Step 1 — ask. Fast: the same prompt, its body with reasoning off.
         loc.calls += 1
-        answer = await client.call_model_json(
+        answer = await calling.call_model_json(
             prompts.build_bbox_prompt(
                 ask_b64, name, feedback=feedback,
                 gridlines=grid_on_ask, grid_step=LLM_BBOX_GRID_STEP,
@@ -1092,7 +1099,7 @@ async def locate_criterion(
             )
         else:
             loc.calls += 1
-            verdict = await client.call_model_json(
+            verdict = await calling.call_model_json(
                 prompts.build_verify_prompt(
                     crop_b64, name,
                     references=shown_verify, model=model, partial=bool(verify_partial),
@@ -1290,7 +1297,7 @@ async def _refine_by_grid(
     a marks fallback's grid refine included."""
     coarse = attempt.coarse_bbox_grid or []
     loc.calls += 1
-    fine = await client.call_model_json(
+    fine = await calling.call_model_json(
         prompts.build_bbox_prompt(
             codec.encode_image_to_base64(_with_grid(crop) if gridlines else crop),
             name, gridlines=gridlines, grid_step=LLM_BBOX_GRID_STEP,
@@ -1346,7 +1353,7 @@ async def _refine_by_marks(
 
     ``style="fast"`` (the box loop's fast mode): the same lines, cap and
     overlay; the model WRITES the mark number(s) — greedy, posted once
-    (``client.call_written``, ``build_marks_prompt(style="fast")``, label
+    (``inference.reading.call_written``, ``build_marks_prompt(style="fast")``, label
     ``refine_marks_fast/``) — and :func:`read_fast_marks` reads the text
     into :func:`parse_marks`; a failed call is a missing answer. The written
     tokens and their probabilities are recorded (``marks_tokens``) whenever
@@ -1390,10 +1397,10 @@ async def _refine_by_marks(
         label = _label(style, "marks", name, number)
         if style == "fast":
             try:
-                written: Optional[client.Written] = await client.call_written(
+                written: Optional[Written] = await inference_reading.call_written(
                     prompt, label=label, model=model,
                 )
-            except client.LLMCallError as exc:
+            except LLMCallError as exc:
                 logger.info(
                     "locate_criterion: '%s' attempt %d — fast marks call failed: %s",
                     name, number, exc,
@@ -1407,7 +1414,7 @@ async def _refine_by_marks(
                 ]
             chosen, why = read_fast_marks(written, len(inside))
         else:
-            answer = await client.call_model_json(prompt, label=label, model=model)
+            answer = await calling.call_model_json(prompt, label=label, model=model)
             _log_guided(loc, "box_refine", number, shown, answer)
             chosen, why = parse_marks(answer, len(inside))
         if chosen:
@@ -1641,9 +1648,9 @@ def parse_marks(answer: Any, count: int) -> tuple[Optional[list[int]], Optional[
 
 
 def read_fast_marks(
-    written: Optional[client.Written], count: int,
+    written: Optional[Written], count: int,
 ) -> tuple[Optional[list[int]], Optional[str]]:
-    """A fast marks answer (``client.call_written``: the mark number(s) WRITTEN out,
+    """A fast marks answer (``inference.reading.call_written``: the mark number(s) WRITTEN out,
     ``FAST_MARKS_PROMPT``) → ``(numbers, None)`` or ``(None, why)``, as :func:`parse_marks`
     answers. The first rule that applies wins:
 
@@ -1726,7 +1733,7 @@ async def _verify_fast(
     shown: Optional[list[prompts.BoxExample]] = None,
 ) -> None:
     """The fast verify: one readout of the crop over ``FAST_DIGITS``
-    (``build_verify_prompt(style="fast")``, ``client.call_readout``, label
+    (``build_verify_prompt(style="fast")``, ``inference.reading.call_readout``, label
     ``verify_fast/``), recorded (``verify_readout``, the RAW distribution) and rated under
     :func:`_verify_fast_pass` — after the entry's ``fast.calibration.verify`` temperature
     when one is fitted (``llm.confidence.rate_readout``'s calibration: the band rule reads
@@ -1754,14 +1761,14 @@ async def _verify_fast(
     # `calibrated` is recorded only on an entry with the leaf: unset, the record is unchanged.
     unrated = None if calibration is None else False
     try:
-        readout = await client.call_readout(
+        readout = await inference_reading.call_readout(
             prompts.build_verify_prompt(
                 crop_b64, name, model=model, style="fast", question="visible",
                 references=shown,
             ),
             labels=FAST_DIGITS, label=label, model=model,
         )
-    except client.ReadoutIncomplete as exc:
+    except ReadoutIncomplete as exc:
         _log_guided(loc, "box_verify", number, shown, None)
         if exc.readout is not None:
             attempt.verify_readout = _readout_record(exc.readout, _VERIFY_KEYS, calibrated=unrated)
@@ -1769,7 +1776,7 @@ async def _verify_fast(
         logger.info("locate_criterion: '%s' attempt %d — fast verify unreadable: %s",
                     name, number, exc.summary)
         return
-    except client.LLMCallError as exc:
+    except LLMCallError as exc:
         _log_guided(loc, "box_verify", number, shown, None)
         attempt.verify_error = str(exc)
         logger.info("locate_criterion: '%s' attempt %d — fast verify failed: %s",
@@ -1823,14 +1830,14 @@ async def _verify_partial_fast(
     keys = dict(zip(scheme.symbols, YESNO_LABELS))
     label = _label("fast", "partial", name, number)
     try:
-        readout = await client.call_readout(
+        readout = await inference_reading.call_readout(
             prompts.build_verify_prompt(
                 crop_b64, name, model=model, style="fast", question="partial",
                 references=shown,
             ),
             labels=scheme.symbols, label=label, model=model,
         )
-    except client.ReadoutIncomplete as exc:
+    except ReadoutIncomplete as exc:
         _log_guided(loc, "box_verify", number, shown, None)
         if exc.readout is not None:
             attempt.verify_partial_readout = _readout_record(exc.readout, keys)
@@ -1838,7 +1845,7 @@ async def _verify_partial_fast(
         logger.info("locate_criterion: '%s' attempt %d — partial readout unreadable: %s",
                     name, number, exc.summary)
         return
-    except client.LLMCallError as exc:
+    except LLMCallError as exc:
         _log_guided(loc, "box_verify", number, shown, None)
         attempt.verify_partial_error = str(exc)
         logger.info("locate_criterion: '%s' attempt %d — partial readout failed: %s",
@@ -1866,8 +1873,8 @@ def _no_mass(readout: Any, label: str, model: ModelSpec) -> Optional[str]:
     for a readout with any mass on them."""
     if readout.coverage > 0.0:
         return None
-    client.readout_incomplete.labels(
-        model=model.id, kind=client.call_kind(label), reason="coverage").inc()
+    inference_metrics.readout_incomplete.labels(
+        model=model.id, kind=inference_naming.call_kind(label), reason="coverage").inc()
     return BOX_READOUT_NO_MASS.format(min_coverage=model.fast.min_coverage)
 
 

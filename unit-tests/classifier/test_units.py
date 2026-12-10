@@ -710,7 +710,6 @@ from test_units_goldens import DOC_A, DOC_B, DOC_ONE, _docs, scripted  # noqa: E
 def _run_units(monkeypatch, docs, raw_criteria):
     import asyncio
 
-    import analysis
     from analysis import pipeline
     from api.schemas import CriterionInput
 
@@ -724,7 +723,7 @@ def _run_units(monkeypatch, docs, raw_criteria):
 
     monkeypatch.setattr(pipeline, "run_units", capture)
     criteria = [CriterionInput.model_validate(c) for c in raw_criteria]
-    result = asyncio.run(analysis.analyze_document(_docs(*docs), criteria))
+    result = asyncio.run(pipeline.analyze_document(_docs(*docs), criteria))
     return result, captured
 
 
@@ -794,12 +793,13 @@ def test_every_evaluator_sets_the_unit_it_judged_from(scripted, monkeypatch):
 
 def test_a_measured_reasoned_rating_carries_its_distribution():
     from llm import confidence as llm_confidence
-    from llm.models import ConfidenceConfig
     from common.logprobs import Distribution, Unresolved
+    from inference import measurement as inference_measurement
+    from models.confidence import ConfidenceConfig
 
     dist = Distribution(probs={7: 0.6, 8: 0.3}, unresolved=(Unresolved((1, 10), 0.1),), coverage=0.97,
                         sampled=7, lo=1, hi=10)
-    answer = {"score": 7, "verdict": "PASS", "confidence": 80, llm_confidence.DIST_KEY: dist}
+    answer = {"score": 7, "verdict": "PASS", "confidence": 80, inference_measurement.DIST_KEY: dist}
     measured = llm_confidence.rating_unit(answer, ConfidenceConfig(method="logprobs"))
     assert measured.point == 7
     assert {(b.lo, b.hi): round(b.p, 6) for b in measured.dist} == {(7, 7): 0.6, (8, 8): 0.3, (1, 10): 0.1}
@@ -968,9 +968,9 @@ async def _hits_or_golden(prompt: dict) -> dict:
 @pytest.fixture
 def counted(scripted, monkeypatch):
     """``scripted``, and an llm hits prompt answered a count."""
-    from llm import client as llm_client
+    from inference import transport
 
-    monkeypatch.setattr(llm_client, "_send", _hits_or_golden)
+    monkeypatch.setattr(transport, "_send", _hits_or_golden)
 
 
 def _run_all(monkeypatch, docs, raw_criteria):
@@ -979,7 +979,6 @@ def _run_all(monkeypatch, docs, raw_criteria):
     import asyncio
     import json as _json
 
-    import analysis
     from analysis import pipeline
     from api.schemas import CriterionInput
 
@@ -1000,7 +999,7 @@ def _run_all(monkeypatch, docs, raw_criteria):
     monkeypatch.setattr(pipeline, "run_units", capture_units)
     monkeypatch.setattr(pipeline, "aggregate_criterion", capture_aggregate)
     criteria = [CriterionInput.model_validate(c) for c in raw_criteria]
-    result = asyncio.run(analysis.analyze_document(_docs(*docs), criteria))
+    result = asyncio.run(pipeline.analyze_document(_docs(*docs), criteria))
     return _json.loads(_json.dumps(result)), runs, aggregated, seen_groups
 
 

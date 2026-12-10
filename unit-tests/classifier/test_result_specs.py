@@ -4,7 +4,7 @@ Each type's ``detail`` shape is declared beside its evaluator
 (``@result_spec`` in ``analysis.llm_eval`` / ``text_eval`` / ``detector_eval``
 / ``cv_eval``) and registered by type in ``results.registry``;
 ``GET /criterion-types`` serves it as each type's ``result`` block. This file
-runs real jobs through ``analysis.analyze_document`` — every type, the edge
+runs real jobs through ``analysis.pipeline.analyze_document`` — every type, the edge
 paths (no text to search, a detector that finds nothing, ``score: false``),
 and multi-document aggregates under every rule — and checks, for the
 criterion AND for each of its per-unit ``items`` entries:
@@ -42,10 +42,11 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import analysis
+from analysis import pipeline as analysis_pipeline
 from api.criterion_specs import specs
 from api.schemas import CriterionInput
-from llm import client as llm_client
+from documents import loading
+from inference import transport
 from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py
 from results.specification import AGGREGATE_BLOCK
 from test_confidence import muse_logprobs  # noqa: F401 -- the fixture
@@ -56,11 +57,11 @@ def _png(value=128, w=400, h=300) -> bytes:
 
 
 def _doc(raw: bytes, name: str):
-    return analysis.load_document_bytes(raw, name, None, keep_source=True)
+    return loading.load_document_bytes(raw, name, None, keep_source=True)
 
 
 def _run(docs, criteria):
-    return asyncio.run(analysis.analyze_document(docs, criteria))
+    return asyncio.run(analysis_pipeline.analyze_document(docs, criteria))
 
 
 def _entries(result):
@@ -74,7 +75,7 @@ def model(monkeypatch):
             {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."}
         )}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
 
 @pytest.fixture
@@ -82,8 +83,9 @@ def detector(monkeypatch):
     """A stub detector that finds a box for 'has bicycle' and nothing else."""
     from common.vision import Region
     from detector import client as detector_client
+    from detector import settings as detector_settings
 
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(image, labels, geometry, *, min_score, stats):
         stats.calls += 1
@@ -512,7 +514,7 @@ def test_llm_guided_detail_matches_its_declaration(model):
 
     c = CriterionInput(name="has a meter", type="llm",
                        options={"hint": "presence", "reference": {}})
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
     _check_criterion(entry)
@@ -524,7 +526,7 @@ def test_llm_guided_detail_matches_its_declaration(model):
 def test_cv_llm_fallback_guided_has_the_llm_shape(model):
     # "has a meter" would fuzzy-match an OpenCV detector; this name matches none.
     c = CriterionInput(name="has a house", type="cv", options={"reference": {}})
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a house")))
     entry = _entries(result)["has a house"]
     assert entry["method"] == "llm"
@@ -560,7 +562,7 @@ def logprob_model(monkeypatch, muse_logprobs):
         return {"choices": [{"message": {"content": content},
                              "logprobs": {"content": tokens}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
 
 def _check_confidence(block, *, source, headline="stated"):
@@ -611,7 +613,7 @@ def test_llm_confidence_on_the_checked_in_default_matches_its_declaration(model)
     # muse-glimmer as checked in (ZT-603 phase 5): method stated, the headline
     # its stated number through the isotonic fit — the block's calibrated value.
     from llm.confidence import apply
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     conf = get_registry().default.confidence
     assert (conf.method, conf.headline, conf.calibration.signal) == ("stated", "calibrated", "stated")
@@ -636,7 +638,7 @@ def test_llm_confidence_is_dropped_by_mean_and_kept_in_items(logprob_model):
 def test_guided_calls_carry_verdict_probability(logprob_model):
     c = CriterionInput(name="has a meter", type="llm",
                        options={"hint": "presence", "reference": {}})
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
     _check_criterion(entry)
@@ -649,7 +651,7 @@ def test_reference_is_dropped_by_mean_and_kept_in_items(model):
     c = CriterionInput(name="has a meter", type="llm",
                        options={"hint": "presence", "aggregate": "mean", "reference": {}})
     docs = [_doc(_png(), "a.png"), _doc(_png(), "b.png")]
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         docs, [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
     _check_criterion(entry, aggregated=True)

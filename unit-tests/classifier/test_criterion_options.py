@@ -30,10 +30,10 @@ from api.schemas import AssessRequest, CriterionInput, check_unique_keys
 from config import (
     ANSWER_ACCEPTS,
     ANSWER_FIXED_RATING,
-    DETECTOR_MIN_SCORE,
     HITS_CAP,
     LLM_BBOX_MAX_ATTEMPTS,
 )
+from detector.settings import DETECTOR_MIN_SCORE
 from scoring.settings import DEFAULT_RATING_PASS
 from vocabulary.settings import CRITERION_NAME_MAX_CHARS
 
@@ -92,13 +92,13 @@ def test_detector_threshold_defaults_to_the_env_floor():
 
 
 def test_cv_fallback_default_follows_the_detector_configuration(monkeypatch):
-    from detector import client as detector_client
+    from detector import settings as detector_settings
 
     def fallback(**kw):
         return CriterionInput(name="has bicycle", type="cv", **kw).resolved_options()["fallback"]
 
     assert fallback() == "llm"
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://detector:8000")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://detector:8000")
     assert fallback() == "detector"
     assert fallback(options={"fallback": "llm"}) == "llm"
 

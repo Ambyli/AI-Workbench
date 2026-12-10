@@ -99,10 +99,44 @@ def test_url_host_and_the_stats_block():
                      "detections": 0, "elapsed_ms": 0.0, "errors": ["x"]}
 
 
-def test_url_host_is_the_netloc_credentials_included():
-    # urlparse's netloc, as the classifier's _url_host always reported it: credentials in the
-    # URL are not stripped (url_host's docstring).
-    assert client.url_host("http://user:secret@detector:8000/x") == "user:secret@detector:8000"
+def test_url_host_drops_credentials():
+    # url_host reaches every DetectorUnavailable sentence and DetectorStats.as_dict, so a
+    # user:password@ in the URL is never reported — with or without a scheme, an IPv6 host
+    # or an unencoded @ in the password.
+    assert client.url_host("http://user:secret@detector:8000/x") == "detector:8000"
+    assert client.url_host("http://user@detector:8000") == "detector:8000"
+    assert client.url_host("user:secret@detector:8000") == "detector:8000"
+    assert client.url_host("http://u:p@[::1]:8000/x") == "[::1]:8000"
+    assert client.url_host("http://u:p@ss@detector:8000") == "detector:8000"
+    block = client.DetectorStats().as_dict("http://user:secret@detector:8000")
+    assert block["url_host"] == "detector:8000"
+
+
+def test_credentials_go_as_basic_auth_never_in_the_logged_url(caplog):
+    # httpx logs every request's URL at INFO: a user:password@ in the detector URL is sent as
+    # the Authorization header httpx would build from it, and the URL it logs carries none.
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), request.headers.get("authorization")))
+        return httpx.Response(200, json={"by_label": {"a": []}})
+
+    caplog.set_level("INFO", logger="httpx")
+    asyncio.run(client.detect_page(
+        "http://user:secret@detector:8000", _image(), ["a"], _geometry(), min_score=0.25,
+        timeout_s=5, max_labels_per_call=2, transport=httpx.MockTransport(handler),
+    ))
+    # base64 of "user:secret", the header httpx sends for the URL's own userinfo.
+    assert seen == [("http://detector:8000/detect", "Basic dXNlcjpzZWNyZXQ=")]
+    assert "secret" not in caplog.text and "detector:8000/detect" in caplog.text
+
+
+def test_url_host_changes_nothing_but_credentials():
+    # An @ in a path or query is not userinfo: a URL without credentials reports as it always
+    # did, and one with credentials loses only them.
+    assert client.url_host("detector/a@b") == "detector/a@b"
+    assert client.url_host("http://detector:8000/x@y?u=a@b#c@d") == "detector:8000"
+    assert client.url_host("u:p@h?x=a@b") == "h?x=a@b"
 
 
 def test_the_package_exports_the_same_objects():

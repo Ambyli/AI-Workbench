@@ -60,19 +60,19 @@ def validate_image_dimensions(w: int, h: int) -> None:
         HTTPException(400): If either dimension is below the configured minimum.
     """
     logger.debug(
-        "_validate_image_dimensions: w=%d h=%d (min %dx%d)",
+        "validate_image_dimensions: w=%d h=%d (min %dx%d)",
         w,
         h,
         MIN_IMAGE_WIDTH,
         MIN_IMAGE_HEIGHT,
     )
     if w < MIN_IMAGE_WIDTH or h < MIN_IMAGE_HEIGHT:
-        logger.warning("_validate_image_dimensions: image too small (%dx%d)", w, h)
+        logger.warning("validate_image_dimensions: image too small (%dx%d)", w, h)
         raise HTTPException(
             status_code=400,
             detail=f"Image too small ({w}×{h} px). Minimum is {MIN_IMAGE_WIDTH}×{MIN_IMAGE_HEIGHT} px.",
         )
-    logger.debug("_validate_image_dimensions: dimensions valid")
+    logger.debug("validate_image_dimensions: dimensions valid")
 
 
 def load_document_bytes(

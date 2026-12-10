@@ -4,7 +4,7 @@
               ``POST /detect``; boxes back as ``common.vision`` Regions in ORIGINAL page
               pixels), ``DetectorStats`` (what a job's calls did), ``DetectorUnavailable``
               (every failure, one sentence worded for a job's result) and ``url_host`` (a
-              detector URL's netloc, for reporting — credentials in the URL included)
+              detector URL's ``host[:port]``, for reporting — credentials in the URL dropped)
 
 The URL, the timeout, the chunk size and the score floor are the caller's: nothing is read from
 the environment. httpx is imported at call time and the page image is encoded with

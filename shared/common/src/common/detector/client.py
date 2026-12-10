@@ -14,8 +14,8 @@ labels to its ``POST /detect``, boxes back.
                             page pixels.
     DetectorStats         — what a job's calls did, for a result's ``detector``
                             block.
-    url_host()            — a detector URL's netloc, for reporting (any
-                            ``user:password@`` in it included).
+    url_host()            — a detector URL's ``host[:port]``, for reporting (any
+                            ``user:password@`` in it dropped).
 
 **Batching.** One call per page image, carrying every label wanted for that
 page. The detector embeds each label as its own text query, so N labels in
@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Optional
 from urllib.parse import urlparse
@@ -98,17 +99,26 @@ class DetectorStats:
 
 
 def url_host(url: Optional[str]) -> str | None:
-    """A detector ``url``'s netloc for reporting — ``host[:port]``, never its path; None without
-    a URL, and ``url`` itself when it has no netloc (a bare ``detector``).
+    """A detector ``url``'s ``host[:port]`` for reporting, never its path; None without a URL,
+    and ``url`` itself, less any ``user:password@``, when it has no netloc (a bare ``detector``).
 
-    The netloc keeps any ``user:password@`` the URL carries (``urlparse(url).netloc``, as the
-    classifier always reported it): the classifier echoes this in job results, in
-    ``GET /document-kinds`` and in every :class:`DetectorUnavailable` sentence, so a detector URL
-    that holds credentials publishes them. Keep credentials out of a detector URL.
+    Any ``user:password@`` the URL carries is dropped — everything up to the last ``@`` of the
+    netloc, as ``urllib`` splits it, or of the part before the first ``/``, ``?`` or ``#`` of a
+    URL without one — so credentials never reach what reports this: every
+    :class:`DetectorUnavailable` sentence, :meth:`DetectorStats.as_dict`, and the callers that
+    publish those (the classifier's job results and ``GET /document-kinds``). Percent-encode a
+    ``/``, ``?`` or ``#`` in a password, as RFC 3986 requires: unencoded, it ends the netloc
+    early, so the text before it is reported, and httpx either refuses the URL or — when that
+    text after the ``:`` is digits or empty — reads it as a port and sends the request (and logs
+    its URL, the rest of the password included) to the user name as the host.
     """
     if not url:
         return None
-    return urlparse(url).netloc or url
+    netloc = urlparse(url).netloc
+    if netloc:
+        return netloc.rpartition("@")[2]
+    head = re.split(r"[/?#]", url, maxsplit=1)[0]
+    return head.rpartition("@")[2] + url[len(head):]
 
 
 async def detect_page(
@@ -134,7 +144,8 @@ async def detect_page(
 
     Args:
         url:           The detector's base URL (``http://detector:8000``, no
-                       trailing slash).
+                       trailing slash). A ``user:password@`` in it is sent as
+                       HTTP Basic auth, never in the URL httpx logs.
         working_image: The BGR page image the boxes are found on.
         labels:        What to look for. Order is preserved; the detector
                        echoes each label back exactly.
@@ -167,6 +178,13 @@ async def detect_page(
                            message="Could not encode the page image for the detector.")
     image_b64 = base64.b64encode(png).decode("ascii")
     timeout = httpx.Timeout(timeout_s, connect=min(10.0, timeout_s))
+    # A user:password@ in the URL goes as Basic auth instead — the same Authorization header
+    # httpx would build from it — so httpx's request log, which prints the URL, never shows it.
+    base, auth = url, None
+    parsed = httpx.URL(url)
+    if parsed.username or parsed.password:
+        base = str(parsed.copy_with(username=None, password=None))
+        auth = httpx.BasicAuth(parsed.username, parsed.password)
     regions: dict[str, list[Region]] = {label: [] for label in labels}
 
     # Step 2 — one call per chunk of labels.
@@ -178,12 +196,13 @@ async def detect_page(
         async with httpx.AsyncClient(timeout=timeout, transport=transport) as client:
             for chunk in chunks:
                 response = await client.post(
-                    f"{url}/detect",
+                    f"{base}/detect",
                     json={
                         "image": {"data": image_b64, "type": "base64"},
                         "labels": chunk,
                         "threshold": min_score,
                     },
+                    auth=auth,
                 )
                 response.raise_for_status()
                 body = response.json()

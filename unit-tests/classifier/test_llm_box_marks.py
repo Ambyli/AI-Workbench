@@ -48,8 +48,8 @@ import pytest
 
 from common.vision import MARK_COLOURS, PageGeometry, pixels_to_grid
 
+from inference import calling
 from llm import boxes as llm_boxes
-from llm import client as llm_client
 from llm.prompts import BoxExample
 from test_llm_boxes import GEOMETRY, GOOD_BOX, ScriptedModel
 
@@ -85,7 +85,7 @@ def page():
 def _run(model, monkeypatch, page, **kwargs):
     """The loop with the refine pass ON (it is the subject here) and no grid
     on the ask; marks mode and the verify settings only when a test asks."""
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     kwargs.setdefault("gridlines", False)
     kwargs.setdefault("refine", True)
     return asyncio.run(
@@ -505,10 +505,10 @@ def _context(image=None):
 
 
 def test_window_lines_reads_the_crop_and_shifts_its_boxes_back(monkeypatch):
-    from analysis import context
+    from documents import ocr as documents_ocr
 
     engine = FakeEngine([("Amount due", (10, 5, 120, 25)), ("no box", None)])
-    monkeypatch.setattr(context, "get_ocr_engine", lambda: engine)
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: engine)
     lines = asyncio.run(_context().window_lines((100, 200, 300, 260)))
     assert engine.seen == [(60, 200)]                      # just the window, h × w
     assert lines == [
@@ -521,7 +521,7 @@ def test_window_lines_reads_the_crop_and_shifts_its_boxes_back(monkeypatch):
 
 
 def test_window_lines_is_none_rather_than_an_error(monkeypatch):
-    from analysis import context
+    from documents import ocr as documents_ocr
 
     class Broken:
         def __init__(self):
@@ -534,7 +534,7 @@ def test_window_lines_is_none_rather_than_an_error(monkeypatch):
     # No engine (the test session's CLASSIFIER_OCR_ENGINE=none): None, no pass.
     assert asyncio.run(_context().window_lines((0, 0, 100, 100))) is None
     broken = Broken()
-    monkeypatch.setattr(context, "get_ocr_engine", lambda: broken)
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: broken)
     assert asyncio.run(_context().window_lines((0, 0, 100, 100))) is None
     assert broken.calls == 1
     # Nothing to cut: an empty rect, a page with no image.
@@ -788,29 +788,30 @@ def _example(rid):
 
 def test_text_of_reads_page_jpg_once_and_never_raises(monkeypatch):
     from analysis import references
+    from documents import ocr as documents_ocr
     from references.store import reference_files
 
     rid = "r00000000beef"
     page = np.full((1000, 1000, 3), 255, dtype=np.uint8)
     reference_files.write(rid, "page.jpg", cv2.imencode(".jpg", page)[1].tobytes())
     engine = FakeEngine([("Meter #: 4471", (25, 8, 215, 40))])
-    monkeypatch.setattr(references, "get_ocr_engine", lambda: engine)
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: engine)
     try:
         refs = references.JobReferences(plan={})
         assert asyncio.run(refs.text_of(_example(rid))) == "Meter #: 4471"
         assert asyncio.run(refs.text_of(_example(rid))) == "Meter #: 4471"
         assert len(engine.seen) == 1                                    # cached
         # No engine, no page, an engine that raises: None, never an error.
-        monkeypatch.setattr(references, "get_ocr_engine", lambda: None)
+        monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: None)
         assert asyncio.run(references.JobReferences(plan={}).text_of(_example(rid))) is None
 
         class Broken:
             def recognize(self, image):
                 raise RuntimeError("onnx fell over")
 
-        monkeypatch.setattr(references, "get_ocr_engine", lambda: Broken())
+        monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: Broken())
         assert asyncio.run(references.JobReferences(plan={}).text_of(_example(rid))) is None
-        monkeypatch.setattr(references, "get_ocr_engine", lambda: engine)
+        monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: engine)
         assert asyncio.run(references.JobReferences(plan={}).text_of(
             _example("r00000000dead"))) is None
     finally:
@@ -865,31 +866,32 @@ def _analyze_marks(monkeypatch, criterion, *, answers):
     default here (``CLASSIFIER_LLM_BBOX_REFINE_MODE``, patched where the
     service resolves it, ``api.criterion_options``); a criterion's own
     ``options.boxes.refine`` is test_box_loop_options.py's."""
-    import analysis
+    from analysis import pipeline as analysis_pipeline
     from api import criterion_options
+    from documents import loading
 
     from test_llm_boxes import _png_bytes, _scoring_call
 
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(10))
+    monkeypatch.setattr(calling, "call_model", _scoring_call(10))
     model = ScriptedModel(answers)
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", True)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     monkeypatch.setattr(criterion_options, "LLM_BBOX_REFINE_MODE", "marks")
-    doc = analysis.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [criterion]))
+    doc = loading.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, [criterion]))
     return result, model
 
 
 def test_llm_eval_passes_its_text_layer_to_the_marks_refine(monkeypatch):
     """ocr "always" on a synthetic page with a scripted OCR engine: the lines
     the scoring call's layer holds are the ones numbered — no second pass."""
-    from analysis import context
+    from documents import ocr as documents_ocr
 
     from test_llm_boxes import _criterion, _entry
 
     engine = FakeEngine([("Amount due", (40, 100, 200, 130)), ("$193.33", (40, 140, 160, 170))])
-    monkeypatch.setattr(context, "get_ocr_engine", lambda: engine)
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: engine)
     # The ask [50, 100, 450, 350] → px 20-180 × 60-210; its window holds both lines.
     result, model = _analyze_marks(
         monkeypatch, _criterion(boxes=True, ocr="always"),
@@ -925,7 +927,7 @@ def test_the_pipeline_ocrs_the_window_when_no_layer_reaches_it(monkeypatch):
     """``ocr: "auto"`` with an engine on a page whose layer the scoring call
     read: the marks come from the layer when it reaches the window — and
     from window OCR (``marks_lines: "window"``) when the layer is empty."""
-    from analysis import context
+    from documents import ocr as documents_ocr
 
     from test_llm_boxes import _criterion, _entry
 
@@ -940,7 +942,7 @@ def test_the_pipeline_ocrs_the_window_when_no_layer_reaches_it(monkeypatch):
             return super().recognize(image)
 
     engine = LayerBlankWindowText([("Amount due", (20, 40, 140, 70))])
-    monkeypatch.setattr(context, "get_ocr_engine", lambda: engine)
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: engine)
     result, model = _analyze_marks(
         monkeypatch, _criterion(boxes=True),
         answers=[{"bbox": [50, 100, 450, 350]}, {"marks": [1]}, {"score": 9}],
@@ -990,20 +992,21 @@ def _analyze_invoice(monkeypatch, criterion, *, answers):
     """``_analyze_marks`` on the repo's digital invoice PDF (one page, 1240 ×
     1755 px at the service's 150 dpi; ≥ 20 native characters, so ``auto``
     never OCRs it)."""
-    import analysis
+    from analysis import pipeline as analysis_pipeline
     from api import criterion_options
+    from documents import loading
 
     from test_llm_boxes import _scoring_call
 
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(10))
+    monkeypatch.setattr(calling, "call_model", _scoring_call(10))
     model = ScriptedModel(answers)
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", True)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     monkeypatch.setattr(criterion_options, "LLM_BBOX_REFINE_MODE", "marks")
-    doc = analysis.load_document_bytes(INVOICE.read_bytes(), INVOICE.name, "application/pdf",
-                                       keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [criterion]))
+    doc = loading.load_document_bytes(INVOICE.read_bytes(), INVOICE.name, "application/pdf",
+                                      keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, [criterion]))
     return result, model, doc
 
 
@@ -1039,7 +1042,7 @@ def test_a_window_ocr_error_on_a_pdf_falls_back_and_the_unit_is_ok(monkeypatch):
     """A blank stretch of the digital invoice: no native line there, a native
     layer (no OCR lines), so the window is OCR'd — by an engine that raises.
     The grid refines; the unit, and its score, are untouched."""
-    from analysis import context
+    from documents import ocr as documents_ocr
 
     from test_llm_boxes import _criterion, _entry
 
@@ -1047,7 +1050,7 @@ def test_a_window_ocr_error_on_a_pdf_falls_back_and_the_unit_is_ok(monkeypatch):
         def recognize(self, image):
             raise RuntimeError("onnx fell over")
 
-    monkeypatch.setattr(context, "get_ocr_engine", lambda: Broken())
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: Broken())
     result, model, _ = _analyze_invoice(
         monkeypatch, _criterion(boxes=True),
         answers=[{"bbox": [100, 800, 500, 900]}, {"bbox": [400, 400, 600, 600]}, {"score": 9}],

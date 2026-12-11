@@ -20,8 +20,8 @@ job is queued. What is pinned here:
     naming why, the fetch happens at SUBMIT (before the 202), and with the
     flag off nothing is fetched at all.
 
-No network: ``fetch_url`` is replaced in ``analysis.loading`` and the vision
-model is scripted at ``llm.client._send``.
+No network: ``fetch_url`` is replaced in ``common.net`` and the vision
+model is scripted at ``inference.transport._send``.
 
 Run with::
 
@@ -43,10 +43,12 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-import config
-from analysis import loading
+from common import net
 from common.net import BlockedURLError, FetchError
-from llm import client as llm_client
+from documents import loading
+from documents import settings as documents_settings
+from documents import svg as documents_svg
+from inference import transport
 
 HERE = pathlib.Path(__file__).resolve().parent
 DIAGRAM = (HERE / "documents" / "diagram.svg").read_bytes()
@@ -84,7 +86,7 @@ class Model:
 @pytest.fixture
 def model(monkeypatch):
     fake = Model()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     return fake
 
 
@@ -110,8 +112,8 @@ class Fetcher:
 def fetch_on(monkeypatch):
     """CLASSIFIER_SVG_FETCH_IMAGES=true, with the fetch replaced."""
     fetcher = Fetcher()
-    monkeypatch.setattr(config, "SVG_FETCH_IMAGES", True)
-    monkeypatch.setattr(loading, "fetch_url", fetcher)
+    monkeypatch.setattr(documents_settings, "SVG_FETCH_IMAGES", True)
+    monkeypatch.setattr(net, "fetch_url", fetcher)
     return fetcher
 
 
@@ -225,7 +227,7 @@ def test_document_kinds_lists_svg(client):
     assert svg["extensions"] == [".svg"]
     assert svg["content_types"] == ["image/svg+xml"]
     assert svg["has_page_images"] is True and svg["native_text"] is True
-    assert svg["external_images"]["fetch"] is config.SVG_FETCH_IMAGES
+    assert svg["external_images"]["fetch"] is documents_settings.SVG_FETCH_IMAGES
     assert "svgz" in {u["kind"] for u in body["unsupported"]}
     assert body["limits"]["svg_max_render_pixels"] > 0
 
@@ -268,8 +270,8 @@ def test_a_reference_svg_page_must_be_page_0(client, model):
 
 def test_flag_off_fetches_nothing(client, model, monkeypatch):
     fetcher = Fetcher(default=_png())
-    monkeypatch.setattr(config, "SVG_FETCH_IMAGES", False)
-    monkeypatch.setattr(loading, "fetch_url", fetcher)
+    monkeypatch.setattr(documents_settings, "SVG_FETCH_IMAGES", False)
+    monkeypatch.setattr(net, "fetch_url", fetcher)
     job = _done(client, _assess_svg(client, DIAGRAM))
     assert fetcher.calls == []
     assert job["result"]["documents"][0]["warnings"] == [
@@ -320,12 +322,12 @@ def test_failed_links_are_blanked_and_warned_about(client, model, fetch_on):
 
 
 def test_links_over_the_count_cap_are_not_fetched(monkeypatch, fetch_on):
-    monkeypatch.setattr(loading, "SVG_FETCH_MAX_IMAGES", 2)
+    monkeypatch.setattr(documents_settings, "SVG_FETCH_MAX_IMAGES", 2)
     fetch_on.default = _png()
     urls = [f"https://cdn.test/{i}.png" for i in range(3)]
     # The first URL twice: one distinct URL, one fetch, both hrefs inlined.
     raw = _svg("".join(f'<image width="5" height="5" href="{u}"/>' for u in urls + urls[:1]))
-    out, warnings = asyncio.run(loading.resolve_svg_images(raw))
+    out, warnings = asyncio.run(documents_svg.resolve_svg_images(raw))
     assert fetch_on.calls == urls[:2]
     assert warnings == [f"external image not fetched (over the 2-image limit): {urls[2]}"]
     from common.documents import find_external_refs
@@ -337,14 +339,14 @@ def test_links_over_the_count_cap_are_not_fetched(monkeypatch, fetch_on):
 def test_a_fetch_that_raises_unexpectedly_is_still_only_a_warning(fetch_on):
     fetch_on.default = RuntimeError("boom")
     raw = _svg('<image width="5" height="5" href="https://cdn.test/x.png"/>')
-    out, warnings = asyncio.run(loading.resolve_svg_images(raw))
+    out, warnings = asyncio.run(documents_svg.resolve_svg_images(raw))
     assert warnings == ["external image not fetched (fetch failed): https://cdn.test/x.png"]
     assert b'href=""' in out
 
 
 def test_no_external_images_is_a_no_op(fetch_on):
     raw = _svg('<rect width="5" height="5"/>')
-    out, warnings = asyncio.run(loading.resolve_svg_images(raw))
+    out, warnings = asyncio.run(documents_svg.resolve_svg_images(raw))
     assert out is raw and warnings == [] and fetch_on.calls == []
 
 
@@ -378,7 +380,7 @@ def test_the_loaders_not_rendered_lines_use_the_config_url_cap(monkeypatch):
     raw = _svg(f'<image width="10" height="10" href="{long_url}"/>')
     prefix = "external image not rendered: "
     doc = loading.load_document_bytes(raw, "d.svg")
-    assert doc.warnings == [prefix + long_url[: config.SVG_WARNING_URL_MAX_CHARS] + "…"]
-    monkeypatch.setattr(loading, "SVG_WARNING_URL_MAX_CHARS", 20)
+    assert doc.warnings == [prefix + long_url[: documents_settings.SVG_WARNING_URL_MAX_CHARS] + "…"]
+    monkeypatch.setattr(documents_settings, "SVG_WARNING_URL_MAX_CHARS", 20)
     doc = loading.load_document_bytes(raw, "d.svg")
     assert doc.warnings == [prefix + long_url[:20] + "…"]

@@ -456,3 +456,15 @@ def test_mark_queued_and_next_attempt_never_raise():
 
     assert asyncio.run(main()) == (3, 1, 1)
     assert good.queued_ids == ["j1"]
+
+
+def test_now_iso_is_utc_with_microseconds():
+    """The one timestamp format of a job store (the classifier's llm_calls rows too)."""
+    from datetime import datetime, timezone
+
+    text = progress.now_iso()
+    parsed = datetime.fromisoformat(text)
+    assert parsed.utcoffset().total_seconds() == 0
+    assert text.endswith("+00:00")
+    assert len(text.split("T")[1].split("+")[0]) == len("12:34:56.123456")
+    assert abs((datetime.now(timezone.utc) - parsed).total_seconds()) < 60

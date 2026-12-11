@@ -14,7 +14,7 @@ answer is checked here, so every consumer of an ``llm`` result can assume a
                      whether the confidence was defaulted
                      (``stated_defaulted``), and carry the client's measured
                      confidence keys through (``llm.confidence``).
-    clamp_confidence() — the stated 0-100 confidence alone, and whether it
+    stated_confidence() — the stated 0-100 confidence alone, and whether it
                      was made up (``clamp_answer`` and the answer validators
                      share it).
     label_validator() — a label answer's (``options.answer`` {type: label,
@@ -42,9 +42,9 @@ answer is checked here, so every consumer of an ``llm`` result can assume a
                      confidences clamped 0-100, de-duplicated, ranked.
 
 The weighted overall score is not computed here — that is
-``analysis.weighting.compute_weighted_score``, over every criterion.
+``weighting.overall.compute_weighted_score``, over every criterion.
 
-Process flow position: passed to ``llm.client.call_model`` as its
+Process flow position: passed to ``inference.calling.call_model`` as its
 ``validator`` by ``analysis.llm_eval``.
 """
 
@@ -52,18 +52,18 @@ import math
 from typing import Any, Mapping, Optional
 
 from config import (
-    CONFIDENCE_MAX,
-    CONFIDENCE_MIN,
-    SCORE_HI,
-    SCORE_LO,
     STATED_CONFIDENCE_DEFAULT,
     STATED_SCORE_DEFAULT,
-    YESNO_LABELS,
 )
+from inference.measurement import PASS_THROUGH
 from llm import answers as llm_answers
-from logger import logger
-import units
-from utils import verdict_from_score as _verdict_from_score
+from scoring import banding
+from scoring import clamping as scoring_clamping
+from scoring.headline import SCORE_KEY
+from service.log import logger
+from units import answering
+from units import judging as units_judging
+from vocabulary.taxonomy import YESNO_LABELS
 
 
 def find_answer(raw: Any, name: str) -> dict:
@@ -74,15 +74,9 @@ def find_answer(raw: Any, name: str) -> dict:
     """
     if not isinstance(raw, dict):
         raise ValueError(f"expected a JSON object, got {type(raw).__name__}")
-    if "score" in raw:
+    if SCORE_KEY in raw:
         return raw
-    raise ValueError(f"no 'score' for {name!r} in the answer: {str(raw)[:200]}")
-
-
-# The private keys llm.client attaches to a scoring answer (the measured
-# confidence — llm.confidence.PRIVATE_KEYS); carried through clamping so a
-# validator that rebuilds the answer does not drop them.
-_PASS_THROUGH = ("_score_dist", "_samples", "_confidence_note")
+    raise ValueError(f"no {SCORE_KEY!r} for {name!r} in the answer: {str(raw)[:200]}")
 
 
 def clamp_answer(entry: dict, rating_pass: Mapping[str, Any]) -> dict:
@@ -96,41 +90,44 @@ def clamp_answer(entry: dict, rating_pass: Mapping[str, Any]) -> dict:
     consumer of ``detail.confidence`` can tell a model's 50 from ours.
     """
     try:
-        score = max(SCORE_LO, min(SCORE_HI, int(round(float(entry.get("score", STATED_SCORE_DEFAULT))))))
+        score = scoring_clamping.clamp_score(int(round(float(entry.get(SCORE_KEY, STATED_SCORE_DEFAULT)))))
     except (TypeError, ValueError):
-        logger.warning("clamp_answer: invalid score %r, defaulting to %d", entry.get("score"),
+        logger.warning("clamp_answer: invalid score %r, defaulting to %d", entry.get(SCORE_KEY),
                        STATED_SCORE_DEFAULT)
         score = STATED_SCORE_DEFAULT
-    confidence, stated_defaulted = clamp_confidence(entry)
+    confidence, stated_defaulted = stated_confidence(entry)
     reason = entry.get("reason")
     out = {
-        "score": score,
-        "verdict": _verdict_from_score(score, rating_pass),
+        SCORE_KEY: score,
+        "verdict": banding.verdict_from_score(score, rating_pass),
         "confidence": confidence,
         "reason": str(reason) if reason is not None else "",
         "stated_defaulted": stated_defaulted,
     }
-    for key in _PASS_THROUGH:
+    for key in PASS_THROUGH:
         if key in entry:
             out[key] = entry[key]
     return out
 
 
-def clamp_confidence(entry: Mapping[str, Any]) -> tuple[int, bool]:
-    """An answer's stated ``confidence`` clamped to ``config.CONFIDENCE_MIN``
-    .. ``CONFIDENCE_MAX`` (0-100), and whether it was made up: a missing,
-    boolean or unreadable value is ``config.STATED_CONFIDENCE_DEFAULT`` (50,
-    logged), ``True`` — what ``clamp_answer`` always did, shared with the
-    label and hits validators."""
+def stated_confidence(entry: Mapping[str, Any]) -> tuple[int, bool]:
+    """An answer's stated ``confidence`` clamped to ``scoring.settings.CONFIDENCE_MIN``
+    .. ``CONFIDENCE_MAX`` (0-100) by ``scoring.clamping.clamp_confidence``, and whether it was
+    made up: a missing, boolean, unreadable or infinite value is
+    ``config.STATED_CONFIDENCE_DEFAULT`` (50, logged), ``True`` — what ``clamp_answer`` always
+    did, shared with the label and hits validators."""
     raw_confidence = entry.get("confidence")
-    try:
-        if raw_confidence is None or isinstance(raw_confidence, bool):
-            raise TypeError("missing")
-        return max(CONFIDENCE_MIN, min(CONFIDENCE_MAX, int(round(float(raw_confidence))))), False
-    except (TypeError, ValueError, OverflowError):
+    confidence, read = STATED_CONFIDENCE_DEFAULT, False
+    if raw_confidence is not None and not isinstance(raw_confidence, bool):
+        try:
+            confidence, read = scoring_clamping.clamp_confidence(
+                raw_confidence, unreadable=STATED_CONFIDENCE_DEFAULT)
+        except OverflowError:
+            pass
+    if not read:
         logger.warning("clamp_answer: invalid confidence %r, defaulting to %d", raw_confidence,
                        STATED_CONFIDENCE_DEFAULT)
-        return STATED_CONFIDENCE_DEFAULT, True
+    return confidence, not read
 
 
 def answer_validator(name: str, rating_pass: Mapping[str, Any]):
@@ -188,16 +185,16 @@ def label_validator(name: str, answer: Mapping[str, Any], judged: bool):
     """A ``call_model`` validator for a label answer's reasoned call
     (label ``answer/<name>`` or ``escalate_answer/<name>``): ``answer`` is
     the RESOLVED ``options.answer`` and ``judged`` whether it has a verdict
-    (``units.has_verdict`` — a choice / levels without ``pass.labels`` has
+    (``units.answering.has_verdict`` — a choice / levels without ``pass.labels`` has
     none), never the criterion's ``score``.
 
     The model's ``answer`` (``_answer_texts``, each spelling in turn) is
     matched to a label by ``llm.answers.match_label`` (``label_key``
     equality — case, spaces, compatibility forms, quotes, brackets, '.' and
     ':' at the ends ignored; no fuzzy matching);
-    the confidence is :func:`clamp_confidence`'s. Judged: score
+    the confidence is :func:`stated_confidence`'s. Judged: score
     ``SCORE_HI`` when the label is in ``pass.labels``, else ``SCORE_LO``, and
-    the verdict from it (PASS / FAIL — ``units.judge_label``); without a
+    the verdict from it (PASS / FAIL — ``units.judging.judge_label``); without a
     verdict: both None.
 
     Returns ``{score, verdict, confidence, reason, stated_defaulted, label,
@@ -207,8 +204,8 @@ def label_validator(name: str, answer: Mapping[str, Any], judged: bool):
         ValueError: Not an object with an ``answer``, or no label matches
             (``call_model`` retries, then ``AnswerUnparsed``).
     """
-    kind = llm_answers.kind_of(answer)
-    labels = [item["label"] for item in llm_answers.labels_of(answer)]
+    kind = answering.kind_of(answer)
+    labels = answering.labels_of(answer)
     passes = llm_answers.pass_of(answer) if judged else None
     pass_keys = {llm_answers.label_key(x) for x in passes or ()}
 
@@ -217,11 +214,13 @@ def label_validator(name: str, answer: Mapping[str, Any], judged: bool):
             raise ValueError(f"no 'answer' for {name!r} in the answer: {str(raw)[:200]}")
         index = _match(_answer_texts(raw["answer"], kind), answer)
         label = labels[index]
-        confidence, stated_defaulted = clamp_confidence(raw)
+        confidence, stated_defaulted = stated_confidence(raw)
         reason = raw.get("reason")
         score = verdict = None
         if passes:
-            score, verdict = units.judge_label(1.0 if llm_answers.label_key(label) in pass_keys else 0.0)
+            score, verdict = units_judging.judge_label(
+                1.0 if llm_answers.label_key(label) in pass_keys else 0.0,
+            )
         return {
             "score": score,
             "verdict": verdict,
@@ -262,8 +261,8 @@ def hits_validator(name: str, answer: Mapping[str, Any]):
 
     The model's ``count`` must be a whole number (:func:`_count` — ``3``, ``3.0`` and ``"3"``
     are 3); anything else is a retry, never made up. The confidence is
-    :func:`clamp_confidence`'s. The verdict (a hits answer always has one):
-    ``units.judge_hits_llm`` against ``pass.min`` (PASS ``SCORE_HI`` / FAIL ``SCORE_LO``). A
+    :func:`stated_confidence`'s. The verdict (a hits answer always has one):
+    ``units.judging.judge_hits_llm`` against ``pass.min`` (PASS ``SCORE_HI`` / FAIL ``SCORE_LO``). A
     stated count is exact: it states no cap.
 
     Returns ``{score, verdict, confidence, reason, stated_defaulted, count}``.
@@ -272,15 +271,15 @@ def hits_validator(name: str, answer: Mapping[str, Any]):
         ValueError: Not an object with a whole-number ``count`` (``call_model`` retries, then
             ``AnswerUnparsed``).
     """
-    block = units.pass_block("llm", {"answer": answer})
+    block = answering.pass_block("llm", {"answer": answer})
 
     def _validate(raw: Any) -> dict:
         if not isinstance(raw, dict) or "count" not in raw:
             raise ValueError(f"no 'count' for {name!r} in the answer: {str(raw)[:200]}")
         count = _count(raw["count"])
-        confidence, stated_defaulted = clamp_confidence(raw)
+        confidence, stated_defaulted = stated_confidence(raw)
         reason = raw.get("reason")
-        score, verdict = units.judge_hits_llm(count, block)
+        score, verdict = units_judging.judge_hits_llm(count, block)
         return {
             "score": score,
             "verdict": verdict,
@@ -301,9 +300,9 @@ def value_validator(name: str, answer: Mapping[str, Any]):
     is not found; a string, or a JSON number, is parsed as the format (``parse_value``: the text
     trimmed and kept as written; a number's JSON value in plain notation; a full ISO date).
     Anything else is a retry (``call_model``, then ``AnswerUnparsed``) — never stored as text.
-    The confidence is :func:`clamp_confidence`'s; the verdict ``units.judge_value`` (PASS when
-    found, ``SCORE_HI``; else FAIL, ``SCORE_LO``). ``reason`` is the model's evidence, never the
-    value's carrier.
+    The confidence is :func:`stated_confidence`'s; the verdict ``units.judging.judge_value``
+    (PASS when found, ``SCORE_HI``; else FAIL, ``SCORE_LO``). ``reason`` is the model's
+    evidence, never the value's carrier.
 
     Returns ``{score, verdict, confidence, reason, stated_defaulted, value, found, written}``.
 
@@ -316,9 +315,9 @@ def value_validator(name: str, answer: Mapping[str, Any]):
         if not isinstance(raw, dict) or "value" not in raw:
             raise ValueError(f"no 'value' for {name!r} in the answer: {str(raw)[:200]}")
         written, value, found = llm_answers.read_stated_value(raw["value"], fmt)
-        confidence, stated_defaulted = clamp_confidence(raw)
+        confidence, stated_defaulted = stated_confidence(raw)
         reason = raw.get("reason")
-        score, verdict = units.judge_value(found)
+        score, verdict = units_judging.judge_value(found)
         return {
             "score": score,
             "verdict": verdict,
@@ -386,10 +385,7 @@ def selection_validator(pool_ids: list[str]):
             if ref_id in seen:
                 continue
             seen.add(ref_id)
-            try:
-                confidence = max(0, min(100, int(round(float(entry.get("confidence", 0))))))
-            except (TypeError, ValueError):
-                confidence = 0
+            confidence, _ = scoring_clamping.clamp_confidence(entry.get("confidence", 0), unreadable=0)
             reason = entry.get("reason")
             matches.append({
                 "id": ref_id,

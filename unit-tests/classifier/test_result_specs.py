@@ -2,9 +2,9 @@
 
 Each type's ``detail`` shape is declared beside its evaluator
 (``@result_spec`` in ``analysis.llm_eval`` / ``text_eval`` / ``detector_eval``
-/ ``cv_eval``) and registered by type in ``analysis.result_specs``;
+/ ``cv_eval``) and registered by type in ``results.registry``;
 ``GET /criterion-types`` serves it as each type's ``result`` block. This file
-runs real jobs through ``analysis.analyze_document`` — every type, the edge
+runs real jobs through ``analysis.pipeline.analyze_document`` — every type, the edge
 paths (no text to search, a detector that finds nothing, ``score: false``),
 and multi-document aggregates under every rule — and checks, for the
 criterion AND for each of its per-unit ``items`` entries:
@@ -21,7 +21,7 @@ criterion AND for each of its per-unit ``items`` entries:
     verdict -- never ``score`` (a judged ``mean``'s stable keys, kept whole by
     a documents-level any / worst / all; a label without a verdict keeps its
     first member whole under ``mean``);
-  * the llm ``detail.confidence`` block (``llm.confidence.BLOCK_KEYS``) from
+  * the llm ``detail.confidence`` block (``confidence.assessment.BLOCK_KEYS``) from
     a logprob-carrying response and from the fallback (on the checked-in
     registry with its default measuring logprobs, ``muse_logprobs``) and on
     the checked-in default (stated, its headline calibrated), every key named
@@ -42,11 +42,13 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import analysis
-from analysis.result_specs import AGGREGATE_BLOCK, specs
+from analysis import pipeline as analysis_pipeline
+from api.criterion_specs import specs
 from api.schemas import CriterionInput
-from llm import client as llm_client
+from documents import loading
+from inference import transport
 from result_shape import answer_type_of_entry, whole_only_keys  # shared with test_api_schemas.py
+from results.specification import AGGREGATE_BLOCK
 from test_confidence import muse_logprobs  # noqa: F401 -- the fixture
 
 
@@ -55,11 +57,11 @@ def _png(value=128, w=400, h=300) -> bytes:
 
 
 def _doc(raw: bytes, name: str):
-    return analysis.load_document_bytes(raw, name, None, keep_source=True)
+    return loading.load_document_bytes(raw, name, None, keep_source=True)
 
 
 def _run(docs, criteria):
-    return asyncio.run(analysis.analyze_document(docs, criteria))
+    return asyncio.run(analysis_pipeline.analyze_document(docs, criteria))
 
 
 def _entries(result):
@@ -73,7 +75,7 @@ def model(monkeypatch):
             {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."}
         )}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
 
 @pytest.fixture
@@ -81,8 +83,9 @@ def detector(monkeypatch):
     """A stub detector that finds a box for 'has bicycle' and nothing else."""
     from common.vision import Region
     from detector import client as detector_client
+    from detector import settings as detector_settings
 
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(image, labels, geometry, *, min_score, stats):
         stats.calls += 1
@@ -381,8 +384,14 @@ def test_each_type_is_declared_by_its_own_evaluator():
 
 
 def test_a_second_different_spec_for_a_type_is_refused():
-    from analysis.result_specs import (AGGREGATE_FIELD, METRIC_FIELD, UNIT_FIELD, VALUE_FIELD,
-                                       ResultSpec, register)
+    from results.registry import register
+    from results.specification import (
+        AGGREGATE_FIELD,
+        METRIC_FIELD,
+        UNIT_FIELD,
+        VALUE_FIELD,
+        ResultSpec,
+    )
 
     impostor = ResultSpec(type="text", metric="value", metric_from="detail",
                           fields={"metric": METRIC_FIELD, "value": VALUE_FIELD,
@@ -393,7 +402,7 @@ def test_a_second_different_spec_for_a_type_is_refused():
 
 
 def test_a_spec_missing_the_common_fields_is_refused():
-    from analysis.result_specs import FieldSpec, ResultSpec
+    from results.specification import FieldSpec, ResultSpec
 
     with pytest.raises(ValueError, match="every type declares"):
         ResultSpec(type="x", metric="n", metric_from="detail",
@@ -403,7 +412,7 @@ def test_a_spec_missing_the_common_fields_is_refused():
 def test_a_field_kind_must_be_a_json_kind():
     """`kind` is a JSON Schema type (the detail schemas are generated from
     it), so a typo is refused where the field is declared."""
-    from analysis.result_specs import KINDS, FieldSpec
+    from results.specification import KINDS, FieldSpec
 
     with pytest.raises(ValueError, match="unknown kind 'float'"):
         FieldSpec("a ratio", "float")
@@ -419,7 +428,8 @@ def test_a_rebuilt_field_is_rebuilt_from_every_member_under_every_rule():
     stable, and ``aggregated_detail`` replaces the chosen / base / first
     member's value with the combiner's over ALL the members — while a type
     without one (or members without the key) aggregates exactly as before."""
-    from analysis.result_specs import FieldSpec, aggregated_detail, rebuilt_keys
+    from analysis.result_specs import aggregated_detail, rebuilt_keys
+    from results.specification import FieldSpec
 
     with pytest.raises(ValueError, match="not both"):
         FieldSpec("x", "object", stable=True, rebuild=lambda values: values)
@@ -504,7 +514,7 @@ def test_llm_guided_detail_matches_its_declaration(model):
 
     c = CriterionInput(name="has a meter", type="llm",
                        options={"hint": "presence", "reference": {}})
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
     _check_criterion(entry)
@@ -516,7 +526,7 @@ def test_llm_guided_detail_matches_its_declaration(model):
 def test_cv_llm_fallback_guided_has_the_llm_shape(model):
     # "has a meter" would fuzzy-match an OpenCV detector; this name matches none.
     c = CriterionInput(name="has a house", type="cv", options={"reference": {}})
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a house")))
     entry = _entries(result)["has a house"]
     assert entry["method"] == "llm"
@@ -525,7 +535,7 @@ def test_cv_llm_fallback_guided_has_the_llm_shape(model):
 
 
 # ---------------------------------------------------------------------------
-# detail.confidence — declared on LLM_RESULT, built by llm.confidence.assess
+# detail.confidence — declared on LLM_RESULT, built by confidence.assessment.assess
 # ---------------------------------------------------------------------------
 
 
@@ -552,11 +562,11 @@ def logprob_model(monkeypatch, muse_logprobs):
         return {"choices": [{"message": {"content": content},
                              "logprobs": {"content": tokens}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
 
 def _check_confidence(block, *, source, headline="stated"):
-    from llm.confidence import BLOCK_KEYS, SAMPLES_KEYS
+    from confidence.assessment import BLOCK_KEYS, SAMPLES_KEYS
 
     assert tuple(block) == BLOCK_KEYS
     assert block["source"] == source and block["headline"] == headline
@@ -602,8 +612,8 @@ def test_llm_confidence_fallback_matches_its_declaration(model, muse_logprobs):
 def test_llm_confidence_on_the_checked_in_default_matches_its_declaration(model):
     # muse-glimmer as checked in (ZT-603 phase 5): method stated, the headline
     # its stated number through the isotonic fit — the block's calibrated value.
-    from llm.confidence import apply
-    from llm.models import get_registry
+    from confidence.assessment import apply
+    from models.registry import get_registry
 
     conf = get_registry().default.confidence
     assert (conf.method, conf.headline, conf.calibration.signal) == ("stated", "calibrated", "stated")
@@ -628,7 +638,7 @@ def test_llm_confidence_is_dropped_by_mean_and_kept_in_items(logprob_model):
 def test_guided_calls_carry_verdict_probability(logprob_model):
     c = CriterionInput(name="has a meter", type="llm",
                        options={"hint": "presence", "reference": {}})
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         [_doc(_png(), "p.png")], [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
     _check_criterion(entry)
@@ -641,7 +651,7 @@ def test_reference_is_dropped_by_mean_and_kept_in_items(model):
     c = CriterionInput(name="has a meter", type="llm",
                        options={"hint": "presence", "aggregate": "mean", "reference": {}})
     docs = [_doc(_png(), "a.png"), _doc(_png(), "b.png")]
-    result = asyncio.run(analysis.analyze_document(
+    result = asyncio.run(analysis_pipeline.analyze_document(
         docs, [c], references_plan=_guided_plan("has a meter")))
     entry = _entries(result)["has a meter"]
     _check_criterion(entry, aggregated=True)

@@ -3,7 +3,7 @@
 Same harness as test_classifier_endpoint.py: the app runs in-process through
 FastAPI's TestClient with its real worker pool, Postgres queue, artifact store
 and reference store (all on the session temp directory conftest.py sets up),
-and the vision model is replaced at the transport (``llm.client._send``) so
+and the vision model is replaced at the transport (``inference.transport._send``) so
 the process-wide call limit stays in play. The fake model answers by the kind
 of call — scoring (a rating, a typed hits / label / value answer, a fast
 readout), box ask, verify, describe — read off the prompt.
@@ -207,11 +207,11 @@ class FakeModel:
 
 
 def _patch_model(monkeypatch) -> FakeModel:
+    from inference import transport
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
 
     fake = FakeModel()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     # One ask + one verify per attempt: the refine pass and the grid are
     # covered by test_llm_boxes.py and only add calls here.
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
@@ -1352,9 +1352,9 @@ def test_a_pending_reference_whose_job_is_gone_is_reconciled_to_failed(client):
 
 
 def test_the_sweeper_takes_the_creation_job_and_leaves_the_reference(client, model, monkeypatch):
+    from artifacts import settings as artifacts_settings
+    from artifacts.store import store as artifact_store
     from jobs.queue import sweeper
-    from regions import sweeper as sweeper_module
-    from regions.store import store as artifact_store
 
     ref = _create(client, {"document": _doc(), "criteria": [_house()], "description": "x"})
     rid, job_id = ref["reference_id"], ref["job_id"]
@@ -1363,7 +1363,7 @@ def test_the_sweeper_takes_the_creation_job_and_leaves_the_reference(client, mod
     assert _wait_job(client, job_id)["phase"] == "completed"
     assert artifact_store.exists(job_id)  # the run wrote an ordinary job directory
 
-    monkeypatch.setattr(sweeper_module, "JOB_TTL_HOURS", 0)
+    monkeypatch.setattr(artifacts_settings, "JOB_TTL_HOURS", 0)
     time.sleep(0.01)  # created_at strictly before the cutoff
     out = _run(sweeper.sweep_once())
     assert out["jobs_removed"] >= 1

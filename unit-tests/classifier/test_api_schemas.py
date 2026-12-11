@@ -25,7 +25,7 @@ collection body, the rendered copies -- are ``unit-tests/apidocs``).
     * the introspection routes (``main.app``, its lifespan -- the database --
       never run): /health, /models, /criterion-types, /hints, /answer-types,
       /cv-detectors, /document-kinds;
-    * ``analysis.analyze_document`` with a job id (so the artifact
+    * ``analysis.pipeline.analyze_document`` with a job id (so the artifact
       directory is written, as every API job's is) and a scripted model,
       against ``assess_result`` -- every type, ``score`` true / false, an
       aggregate under every rule, ``mean`` across documents, document-scope
@@ -186,12 +186,13 @@ def detail_selectors(type_: str, spec, source: str) -> Dict[tuple, Any]:
 
 
 def generated_schemas() -> Dict[tuple, Any]:
-    from analysis.result_specs import AGGREGATE_FIELD, specs
+    from api.criterion_specs import specs
     from api.reference_schemas import ReferencePatch, ReferenceRequest
     from api.schemas import AssessRequest, AssessValidateRequest, CriterionInput
     from common.jobs.model import JobBase, JobsListResponse
-    from cv import REGISTRY
-    from cv.result import spec_of
+    from opencv.measurement import spec_of
+    from opencv.registry import REGISTRY
+    from results.specification import AGGREGATE_FIELD
 
     out: Dict[tuple, Any] = {
         # The JSON spelling of the two endpoints that also take multipart (their
@@ -269,16 +270,18 @@ def generated_schemas() -> Dict[tuple, Any]:
         source="analysis.llm_eval.HITS_DETAIL_FIELDS / LABEL_DETAIL_FIELDS / VALUE_DETAIL_FIELDS",
         description="`detail.answer` — an llm hits, label or value answer, its shape picked by its `type`")
     # detail.unit (every type) and each member's in aggregate.units: the union on `type` of the
-    # three shapes declared in units.UNIT_DETAIL (rating / hits / label). Their values beyond the
-    # JSON kinds (bounds, band keys, bucket items) are the hand-written `unit_detail_values`.
-    from units import UNIT_DETAIL
+    # three shapes declared in units.detail.UNIT_DETAIL (rating / hits / label). Their values
+    # beyond the JSON kinds (bounds, band keys, bucket items) are the hand-written
+    # `unit_detail_values`.
+    from units.detail import UNIT_DETAIL
     for unit_type, fields in UNIT_DETAIL.items():
         out[("$defs", f"{unit_type}_unit_detail")] = {
-            "$comment": generate.generated_comment(f"units.UNIT_DETAIL[{unit_type!r}]"),
+            "$comment": generate.generated_comment(f"units.detail.UNIT_DETAIL[{unit_type!r}]"),
             **generate.fields_object(fields, description=f"`detail.unit` of a {unit_type} unit or level"),
         }
     out[("$defs", "unit_detail")] = generate.union_on(
-        "type", {t: f"#/$defs/{t}_unit_detail" for t in UNIT_DETAIL}, source="units.UNIT_DETAIL",
+        "type", {t: f"#/$defs/{t}_unit_detail" for t in UNIT_DETAIL},
+        source="units.detail.UNIT_DETAIL",
         description=("`detail.unit` — the unit the verdict was judged from: a unit's point, its own "
                      "distribution and bands; an aggregate level's rule and its result (handed up, its "
                      "members' units under `units`) — its shape picked by its `type` (rating / hits / "
@@ -293,7 +296,7 @@ def generated_schemas() -> Dict[tuple, Any]:
             spec, source=f"{fn.__module__}.{name}")
         cases[name] = f"#/$defs/measurements_{name}"
     out[("$defs", "cv_measurements")] = generate.by_discriminator(
-        "detector", "measurements", cases, source="cv.REGISTRY",
+        "detector", "measurements", cases, source="opencv.registry.REGISTRY",
         description="A cv `detail`'s `measurements` are its own detector's (GET /cv-detectors).")
     return out
 
@@ -363,7 +366,7 @@ def app_client():
 
 
 def test_introspection(schema_file, app_client, monkeypatch):
-    from detector import client as detector_client
+    from detector import settings as detector_settings
 
     check(schema_file, "GET", "/health", app_client.get("/health"))
     models = check(schema_file, "GET", "/models", app_client.get("/models"))
@@ -384,7 +387,8 @@ def test_introspection(schema_file, app_client, monkeypatch):
     assert types_["answer"]["catalog"] == "GET /answer-types"
     check(schema_file, "GET", "/cv-detectors", app_client.get("/cv-detectors"))
     check(schema_file, "GET", "/document-kinds", app_client.get("/document-kinds"))
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://detector:8000")   # the configured answers
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL",
+                        "http://detector:8000")   # the configured answers
     check(schema_file, "GET", "/criterion-types", app_client.get("/criterion-types"))
     kinds = check(schema_file, "GET", "/document-kinds", app_client.get("/document-kinds"))
     assert kinds["regions"]["detector"]["url_host"] == "detector:8000"
@@ -399,9 +403,9 @@ def _png(value=128, w=400, h=300) -> bytes:
 
 
 def _doc(raw: bytes, name: str):
-    import analysis
+    from documents import loading
 
-    return analysis.load_document_bytes(raw, name, None, keep_source=True)
+    return loading.load_document_bytes(raw, name, None, keep_source=True)
 
 
 def _job_id() -> str:
@@ -409,9 +413,10 @@ def _job_id() -> str:
 
 
 def _run(docs, criteria, **kw) -> dict:
-    import analysis
+    from analysis import pipeline as analysis_pipeline
 
-    return asyncio.run(analysis.analyze_document(docs, criteria, job_id=kw.pop("job_id", None) or _job_id(), **kw))
+    return asyncio.run(analysis_pipeline.analyze_document(
+        docs, criteria, job_id=kw.pop("job_id", None) or _job_id(), **kw))
 
 
 def _entries(result) -> dict:
@@ -455,8 +460,8 @@ def model(monkeypatch):
     prompt (config.HITS_INSTRUCTION) a count of 2, and a value answer's (config.VALUE_INSTRUCTION)
     its format's value on the first document's pages (items 0-1), null on the rest."""
     import config
-    from llm import client as llm_client
-    from llm import usage as llm_usage
+    from inference import transport
+    from usage import attribution
 
     async def send(prompt):
         label = _first_label(prompt)
@@ -467,22 +472,23 @@ def model(monkeypatch):
             body = {"count": 2, "confidence": 80, "reason": "I count two of them."}
         elif config.VALUE_INSTRUCTION in text:
             fmt = next(f for f, line in config.VALUE_FORMAT_LINES.items() if line in text)
-            item = (llm_usage.unit_var.get() or {}).get("item") or 0
+            item = (attribution.unit_var.get() or {}).get("item") or 0
             body = {"value": _VALUES[fmt] if item < 2 else None, "confidence": 80 + item,
                     "reason": f"Page {item}: read off the page."}
         else:
             body = {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."}
         return {"choices": [{"message": {"content": json.dumps(body)}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
 
 @pytest.fixture
 def detector(monkeypatch):
     from common.vision import Region
     from detector import client as detector_client
+    from detector import settings as detector_settings
 
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(image, labels, geometry, *, min_score, stats):
         stats.calls += 1
@@ -504,15 +510,15 @@ class Scripted:
 
 
 def _boxes(monkeypatch, answers):
+    from inference import calling
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
 
     async def scoring(prompt, *, label="", validator=None, model=None):
         raw = {"score": 10, "verdict": "PASS", "confidence": 80, "reason": "I observe panels."}
         return validator(raw) if validator else raw
 
-    monkeypatch.setattr(llm_client, "call_model", scoring)
-    monkeypatch.setattr(llm_client, "call_model_json", Scripted(answers))
+    monkeypatch.setattr(calling, "call_model", scoring)
+    monkeypatch.setattr(calling, "call_model_json", Scripted(answers))
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
 
@@ -522,7 +528,7 @@ GOOD_BOX = [100, 200, 300, 400]
 
 def test_assess_results(schema_file, model, detector, monkeypatch):
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
+    from inference import transport
 
     pdf = (DOCS / "invoice_two_page.pdf").read_bytes()
     two_texts = [_doc(b"Net 30 here\n", "a.txt"), _doc(b"no terms\n", "b.txt")]
@@ -574,7 +580,7 @@ def test_assess_results(schema_file, model, detector, monkeypatch):
     async def failing(prompt):
         raise RuntimeError("model down")
 
-    monkeypatch.setattr(llm_client, "_send", failing)
+    monkeypatch.setattr(transport, "_send", failing)
     failed = check_result(schema_file, _run([_doc(_png(), "p.png")],
                                             [C(name="has a meter", type="llm"), C(name="exposure", type="cv")]))
     assert failed["assessment"]["complete"] is False and _entries(failed)["has a meter"]["status"] == "error"
@@ -626,7 +632,7 @@ def test_a_fast_box_loop(schema_file, monkeypatch):
     fast keys (``mode``, the verify and partial readouts) validate as part of
     ``assess_result``, and ``options_used.boxes`` reads ``mode: "fast"``."""
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
+    from inference import transport
 
     async def send(prompt):                        # the readouts (the ask is scripted below)
         text = _prompt_text(prompt)
@@ -634,7 +640,7 @@ def test_a_fast_box_loop(schema_file, monkeypatch):
                              {"A": 0.1, "B": 0.9})
 
     _boxes(monkeypatch, [{"bbox": GOOD_BOX, "confidence": 90, "reason": "x"}])
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     criterion = C(name="has solar panels", type="llm", options={
         "hint": "presence", "model": "qwen3.8-solo",
         "boxes": {"mode": "fast", "verify_partial": True}})
@@ -728,7 +734,7 @@ def test_guided_and_measured_confidence(schema_file, monkeypatch, muse_logprobs)
     """A guided run whose default model measures logprobs (``muse_logprobs``: the
     checked-in registry with muse-glimmer measuring them, as before ZT-603 phase 5)."""
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
+    from inference import transport
 
     def e(token, top=None):
         top = top or [(token, 1.0)]
@@ -741,7 +747,7 @@ def test_guided_and_measured_confidence(schema_file, monkeypatch, muse_logprobs)
         return {"choices": [{"message": {"content": "".join(t["token"] for t in tokens)},
                              "logprobs": {"content": tokens}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     guided = check_result(schema_file, _run([_doc(_png(), "p.png")],
                                             [C(name="has a meter", type="llm",
                                                options={"hint": "presence", "reference": {}})],
@@ -781,13 +787,13 @@ def _typed_plan(name: str, options: dict, examples: list) -> dict:
 def test_guided_typed_answers(schema_file, monkeypatch):
     """A guided hits, label or value answer combined by options.reference.combine any / all keeps a
     call, tagged with the rule — on each item's ``detail.unit`` too (``$defs.unit_type_entry``,
-    ``units.UNIT_DETAIL``); under ``mean`` its calls POOL into one answer (the user's rule C), a
-    unit with no rule, its distribution and bands: reasoned hits under ``mean`` (one page, and two
-    documents under an aggregate), a fast yes / no under ``mean``, a reasoned yes / no under
-    ``all``, a fast yes / no, a value under ``any`` and an adaptive value that escalates to
+    ``units.detail.UNIT_DETAIL``); under ``mean`` its calls POOL into one answer (the user's rule
+    C), a unit with no rule, its distribution and bands: reasoned hits under ``mean`` (one page,
+    and two documents under an aggregate), a fast yes / no under ``mean``, a reasoned yes / no
+    under ``all``, a fast yes / no, a value under ``any`` and an adaptive value that escalates to
     guided reasoned calls."""
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
+    from inference import transport
     from test_fast_mode import readout_response
     from test_reference_guidance import _symbols
     from test_value_answers import _written_reply
@@ -810,7 +816,7 @@ def test_guided_typed_answers(schema_file, monkeypatch):
                              "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 50, "completion_tokens": 10}}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
 
     def run(docs, criterion, examples):
         c = C.model_validate(criterion)
@@ -869,8 +875,8 @@ def test_a_fast_readout(schema_file, monkeypatch):
     beside an explicit ``reasoned`` criterion, under ``mean`` across two
     documents too (``detail_llm_mean`` keeps ``mode``)."""
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
-    from llm.models import get_registry
+    from inference import transport
+    from models.registry import get_registry
 
     fast_model = next(mid for mid in get_registry().fast_ids() if get_registry().get(mid).vision)
     top = {"9": 0.90, "8": 0.05, "[9": 0.02, "5": 0.02, "1": 0.01}
@@ -884,7 +890,7 @@ def test_a_fast_readout(schema_file, monkeypatch):
         return {"choices": [{"message": {"content": json.dumps(
             {"score": 8, "verdict": "PASS", "confidence": 80, "reason": "I see it."})}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     one = check_result(schema_file, _run([_doc(_png(), "p.png")], [
         C(name="has a meter", type="llm", options={"hint": "presence", "model": fast_model, "mode": "fast"}),
         C(name="has a roof", type="llm", options={"model": fast_model, "mode": "reasoned"})]))
@@ -904,8 +910,8 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
     ``detail.model`` / ``mode``), and the two under ``mean`` across two
     documents."""
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
-    from llm.models import get_registry
+    from inference import transport
+    from models.registry import get_registry
 
     registry = get_registry()
     fast_model = next(mid for mid in registry.fast_ids() if registry.get(mid).vision)
@@ -920,7 +926,7 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
         return {"choices": [{"message": {"content": json.dumps(
             {"score": 3, "verdict": "FAIL", "confidence": 70, "reason": "No meter here."})}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     one = check_result(schema_file, _run([_doc(_png(), "p.png")], [
         C(name="has a meter", type="llm",
           options={"hint": "presence", "model": fast_model, "mode": "adaptive", "escalate_below": 50}),
@@ -951,7 +957,7 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
             top = next(readouts)
         return await send(prompt)
 
-    monkeypatch.setattr(llm_client, "_send", mixed_send)
+    monkeypatch.setattr(transport, "_send", mixed_send)
     mixed = check_result(schema_file, _run([_doc(_png(), "a.png"), _doc(_png(90), "b.png")], [
         C(name="mean quality", type="llm",
           options={"model": fast_model, "mode": "adaptive", "aggregate": "mean",
@@ -998,7 +1004,8 @@ def test_an_adaptive_readout(schema_file, monkeypatch):
 # and each completed result is checked against the published schema.
 
 _RULES = ("any", "worst", "all", "mean")
-# A value answer's rules (config.ANSWER_RULES["value"]): it keeps a member, never averages.
+# A value answer's rules (vocabulary.ruleset.ANSWER_RULES["value"]): it keeps a member,
+# never averages.
 _PICK_RULES = ("any", "worst", "all")
 # key -> (criterion name, its options, the rules it takes). `score: false` only leaves the
 # overall (ZT-603), so the score: false runs use the same criteria — except a choice / levels,
@@ -1044,11 +1051,13 @@ def _ctype(key: str) -> str:
 
 def _answer_type(key: str) -> str:
     """The answer type an _AGGREGATE_TYPES key resolves to: its options.answer's, else its
-    criterion type's default (config.DEFAULT_ANSWER_TYPE_BY_CRITERION)."""
-    import config
+    criterion type's default (vocabulary.taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION)."""
+    from vocabulary import taxonomy
 
     answer = _AGGREGATE_TYPES[key][1].get("answer")
-    return answer["type"] if answer is not None else config.DEFAULT_ANSWER_TYPE_BY_CRITERION[_ctype(key)]
+    return (
+        answer["type"] if answer is not None
+        else taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION[_ctype(key)])
 
 
 def _reports_answer(key: str) -> bool:
@@ -1133,7 +1142,7 @@ def _check_buckets(entry: dict) -> None:
     """What JSON Schema cannot state (it compares no two keys): every bucket list in a
     `detail.unit` -- a unit's own, every bucket kept -- runs upward by `lo`, each bucket's `hi`
     null or >= its `lo` (an interval may straddle the points beside it: a measured group), and
-    holds the whole mass (rounded to config.DETAIL_FLOAT_DECIMALS)."""
+    holds the whole mass (rounded to units.settings.DETAIL_FLOAT_DECIMALS)."""
     for unit in _units_of(entry):
         buckets = unit.get("distribution")
         if not isinstance(buckets, list):
@@ -1281,7 +1290,7 @@ def _wrong_details(schema_file, type_: str) -> Dict[str, dict]:
     built with `from` null; a type that adds: its `sum` too) -- then changed
     into what the producer never emits: why -> the changed result. A value answer (no mean:
     one shape) has its own (``_wrong_value_details``)."""
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
     if _answer_type(type_) == "value":
         return _wrong_value_details(schema_file, type_)
@@ -1586,7 +1595,7 @@ def test_a_one_page_document_is_kept_whole_under_a_pages_mean(schema_file, model
     the schema, and the shape against the document `from` names; which
     document a rule chooses depends on the scores, so the full shape is
     required somewhere across the three rules, not under each."""
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
     name = _AGGREGATE_TYPES[type_][0]
     whole_only = set(whole_only_keys(specs()[_ctype(type_)]))
@@ -1624,17 +1633,17 @@ def test_a_value_headline_answer_sits_on_its_entry(schema_file, monkeypatch, pag
     import config
     from analysis import pipeline
     from api.schemas import CriterionInput as C
-    from llm import client as llm_client
-    from llm import usage as llm_usage
+    from inference import transport
+    from usage import attribution
 
     async def send(prompt):
         assert config.VALUE_INSTRUCTION in _prompt_text(prompt)
-        item = (llm_usage.unit_var.get() or {}).get("item")
+        item = (attribution.unit_var.get() or {}).get("item")
         value = "12345678" if item == 1 else None
         body = {"value": value, "confidence": 70 + item, "reason": f"page {item}: {value or 'none'}"}
         return {"choices": [{"message": {"content": json.dumps(body)}}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     name = "the meter number"
     options = {"answer": {"type": "value"}, **({"aggregate": {"pages": pages}} if pages else {})}
     doc = (_doc((DOCS / "invoice_two_page.pdf").read_bytes(), "bill.pdf") if pages
@@ -1746,7 +1755,8 @@ def test_every_postman_body_is_a_request_this_build_accepts():
     from pydantic import ValidationError
 
     from api.reference_schemas import ReferencePatch, ReferenceRequest
-    from api.schemas import AssessRequest, AssessValidateRequest, validation_message
+    from api.schemas import AssessRequest, AssessValidateRequest
+    from common import validation
 
     options = []
     for name, method, path, body in _postman_requests():
@@ -1756,7 +1766,7 @@ def test_every_postman_body_is_a_request_this_build_accepts():
         try:
             model.model_validate(body)
         except ValidationError as exc:
-            pytest.fail(f"{name}: {validation_message(exc)}")
+            pytest.fail(f"{name}: {validation.validation_message(exc)}")
         options += [c.get("options") or {} for c in body.get("criteria") or []]
     assert len(options) >= 50
     # The box loop's object shape is exercised: the fast item, a loop setting, a reference
@@ -1885,9 +1895,9 @@ def test_the_dry_run(schema_file, app_client, monkeypatch):
     ids with an example and a skipped one, inherited criteria, auto's pool — every Postman
     item's body, a 400 and a 415 (the generic error)."""
     from api import assess as assess_api
-    from llm import models as llm_models
+    from models import registry as models_registry
 
-    previous = llm_models.use_registry(llm_models.load_registry())
+    previous = models_registry.use_registry(models_registry.load_registry())
     try:
         rid = _STAND_INS["referenceId"]
         yesno = {"type": "label", "kind": "yesno"}
@@ -1944,7 +1954,7 @@ def test_the_dry_run(schema_file, app_client, monkeypatch):
         assert wrong_type.status_code == 415
         check(schema_file, "POST", path, wrong_type)
     finally:
-        llm_models.use_registry(previous)
+        models_registry.use_registry(previous)
     RAN.add("validate")
 
 

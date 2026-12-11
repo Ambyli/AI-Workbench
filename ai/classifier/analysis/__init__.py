@@ -5,10 +5,6 @@ split into ITEMS — every page of every document — and the unit of work is
 (criterion, item). ``pipeline`` is the orchestration; every step's work lives
 in a sibling:
 
-    loading.py       bytes -> Document (content type, EXIF, kind, URL fetch,
-                     every page), and the submit-time SVG image inliner
-    ocr.py           the OCR engine singleton
-    geometry.py      the <=1000-px working frame and the map back to originals
     context.py       what every unit on one item shares, computed once,
                      read-only — including the text layers, memoised per item
                      and OCR setting — and the per-document grouping
@@ -29,28 +25,14 @@ in a sibling:
                      it is complete
     pipeline.py      analyze_document
 
-Layering: this package may import ``cv``, ``llm``, ``detector`` and
-``regions``; none of them import back.
+Bytes to a Document, OCR and the working image are the ``documents`` package
+(``documents.loading``, ``documents.ocr``, ``documents.scaling``).
 
-The public entry points are re-exported here, so a caller writes
-``from analysis import analyze_document`` and never has to know which step
-module a function lives in.
+Layering: this package may import ``cv``, ``llm``, ``detector`` and the
+infrastructure packages (``models``, ``inference``, ``usage``, ``documents``,
+``artifacts``). Of those, only ``documents.joining`` names ``analysis.context``,
+in annotations only (under ``TYPE_CHECKING``).
+
+Nothing is re-exported: a caller imports the step module that defines what it
+uses (``from analysis import pipeline`` → ``pipeline.analyze_document``).
 """
-
-from analysis.loading import (
-    load_document_bytes,
-    load_document_page,
-    load_input_bytes,
-    resolve_svg_images,
-    validate_content_type,
-)
-from analysis.pipeline import analyze_document
-
-__all__ = [
-    "analyze_document",
-    "load_document_bytes",
-    "load_document_page",
-    "load_input_bytes",
-    "resolve_svg_images",
-    "validate_content_type",
-]

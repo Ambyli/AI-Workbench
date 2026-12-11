@@ -16,9 +16,9 @@ What is pinned:
     a failed job ending ``failed``, and ``DELETE /jobs/{id}`` taking the
     history with it.
 
-The pure tests drive ``analysis.analyze_document`` / ``jobs.runners.run_assess``
+The pure tests drive ``analysis.pipeline.analyze_document`` / ``jobs.runners.run_assess``
 under a ``ProgressGauge`` with a list-backed fake store, with the vision model
-scripted at the transport (``llm.client._send``) like test_scheduler.py.
+scripted at the transport (``inference.transport._send``) like test_scheduler.py.
 
 Run with::
 
@@ -39,14 +39,16 @@ import uuid
 import numpy as np
 import pytest
 
-import analysis
+from analysis import pipeline as analysis_pipeline
 from api.schemas import AssessRequest, CriterionInput
 from common.jobs.progress import ProgressGauge
+from documents import loading
+from documents.receipt import SubmittedDocument
+from inference import transport
 from jobs import runners
-from jobs.payloads import SubmittedDocument, build_assess_payload
+from jobs.payloads import build_assess_payload
 from jobs.queue import STAGES
 from llm import boxes as llm_boxes
-from llm import client as llm_client
 
 
 class FakeStore:
@@ -96,7 +98,7 @@ class Model:
 @pytest.fixture
 def model(monkeypatch):
     fake = Model(score_for={"absent thing": 3, "gate": 2})
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     return fake
@@ -134,9 +136,9 @@ def test_units_are_planned_and_counted_in_steps(model):
     job_id = uuid.uuid4().hex[:12]
 
     async def main():
-        doc = analysis.load_document_bytes(_png(), "page.png", None, keep_source=True)
+        doc = loading.load_document_bytes(_png(), "page.png", None, keep_source=True)
         async with gauge.running():
-            return await analysis.analyze_document(doc, criteria, job_id=job_id)
+            return await analysis_pipeline.analyze_document(doc, criteria, job_id=job_id)
 
     result = asyncio.run(main())
     entries = result["assessment"]["per_criterion_scores"]
@@ -170,9 +172,9 @@ def test_a_one_step_unit_turns_the_scoring_checkpoint_into_a_label(model):
     gauge = ProgressGauge("j", STAGES["assess"], store=store)
 
     async def main():
-        doc = analysis.load_document_bytes(_png(), "page.png", None)
+        doc = loading.load_document_bytes(_png(), "page.png", None)
         async with gauge.running():
-            await analysis.analyze_document(doc, [_llm("plain"), _llm("other")])
+            await analysis_pipeline.analyze_document(doc, [_llm("plain"), _llm("other")])
 
     asyncio.run(main())
     scored = [e for e in store.events() if e["label"] == "plain: scored"]
@@ -211,8 +213,8 @@ def test_run_assess_plans_one_load_step_per_document(model):
 
 def test_without_a_gauge_nothing_changes(model):
     """A direct library call runs exactly as before — every hook is a no-op."""
-    doc = analysis.load_document_bytes(_png(), "page.png", None)
-    result = asyncio.run(analysis.analyze_document(
+    doc = loading.load_document_bytes(_png(), "page.png", None)
+    result = asyncio.run(analysis_pipeline.analyze_document(
         doc, [_llm("thing", options={"hint": "presence", "boxes": True})]
     ))
     assert result["assessment"]["per_criterion_scores"]["thing"]["status"] == "ok"
@@ -249,7 +251,7 @@ def _doc() -> dict:
 
 
 def _history_rows(job_id: str) -> int:
-    from db import database
+    from database.connection import database
 
     async def count():
         async with database.acquire() as conn:
@@ -336,7 +338,7 @@ async def test_a_failed_job_ends_failed(monkeypatch):
     from common.jobs.postgres import PostgresRegistry
 
     from api.schemas import ClassifierMetadata
-    from db import database
+    from database.connection import database
     from jobs import queue as queue_module
 
     registry = PostgresRegistry(pool=database)

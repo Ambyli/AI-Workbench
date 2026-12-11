@@ -104,7 +104,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import copy
-import io
 import json
 from dataclasses import dataclass, field
 from typing import Any, Optional
@@ -113,19 +112,22 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from common.correlation.context import request_id_var
 from common.documents import (
     UnsupportedDocumentError,
     detect_kind,
-    ensure_image_support,
     pdf_page_count,
     pdf_page_size,
     svg_page_size,
 )
+from common import validation
 from common.vision import PageGeometry, content_type_for
 
-from analysis import load_input_bytes, resolve_svg_images, validate_content_type
-from analysis.loading import _validate_image_dimensions
-from api.assess import _json_filename
+# Imported for its side effect only (nothing of it is read here): loading api.assess, and
+# what it imports, ahead of the imports below keeps the Prometheus metric families
+# registering in one order when this module is the first one imported -- artifacts.metrics'
+# two families after the others.
+from api import assess  # noqa: F401
 from api.criterion_options import identity
 from api.reference_schemas import AnswerPatch, ReferencePatch, RegionInput, ReferenceRequest
 from api.schemas import (
@@ -134,15 +136,13 @@ from api.schemas import (
     check_criteria_rules,
     check_model_rules,
     check_unique_keys,
-    validation_message,
 )
-# A module, not names: SVG_FETCH_IMAGES is read at call time (see api.assess).
-import config
+from artifacts import naming as artifacts_naming
+from artifacts import store as artifacts_store
 from config import (
     FROM_JOB_NO_REQUEST,
     LLM_BBOX_GRID,
     MODE_NOT_REQUEST_LEVEL,
-    PDF_RENDER_DPI,
     REFERENCE_MAX_COUNT,
     REFERENCE_PATCH_ACCEPTS,
     REFERENCE_PATCH_ANSWER_FIELD,
@@ -157,12 +157,17 @@ from config import (
     REFERENCE_PATCH_WRONG_FIELD,
     REFERENCE_REGION_OFF_PAGE,
 )
-from jobs.payloads import SubmittedDocument, build_reference_payload
+from documents import decoding, intake, loading
+# A module, not names: SVG_FETCH_IMAGES is read at call time, so a test can flip it
+# without re-importing this module.
+from documents import settings as documents_settings
+from documents import svg as documents_svg
+from documents.receipt import SubmittedDocument, Upload, json_filename
+from documents.settings import PDF_RENDER_DPI
+from jobs.payloads import build_reference_payload
 from jobs.queue import jobs_registry, queue
 from llm import answers as llm_answers
-from logger import logger
 from metrics import jobs_total
-from middleware import request_id_var
 from references.finalize import observed_on, stored_regions
 from references.model import (
     FILE_NAME_RE,
@@ -176,9 +181,10 @@ from references.model import (
 )
 from references.render import redraw_composites, regions_document
 from references.store import UNSET, reference_files, reference_registry, refresh_gauges
-from regions.artifacts import base_image_name
-from regions.store import store as artifact_store
-import units
+from scoring import banding
+from service.log import logger
+from units import answering, rounding
+from units import judging as units_judging
 
 router = APIRouter(tags=["references"])
 
@@ -234,14 +240,7 @@ def _validate(body: Any) -> ReferenceRequest:
     try:
         return ReferenceRequest.model_validate(body)
     except ValidationError as exc:
-        raise _bad(f"Invalid reference: {validation_message(exc)}")
-
-
-@dataclass
-class _Upload:
-    raw: bytes
-    filename: str
-    declared: Optional[str]
+        raise _bad(f"Invalid reference: {validation.validation_message(exc)}")
 
 
 @dataclass
@@ -270,7 +269,7 @@ class _Source:
 # ---------------------------------------------------------------------------
 
 
-async def _from_json(request: Request) -> tuple[ReferenceRequest, Optional[_Upload]]:
+async def _from_json(request: Request) -> tuple[ReferenceRequest, Optional[Upload]]:
     try:
         body = await request.json()
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -280,12 +279,12 @@ async def _from_json(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
     model = _validate(body)
     upload = None
     if model.document is not None:
-        raw = await load_input_bytes(model.document.data, model.document.type)
-        upload = _Upload(raw=raw, filename=_json_filename(model.document), declared=None)
+        raw = await intake.load_input_bytes(model.document.data, model.document.type)
+        upload = Upload(raw=raw, filename=json_filename(model.document), declared=None)
     return model, upload
 
 
-async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Upload]]:
+async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[Upload]]:
     form = await request.form()
     keys = list(form.keys())
     if "mode" in keys:
@@ -308,12 +307,12 @@ async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
         part = parts[0]
         if isinstance(part, str):
             raise _bad("'file' must be a file part, not a plain form value")
-        validate_content_type(part.content_type)
+        loading.validate_content_type(part.content_type)
         raw = await part.read()
         if not raw:
             raise _bad(f"Empty document file {part.filename or '(unnamed)'!r}")
         filename = part.filename or "upload"
-        upload = _Upload(raw=raw, filename=filename, declared=part.content_type)
+        upload = Upload(raw=raw, filename=filename, declared=part.content_type)
         body["document"] = {
             "type": "base64", "data": base64.b64encode(raw).decode("ascii"),
             "filename": filename,
@@ -354,33 +353,7 @@ async def _from_form(request: Request) -> tuple[ReferenceRequest, Optional[_Uplo
 # ---------------------------------------------------------------------------
 
 
-def _image_size(raw: bytes) -> tuple[int, int]:
-    """An image's (width, height) AFTER EXIF rotation, from its header only —
-    the same frame ``analysis.loading`` decodes it into.
-
-    The one swap serves every format: a HEIC/HEIF opens with the
-    container's rotation already in its size and the EXIF tag reset to 1
-    (pillow-heif), while an AVIF opens at its stored size with that rotation
-    reported AS the EXIF tag (Pillow). ``unit-tests/classifier/
-    test_image_formats.py`` pins both against the decoder."""
-    from PIL import Image
-
-    try:
-        ensure_image_support(raw)
-    except UnsupportedDocumentError as exc:
-        raise _bad(f"Could not read the image: {exc}")
-    try:
-        with Image.open(io.BytesIO(raw)) as img:
-            width, height = img.size
-            orientation = img.getexif().get(0x0112)
-    except Exception as exc:  # PIL raises a zoo of exception types
-        raise _bad(f"Could not read the image: {exc}")
-    if orientation in (5, 6, 7, 8):  # the transposing orientations
-        width, height = height, width
-    return int(width), int(height)
-
-
-def _resolve_document(model: ReferenceRequest, upload: _Upload) -> _Source:
+def _resolve_document(model: ReferenceRequest, upload: Upload) -> _Source:
     try:
         kind = detect_kind(upload.raw, filename=upload.filename, content_type=upload.declared)
     except UnsupportedDocumentError as exc:
@@ -396,7 +369,7 @@ def _resolve_document(model: ReferenceRequest, upload: _Upload) -> _Source:
     if kind == "image":
         if page != 0:
             raise _bad(f"an image has one page (page 0); got page {page}")
-        width, height = _image_size(upload.raw)
+        width, height = decoding.image_size(upload.raw)
     elif kind == "svg":
         if page != 0:
             raise _bad(f"an SVG has one page (page 0); got page {page}")
@@ -412,7 +385,7 @@ def _resolve_document(model: ReferenceRequest, upload: _Upload) -> _Source:
             width, height = pdf_page_size(upload.raw, page, render_dpi=PDF_RENDER_DPI)
         except UnsupportedDocumentError as exc:
             raise _bad(f"document {upload.filename!r}: {exc}")
-    _validate_image_dimensions(width, height)
+    loading.validate_image_dimensions(width, height)
     return _Source(
         raw=upload.raw, filename=upload.filename, declared=upload.declared, kind=kind,
         pages=pages, page=page, width=width, height=height,
@@ -475,8 +448,8 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
         "them, or the byte cap dropped the page image; re-run the job, or send the "
         "page as 'document'"
     )
-    raw = artifact_store.open(job_id, base_image_name(item))
-    regions_doc = artifact_store.read_json(job_id, "regions.json")
+    raw = artifacts_store.store.open(job_id, artifacts_naming.base_image_name(item))
+    regions_doc = artifacts_store.store.read_json(job_id, "regions.json")
     if raw is None or regions_doc is None:
         raise HTTPException(status_code=410, detail=gone)
 
@@ -489,7 +462,7 @@ async def _resolve_from_job(model: ReferenceRequest) -> _Source:
         raise HTTPException(
             status_code=409,
             detail=f"job {job_id!r}'s criteria do not validate on this container "
-                   f"({validation_message(exc)}); send 'criteria' explicitly",
+                   f"({validation.validation_message(exc)}); send 'criteria' explicitly",
         )
     # A guided job's criteria carry options.reference; a reference's own
     # criteria are never guided, so it is dropped (the answer still stands).
@@ -627,9 +600,9 @@ async def create_reference(request: Request):
     if model.document is not None:
         assert upload is not None
         src = _resolve_document(model, upload)
-        if src.kind == "svg" and config.SVG_FETCH_IMAGES:
+        if src.kind == "svg" and documents_settings.SVG_FETCH_IMAGES:
             # At submit, like /assess: the creation job never fetches.
-            src.raw, src.document_warnings = await resolve_svg_images(src.raw)
+            src.raw, src.document_warnings = await documents_svg.resolve_svg_images(src.raw)
     else:
         src = await _resolve_from_job(model)
         if model.criteria is None:
@@ -776,29 +749,31 @@ def _caller_expected(name: str, c: CriterionInput, answer: AnswerPatch) -> dict[
             accepts=REFERENCE_PATCH_ACCEPTS[type_], field=sent,
         ))
     if type_ == "rating":
-        block = units.rating_pass(c.type, opts)
-        score = units.as_number(answer.score, units.rating_lines(block))
-        verdict = units.judge_rating(answer.score, block)
+        block = answering.rating_pass(c.type, opts)
+        score = rounding.as_number(answer.score, banding.rating_lines(block))
+        verdict = units_judging.judge_rating(answer.score, block)
         stated: dict[str, Any] = {"type": "rating", "score": score}
     elif type_ == "hits":
         if c.type == "text":
             # The text rubric — no match ratio was stated, so a count under pass.min is a miss.
-            score, verdict = units.judge_hits_text(answer.count, None, opts)
+            score, verdict = units_judging.judge_hits_text(answer.count, None, opts)
         else:
-            score, verdict = units.judge_hits_llm(answer.count, units.pass_block(c.type, opts))
+            score, verdict = units_judging.judge_hits_llm(
+                answer.count, answering.pass_block(c.type, opts),
+            )
         stated = {"type": "hits", "count": answer.count, "censored": False}
     elif type_ == "label":
-        labels = units.labels_of(resolved) or []
+        labels = answering.labels_of(resolved) or []
         wanted = llm_answers.label_key(answer.label)
         label = next((x for x in labels if llm_answers.label_key(x) == wanted), None)
         if label is None:
             raise _bad("Invalid patch: " + REFERENCE_PATCH_LABEL_UNKNOWN.format(
                 name=name, label=answer.label, labels=labels))
-        block = units.pass_block(c.type, opts)
+        block = answering.pass_block(c.type, opts)
         if block is None:
             score, verdict = None, None
         else:
-            score, verdict = units.judge_label(1.0 if label in block["labels"] else 0.0)
+            score, verdict = units_judging.judge_label(1.0 if label in block["labels"] else 0.0)
         stated = {"type": "label", "kind": resolved.get("kind"), "label": label}
     else:
         fmt = resolved.get("format")
@@ -807,7 +782,7 @@ def _caller_expected(name: str, c: CriterionInput, answer: AnswerPatch) -> dict[
         except llm_answers.ValueUnparsed as exc:
             raise _bad("Invalid patch: " + REFERENCE_PATCH_VALUE_UNPARSED.format(
                 name=name, format=fmt, why=exc))
-        score, verdict = units.judge_value(found)
+        score, verdict = units_judging.judge_value(found)
         stated = {"type": "value", "format": fmt, "value": value, "found": found}
     return {
         "answer": stated,
@@ -851,7 +826,7 @@ def _edited(ref, patch: ReferencePatch) -> tuple[dict[str, Any], dict[str, dict[
             criteria[name] = CriterionInput.model_validate(entry.get("input") or {})
         except ValidationError as exc:
             raise HTTPException(status_code=409, detail=REFERENCE_PATCH_STALE_CRITERION.format(
-                id=ref.id, name=name, why=validation_message(exc)))
+                id=ref.id, name=name, why=validation.validation_message(exc)))
     if patch.criteria_keys:
         try:
             check_unique_keys(list(criteria.values()))
@@ -877,7 +852,7 @@ def _edited(ref, patch: ReferencePatch) -> tuple[dict[str, Any], dict[str, dict[
 def _patch_refused(exc: ValidationError) -> str:
     """A refused ``ReferencePatch`` as its 400 detail — an unknown TOP-LEVEL key names the
     editable fields (an unknown key inside an ``answers`` entry is that entry's own)."""
-    message = validation_message(exc)
+    message = validation.validation_message(exc)
     if any(e.get("type") == "extra_forbidden" and len(e.get("loc") or ()) == 1
            for e in exc.errors()):
         message += REFERENCE_PATCH_UNKNOWN_KEY

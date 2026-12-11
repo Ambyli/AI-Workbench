@@ -29,8 +29,8 @@ Three rules, all enforced here and nowhere else:
     one job are EVALUATING at once (a unit waiting on its dependency holds no
     slot). Model calls and OCR passes are further bounded process-wide — by
     each model's own limit (``ModelSpec.limit``, models.yaml
-    ``max_concurrent``, held in ``llm.client._post``) and
-    ``analysis.context.OCR_PASSES``. A slot is held for a whole unit, so a
+    ``max_concurrent``, held in ``inference.transport._post``) and
+    ``documents.ocr.OCR_PASSES``. A slot is held for a whole unit, so a
     slow model's units can occupy a job's slots while its other units wait.
   * **A failed unit fails alone.** Any exception out of an evaluator — a
     model HTTP error, an unparseable answer after the retries, a detector
@@ -42,14 +42,14 @@ Three rules, all enforced here and nowhere else:
 ``score: false`` changes nothing here: the unit runs, is judged and is kept
 exactly as with ``score: true`` (score, verdict, confidence, its unit and its
 detail) — ``score`` only leaves the criterion out of the overall
-(``analysis.weighting``). A dependency gate reads the target's verdict, which a
+(``weighting.overall``). A dependency gate reads the target's verdict, which a
 ``score: false`` target has like any other.
 
 **The unit guard** (ZT-603 phase 3b): every evaluator judges from an
 exact unit and sets it (``Outcome.unit``). An ``ok`` return without one is a
 ``ValueError`` (``config.UNIT_MISSING``) that fails that unit alone — checked
 on the evaluator's OWN return, so no path can forget it. Last,
-``units.attach`` — the ONE writer of a unit's ``detail.unit`` — reports it.
+``units.detail.attach`` — the ONE writer of a unit's ``detail.unit`` — reports it.
 
 Every region a per-item unit returns is re-stamped ``page = item``: the
 evaluators work in one page's frame, and the global item index is the page
@@ -61,7 +61,7 @@ after its dependency gate and before it takes a slot.
 
 Every unit is its own task under ``gather``, so the scheduler is also where a
 model call learns which unit it is for: ``run_item`` wraps the selection call
-in ``llm.usage.unit_scope(item, document)``, and ``_evaluate`` /
+in ``usage.attribution.unit_scope(item, document)``, and ``_evaluate`` /
 ``_evaluate_document`` wrap the evaluator in one that adds the criterion. The
 ``llm_calls`` row each request writes carries those, and the per-task context
 keeps two concurrent units from ever seeing each other's.
@@ -89,12 +89,12 @@ from common.jobs import progress
 
 from analysis import aggregate, cv_eval, detector_eval, llm_eval, text_eval
 from analysis.context import DocumentContext, DocumentGroup
-from analysis.outcome import Outcome, skipped
 from api.schemas import CriterionInput
 from config import MAX_UNITS_PER_JOB, UNIT_MISSING
-from llm.usage import unit_scope
-from logger import logger
-import units
+from results.evaluation import Outcome, skipped
+from service.log import logger
+from units import detail as units_detail
+from usage import attribution
 
 EVALUATORS = {
     "cv": cv_eval.evaluate,
@@ -199,7 +199,7 @@ async def run_units(
                     # Its usage row carries the item and NO criterion:
                     # whichever unit gets here first makes the call, on behalf
                     # of all of them.
-                    with unit_scope(item=ctx.item, document=ctx.document):
+                    with attribution.unit_scope(item=ctx.item, document=ctx.document):
                         await ctx.references.select(ctx)
                 if outcome is None:
                     async with slots:
@@ -269,19 +269,19 @@ def _check_unit(c: CriterionInput, outcome: Outcome) -> None:
 
 
 def _attach(c: CriterionInput, outcome: Outcome) -> Outcome:
-    """``detail.unit`` on an ``ok`` unit (``units.attach`` — the one writer): the unit it was
+    """``detail.unit`` on an ``ok`` unit (``units.detail.attach`` — the one writer): the unit it was
     judged from."""
     if outcome.status != "ok":
         return outcome
-    how = units.reporting(c.type, c.resolved_options())
-    return units.attach(outcome, how["block"], labels=how["labels"], options=how["options"])
+    how = units_detail.reporting(c.type, c.resolved_options())
+    return units_detail.attach(outcome, how["block"], labels=how["labels"], options=how["options"])
 
 
 async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
     """One evaluator call with the error isolation and its ``detail.unit`` written."""
     try:
-        # Every model call this unit makes is attributed to it (llm.usage).
-        with unit_scope(criterion=c.name, item=ctx.item, document=ctx.document):
+        # Every model call this unit makes is attributed to it (usage.attribution).
+        with attribution.unit_scope(criterion=c.name, item=ctx.item, document=ctx.document):
             outcome = await EVALUATORS[c.type](c, ctx)
         _check_unit(c, outcome)
     except asyncio.CancelledError:
@@ -296,7 +296,7 @@ async def _evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
 async def _evaluate_document(c: CriterionInput, group: DocumentGroup) -> Outcome:
     """The same, for a document-scope unit (its evaluator stamps each region)."""
     try:
-        with unit_scope(criterion=c.name, document=group.index):
+        with attribution.unit_scope(criterion=c.name, document=group.index):
             outcome = await DOCUMENT_EVALUATORS[c.type](c, group)
         _check_unit(c, outcome)
     except asyncio.CancelledError:

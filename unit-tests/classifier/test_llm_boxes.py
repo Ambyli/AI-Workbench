@@ -1,6 +1,6 @@
 """The LLM bounding-box enforcement loop, driven by a scripted fake model.
 
-No vLLM, no network: ``llm.client.call_model_json`` is replaced with a list of
+No vLLM, no network: ``inference.calling.call_model_json`` is replaced with a list of
 answers, which is exactly what the loop is for — the interesting cases are
 all "the model said something wrong", and a real model cannot be asked to say
 something wrong on cue.
@@ -45,10 +45,10 @@ import pytest
 from common.vision import PageGeometry, Region
 
 from api.schemas import CriterionInput
-from config import DEFAULT_RATING_PASS
+from inference import calling
 from llm import boxes as llm_boxes
-from llm import client as llm_client
 from llm.prompts import BoxExample
+from scoring.settings import DEFAULT_RATING_PASS
 
 # A page that is NOT square, so an x/y axis mix-up in grid_to_pixels shows up
 # as a wrong number rather than the same number twice.
@@ -112,7 +112,7 @@ def _run(model, monkeypatch, page, **kwargs):
     each change the call sequence — which the tests under "The grid and the
     refine pass" cover on their own.
     """
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     kwargs.setdefault("gridlines", False)
     kwargs.setdefault("refine", False)
     return asyncio.run(
@@ -582,7 +582,7 @@ def test_ask_refine_and_verify_carry_their_examples_before_the_candidate(
     model = ScriptedModel(_three_calls())
     _, loc = _guided_run(model, monkeypatch, page, working)
 
-    # The labels are today's: llm.client maps their prefixes to the call kind.
+    # The labels are today's: inference.naming maps their prefixes to the call kind.
     assert model.labels() == [
         "bbox/has solar panels#1",
         "refine/has solar panels#1",
@@ -786,7 +786,7 @@ def _png_bytes(width=400, height=600):
 
 
 def _scoring_call(score: int, calls: list | None = None):
-    """A stand-in for ``llm.client.call_model``: one flat answer, run through
+    """A stand-in for ``inference.calling.call_model``: one flat answer, run through
     the validator the evaluator passes, exactly as the real call does."""
 
     async def _call(prompt, *, label="", validator=None, model=None):
@@ -810,17 +810,18 @@ def _criterion(**options):
 
 def _analyze(monkeypatch, criterion, *, answers, score=10, job_id=None, scoring_calls=None):
     """Run the whole pipeline on a synthetic PNG with a scripted model."""
-    import analysis
+    from analysis import pipeline as analysis_pipeline
+    from documents import loading
 
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(score, scoring_calls))
+    monkeypatch.setattr(calling, "call_model", _scoring_call(score, scoring_calls))
     model = ScriptedModel(answers)
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     # These tests script ask/verify pairs; the refine pass would consume the
     # verify answers. The grid changes no call sequence but is off for parity.
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    doc = analysis.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [criterion], job_id=job_id))
+    doc = loading.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, [criterion], job_id=job_id))
     return result, model
 
 
@@ -945,8 +946,8 @@ def test_score_false_locates_and_keeps_its_judgement(monkeypatch):
 def test_pipeline_writes_localization_and_attempt_urls(monkeypatch):
     """regions.json carries the record; the result carries per-attempt URLs."""
     from common.vision import ArtifactStore
-    from config import ARTIFACT_DIR
-    from regions.collect import visible_regions
+    from artifacts._rendering import visible_regions
+    from artifacts.settings import ARTIFACT_DIR
 
     result, _ = _analyze(
         monkeypatch,

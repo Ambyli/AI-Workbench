@@ -1,7 +1,8 @@
-"""Measured confidence: llm/confidence.py, the client's extraction, the headline.
+"""Measured confidence: confidence/assessment.py and llm/confidence.py, the client's extraction,
+the headline.
 
 No model server: responses are scripted at the bare transport
-``llm.client._send`` (so ``_post``'s slot, timer and usage row run for real),
+``inference.transport._send`` (so ``_post``'s slot, timer and usage row run for real),
 shaped like what the box returned on 2026-10-22 for
 ``logprobs: true, top_logprobs: 20``:
 
@@ -39,16 +40,16 @@ import numpy as np
 import pytest
 import yaml
 
-import analysis
+from analysis import pipeline as analysis_pipeline
 from api.schemas import CriterionInput
 from common.logprobs import Distribution, Unresolved, from_samples
-from llm import client as llm_client
-from llm import confidence as conf_mod
-from llm import models as llm_models
-from llm import usage as llm_usage
-from llm.models import parse_registry
+from confidence import assessment as confidence_assessment
+from documents import loading
+from inference import calling, transport
 from llm.validate import answer_validator, clamp_answer
-from config import DEFAULT_RATING_PASS
+from models.registry import DEFAULT_PATH, parse_registry, use_registry
+from scoring.settings import DEFAULT_RATING_PASS
+from usage import ledger
 
 # ---------------------------------------------------------------------------
 # Probe-shaped responses
@@ -152,9 +153,9 @@ REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 # ---------------------------------------------------------------------------
@@ -172,9 +173,9 @@ MUSE_LOGPROBS = {"method": "logprobs", "logprobs": {"number_tokens": "single"}}
 def muse_logprobs_registry():
     """The checked-in models.yaml with muse-glimmer — its default — measuring
     confidence from logprobs (``MUSE_LOGPROBS``); every other key as checked in."""
-    data = yaml.safe_load(llm_models.DEFAULT_PATH.read_text(encoding="utf-8"))
+    data = yaml.safe_load(DEFAULT_PATH.read_text(encoding="utf-8"))
     data["models"]["muse-glimmer"]["confidence"] = dict(MUSE_LOGPROBS)
-    return parse_registry(data, path=llm_models.DEFAULT_PATH)
+    return parse_registry(data, path=DEFAULT_PATH)
 
 
 @pytest.fixture
@@ -184,9 +185,9 @@ def muse_logprobs():
     reg = muse_logprobs_registry()
     assert reg.default_id == "muse-glimmer" and reg.default.confidence.score_body() == {
         "logprobs": True, "top_logprobs": 20}
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 class Script:
@@ -198,7 +199,7 @@ class Script:
         self.calls: list[tuple[str, dict]] = []
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         await asyncio.sleep(0.005)
         return self.make(prompt, spec)
@@ -206,8 +207,8 @@ class Script:
 
 def _call(monkeypatch, spec, make, label="score/q"):
     script = Script(make if callable(make) else (lambda p, s, r=make: json.loads(json.dumps(r))))
-    monkeypatch.setattr(llm_client, "_send", script)
-    answer = asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    answer = asyncio.run(calling.call_model(
         spec.body([{"role": "user", "content": "q"}], "score"), label=label,
         validator=answer_validator("q", DEFAULT_RATING_PASS), model=spec))
     return answer, script
@@ -226,15 +227,16 @@ def _dist(probs, unresolved=(), coverage=1.0, sampled=9):
 def test_band_mass_counts_straddling_unresolved_mass_nowhere():
     d = _dist({9: 0.6, 5: 0.1, 2: 0.05},
               [Unresolved((1, 10), 0.2), Unresolved((8, 9), 0.05)])
-    bands = conf_mod.band_mass(d, DEFAULT_RATING_PASS)
+    bands = confidence_assessment.band_mass(d, DEFAULT_RATING_PASS)
     assert bands == pytest.approx({"PASS": 0.65, "MARGINAL": 0.1, "FAIL": 0.05})
     assert sum(bands.values()) == pytest.approx(0.8)  # a lower bound
 
 
 def test_signals_block_with_and_without_a_distribution():
     d = _dist({9: 0.75, 4: 0.25}, coverage=0.98)
-    block = conf_mod.signals(d, "PASS", 95, False, rating_pass=DEFAULT_RATING_PASS, method="logprobs", source="logprobs")
-    assert tuple(block) == conf_mod.BLOCK_KEYS
+    block = confidence_assessment.signals(
+        d, "PASS", 95, False, rating_pass=DEFAULT_RATING_PASS, method="logprobs", source="logprobs")
+    assert tuple(block) == confidence_assessment.BLOCK_KEYS
     assert block["verdict_probability"] == 0.75
     assert block["band"] == {"PASS": 0.75, "MARGINAL": 0.25, "FAIL": 0.0}
     assert list(block["distribution"]) == [str(v) for v in range(1, 11)]
@@ -245,7 +247,7 @@ def test_signals_block_with_and_without_a_distribution():
     assert block["unresolved"] == [] and block["samples"] is None
     assert (block["stated"], block["stated_defaulted"], block["calibrated"]) == (95, False, None)
 
-    empty = conf_mod.signals(None, "PASS", 50, True, rating_pass=DEFAULT_RATING_PASS)
+    empty = confidence_assessment.signals(None, "PASS", 50, True, rating_pass=DEFAULT_RATING_PASS)
     assert empty["source"] == "stated" and empty["stated_defaulted"] is True
     assert all(empty[k] is None for k in ("verdict_probability", "band", "distribution",
                                           "expected_score", "entropy_bits", "certainty",
@@ -255,27 +257,27 @@ def test_signals_block_with_and_without_a_distribution():
 def test_mixture_averages_the_calls():
     a = _dist({9: 1.0})
     b = _dist({9: 0.5, 3: 0.5}, [Unresolved((1, 10), 0.0)], coverage=0.8)
-    m = conf_mod.mixture([a, b])
+    m = confidence_assessment.mixture([a, b])
     assert m.probs == pytest.approx({3: 0.25, 9: 0.75})
     assert m.coverage == pytest.approx(0.9) and m.sampled == 9
     with pytest.raises(ValueError):
-        conf_mod.mixture([])
+        confidence_assessment.mixture([])
 
 
 def test_isotonic_fit_pools_violators_and_apply_interpolates():
     xs = [0.1, 0.2, 0.3, 0.4, 0.5, 0.5]
     ys = [0, 100, 0, 100, 100, 0]
-    points = conf_mod.fit_isotonic(xs, ys)
+    points = confidence_assessment.fit_isotonic(xs, ys)
     assert points == [[0.1, 0.0], [0.25, 50.0], [0.4667, 66.6667]]
     assert all(p[1] <= q[1] and p[0] <= q[0] for p, q in zip(points, points[1:]))
-    assert conf_mod.apply(points, 0.0) == 0.0          # flat before the first
-    assert conf_mod.apply(points, 1.0) == 66.6667      # flat after the last
-    assert conf_mod.apply(points, 0.175) == pytest.approx(25.0)
-    assert conf_mod.apply([[0.5, 70.0]], 0.9) == 70.0
+    assert confidence_assessment.apply(points, 0.0) == 0.0          # flat before the first
+    assert confidence_assessment.apply(points, 1.0) == 66.6667      # flat after the last
+    assert confidence_assessment.apply(points, 0.175) == pytest.approx(25.0)
+    assert confidence_assessment.apply([[0.5, 70.0]], 0.9) == 70.0
     with pytest.raises(ValueError):
-        conf_mod.fit_isotonic([], [])
+        confidence_assessment.fit_isotonic([], [])
     with pytest.raises(ValueError):
-        conf_mod.apply([], 0.5)
+        confidence_assessment.apply([], 0.5)
 
 
 def test_clamp_answer_says_when_the_confidence_was_made_up():
@@ -315,7 +317,7 @@ def test_muse_shaped_logprobs_are_extracted(registry, monkeypatch):
     dist = answer["_score_dist"]
     assert dist.sampled == 10 and dist.coverage == pytest.approx(0.993)
     assert dist.probs[10] == pytest.approx(0.97 / 0.993)
-    block, headline = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
+    block, headline = confidence_assessment.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["source"] == "logprobs" and headline == 95
     assert block["verdict_probability"] == pytest.approx(1.0)
 
@@ -327,7 +329,7 @@ def test_qwen_shaped_split_digits_and_reasoning_decoy(registry, monkeypatch):
     dist = answer["_score_dist"]
     assert answer["score"] == 10 and dist.sampled == 10       # not the decoy's 3
     assert dist.probs == pytest.approx({1: 0.18, 8: 0.04, 9: 0.06, 10: 0.72})
-    block, _ = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
+    block, _ = confidence_assessment.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["verdict_probability"] == pytest.approx(0.82)
     assert block["band"]["FAIL"] == pytest.approx(0.18)
 
@@ -340,7 +342,7 @@ def test_the_logprob_payload_is_dropped_and_never_stored(registry, monkeypatch):
             rows.append(row)
             return True
 
-    monkeypatch.setattr(llm_usage, "usage_store", Capture())
+    monkeypatch.setattr(ledger, "usage_store", Capture())
     seen = []
 
     def make(prompt, spec):
@@ -374,7 +376,7 @@ def test_sampling_n_param_is_one_request_holding_n_slots(registry, monkeypatch):
     assert len(script.calls) == 1 and spec.limit.peak == 3
     assert answer["score"] == 8 and answer["confidence"] == 90   # the first sample's
     assert answer["_score_dist"].probs == pytest.approx({3: 0.5, 8: 0.5})
-    block, headline = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
+    block, headline = confidence_assessment.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["source"] == "sampling" and headline == 90
     assert block["samples"] == {"asked": 3, "answered": 2, "agreement": 0.5, "stated_mean": 75.0}
     assert block["verdict_probability"] == 0.5 and block["coverage"] == 1.0
@@ -406,7 +408,7 @@ def test_sampling_repeat_sends_n_plain_requests(registry, monkeypatch):
     assert len(script.calls) == 3 and all("n" not in body for _, body in script.calls)
     assert spec.limit.peak == 1                                 # one slot per request
     assert answer["score"] == 4                                 # the first answer
-    block, _ = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
+    block, _ = confidence_assessment.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["samples"]["agreement"] == pytest.approx(0.6667, abs=1e-4)
     assert block["distribution"]["9"] == pytest.approx(0.6667, abs=1e-4)
 
@@ -420,7 +422,7 @@ def test_missing_logprobs_fall_back_to_stated(registry, monkeypatch):
     spec = registry.get("lp")
     answer, _ = _call(monkeypatch, spec, _response([_e("8"), _e(",")], [], logprobs=False))
     assert answer["score"] == 8 and answer["_score_dist"] is None
-    block, headline = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
+    block, headline = confidence_assessment.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert (block["method"], block["source"], headline) == ("logprobs", "stated", 95)
     assert "no entries at choices.0.logprobs.content" in block["note"]
     assert block["verdict_probability"] is None
@@ -430,14 +432,15 @@ def test_low_coverage_falls_back_to_stated(registry, monkeypatch):
     spec = registry.get("lp")
     answer, _ = _call(monkeypatch, spec, muse([("8", 0.3), (" eight", 0.7)], sampled="8"))
     assert answer["_score_dist"].coverage == pytest.approx(0.3)
-    block, _ = conf_mod.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
+    block, _ = confidence_assessment.assess(answer, spec.confidence, DEFAULT_RATING_PASS)
     assert block["source"] == "stated" and "coverage 0.300" in block["note"]
 
 
 def test_a_plain_answer_from_a_replaced_call_model_is_stated(registry):
     plain = {"score": 8, "verdict": "PASS", "confidence": 70, "reason": "r"}
     for mid in ("lp", "st", "nparam"):
-        block, headline = conf_mod.assess(plain, registry.get(mid).confidence, DEFAULT_RATING_PASS)
+        block, headline = confidence_assessment.assess(
+            plain, registry.get(mid).confidence, DEFAULT_RATING_PASS)
         assert block["source"] == "stated" and headline == 70
         assert (block["note"] is None) == (mid == "st")
 
@@ -445,9 +448,9 @@ def test_a_plain_answer_from_a_replaced_call_model_is_stated(registry):
 def test_only_score_calls_are_measured(registry, monkeypatch):
     spec = registry.get("nparam")
     script = Script(lambda p, s: {"choices": [{"message": {"content": '{"description": "d"}'}}]})
-    monkeypatch.setattr(llm_client, "_send", script)
-    out = asyncio.run(llm_client.call_model(spec.body([], "describe"),
-                                            label="reference/describe", model=spec))
+    monkeypatch.setattr(transport, "_send", script)
+    out = asyncio.run(calling.call_model(spec.body([], "describe"),
+                                         label="reference/describe", model=spec))
     assert out == {"description": "d"} and len(script.calls) == 1
     assert "n" not in script.calls[0][1]
 
@@ -462,9 +465,9 @@ def _png() -> bytes:
 
 
 def _analyze(model_id, criteria=None):
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = criteria or [CriterionInput(name="has a meter", type="llm")]
-    return asyncio.run(analysis.analyze_document(doc, criteria, default_model=model_id))
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria, default_model=model_id))
 
 
 def _detail(result, name="has a meter"):
@@ -479,7 +482,7 @@ def _detail(result, name="has a meter"):
 def test_the_headline_is_stated_until_calibrated(registry, monkeypatch, model_id,
                                                  calibrated, headline_kind):
     # PASS mass 0.8 → apply([[0, 10], [1, 90]], 0.8) = 74.
-    monkeypatch.setattr(llm_client, "_send",
+    monkeypatch.setattr(transport, "_send",
                         Script(lambda p, s: muse([("9", 0.6), ("8", 0.2), ("3", 0.2)])))
     result = _analyze(model_id)
     # The result is stored as JSON (jobs.result): the client's private keys
@@ -496,7 +499,7 @@ def test_the_headline_is_stated_until_calibrated(registry, monkeypatch, model_id
 
 
 def test_calibrated_headline_without_its_signal_is_stated_with_a_note(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Script(
+    monkeypatch.setattr(transport, "_send", Script(
         lambda p, s: _response([_e("9"), _e(",")], [], logprobs=False)))
     entry = _detail(_analyze("cal"))
     block = entry["detail"]["confidence"]
@@ -509,7 +512,7 @@ def test_score_false_keeps_the_confidence_block(registry, monkeypatch):
     exactly as with score: true."""
     entries = {}
     for score in (False, True):
-        monkeypatch.setattr(llm_client, "_send", Script(lambda p, s: muse([("9", 1.0)])))
+        monkeypatch.setattr(transport, "_send", Script(lambda p, s: muse([("9", 1.0)])))
         c = CriterionInput(name="has a meter", type="llm", score=score)
         entries[score] = _detail(_analyze("lp", [c]))
     entry = entries[False]
@@ -527,7 +530,7 @@ def test_combined_answer_mixes_member_distributions():
          "_score_dist": from_samples([3], 1, 10)},
         {"score": 6, "verdict": "MARGINAL", "confidence": 70, "stated_defaulted": False},
     ]
-    combined = conf_mod.combined_answer(
+    combined = confidence_assessment.combined_answer(
         {"score": 6, "verdict": "MARGINAL", "confidence": 73, "reason": "r"}, members)
     assert combined["stated_defaulted"] is True
     assert combined["_score_dist"].probs == pytest.approx({3: 0.5, 9: 0.5})

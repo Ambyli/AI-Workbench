@@ -1,7 +1,7 @@
 """``options.mode: "fast"`` — the one-token readout for the 1-10 rating (ZT-603 phase 1).
 
 No model server: requests are scripted at the bare transport
-``llm.client._send`` (the model's limit, the label → kind mapping and the
+``inference.transport._send`` (the model's limit, the label → kind mapping and the
 usage row stay real). What is pinned:
 
   * **Nothing reasoned moved.** The reasoned scoring prompts and every call
@@ -67,14 +67,20 @@ import httpx
 import numpy as np
 import pytest
 
-import analysis
 import config
+from analysis import pipeline as analysis_pipeline
 from api.schemas import AssessRequest, CriterionInput
-from llm import client as llm_client
+from confidence import assessment as confidence_assessment
+from documents import loading
+from inference import exceptions, transport
+from inference import metrics as inference_metrics
+from inference import naming as inference_naming
+from inference import reading as inference_reading
 from llm import confidence as llm_confidence
-from llm import models as llm_models
-from llm.models import RegistryError, load_registry, parse_registry
 from llm.prompts import build_llm_prompt
+from models import settings as models_settings
+from models.registry import DEFAULT_PATH, RegistryError, load_registry, parse_registry, use_registry
+from scoring import settings as scoring_settings
 
 DIGITS = tuple("0123456789")
 
@@ -133,18 +139,18 @@ REGISTRY = _data(
 @pytest.fixture
 def registry():
     reg = parse_registry(REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
 def checked_in():
     """The checked-in models.yaml as the process registry."""
     reg = load_registry()
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +202,7 @@ class Model:
         return [p for _, p in self.calls if is_readout(p)]
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         if self.fail is not None:
             raise self.fail
@@ -221,8 +227,8 @@ def _png(width=400, height=300, value=170) -> bytes:
 
 
 def _analyze(raw: bytes, name: str, criteria, **kw) -> dict:
-    doc = analysis.load_document_bytes(raw, name, None, keep_source=True)
-    return asyncio.run(analysis.analyze_document(doc, criteria, **kw))
+    doc = loading.load_document_bytes(raw, name, None, keep_source=True)
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria, **kw))
 
 
 def _entries(result):
@@ -346,9 +352,9 @@ def test_the_checked_in_fast_blocks(checked_in):
     assert solo.fast.escalate_below.model_dump() == {
         "rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80}, "value": 80}
     # The readout alphabet (the default, 52 letters) and the one-token label cap.
-    assert solo.fast.alphabet == config.FAST_DEFAULT_ALPHABET and solo.fast.label_cap == 52
+    assert solo.fast.alphabet == models_settings.FAST_DEFAULT_ALPHABET and solo.fast.label_cap == 52
     # Every marker the shared template turns thinking back ON for.
-    template = (llm_models.DEFAULT_PATH.parents[2] / "ai" / "jinja"
+    template = (DEFAULT_PATH.parents[2] / "ai" / "jinja"
                 / "qwen_fixed_chat_template.jinja").read_text(encoding="utf-8")
     import re
     switch_on = set(re.findall(r"'(<\|think_(?!off)[a-z]+\|>)' in msg\.content", template))
@@ -369,7 +375,7 @@ def test_qwen38_solo_top_logprobs_equals_its_max_logprobs():
 
     import yaml
 
-    compose = pathlib.Path(llm_models.DEFAULT_PATH).parents[1] / "vllm" / "docker-compose.vllm.yml"
+    compose = pathlib.Path(DEFAULT_PATH).parents[1] / "vllm" / "docker-compose.vllm.yml"
     command = yaml.safe_load(compose.read_text(encoding="utf-8"))["services"]["qwen3.8-solo"]["command"]
     flag = int(re.search(r"--max-logprobs (\d+)", command).group(1))
     assert load_registry().get("qwen3.8-solo").fast.top_logprobs <= flag == 64
@@ -458,13 +464,14 @@ def test_a_prefill_block_loads_with_its_defaults():
     reg = parse_registry(_data(a=_entry("http://a:1/x", "a", fast={**QUICK_FAST, "prefill": {}}),
                                b=_entry("http://b:1/x", "b", fast=dict(QUICK_FAST))), env={})
     prefill = reg.get("a").fast.prefill
-    assert prefill.extra_body == config.FAST_PREFILL_DEFAULT_BODY
-    assert (prefill.min_mass, prefill.max_calls) == (config.FAST_DEFAULT_RESOLVE_MIN_MASS,
-                                                     config.FAST_DEFAULT_RESOLVE_MAX_CALLS)
-    assert prefill.end_tokens == list(config.FAST_PREFILL_DEFAULT_END_TOKENS)
+    assert prefill.extra_body == models_settings.FAST_PREFILL_DEFAULT_BODY
+    assert (prefill.min_mass, prefill.max_calls) == (models_settings.FAST_DEFAULT_RESOLVE_MIN_MASS,
+                                                     models_settings.FAST_DEFAULT_RESOLVE_MAX_CALLS)
+    assert prefill.end_tokens == list(models_settings.FAST_PREFILL_DEFAULT_END_TOKENS)
     assert reg.get("a").fast.public()["prefill"] == {
-        "min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS, "max_calls": config.FAST_DEFAULT_RESOLVE_MAX_CALLS,
-        "end_tokens": list(config.FAST_PREFILL_DEFAULT_END_TOKENS)}
+        "min_mass": models_settings.FAST_DEFAULT_RESOLVE_MIN_MASS,
+        "max_calls": models_settings.FAST_DEFAULT_RESOLVE_MAX_CALLS,
+        "end_tokens": list(models_settings.FAST_PREFILL_DEFAULT_END_TOKENS)}
     assert reg.get("b").fast.prefill is None
     assert reg.prefill_ids() == ["a"]
 
@@ -630,8 +637,9 @@ def _user_text(prompt: dict) -> str:
 
 def test_the_fast_prompt_keeps_the_reasoned_prefix_and_asks_for_one_digit(registry):
     from config import (
-        DOCUMENT_TEXT_HEADING, FAST_INSTRUCTION, FAST_RUBRICS, FAST_SYSTEM_LINE, HINT_RUBRICS,
+        FAST_INSTRUCTION, FAST_RUBRICS, HINT_RUBRICS,
     )
+    from prompt.wording import DOCUMENT_TEXT_HEADING, FAST_SYSTEM_LINE
 
     spec = registry.get("quick")
     args = ("ZmFrZQ==", "has a house", "presence", "Total due $5")
@@ -691,7 +699,7 @@ def test_a_system_line_model_gets_no_reasoning_line_in_a_fast_prompt():
 
 
 def test_a_text_only_fast_prompt_answers_4_when_it_cannot_judge(registry):
-    from config import FAST_TEXT_ONLY_SENTENCE
+    from prompt.wording import FAST_TEXT_ONLY_SENTENCE
 
     prompt = build_llm_prompt("ZmFrZQ==", "has a house", "presence", "Total due $5",
                               document_kind="pdf", model=registry.get("quicktext"), style="fast")
@@ -701,7 +709,7 @@ def test_a_text_only_fast_prompt_answers_4_when_it_cannot_judge(registry):
 
 
 def test_fast_prompt_refusals(registry):
-    from llm.prompts import ReferenceExample
+    from prompt.exemplar import ReferenceExample
 
     # A fast prompt takes references (ZT-603 phase 7b): the examples open it, the caption's
     # score on the readout's 0-9 scale (test_reference_guidance.py pins the bytes).
@@ -723,31 +731,35 @@ def test_fast_prompt_refusals(registry):
 
 def _readout_call(spec, *, label="fast/has a house"):
     prompt = build_llm_prompt("ZmFrZQ==", "has a house", model=spec, style="fast")
-    return asyncio.run(llm_client.call_readout(prompt, labels=DIGITS, label=label, model=spec))
+    return asyncio.run(
+        inference_reading.call_readout(prompt, labels=DIGITS, label=label, model=spec),
+    )
 
 
 def _metric(model: str, reason: str) -> float:
-    return llm_client.readout_incomplete.labels(model=model, kind="fast", reason=reason)._value.get()
+    return inference_metrics.readout_incomplete.labels(
+        model=model, kind="fast", reason=reason,
+    )._value.get()
 
 
 def test_the_fast_label_is_its_own_call_kind():
-    assert llm_client.call_kind("fast/has a house") == "fast"
-    assert "fast" in llm_client.CALL_KINDS
-    assert llm_client.call_kind("score/fast/x") == "score"
+    assert inference_naming.call_kind("fast/has a house") == "fast"
+    assert "fast" in inference_naming.CALL_KINDS
+    assert inference_naming.call_kind("score/fast/x") == "score"
 
 
 def test_a_confident_readout_is_one_request(registry, monkeypatch):
     model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     rows = []
 
     class Store:
         async def record(self, row):
             rows.append(row)
 
-    from llm import usage as llm_usage
+    from usage import ledger
 
-    monkeypatch.setattr(llm_usage, "usage_store", Store())
+    monkeypatch.setattr(ledger, "usage_store", Store())
     readout = _readout_call(registry.get("quick"))
     assert readout.best() == "9" and readout.coverage == pytest.approx(0.985)
     assert len(model.calls) == 1 and model.calls[0][0] == "quick"
@@ -757,12 +769,12 @@ def test_a_confident_readout_is_one_request(registry, monkeypatch):
 
 def test_low_coverage_is_one_request_and_never_a_value_error(registry, monkeypatch):
     model = Model(LOW_COVERAGE)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     before = _metric("quick", "coverage")
-    with pytest.raises(llm_client.ReadoutIncomplete) as info:
+    with pytest.raises(exceptions.ReadoutIncomplete) as info:
         _readout_call(registry.get("quick"))
     assert not isinstance(info.value, ValueError)
-    assert not isinstance(info.value, llm_client.ReadoutCapped)
+    assert not isinstance(info.value, exceptions.ReadoutCapped)
     assert info.value.reason == "coverage"
     assert "readout incomplete: coverage 0.20 < 0.5" in str(info.value)
     assert len(model.calls) == 1                       # no retry: same logits
@@ -773,18 +785,18 @@ def test_a_response_without_logprobs_is_incomplete(registry, monkeypatch):
     async def send(prompt):
         return {"choices": [{"message": {"content": "9"}, "finish_reason": "length"}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    with pytest.raises(llm_client.ReadoutIncomplete, match="no token probabilities"):
+    monkeypatch.setattr(transport, "_send", send)
+    with pytest.raises(exceptions.ReadoutIncomplete, match="no token probabilities"):
         _readout_call(registry.get("quick"))
 
 
 def test_the_probability_cap_fires_on_a_spread_readout(registry, monkeypatch):
     model = Model(SPREAD)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     before = _metric("capped", "cap")
-    with pytest.raises(llm_client.ReadoutCapped) as info:
+    with pytest.raises(exceptions.ReadoutCapped) as info:
         _readout_call(registry.get("capped"))
-    assert isinstance(info.value, llm_client.ReadoutIncomplete) and info.value.reason == "cap"
+    assert isinstance(info.value, exceptions.ReadoutIncomplete) and info.value.reason == "cap"
     assert str(info.value) == (
         "probability cap reached: 5 of 10 labels were not among the top 11 alternatives and "
         "could hold up to 0.25 (fast.max_unseen_mass 0.02) — raise models.yaml "
@@ -797,7 +809,7 @@ def test_the_probability_cap_fires_on_a_spread_readout(registry, monkeypatch):
 def test_the_probability_cap_stays_quiet_on_a_confident_readout(registry, monkeypatch):
     # Five digits seen, five missing — but the list's tail is ~1e-6, so the
     # missing ones could hold at most 5e-6.
-    monkeypatch.setattr(llm_client, "_send", Model(CONFIDENT_9))
+    monkeypatch.setattr(transport, "_send", Model(CONFIDENT_9))
     readout = _readout_call(registry.get("quick"))
     assert readout.n_unseen == 5 and readout.unseen_bound == pytest.approx(5e-6)
 
@@ -812,8 +824,8 @@ def test_a_server_refusing_top_logprobs_is_named(registry, monkeypatch):
             "object": "error", "message": "top_logprobs (64) exceeds max_logprobs (20)"})
         raise httpx.HTTPStatusError("400 Bad Request", request=request, response=response)
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    with pytest.raises(llm_client.LLMCallError) as info:
+    monkeypatch.setattr(transport, "_send", send)
+    with pytest.raises(exceptions.LLMCallError) as info:
         _readout_call(registry.get("quick"))
     assert str(info.value).startswith(
         "the server refused top_logprobs 20 — its --max-logprobs is lower: raise it "
@@ -827,8 +839,8 @@ def test_other_http_errors_are_plain_call_errors(registry, monkeypatch):
         raise httpx.HTTPStatusError("500", request=request,
                                     response=httpx.Response(500, request=request, text="boom"))
 
-    monkeypatch.setattr(llm_client, "_send", send)
-    with pytest.raises(llm_client.LLMCallError) as info:
+    monkeypatch.setattr(transport, "_send", send)
+    with pytest.raises(exceptions.LLMCallError) as info:
         _readout_call(registry.get("quick"))
     assert "refused top_logprobs" not in str(info.value) and "call failed" in str(info.value)
 
@@ -845,14 +857,14 @@ def test_a_2xx_that_is_not_json_is_a_named_call_error_posted_once(registry, monk
             return httpx.Response(200, text="<html>bad gateway</html>",
                                   request=httpx.Request("POST", url))
 
-    monkeypatch.setattr(llm_client, "_client", lambda: Client())
-    failed = llm_client.llm_calls_total.labels(status="failed", model="quick")._value.get()
-    with pytest.raises(llm_client.LLMCallError) as info:
+    monkeypatch.setattr(transport, "_client", lambda: Client())
+    failed = inference_metrics.llm_calls_total.labels(status="failed", model="quick")._value.get()
+    with pytest.raises(exceptions.LLMCallError) as info:
         _readout_call(registry.get("quick"))
-    assert not isinstance(info.value, llm_client.ReadoutIncomplete)
+    assert not isinstance(info.value, exceptions.ReadoutIncomplete)
     assert str(info.value).startswith("unexpected response from model 'quick': not JSON (")
     assert len(posts) == 1                                  # never retried
-    assert llm_client.llm_calls_total.labels(
+    assert inference_metrics.llm_calls_total.labels(
         status="failed", model="quick")._value.get() == failed + 1
 
 
@@ -863,7 +875,7 @@ def test_a_non_json_2xx_fails_its_unit_with_the_model_named(registry, monkeypatc
         calls.append(prompt)
         raise json.JSONDecodeError("Expecting value", "", 0)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     entry = _entries(_analyze(_png(), "p.png", [_c(model="quick", mode="fast")]))["has a house"]
     assert entry["status"] == "error" and len(calls) == 1
     assert entry["error"].startswith("unexpected response from model 'quick': not JSON")
@@ -879,13 +891,13 @@ def test_a_non_json_2xx_fails_its_unit_with_the_model_named(registry, monkeypatc
     (0.0200001, 0.02, False, "0.0200001"),
 ])
 def test_refusal_messages_print_the_value_across_the_threshold(value, threshold, below, shown):
-    assert llm_client._beside(value, threshold, below=below) == shown
+    assert inference_reading.beside(value, threshold, below=below) == shown
 
 
 def test_a_near_threshold_refusal_reads_consistently(registry, monkeypatch):
     # coverage 0.4996 (digits) under fast.min_coverage 0.5.
-    monkeypatch.setattr(llm_client, "_send", Model({"9": 0.4996, "I": 0.5004}))
-    with pytest.raises(llm_client.ReadoutIncomplete) as info:
+    monkeypatch.setattr(transport, "_send", Model({"9": 0.4996, "I": 0.5004}))
+    with pytest.raises(exceptions.ReadoutIncomplete) as info:
         _readout_call(registry.get("quick"))
     assert "readout incomplete: coverage 0.4996 < 0.5 " in str(info.value)
 
@@ -900,13 +912,13 @@ def test_a_readout_holds_its_models_slot(registry, monkeypatch):
         peak["now"] -= 1
         return readout_response(CONFIDENT_9)
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     spec = registry.get("quick")                    # max_concurrent 2
     prompt = build_llm_prompt("ZmFrZQ==", "x", model=spec, style="fast")
 
     async def many():
-        await asyncio.gather(*(llm_client.call_readout(prompt, labels=DIGITS, label="fast/x",
-                                                       model=spec) for _ in range(6)))
+        await asyncio.gather(*(inference_reading.call_readout(prompt, labels=DIGITS, label="fast/x",
+                                                              model=spec) for _ in range(6)))
 
     asyncio.run(many())
     assert peak["max"] == 2
@@ -920,7 +932,7 @@ def test_the_logprob_payload_is_dropped(registry, monkeypatch):
         seen.append(data)
         return data
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     _readout_call(registry.get("quick"))
     assert "logprobs" not in seen[0]["choices"][0]
 
@@ -937,19 +949,25 @@ def _readout(top):
 
 
 def test_rate_readout_picks_the_band_then_the_score_inside_it():
-    rated = llm_confidence.rate_readout(_readout(
-        {"9": 0.50, "8": 0.10, "6": 0.33, "2": 0.02, "1": 0.05}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"9": 0.50, "8": 0.10, "6": 0.33, "2": 0.02, "1": 0.05}),
+        scoring_settings.DEFAULT_RATING_PASS,
+    )
     # PASS (7-10) = digits 6-9 = 0.93, MARGINAL 0.00, FAIL 0.07 ...
     assert rated["verdict"] == "PASS" and rated["score"] == 10 and rated["confidence"] == 93
     assert rated["reason"] == "Fast readout (no reasoning): PASS 0.93, MARGINAL 0.00, FAIL 0.07."
     # ... and the band beats the single digit: MARGINAL wins on mass here.
-    rated = llm_confidence.rate_readout(_readout({"9": 0.40, "5": 0.30, "4": 0.30}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"9": 0.40, "5": 0.30, "4": 0.30}), scoring_settings.DEFAULT_RATING_PASS,
+    )
     assert rated["verdict"] == "MARGINAL" and rated["score"] == 5 and rated["confidence"] == 60
 
 
 def test_an_over_counted_stream_still_rates_within_0_100():
     # "9" and "[9" each near their own ceiling: the matched rows add past 1.
-    rated = llm_confidence.rate_readout(_readout({"9": 0.7, "[9": 0.5}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"9": 0.7, "[9": 0.5}), scoring_settings.DEFAULT_RATING_PASS,
+    )
     assert rated["verdict"] == "PASS" and rated["score"] == 10
     assert rated["confidence"] == 100
     assert rated["reason"] == "Fast readout (no reasoning): PASS 1.00, MARGINAL 0.00, FAIL 0.00."
@@ -957,15 +975,17 @@ def test_an_over_counted_stream_still_rates_within_0_100():
 
 
 def test_rate_readout_ties_go_to_the_lower_band_and_score():
-    rated = llm_confidence.rate_readout(_readout({"8": 0.5, "1": 0.25, "2": 0.25}), config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(
+        _readout({"8": 0.5, "1": 0.25, "2": 0.25}), scoring_settings.DEFAULT_RATING_PASS,
+    )
     assert rated["verdict"] == "FAIL" and rated["score"] == 2
 
 
 def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
     readout = _readout(CONFIDENT_9)
-    rated = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS)
+    rated = llm_confidence.rate_readout(readout, scoring_settings.DEFAULT_RATING_PASS)
     block = rated["block"]
-    assert tuple(block) == llm_confidence.READOUT_BLOCK_KEYS
+    assert tuple(block) == confidence_assessment.READOUT_BLOCK_KEYS
     assert block["method"] == block["source"] == "readout" and block["headline"] == "readout"
     assert block["stated"] is None and block["stated_defaulted"] is False
     assert block["calibrated"] is None and block["samples"] is None
@@ -978,17 +998,23 @@ def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
 
 def test_a_fitted_temperature_moves_the_headline_and_says_so(registry):
     readout = _readout({"9": 0.7, "1": 0.3})
-    raw = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS)
-    cal = llm_confidence.rate_readout(readout, config.DEFAULT_RATING_PASS, registry.get("calibrated").fast.calibration_for("rating"))
+    raw = llm_confidence.rate_readout(readout, scoring_settings.DEFAULT_RATING_PASS)
+    cal = llm_confidence.rate_readout(
+        readout, scoring_settings.DEFAULT_RATING_PASS,
+        registry.get("calibrated").fast.calibration_for("rating"),
+    )
     assert raw["confidence"] == 70 and cal["confidence"] < 70 and cal["verdict"] == "PASS"
     assert cal["block"]["headline"] == "calibrated"
     assert cal["block"]["calibrated"] == cal["confidence"]
 
 
 def test_signals_accepts_no_stated_number():
-    block = llm_confidence.signals(None, "PASS", None, False, rating_pass=config.DEFAULT_RATING_PASS, method="readout", source="readout")
+    block = confidence_assessment.signals(
+        None, "PASS", None, False, rating_pass=scoring_settings.DEFAULT_RATING_PASS,
+        method="readout", source="readout",
+    )
     assert block["stated"] is None
-    assert llm_confidence.signal_value(block, "stated") is None
+    assert confidence_assessment.signal_value(block, "stated") is None
 
 
 # ---------------------------------------------------------------------------
@@ -998,7 +1024,7 @@ def test_signals_accepts_no_stated_number():
 
 def test_a_fast_criterion_end_to_end(registry, monkeypatch):
     model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     result = _analyze(_png(), "p.png", [
         _c(hint="presence", model="quick", mode="fast"),
         _c("has a roof", hint="presence", model="quick"),
@@ -1016,22 +1042,22 @@ def test_a_fast_criterion_end_to_end(registry, monkeypatch):
     assert len(model.readouts()) == 1
     # Unset: exactly as before — no mode anywhere, the reasoned block.
     assert "mode" not in plain["detail"] and "mode" not in plain["options_used"]
-    assert tuple(plain["detail"]["confidence"]) == llm_confidence.BLOCK_KEYS
+    assert tuple(plain["detail"]["confidence"]) == confidence_assessment.BLOCK_KEYS
     assert plain["reason"] == "the model reasoned"
     # Explicit reasoned: the reasoned call, and the echo of what was sent.
     assert reasoned["detail"]["mode"] == "reasoned" and reasoned["reason"] == "the model reasoned"
 
 
 def test_the_fast_detail_matches_its_declaration(registry, monkeypatch):
-    from analysis.result_specs import specs
+    from api.criterion_specs import specs
 
-    monkeypatch.setattr(llm_client, "_send", Model())
+    monkeypatch.setattr(transport, "_send", Model())
     result = _analyze(_png(), "p.png", [_c(model="quick", mode="fast")])
     detail = _entries(result)["has a house"]["detail"]
     spec = specs()["llm"]
     assert set(detail) <= set(spec.fields) and spec.required() <= set(detail)
     assert spec.fields["mode"].stable and spec.fields["mode"].when
-    for key in llm_confidence.READOUT_BLOCK_KEYS:
+    for key in confidence_assessment.READOUT_BLOCK_KEYS:
         assert key in spec.fields["confidence"].description, key
 
 
@@ -1041,7 +1067,7 @@ def test_the_fast_detail_matches_its_declaration(registry, monkeypatch):
 ])
 def test_an_incomplete_or_capped_readout_fails_its_unit(registry, monkeypatch, top, needle):
     model = Model(top)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     result = _analyze(_png(), "p.png", [_c(model="capped", mode="fast")])
     entry = _entries(result)["has a house"]
     assert entry["status"] == "error"
@@ -1056,7 +1082,7 @@ def test_the_box_loop_runs_reasoned_after_a_fast_score(registry, monkeypatch):
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     result = _analyze(_png(), "p.png", [_c(hint="presence", boxes=True, model="quick", mode="fast")])
     entry = _entries(result)["has a house"]
     assert entry["status"] == "ok" and entry["score"] == 10
@@ -1079,7 +1105,7 @@ def test_score_false_keeps_a_fast_judgement(registry, monkeypatch):
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     entries = {}
     for score in (False, True):
-        monkeypatch.setattr(llm_client, "_send", Model())
+        monkeypatch.setattr(transport, "_send", Model())
         c = CriterionInput.model_validate({"name": "has a house", "score": score, "options": {
             "hint": "presence", "boxes": True, "model": "quick", "mode": "fast"}})
         entries[score] = _entries(_analyze(_png(), "p.png", [c]))["has a house"]
@@ -1096,7 +1122,7 @@ def test_score_false_keeps_a_fast_judgement(registry, monkeypatch):
 
 
 def test_a_calibrated_entry_reports_a_calibrated_headline(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Model({"9": 0.7, "1": 0.3}))
+    monkeypatch.setattr(transport, "_send", Model({"9": 0.7, "1": 0.3}))
     entry = _entries(_analyze(_png(), "p.png", [_c(model="calibrated", mode="fast")]))["has a house"]
     block = entry["detail"]["confidence"]
     assert block["headline"] == "calibrated" and entry["confidence"] == block["calibrated"] < 70
@@ -1104,9 +1130,11 @@ def test_a_calibrated_entry_reports_a_calibrated_headline(registry, monkeypatch)
 
 def test_a_text_only_fast_model_reads_the_text(registry, monkeypatch):
     model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
-    doc = analysis.load_document_bytes(b"Total due $5", "t.txt", None, keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [_c(model="quicktext", mode="fast")]))
+    monkeypatch.setattr(transport, "_send", model)
+    doc = loading.load_document_bytes(b"Total due $5", "t.txt", None, keep_source=True)
+    result = asyncio.run(
+        analysis_pipeline.analyze_document(doc, [_c(model="quicktext", mode="fast")]),
+    )
     entry = _entries(result)["has a house"]
     assert entry["status"] == "ok" and entry["detail"]["image_sent"] is False
     assert "Total due $5" in _user_text(model.readouts()[0])
@@ -1250,7 +1278,8 @@ def test_explicit_fast_criteria_on_post_references_are_accepted(registry):
 
 
 def test_criteria_round_trip_through_the_payload(registry):
-    from jobs.payloads import SubmittedDocument, build_assess_payload
+    from documents.receipt import SubmittedDocument
+    from jobs.payloads import build_assess_payload
 
     req = AssessRequest.model_validate({"documents": [TXT], "criteria": [
         {"name": "fast", "options": {"model": "quick", "mode": "fast", "hint": "presence"}},
@@ -1397,7 +1426,7 @@ def test_get_models_reports_fast(checked_in):
     assert by_id["qwen3.8-solo"]["supports"]["fast"] is True
     assert by_id["qwen3.8-solo"]["fast"] == {
         "top_logprobs": 64, "min_coverage": 0.5, "max_unseen_mass": 0.02,
-        "alphabet": config.FAST_DEFAULT_ALPHABET, "label_cap": 52,
+        "alphabet": models_settings.FAST_DEFAULT_ALPHABET, "label_cap": 52,
         # verify and label.yesno fitted 2026-11-30 (ZT-603 phase 5): the box loop's fast verify
         # readout, and a yes / no label answer's readout (Platt); label.choice 2026-12-01 (a
         # temperature, escalate_below 75).
@@ -1407,9 +1436,9 @@ def test_get_models_reports_fast(checked_in):
         "escalate_below": {"rating": 50, "hits": 80, "label": {"yesno": 80, "choice": 75, "levels": 80},
                            "value": 80},
         # Its box probe passed (2026-11-17): fast.prefill {} — the defaults.
-        "prefill": {"min_mass": config.FAST_DEFAULT_RESOLVE_MIN_MASS,
-                    "max_calls": config.FAST_DEFAULT_RESOLVE_MAX_CALLS,
-                    "end_tokens": list(config.FAST_PREFILL_DEFAULT_END_TOKENS)},
+        "prefill": {"min_mass": models_settings.FAST_DEFAULT_RESOLVE_MIN_MASS,
+                    "max_calls": models_settings.FAST_DEFAULT_RESOLVE_MAX_CALLS,
+                    "end_tokens": list(models_settings.FAST_PREFILL_DEFAULT_END_TOKENS)},
     }
     assert by_id["qwen3.5-4b"]["fast"]["prefill"] is None    # its probe failed
     assert by_id["qwen3.5-4b"]["fast"]["label_cap"] == 19
@@ -1512,7 +1541,7 @@ def test_from_job_copies_a_fast_answer_whole(client, monkeypatch):
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     model = Model()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     job = _fast_job(client, model)
     unit = job["result"]["assessment"]["per_criterion_scores"][HOUSE]
     assert unit["detail"]["mode"] == "fast" and unit["reason"].startswith("Fast readout")
@@ -1554,7 +1583,7 @@ def test_an_errored_fast_unit_from_job_is_answered_again_as_sent(client, monkeyp
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     model = Model(SPREAD)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     job = _fast_job(client, model)
     unit = job["result"]["assessment"]["per_criterion_scores"][HOUSE]
     assert unit["status"] == "error" and "probability cap reached" in unit["error"]
@@ -1584,8 +1613,7 @@ def test_the_literal_types_spell_out_their_config_tuples():
     one source."""
     import typing
 
-    from api import criterion_options
-    from llm import answers as llm_answers
+    from vocabulary import modality, taxonomy
 
-    assert typing.get_args(criterion_options.Mode) == config.MODES
-    assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES
+    assert typing.get_args(modality.Mode) == modality.MODES
+    assert typing.get_args(taxonomy.AnswerType) == taxonomy.ANSWER_TYPES

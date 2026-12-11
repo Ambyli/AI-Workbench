@@ -3,7 +3,7 @@
 No network and no live model: the app runs in-process with its real worker
 pool, Postgres queue and artifact store (all on the session temp directory set
 up by conftest.py), and the vision model is replaced at the transport
-(``llm.client._send``) so the process-wide call limit stays in play.
+(``inference.transport._send``) so the process-wide call limit stays in play.
 
 What is pinned here:
 
@@ -72,7 +72,7 @@ def _answer(score=9, reason="I observe it. Therefore it is present."):
 @pytest.fixture
 def model(monkeypatch):
     """Script the vision model at the transport. Records every prompt."""
-    from llm import client as llm_client
+    from inference import transport
 
     calls: list[dict] = []
 
@@ -80,7 +80,7 @@ def model(monkeypatch):
         calls.append(prompt)
         return _answer()
 
-    monkeypatch.setattr(llm_client, "_send", fake_post)
+    monkeypatch.setattr(transport, "_send", fake_post)
     return calls
 
 
@@ -106,10 +106,10 @@ class FakeOCR:
 
 @pytest.fixture
 def fake_ocr(monkeypatch):
-    from analysis import ocr
+    from documents import ocr as documents_ocr
 
     engine = FakeOCR()
-    monkeypatch.setattr(ocr, "_ocr_engine", engine)
+    monkeypatch.setattr(documents_ocr, "_ocr_engine", engine)
     return engine
 
 
@@ -226,7 +226,7 @@ def test_default_criteria_apply_when_omitted(client, model):
 
 
 def test_every_criterion_has_the_same_keys(client, model, monkeypatch):
-    from llm import client as llm_client
+    from inference import transport
 
     async def flaky_post(prompt):
         text = json.dumps(prompt)
@@ -234,7 +234,7 @@ def test_every_criterion_has_the_same_keys(client, model, monkeypatch):
             raise httpx.ConnectError("model down")
         return _answer()
 
-    monkeypatch.setattr(llm_client, "_send", flaky_post)
+    monkeypatch.setattr(transport, "_send", flaky_post)
     job = _run_form(
         client,
         [
@@ -285,12 +285,12 @@ def test_every_criterion_has_the_same_keys(client, model, monkeypatch):
 
 
 def test_a_model_outage_fails_one_criterion_and_marks_the_job_incomplete(client, monkeypatch):
-    from llm import client as llm_client
+    from inference import transport
 
     async def down(prompt):
         raise httpx.ConnectError("connection refused")
 
-    monkeypatch.setattr(llm_client, "_send", down)
+    monkeypatch.setattr(transport, "_send", down)
     job = _run_form(
         client,
         [
@@ -571,7 +571,7 @@ def test_native_documents_store_a_native_layer(client, fixture):
 
 
 def test_text_layers_survive_the_byte_cap_and_go_with_the_job(client, monkeypatch):
-    from regions.store import store
+    from artifacts.store import store
 
     monkeypatch.setattr(store, "max_bytes", 1)  # everything droppable goes
     raw = (DOCS / "invoice_native.pdf").read_bytes()

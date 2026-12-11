@@ -1,6 +1,6 @@
 """The `cv` evaluator: one OpenCV detector on the page, and its geometry.
 
-``cv/`` holds the detectors themselves and knows nothing about documents;
+``opencv/`` holds the detectors themselves and knows nothing about documents;
 this module is the bridge — it runs the detector on the page's working image
 (in a worker thread, so a slow detector does not hold the event loop other
 criteria are running on) and turns the geometry the detector already computed
@@ -40,27 +40,28 @@ from common.vision import PageGeometry, Region, rescale_region
 
 from analysis import detector_eval, llm_eval
 from analysis.context import DocumentContext
-from analysis.outcome import Outcome, skipped
-from analysis.result_specs import (
+from api.criterion_options import LLMOptions
+from api.schemas import CriterionInput
+from config import CV_FALLBACK_NOTE
+from detector.settings import DETECTOR_MIN_SCORE
+from opencv import registry as opencv_registry
+from results import registry as results_registry
+from results.evaluation import Outcome, skipped
+from results.specification import (
     AGGREGATE_FIELD,
-    UNIT_FIELD,
     METRIC_FIELD,
+    UNIT_FIELD,
     VALUE_FIELD,
     FieldSpec,
     ResultSpec,
-    result_spec,
 )
-import units
-from api.criterion_options import LLMOptions
-from api.schemas import CriterionInput
-from config import CV_FALLBACK_NOTE, DETECTOR_MIN_SCORE
-from cv import get_detector
-from logger import logger
+from service.log import logger
+from units import unit as units_unit
 
 # The detail a `cv` result carries — the detector's own result
-# (cv.result.cv_result) plus the `image` frame added below — declared here and
-# registered by type (analysis.result_specs). Each DETECTOR's measurement
-# keys and states are declared beside that detector (cv.result.describes,
+# (opencv.measurement.cv_result) plus the `image` frame added below — declared here and
+# registered by type (results.registry). Each DETECTOR's measurement
+# keys and states are declared beside that detector (opencv.measurement.describes,
 # GET /cv-detectors). Checked against real output by
 # unit-tests/classifier/test_result_specs.py and test_cv_measurements.py.
 CV_RESULT = ResultSpec(
@@ -93,10 +94,10 @@ CV_RESULT = ResultSpec(
 )
 
 
-@result_spec(CV_RESULT)
+@results_registry.result_spec(CV_RESULT)
 async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
     """Run the named OpenCV detector on the page, or the resolved fallback."""
-    detector = get_detector(c.name)
+    detector = opencv_registry.get_detector(c.name)
     if detector is None:
         resolved = c.resolved_options()
         fallback = resolved["fallback"]
@@ -147,7 +148,7 @@ async def evaluate(c: CriterionInput, ctx: DocumentContext) -> Outcome:
         regions=regions,
         # A cv criterion is judged in a fixed rating (default bands): its unit is the
         # detector's score, a point.
-        unit=units.rating_unit(result["score"]) if result.get("score") is not None else None,
+        unit=units_unit.rating_unit(result["score"]) if result.get("score") is not None else None,
     )
 
 

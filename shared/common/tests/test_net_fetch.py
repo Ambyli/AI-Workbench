@@ -15,7 +15,7 @@ import socket
 import httpx
 import pytest
 
-from common.net import BlockedURLError, FetchError, fetch_url
+from common.net import BlockedURLError, FetchError, error_detail, fetch_url
 
 
 def _stub_dns(monkeypatch, mapping: dict[str, list[str]]):
@@ -159,3 +159,20 @@ def test_a_transport_failure_is_a_fetch_error(public_dns) -> None:
         _run(fetch_url("https://example.com/x", timeout=5,
                        transport=httpx.MockTransport(handler)))
     assert exc.value.reason == "fetch failed"
+
+
+# ---------------------------------------------------------------------------
+# error_detail: a FastAPI error body's `detail` as a suffix, or ""
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("response, want", [
+    (httpx.Response(400, json={"detail": "no such model"}), " (no such model)"),
+    (httpx.Response(422, json={"detail": [{"loc": ["x"]}]}), " ([{'loc': ['x']}])"),
+    (httpx.Response(500, json={"detail": ""}), ""),
+    (httpx.Response(500, json={"error": "x"}), ""),
+    (httpx.Response(502, content=b"<html>bad gateway</html>"), ""),
+    (httpx.Response(502, json=["not", "an", "object"]), ""),
+])
+def test_error_detail(response, want):
+    assert error_detail(response) == want

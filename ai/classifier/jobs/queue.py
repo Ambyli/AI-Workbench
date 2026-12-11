@@ -31,7 +31,7 @@ Flow:
      including a payload that never landed — marks its reference
      ``failed``; a cancelled one leaves that to whoever cancelled it.
      ``handle_job`` also tags every model call the job makes with its id and
-     type (``llm.usage`` context vars) and, when the runner returns, adds
+     type (``usage.attribution`` context vars) and, when the runner returns, adds
      the job's ``usage`` totals to the result.
   3. The pool persists the result / error (→ "completed" | "failed") —
      only while the row is still "processing" — and calls ``_on_finish``
@@ -113,6 +113,7 @@ from typing import Any, Iterable, Optional
 
 from pydantic import BaseModel
 
+from common.correlation.context import request_id_var
 from common.jobs import QueueFull
 from common.jobs.model import JobBase
 from common.jobs.payloads import FilePayloadStore
@@ -121,10 +122,10 @@ from common.jobs.progress import ProgressGauge, Stage, mark_queued, next_attempt
 from common.jobs.progress_postgres import PostgresProgressStore
 from common.jobs.worker import WorkerPool
 
+from artifacts.sweeping import ArtifactSweeper, delete_artifacts_for_job
 from config import (
     CANCEL_CHECK_INTERVAL_S,
     JOB_TYPE_UNKNOWN,
-    MAX_CONCURRENT,
     PAYLOAD_DIR,
     PROGRESS_FLUSH_INTERVAL_S,
     QUEUE_LIMIT,
@@ -134,10 +135,9 @@ from config import (
     QUEUE_RETRY_AFTER_MIN_S,
     WORKER_POLL_INTERVAL_S,
 )
-from db import database
+from database.connection import database
+from database.settings import MAX_CONCURRENT
 from jobs.runners import run_assess, run_reference
-from llm import usage as llm_usage
-from logger import logger
 from metrics import (
     job_duration,
     job_queue_depth,
@@ -146,9 +146,9 @@ from metrics import (
     jobs_open,
     jobs_total,
 )
-from middleware import request_id_var
 from references.store import reference_files, reference_registry, refresh_gauges
-from regions.sweeper import ArtifactSweeper, delete_artifacts_for_job
+from service.log import logger
+from usage import attribution, ledger, totals
 
 # The default job type (a row with no metadata.type is an assess), and every
 # type this container runs. A row of any other type fails (config.JOB_TYPE_UNKNOWN).
@@ -511,12 +511,12 @@ class ClassifierQueue:
         keep_payload = False
         job_type = job.metadata.get("type", JOB_TYPE)
         # Every model call this job makes — in every unit task the scheduler
-        # spawns, which copy this context — is recorded against it (llm.usage).
+        # spawns, which copy this context — is recorded against it (usage.attribution).
         # Reset in `finally`: the pool awaits this handler in its own loop
         # task, which must not carry one job's id into the next.
         usage_tokens = (
-            llm_usage.job_id_var.set(job.job_id),
-            llm_usage.job_type_var.set(job_type),
+            attribution.job_id_var.set(job.job_id),
+            attribution.job_type_var.set(job_type),
         )
         try:
             # This run's gauge: every plan / task / checkpoint below (in the
@@ -547,7 +547,7 @@ class ClassifierQueue:
                     result = await run_reference(payload)
                 else:
                     result = await run_assess(payload)
-            return await _with_usage(job.job_id, result)
+            return await totals.with_usage(job.job_id, result)
         except asyncio.CancelledError:
             # Two things cancel this task, and keeping the payload is right
             # for both — so this branch never asks which:
@@ -573,8 +573,8 @@ class ClassifierQueue:
                 await _fail_reference(job, exc)
             raise
         finally:
-            llm_usage.job_type_var.reset(usage_tokens[1])
-            llm_usage.job_id_var.reset(usage_tokens[0])
+            attribution.job_type_var.reset(usage_tokens[1])
+            attribution.job_id_var.reset(usage_tokens[0])
             jobs_in_flight.dec()
             if not keep_payload:
                 # Completed or failed: the input is no longer needed. (A hard
@@ -602,27 +602,6 @@ def _stages(job_type: str) -> tuple[Stage, ...]:
     """A job type's progress stages; an unknown type (which fails at once)
     gets the assess stages, so its gauge still has somewhere to say so."""
     return STAGES.get(job_type, STAGES[JOB_TYPE])
-
-
-async def _with_usage(job_id: str, result: Any) -> Any:
-    """Put the job's model-usage totals into its result as ``usage``.
-
-    The same numbers ``GET /jobs/{id}/usage`` reports as ``totals`` (calls,
-    errors, seconds, the five token totals, the models), plus ``usage_url``
-    for the per-call rows — read from the ``llm_calls`` rows this job's calls
-    have just written, so the result and the endpoint can never disagree. A
-    failed job has no result; its usage is still at the URL.
-
-    Never raises: a usage read that fails leaves the result without the block
-    rather than failing a job whose actual work succeeded.
-    """
-    if not isinstance(result, dict):
-        return result
-    try:
-        result["usage"] = await llm_usage.usage_store.job_usage(job_id)
-    except Exception as exc:  # noqa: BLE001 — accounting never fails a job
-        logger.warning("queue: could not read model usage for job %s: %s", job_id, exc)
-    return result
 
 
 async def _fail_reference(job: JobBase, exc: BaseException) -> None:
@@ -674,7 +653,7 @@ async def delete_job_side_data(job_id: str) -> None:
     except Exception as exc:  # noqa: BLE001
         logger.warning("delete: could not remove artifacts for job %s: %s", job_id, exc)
     try:
-        removed = await llm_usage.usage_store.delete_job(job_id)
+        removed = await ledger.usage_store.delete_job(job_id)
     except Exception as exc:  # noqa: BLE001
         logger.warning("delete: could not remove model usage rows for job %s: %s", job_id, exc)
         return
@@ -688,7 +667,7 @@ async def delete_job_side_data(job_id: str) -> None:
 # One registry for the process, shared by the endpoints (which register and
 # enqueue), the worker pool (which claims and completes), and the artifact
 # sweeper (which prunes expired rows AND their directories). It borrows the
-# one pool ``db.database`` owns (``pool=`` — the registry never creates or
+# one pool ``database.connection.database`` owns (``pool=`` — the registry never creates or
 # closes it), so the jobs table, ``reference_examples`` and ``llm_calls``
 # share one connection budget in one database. Built at import time with no
 # pool yet: ``main``'s lifespan runs ``database.init()`` and then

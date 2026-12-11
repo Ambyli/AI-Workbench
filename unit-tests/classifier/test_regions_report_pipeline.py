@@ -7,7 +7,7 @@ the script's own ``main()`` — collection parsing off, ``LocalTransport``, the
 real FastAPI app with its worker pool, queue and artifact store, the real
 enforcement loop (grid, refine, verify), the artifact download, the drawing,
 the zoom, the checks and the HTML — with ONE thing replaced: the vision model,
-at the bare transport ``llm.client._send``.
+at the bare transport ``inference.transport._send``.
 
 The scripted model is not a canned reply list. It reads each prompt to decide
 what it is being asked, and answers the way a model that can see the bill
@@ -207,11 +207,11 @@ def restore_environ():
 
 def _run(monkeypatch, tmp_path, plan):
     import regions_report
-    from llm import client as llm_client
+    from inference import transport
 
     page_size = _upright_size()
     model = ScriptedBillModel(plan, page_size)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     # Only the bill whose truth the model is scripted from.
     monkeypatch.setattr(regions_report, "UTILITY_BILL_FIXTURES", (BILL,))
 

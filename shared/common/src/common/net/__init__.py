@@ -24,7 +24,9 @@ with it), so a misconfigured URL can never carry that text off the box.
 
 And the other side of a refusal: :func:`retry_after_s` reads a 429's / 503's
 ``Retry-After`` (seconds or an HTTP-date) into a bounded sleep, for a client
-that waits out a busy service and resubmits.
+that waits out a busy service and resubmits; :func:`error_detail` reads a
+FastAPI error body's ``detail`` for the caller's own message. :func:`dotted_host`
+says whether a host is an IP literal or a dotted name (no lookup).
 
 Public API:
     validate_url(url, blocked_networks=None)  → None, or raises BlockedURLError
@@ -40,13 +42,24 @@ Public API:
     resolve_host(host)                        → [address, ...] (getaddrinfo)
     retry_after_s(value, *, default, cap)     → seconds to wait, from a
                                                 Retry-After header (0 ≤ s ≤ cap)
+    error_detail(response)                    → " (<detail>)" from a FastAPI error
+                                                body, or "" (never raises)
+    dotted_host(host)                         → True for an IP literal or a
+                                                dotted name (no lookup)
     BlockedURLError                           — ValueError subclass
     FetchError                                — ValueError subclass, ``.reason``
     DEFAULT_BLOCKED_NETWORKS                  — the RFC1918 + loopback list
 """
 
-from .fetch import FetchError, fetch_url
-from .locality import LocalityVerdict, check_locality, locality_problem, resolve_host, resolves_locally
+from .fetch import FetchError, error_detail, fetch_url
+from .locality import (
+    LocalityVerdict,
+    check_locality,
+    dotted_host,
+    locality_problem,
+    resolve_host,
+    resolves_locally,
+)
 from .retry import retry_after_s
 from .ssrf import (
     DEFAULT_BLOCKED_NETWORKS,
@@ -60,6 +73,8 @@ __all__ = [
     "FetchError",
     "LocalityVerdict",
     "check_locality",
+    "dotted_host",
+    "error_detail",
     "fetch_url",
     "locality_problem",
     "resolve_host",

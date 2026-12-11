@@ -1,6 +1,6 @@
 """Measure which confidence signal predicts a right answer — then calibrate it.
 
-An ``llm`` result carries ``detail.confidence`` (``llm/confidence.py``): the
+An ``llm`` result carries ``detail.confidence`` (``confidence.assessment``): the
 model's stated 0-100, and — for an entry whose ``models.yaml``
 ``confidence.method`` is ``logprobs`` or ``sampling`` — the probability of its
 own verdict, the score distribution's certainty, the samples' agreement.
@@ -26,7 +26,7 @@ script answers it on real documents before anything is flipped:
      "fast verdict == label", ECE (10 bins), Brier, and a 10-bin histogram.
      Plus, per model id, the seconds per call and the response bytes (the
      size / latency check for logprobs).
-  4. **Fit.** Isotonic regression (``llm.confidence.fit_isotonic``) of
+  4. **Fit.** Isotonic regression (``confidence.assessment.fit_isotonic``) of
      correctness on the best signal by AUROC, printed as a ready-to-paste
      ``confidence.calibration`` block. Paste it only when that signal beats
      ``stated`` on AUROC; flipping ``headline: calibrated`` is a separate,
@@ -255,30 +255,31 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 from pydantic import ValidationError  # noqa: E402
 
-import analysis  # noqa: E402
+from analysis import pipeline as analysis_pipeline  # noqa: E402
 from analysis import scheduler as analysis_scheduler  # noqa: E402
 from api.criterion_options import OPTIONS_MODELS  # noqa: E402
 from api.schemas import CriterionInput  # noqa: E402
 from common.logprobs import OptionReadout, platt, softmax_temperature  # noqa: E402
+from confidence import assessment as confidence_assessment  # noqa: E402
+from confidence.settings import CALIBRATION_TEMPERATURE_GRID  # noqa: E402
 from config import (  # noqa: E402
-    CALIBRATION_TEMPERATURE_GRID,
     DEBIAS_ORDERS,
-    DEFAULT_ANSWER_TYPE_BY_CRITERION,
-    DEFAULT_RATING_PASS,
-    ESCALATE_BELOW_MAX,
-    ESCALATE_BELOW_MIN,
-    FAST_DIGITS,
-    FAST_SCORE_OFFSET,
-    YESNO_LABELS,
 )
+from documents import loading  # noqa: E402
+from inference import exceptions, transport  # noqa: E402
+from inference import reading as inference_reading  # noqa: E402
 from llm import answers as llm_answers  # noqa: E402
 from llm import client as llm_client  # noqa: E402
 from llm import confidence as llm_confidence  # noqa: E402
-from llm import usage as llm_usage  # noqa: E402
-from llm.models import ConfidenceConfig, ModelSpec, Registry, get_registry, use_registry  # noqa: E402
-from utils import verdict_from_score  # noqa: E402
+from models.confidence import ConfidenceConfig  # noqa: E402
+from models.registry import Registry, get_registry, use_registry  # noqa: E402
+from models.runtime import ModelSpec  # noqa: E402
+from models.settings import ESCALATE_BELOW_MAX, ESCALATE_BELOW_MIN  # noqa: E402
+from scoring.banding import BANDS, verdict_from_score  # noqa: E402
+from scoring.settings import DEFAULT_RATING_PASS, FAST_DIGITS, FAST_SCORE_OFFSET  # noqa: E402
+from usage import attribution, ledger  # noqa: E402
+from vocabulary.taxonomy import DEFAULT_ANSWER_TYPE_BY_CRITERION, YESNO_LABELS  # noqa: E402
 
-VERDICTS = ("PASS", "MARGINAL", "FAIL")
 SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")
 # The answer type this tool fits by default: the llm default, the 1-10 rating — its
 # fast.calibration.rating and fast.escalate_below.rating (--answer yesno | choice fits the label
@@ -286,8 +287,9 @@ SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")
 RATING = DEFAULT_ANSWER_TYPE_BY_CRITERION["llm"]
 BINS = 10
 
-# --mode fast: the temperatures the log-loss fit tries (config.CALIBRATION_TEMPERATURE_GRID —
-# log-spaced, 1.0, the raw readout, one of them; bin/grounding_experiment.py --fit-verify
+# --mode fast: the temperatures the log-loss fit tries
+# (confidence.settings.CALIBRATION_TEMPERATURE_GRID — log-spaced, 1.0, the raw readout, one of
+# them; bin/grounding_experiment.py --fit-verify
 # tries the same), the floor on a probability whose log is taken, and the escalation curve's
 # thresholds.
 TEMPERATURE_GRID: tuple[float, ...] = CALIBRATION_TEMPERATURE_GRID
@@ -357,7 +359,7 @@ TEMPERATURE_SOURCES = {
 _LOG_FILE: ContextVar[Optional[str]] = ContextVar("confidence_calibration_file", default=None)
 # The item of the unit the scheduler is evaluating, for the same prefix: the
 # scheduler logs a unit's failure (analysis.scheduler._failed) after that
-# unit's llm.usage.unit_scope has ended, so unit_var no longer names it there.
+# unit's usage.attribution.unit_scope has ended, so unit_var no longer names it there.
 _LOG_ITEM: ContextVar[Optional[int]] = ContextVar("confidence_calibration_item", default=None)
 
 
@@ -404,7 +406,7 @@ class _RedactedLog(logging.Handler):
             where = []
             if _LOG_FILE.get():
                 where.append(_LOG_FILE.get())
-            item = (llm_usage.unit_var.get() or {}).get("item")
+            item = (attribution.unit_var.get() or {}).get("item")
             if item is None:
                 item = _LOG_ITEM.get()
             if item is not None:
@@ -457,15 +459,17 @@ def _service_patched() -> Iterator[None]:
     """For the run: the scheduler's ``_evaluate`` item-scoped
     (``_item_scoped``). Afterwards everything a run swaps process-wide is put
     back — the registry (the run's copy, which holds any
-    ``--max-unseen-mass``), ``llm.client._send`` / ``call_readout``,
-    ``llm.usage.usage_store`` and ``_evaluate`` — so a later run in the same
-    process (a direct caller; the CLI is one run per process) starts from the
-    service's own, never from an earlier run's cap."""
+    ``--max-unseen-mass``), ``inference.transport._send`` /
+    ``inference.reading.call_readout`` / ``llm.client.call_hits_readout``,
+    ``usage.ledger.usage_store`` and ``_evaluate`` — so a
+    later run in the same process (a direct caller; the CLI is one run per
+    process) starts from the service's own, never from an earlier run's cap."""
     registry = use_registry(None)        # read without loading: None stays None
     use_registry(registry)
     saved = [(owner, name, getattr(owner, name)) for owner, name in (
-        (llm_client, "_send"), (llm_client, "call_readout"), (llm_usage, "usage_store"),
-        (analysis_scheduler, "_evaluate"),
+        (transport, "_send"), (inference_reading, "call_readout"),
+        (llm_client, "call_hits_readout"),
+        (ledger, "usage_store"), (analysis_scheduler, "_evaluate"),
     )]
     analysis_scheduler._evaluate = _item_scoped(analysis_scheduler._evaluate)
     try:
@@ -619,7 +623,7 @@ def _human_label(labels: dict, file: str, criterion: str, item: int) -> Optional
     entry = (labels.get(file) or {}).get(criterion)
     if isinstance(entry, dict):
         entry = entry.get(str(item))
-    if isinstance(entry, str) and entry.upper() in VERDICTS:
+    if isinstance(entry, str) and entry.upper() in BANDS:
         return entry.upper()
     return None
 
@@ -682,14 +686,14 @@ class _NoStore:
 
 
 class _Meter:
-    """Wraps ``llm.client._send``: seconds and response bytes per model id."""
+    """Wraps ``inference.transport._send``: seconds and response bytes per model id."""
 
     def __init__(self, send):
         self._send = send
         self.calls: dict[str, list[tuple[float, int, bool]]] = {}
 
     async def __call__(self, prompt: dict) -> dict:
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         t0 = time.monotonic()
         data = await self._send(prompt)
         size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
@@ -740,13 +744,13 @@ def _majority(verdicts: list[str]) -> Optional[str]:
 async def _run_file(path: pathlib.Path, criteria: list[CriterionInput], fast: ModelSpec,
                     deliberate: ModelSpec, args, labels: dict) -> list[dict]:
     raw = path.read_bytes()
-    doc = analysis.load_document_bytes(raw, path.name, None, keep_source=True)
+    doc = loading.load_document_bytes(raw, path.name, None, keep_source=True)
     t0 = time.monotonic()
-    fast_result = await analysis.analyze_document(doc, criteria, default_model=fast.id)
+    fast_result = await analysis_pipeline.analyze_document(doc, criteria, default_model=fast.id)
     fast_seconds = time.monotonic() - t0
     slow_units: list[dict] = []
     for _ in range(args.samples):
-        slow = await analysis.analyze_document(doc, criteria, default_model=deliberate.id)
+        slow = await analysis_pipeline.analyze_document(doc, criteria, default_model=deliberate.id)
         slow_units.append(_units(slow))
 
     records = []
@@ -854,7 +858,7 @@ def _summarise(records: list[dict], fast: ModelSpec, meter: _Meter, elapsed: flo
     fit = None
     if best is not None:
         rows = [r for r in labelled if r["signals"][best] is not None]
-        points = llm_confidence.fit_isotonic(
+        points = confidence_assessment.fit_isotonic(
             [float(r["signals"][best]) for r in rows],
             [100.0 if r["correct"] else 0.0 for r in rows],
         )
@@ -887,7 +891,7 @@ def _summarise(records: list[dict], fast: ModelSpec, meter: _Meter, elapsed: flo
 
 
 def _produced(method: str) -> tuple[str, ...]:
-    from llm.models import SIGNALS_BY_METHOD
+    from models.confidence import SIGNALS_BY_METHOD
 
     return SIGNALS_BY_METHOD.get(method, ("stated",))
 
@@ -1006,7 +1010,7 @@ class _UnitMeter(_Meter):
         self.unit_seconds: dict[tuple[str, int, str], float] = {}
 
     async def __call__(self, prompt: dict) -> dict:
-        unit = llm_usage.unit_var.get() or {}
+        unit = attribution.unit_var.get() or {}
         t0 = time.monotonic()
         try:
             return await super().__call__(prompt)
@@ -1016,13 +1020,15 @@ class _UnitMeter(_Meter):
 
 
 class _ReadoutCapture:
-    """Wraps ``llm.client.call_readout``: each unit's raw readout (an
+    """Wraps ``inference.reading.call_readout``: each unit's raw readout (an
     ``OptionReadout`` / ``CodeReadout``), or the ``ReadoutIncomplete`` it raised, by
     (criterion, item) — the given order's in ``seen``; a debiased label answer's reversed
     readout (label ``fast_reversed/…``) in ``reversed``, each call's seconds in
     ``seconds[(criterion, item, order)]`` (a debiased pass posts two readouts per unit, and
     production without debias posts the given one alone). A call that failed outright (an
-    ``LLMCallError``) leaves no entry: its record says ``error``."""
+    ``LLMCallError``) leaves no entry: its record says ``error``. :meth:`also` wraps
+    ``llm.client.call_hits_readout`` into the same entries (a hits answer's readout — a
+    ``NumberReadout``, which ``analysis.llm_eval`` posts through it, not ``call_readout``)."""
 
     def __init__(self, call):
         self._call = call
@@ -1035,15 +1041,28 @@ class _ReadoutCapture:
         self.reversed.clear()
         self.seconds.clear()
 
+    def also(self, call):
+        """``call`` (another readout call: ``llm.client.call_hits_readout``) captured as
+        :meth:`__call__` captures its own, into the same ``seen`` / ``reversed`` /
+        ``seconds``."""
+
+        async def captured(*args, **kwargs):
+            return await self._capture(call, args, kwargs)
+
+        return captured
+
     async def __call__(self, *args, **kwargs):
-        unit = llm_usage.unit_var.get() or {}
+        return await self._capture(self._call, args, kwargs)
+
+    async def _capture(self, call, args, kwargs):
+        unit = attribution.unit_var.get() or {}
         key = (unit.get("criterion"), unit.get("item"))
         reversed_ = str(kwargs.get("label") or "").startswith("fast_reversed/")
         into = self.reversed if reversed_ else self.seen
         t0 = time.monotonic()
         try:
-            readout = await self._call(*args, **kwargs)
-        except llm_client.ReadoutIncomplete as exc:
+            readout = await call(*args, **kwargs)
+        except exceptions.ReadoutIncomplete as exc:
             into[key] = exc
             raise
         finally:
@@ -1093,7 +1112,7 @@ def _bands(logprobs: dict[str, float], temperature: float) -> dict[str, float]:
     (``p ∝ exp(logprob / T)`` over the digits it saw — the scaling
     ``llm.confidence.rate_readout`` applies), unrounded for the log loss."""
     probs = softmax_temperature(logprobs, temperature)
-    bands = dict.fromkeys(VERDICTS, 0.0)
+    bands = dict.fromkeys(BANDS, 0.0)
     for digit in FAST_DIGITS:
         bands[verdict_from_score(int(digit) + FAST_SCORE_OFFSET, DEFAULT_RATING_PASS)] += probs.get(digit, 0.0)
     return bands
@@ -1135,18 +1154,18 @@ async def _run_file_fast(path: pathlib.Path, items: list[dict], fast: ModelSpec,
                          reasoned: ModelSpec, labels: dict, meter: _UnitMeter,
                          capture: _ReadoutCapture) -> list[dict]:
     raw = path.read_bytes()
-    doc = analysis.load_document_bytes(raw, path.name, None, keep_source=True)
+    doc = loading.load_document_bytes(raw, path.name, None, keep_source=True)
     # Both are keyed by (criterion, item), and item indices restart at 0 in
     # every file: cleared per file, or a criterion name shared by several
     # files would carry the earlier files' readouts and seconds.
     capture.clear()
     meter.unit_seconds.clear()
     meter.phase = "fast"
-    fast_result = await analysis.analyze_document(
+    fast_result = await analysis_pipeline.analyze_document(
         doc, _fast_criteria(items, "fast"), default_model=fast.id)
     readouts = dict(capture.seen)
     meter.phase = "reasoned"
-    reasoned_units = _units(await analysis.analyze_document(
+    reasoned_units = _units(await analysis_pipeline.analyze_document(
         doc, _fast_criteria(items, None), default_model=reasoned.id))
 
     records = []
@@ -1165,7 +1184,7 @@ async def _run_file_fast(path: pathlib.Path, items: list[dict], fast: ModelSpec,
             "page": unit.get("page"),
             "criterion": name,
             "label": label,
-            "readout": ("ok" if complete else "cap" if isinstance(seen, llm_client.ReadoutCapped)
+            "readout": ("ok" if complete else "cap" if isinstance(seen, exceptions.ReadoutCapped)
                         else "incomplete" if seen is not None else "error"),
             "logprobs": dict(readout.logprobs) if readout is not None else None,
             "coverage": round(float(readout.coverage), 4) if readout is not None else None,
@@ -1627,11 +1646,12 @@ async def run_fast(args) -> dict:
             "CSV of the default mode, or a person's verdicts)"
         )
     fast, reasoned = _fast_specs(args)
-    llm_usage.usage_store = _NoStore()
-    meter = _UnitMeter(llm_client._send)
-    llm_client._send = meter
-    capture = _ReadoutCapture(llm_client.call_readout)
-    llm_client.call_readout = capture
+    ledger.usage_store = _NoStore()
+    meter = _UnitMeter(transport._send)
+    transport._send = meter
+    capture = _ReadoutCapture(inference_reading.call_readout)
+    inference_reading.call_readout = capture
+    llm_client.call_hits_readout = capture.also(llm_client.call_hits_readout)
 
     cap = ""
     if getattr(args, "max_unseen_mass", None) is not None:
@@ -1756,7 +1776,7 @@ def _readout_entry(seen: Any, seconds: Optional[float], order: str) -> dict:
     readout = seen if complete else getattr(seen, "readout", None)
     if complete:
         status = "ok"
-    elif isinstance(seen, llm_client.ReadoutCapped):
+    elif isinstance(seen, exceptions.ReadoutCapped):
         status = "cap"
     elif seen is not None:
         status = "incomplete"
@@ -1776,15 +1796,15 @@ async def _run_file_label(path: pathlib.Path, items: list[dict], kind: str, fast
                           reasoned: ModelSpec, labels: dict, meter: _UnitMeter,
                           capture: _ReadoutCapture) -> list[dict]:
     raw = path.read_bytes()
-    doc = analysis.load_document_bytes(raw, path.name, None, keep_source=True)
+    doc = loading.load_document_bytes(raw, path.name, None, keep_source=True)
     capture.clear()
     meter.unit_seconds.clear()
     meter.phase = "fast"
     fast_inputs = _criterion_inputs(_label_items(items, kind, "fast"))
-    fast_result = await analysis.analyze_document(doc, fast_inputs, default_model=fast.id)
+    fast_result = await analysis_pipeline.analyze_document(doc, fast_inputs, default_model=fast.id)
     given, reversed_, seconds = dict(capture.seen), dict(capture.reversed), dict(capture.seconds)
     meter.phase = "reasoned"
-    reasoned_units = _units(await analysis.analyze_document(
+    reasoned_units = _units(await analysis_pipeline.analyze_document(
         doc, _criterion_inputs(_label_items(items, kind, None)), default_model=reasoned.id))
     by_name = {c.name: c for c in fast_inputs}
 
@@ -2374,11 +2394,12 @@ async def run_fast_label(args) -> dict:
         after = sum(len(items) for items in criteria_map.values())
         hints = {"kept": list(kept), "criteria_kept": after, "criteria_left_out": before - after}
     fast, reasoned = _fast_specs(args)
-    llm_usage.usage_store = _NoStore()
-    meter = _UnitMeter(llm_client._send)
-    llm_client._send = meter
-    capture = _ReadoutCapture(llm_client.call_readout)
-    llm_client.call_readout = capture
+    ledger.usage_store = _NoStore()
+    meter = _UnitMeter(transport._send)
+    transport._send = meter
+    capture = _ReadoutCapture(inference_reading.call_readout)
+    inference_reading.call_readout = capture
+    llm_client.call_hits_readout = capture.also(llm_client.call_hits_readout)
 
     cap = ""
     if getattr(args, "max_unseen_mass", None) is not None:
@@ -2438,9 +2459,9 @@ async def run_reasoned(args) -> dict:
                              ((None, lambda items: items),))
     labels = _labels(args.labels)
     fast, deliberate = _specs(args)
-    llm_usage.usage_store = _NoStore()
-    meter = _Meter(llm_client._send)
-    llm_client._send = meter
+    ledger.usage_store = _NoStore()
+    meter = _Meter(transport._send)
+    transport._send = meter
 
     print(f"model      : {fast.id} ({fast.served_name}) at {fast.url}, "
           f"confidence {fast.confidence.method}/{fast.confidence.headline}")

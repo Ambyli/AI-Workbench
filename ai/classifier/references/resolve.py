@@ -97,12 +97,14 @@ base of both request models). Imports the store and the request models; never
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Generic, Optional
+from typing import TYPE_CHECKING, Any, Generic, Optional, TypeVar
 
 from pydantic import ValidationError
 
+from common import validation
+
 from api.criterion_options import identity, rejudged_expected
-from api.schemas import CriteriaRequest, CriterionInput, RequestT, validation_message
+from api.schemas import CriterionInput
 from config import (
     REFERENCE_AUTO_POOL_MAX,
     REFERENCE_CRITERION_UNFIT,
@@ -113,6 +115,13 @@ from config import (
 from references.model import Reference, fit
 from references.render import catalogue_entry
 from references.store import ReferenceRegistry
+
+if TYPE_CHECKING:  # a type only: RequestT's bound and the annotations below
+    from api.schemas import CriteriaRequest
+
+# Either request model, kept by what takes one and gives it back (references.resolve._inherit,
+# resolve_references' Resolved, api.assess._resolve): an AssessRequest in, an AssessRequest out.
+RequestT = TypeVar("RequestT", bound="CriteriaRequest")
 
 
 class ReferenceResolutionError(Exception):
@@ -249,7 +258,7 @@ def _inherit(request: RequestT, refs: list[Reference]) -> RequestT:
                 # A stored criterion today's rules refuse (its options.model gone from the
                 # registry or unavailable, a rule tightened since): a 400 naming it, never a 500.
                 raise ReferenceResolutionError(400, REFERENCE_INHERITED_INVALID.format(
-                    reference_id=ref.id, criterion=name, error=validation_message(exc)))
+                    reference_id=ref.id, criterion=name, error=validation.validation_message(exc)))
             if name in merged:
                 prior, owner = merged[name]
                 if not _same(prior, c):
@@ -277,7 +286,7 @@ def _inherit(request: RequestT, refs: list[Reference]) -> RequestT:
         return type(request).model_validate(body)
     except ValidationError as exc:
         raise ReferenceResolutionError(400, REFERENCE_INHERITED_REQUEST_INVALID.format(
-            error=validation_message(exc)))
+            error=validation.validation_message(exc)))
 
 
 def _example(ref: Reference, name: str, entry: dict[str, Any]) -> dict[str, Any]:

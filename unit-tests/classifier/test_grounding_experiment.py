@@ -26,7 +26,7 @@ And ZT-603 phase 4's ``--box-mode`` / ``--gate`` / ``--context`` (scripted
 records only, no model, no real page):
 
   * ``LOOP_STEPS`` (the summary's fixed zip) vs ``LOOP_KINDS`` (the six loop
-    call kinds, from ``llm.client.CALL_KINDS``); ``_LABEL`` on every
+    call kinds, from ``inference.naming.CALL_KINDS``); ``_LABEL`` on every
     reasoned and fast label of ``llm.boxes._LABELS``; ``_answer`` on the fast
     kinds (the marks' written text, the verify's token — never "not
     parsed" for not being JSON); ``call_log`` rows' ``finish``;
@@ -316,8 +316,8 @@ class _Model:
 def test_a_run_asks_the_absent_criterion_and_scores_it_apart(
     tmp_path, monkeypatch, bbox, correct
 ):
-    from llm import client as llm_client
-    from llm import usage as llm_usage
+    from inference import calling
+    from usage import ledger
 
     (tmp_path / "images").mkdir()
     _png(tmp_path / "images" / "a.png")
@@ -329,9 +329,9 @@ def test_a_run_asks_the_absent_criterion_and_scores_it_apart(
                   "absent": [CHART]},
     })
     model = _Model(bbox)
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     # run() swaps the usage writer for its own log; put it back afterwards.
-    monkeypatch.setattr(llm_usage, "record_call", llm_usage.record_call)
+    monkeypatch.setattr(ledger, "record_call", ledger.record_call)
     failures = tmp_path / "failures.json"
     summary = __import__("asyncio").run(
         ge.run(_args(tmp_path, truth_path, write_failures=str(failures))))
@@ -365,15 +365,15 @@ def test_a_run_asks_the_absent_criterion_and_scores_it_apart(
 
 
 def test_the_loop_steps_and_the_loop_kinds_are_kept_apart():
-    from llm import client as llm_client
+    from inference import naming as inference_naming
 
     # The summary zips a configuration's three flags with LOOP_STEPS — fixed.
     assert ge.LOOP_STEPS == ("ask", "refine", "verify")
     assert tuple(ge.CONFIGS["all"]) == (True, True, True) and len(ge.LOOP_STEPS) == 3
     # The per-kind call table counts every loop kind, reasoned and fast, in
-    # llm.client's order — and no scoring kind.
+    # inference.naming's order — and no scoring kind.
     assert ge.LOOP_KINDS == ("ask", "refine", "verify", "fast_ask", "fast_refine", "fast_verify")
-    assert set(ge.LOOP_KINDS) <= set(llm_client.CALL_KINDS)
+    assert set(ge.LOOP_KINDS) <= set(inference_naming.CALL_KINDS)
     assert "fast" not in ge.LOOP_KINDS and "score" not in ge.LOOP_KINDS
 
 
@@ -446,9 +446,9 @@ def test_box_mode_fast_is_shown_the_examples_by_every_configuration(tmp_path, mo
     """ZT-603 phase 7b, D: --box-mode fast takes the examples flags and every --configs (all
     five by default, as reasoned), and a guided fast ask carries the example beside the
     candidate — reasoning still off."""
+    from inference import transport
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
-    from llm import usage as llm_usage
+    from usage import ledger
 
     (tmp_path / "images").mkdir()
     for name in ("a.png", "b.png"):
@@ -464,9 +464,9 @@ def test_box_mode_fast_is_shown_the_examples_by_every_configuration(tmp_path, mo
         body = {"bbox": [375, 333, 750, 833], "confidence": 90, "reason": "scripted"}
         return {"choices": [{"message": {"content": json.dumps(body)}, "finish_reason": "stop"}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
-    monkeypatch.setattr(llm_usage, "record_call", llm_usage.record_call)
+    monkeypatch.setattr(ledger, "record_call", ledger.record_call)
     summary = __import__("asyncio").run(ge.run(_args(
         tmp_path, truth_path, model="qwen3.8-solo", box_mode="fast", configs=None, repeats=1,
         references_from_truth=True)))
@@ -480,7 +480,7 @@ def test_box_mode_fast_is_shown_the_examples_by_every_configuration(tmp_path, mo
     # Guided asks (configs ask / all) carry the other page's composite beside the candidate.
     assert {images(p) for p in asks} == {1, 2} and {images(p) for p in verifies} == {1, 2}
     guided = next(p for p in asks if images(p) == 2)
-    from llm.models import get_registry
+    from models.registry import get_registry
     solo = get_registry().get("qwen3.8-solo")
     assert guided["chat_template_kwargs"] == dict(solo.fast.chat_template_kwargs)
 
@@ -519,7 +519,7 @@ def test_stored_references_are_chosen_as_a_job_chooses_them(capsys):
 
 
 def test_box_mode_fast_needs_a_model_with_a_fast_block():
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     with pytest.raises(SystemExit) as exc:
         ge._model(None, "fast")                                  # the default: muse-glimmer
@@ -540,9 +540,9 @@ def _readout_body(top: dict[str, float]) -> dict:
 
 
 def test_a_fast_run_records_its_box_mode_kinds_and_answers(tmp_path, monkeypatch):
+    from inference import transport
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
-    from llm import usage as llm_usage
+    from usage import ledger
 
     (tmp_path / "images").mkdir()
     _png(tmp_path / "images" / "a.png")
@@ -554,9 +554,9 @@ def test_a_fast_run_records_its_box_mode_kinds_and_answers(tmp_path, monkeypatch
         body = {"bbox": [375, 333, 750, 833], "confidence": 90, "reason": "scripted"}
         return {"choices": [{"message": {"content": json.dumps(body)}, "finish_reason": "stop"}]}
 
-    monkeypatch.setattr(llm_client, "_send", send)
+    monkeypatch.setattr(transport, "_send", send)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
-    monkeypatch.setattr(llm_usage, "record_call", llm_usage.record_call)
+    monkeypatch.setattr(ledger, "record_call", ledger.record_call)
     summary = __import__("asyncio").run(ge.run(_args(
         tmp_path, truth_path, model="qwen3.8-solo", box_mode="fast", configs="off", repeats=1)))
 
@@ -855,8 +855,8 @@ def test_the_partial_yes_numbers():
 
 def test_the_marks_fallbacks_are_counted_by_the_template_they_came_from():
     from config import MARKS_NO_ANSWER
+    from inference.reading import Written
     from llm import boxes as llm_boxes
-    from llm.client import Written
 
     def fast(text, finish="stop"):
         return llm_boxes.read_fast_marks(Written(text=text, finish_reason=finish, tokens=None),
@@ -927,7 +927,7 @@ def test_a_readout_kinds_finish_length_is_printed_as_not_applicable(tmp_path, ca
     # A readout (the scoring readout `fast`, `resolve`, the loop's `fast_verify`) is cut by its
     # max_tokens on purpose, so it ends "length": its count is kept, never printed as the
     # truncation signal it is for the other kinds.
-    from llm import client as llm_client
+    from inference import naming as inference_naming
 
     def runs(mode):
         out = []
@@ -946,7 +946,7 @@ def test_a_readout_kinds_finish_length_is_printed_as_not_applicable(tmp_path, ca
     assert "finish length n/a (readout)" in out
     assert "finish length 10, failed 0" in out                  # fast_ask: a real truncation
     for kind in ("fast", "resolve", "fast_verify"):
-        assert kind in llm_client.CALL_KINDS                     # the names the service logs
+        assert kind in inference_naming.CALL_KINDS                     # the names the service logs
         assert ge._finish_length(kind, 7) == "n/a (readout)"
     for kind in ("fast_refine", "fast_ask", "score", "escalate", "ask"):
         assert ge._finish_length(kind, 7) == "7"

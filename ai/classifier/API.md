@@ -323,6 +323,8 @@ left out of the overall verdict is `"score": false` on a criterion of `/assess` 
 
 ## Module layout
 
+> **Out of date while the feature-first restructure is in progress** (the full rewrite is its docs step): `logger.py` is now `service/log.py`, `utils/verdicts.py` is `scoring/banding.py`, `units/answer_types.py` is `units/answering.py` (its `reporting` is `units/detail.py`); `analysis/outcome.py`'s `Outcome` is `results/evaluation.py`, and the result-spec registry and `FieldSpec` / `ResultSpec` / `KINDS` are `results/registry.py` / `results/specification.py` (`analysis/result_specs.py` keeps `REFERENCE_FIELD` and `aggregated_detail`); `units/` and `utils/` re-export nothing; the core constants moved to `service/`, `scoring/`, `vocabulary/` and `units/`. Each package's `README.md` is current.
+
 One level of subpackages, imported by bare name — the container sets
 `PYTHONPATH=/app/ai/classifier` and runs `uvicorn main:app`, so a module reads
 `from analysis.pipeline import analyze_document`, never `from classifier.…`.
@@ -336,9 +338,9 @@ ai/classifier/
   logger.py            the one "classifier" logger every module imports
   middleware.py        correlation IDs: the ContextVar, the filter, the middleware
   metrics.py           the Prometheus objects produced in one module, read in none
-  utils/               small helpers any layer imports (config, logger and the stdlib only);
-                       __init__.py re-exports every name (from utils import exact)
-    exactness.py       exact — a number as the exact value it was written as
+  utils/               small helpers any layer imports (config, logger, common.exactness and the
+                       stdlib only); __init__.py re-exports every name (from utils import
+                       verdict_from_score); exact is common.exactness.exact
     verdicts.py        verdict_from_score(score, rating_pass) — the PASS/MARGINAL/FAIL line
                        under a pass block (config.DEFAULT_RATING_PASS when the criterion has
                        none of its own); score_band
@@ -368,6 +370,8 @@ ai/classifier/
                        options.aggregate and its defaults table; ReferenceOptions (options.reference);
                        the box loop's per-criterion settings resolved against the service
                        defaults (box_loop_settings — the one place the service reads those env vars)
+    criterion_specs.py specs(): every criterion type's declared `detail` shape, the four
+                       evaluators imported (result_specs.spec_for reads only the registry)
     assess.py          POST /assess — JSON or multipart, one model, the submit-time checks and the item cap;
                        POST /assess/validate, its dry run — the same checks but the documents', no job
     introspection.py   GET /models, /criterion-types, /hints, /answer-types, /cv-detectors,
@@ -432,7 +436,8 @@ ai/classifier/
     client.py          per-model routing + limit (_post), call_model, call_readout (the
                        one-token fast readout, or a number code read digit by digit),
                        call_hits_readout (a count: one digit, or the number and its
-                       prefilled continuations), call_model_json, the encoder;
+                       prefilled continuations), call_model_json (the image encoder is
+                       common.vision.codec, the completion readers common.chat.completion);
                        reads a score call's logprobs / samples (models.yaml `confidence`)
     answers.py         answers (options.answer — rating, hits, label): the request models
                        and their checks, the label key, resolve (the canonical form), the
@@ -2842,7 +2847,7 @@ produces it, and register it under the key its consumers look it up by.
   on that type's evaluator (`analysis/{llm,text,detector,cv}_eval.py`); it
   registers by type name in `analysis/result_specs.py`, which the aggregator,
   the scheduler and `GET /criterion-types` look up by. A new type's module is
-  also listed once in `result_specs._DECLARING_MODULES`.
+  also imported once in `api/criterion_specs.py` (`specs()`).
 - `detail.reference` is ONE shared declaration, `REFERENCE_FIELD` in
   `analysis/result_specs.py`, listed on `LLM_RESULT` only.
 - A hits, label or value answer's `detail.answer` is declared once per type,

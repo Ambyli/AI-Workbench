@@ -49,13 +49,16 @@ import config
 from analysis.references import JobReferences
 from api import assess as assess_api
 from api.schemas import AssessRequest, AssessValidateRequest, CriteriaRequest, CriterionInput
+from documents import intake
+from inference import transport
 from jobs import queue as queue_module
 from llm import answers as llm_answers
-from llm import client as llm_client
-from llm import models as llm_models
+from models import registry as models_registry
 from references import resolve as resolve_module
 from references.model import Reference
 from references.resolve import resolve_references
+from scoring import settings as scoring_settings
+from vocabulary import settings as vocabulary_settings
 
 from test_adaptive_mode import REGISTRY as ADAPTIVE_REGISTRY
 from test_adaptive_mode import _registry as adaptive_registry
@@ -88,9 +91,9 @@ def client():
 
 @pytest.fixture
 def checked_in():
-    previous = llm_models.use_registry(llm_models.load_registry())
-    yield llm_models.get_registry()
-    llm_models.use_registry(previous)
+    previous = models_registry.use_registry(models_registry.load_registry())
+    yield models_registry.get_registry()
+    models_registry.use_registry(previous)
 
 
 @pytest.fixture
@@ -227,7 +230,9 @@ PARITY_400 = [
     ({"criteria": []}, "criteria: List should have at least 1 item"),
     ({"criteria": "q"}, "criteria: Input should be a valid list"),
     ({"criteria": [{"name": "q", "mode": "fast"}]}, config.MODE_IN_OPTIONS),
-    ({"criteria": [{"name": "x" * (config.CRITERION_NAME_MAX_CHARS + 1)}]}, "criteria.0.name"),
+    (
+        {"criteria": [{"name": "x" * (vocabulary_settings.CRITERION_NAME_MAX_CHARS + 1)}]},
+        "criteria.0.name"),
     ({"criteria": [{"name": "q", "colour": "red"}]}, "criteria.0.colour: Extra inputs"),
     ({"criteria": [{"name": "q"}, {"name": "q"}]}, "duplicate criterion name 'q'"),
     ({"criteria": [{"name": "q", "depends_on": "q"}]}, "depends on itself"),
@@ -289,7 +294,7 @@ def test_the_request_and_model_rules_are_the_same_on_the_dry_run(client, checked
 
 def test_the_readout_refusals_are_the_scheme_functions(client, checked_in, no_queue_limit):
     """Each readout 400 above is the scheme function's own refusal, named by its reason."""
-    spec = llm_models.get_registry().get("qwen3.8-solo")
+    spec = models_registry.get_registry().get("qwen3.8-solo")
     for answer, reason in [
         (_labels("A", *[f"label {i}" for i in range(10)]), "letter_collides"),
         (_labels("A", "1", "two"), "digit_collides"),
@@ -303,14 +308,16 @@ def test_the_readout_refusals_are_the_scheme_functions(client, checked_in, no_qu
         detail = _same_refusal(client, {"criteria": [{"name": "q", "options": {**FAST,
                                                                                 "answer": answer}}]})
         assert info.value.message("q", "qwen3.8-solo") in detail
-    small = llm_models.get_registry().get("qwen3.5-4b")
+    small = models_registry.get_registry().get("qwen3.5-4b")
     hits = CriterionInput.model_validate(
         {"name": "q", "options": {"answer": {"type": "hits"}}}).resolved_options()["answer"]
     with pytest.raises(llm_answers.HitsSchemeError) as info:
         llm_answers.hits_scheme(hits, small.fast)
     detail = _same_refusal(client, {"criteria": [{"name": "q", "options": {
         "model": "qwen3.5-4b", "mode": "fast", "answer": {"type": "hits"}}}]})
-    assert info.value.message("q", "qwen3.5-4b", llm_models.get_registry().prefill_ids()) in detail
+    assert (
+        info.value.message("q", "qwen3.5-4b", models_registry.get_registry().prefill_ids())
+        in detail)
 
 
 @pytest.mark.parametrize("escalation, body, needle", [
@@ -329,14 +336,14 @@ def test_the_readout_refusals_are_the_scheme_functions(client, checked_in, no_qu
 ])
 def test_the_escalation_rules_are_the_same_on_the_dry_run(client, no_queue_limit, escalation,
                                                          body, needle):
-    previous = llm_models.use_registry(adaptive_registry(escalation, ADAPTIVE_REGISTRY))
+    previous = models_registry.use_registry(adaptive_registry(escalation, ADAPTIVE_REGISTRY))
     try:
         assert needle in _same_refusal(client, body)
         if escalation == "keyed":
             fast = {"criteria": [{"name": "x", "options": {"model": "quick", "mode": "fast"}}]}
             assert _ok(client, fast)["criteria"][0]["readout"]["kind"] == "digits"
     finally:
-        llm_models.use_registry(previous)
+        models_registry.use_registry(previous)
 
 
 def test_the_store_checked_refusals_are_the_same_on_the_dry_run(client, checked_in,
@@ -559,7 +566,7 @@ def test_each_answer_type_and_mode(client, checked_in):
 def test_the_readouts_are_the_runs_scheme_functions(client, checked_in):
     """Every readout comes from the function the run calls on the same entry."""
     out = _ok(client, {"criteria": [c for c, _, _ in SHAPES]})
-    registry = llm_models.get_registry()
+    registry = models_registry.get_registry()
     for criterion, got in zip((CriterionInput.model_validate(c) for c, _, _ in SHAPES),
                               out["criteria"]):
         if got["readout"] is None:
@@ -576,7 +583,7 @@ def test_the_readouts_are_the_runs_scheme_functions(client, checked_in):
             scheme = llm_answers.hits_scheme(answer, fast)
             assert got["readout"] == {"kind": scheme.kind, "cap": scheme.cap, "need": scheme.need}
         elif answer["type"] == "rating":
-            assert got["readout"]["symbols"] == list(config.FAST_DIGITS)
+            assert got["readout"]["symbols"] == list(scoring_settings.FAST_DIGITS)
 
 
 def test_the_request_model_and_omitted_criteria(client, checked_in):
@@ -697,8 +704,8 @@ def test_no_job_no_queue_no_model_call(client, checked_in, store, monkeypatch):
     monkeypatch.setattr(queue_module.queue, "admit", refuse("queue.admit"))
     monkeypatch.setattr(queue_module.queue, "enqueue", refuse("queue.enqueue"))
     monkeypatch.setattr(queue_module.jobs_registry, "register", refuse("jobs_registry.register"))
-    monkeypatch.setattr(llm_client, "_send", refuse("the model"))
-    monkeypatch.setattr(assess_api, "load_input_bytes", refuse("a document fetch"))
+    monkeypatch.setattr(transport, "_send", refuse("the model"))
+    monkeypatch.setattr(intake, "load_input_bytes", refuse("a document fetch"))
     body = {"references": [R_A], "criteria": [
         {"name": HOUSE, "options": {"reference": {}}},
         *[c for c, _, _ in SHAPES],
@@ -798,7 +805,7 @@ def test_a_real_job_echoes_what_the_dry_run_said(need_postgres, monkeypatch):
 
     with TestClient(main.app) as app_client:
         rid = _reference(app_client)
-        monkeypatch.setattr(llm_client, "_send", FakeModel())
+        monkeypatch.setattr(transport, "_send", FakeModel())
         try:
             for body in (
                 {"references": [rid], "criteria": [

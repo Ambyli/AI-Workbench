@@ -58,7 +58,7 @@ request rather than a job that fails in a worker a minute later:
      adaptive one whose escalation model is text-only) is refused when a
      photo would give it no text (OCR off, or ``options.ocr: never``);
   3b. with CLASSIFIER_SVG_FETCH_IMAGES on, fetch each SVG's external
-     ``<image>`` links and inline them (``analysis.resolve_svg_images``) —
+     ``<image>`` links and inline them (``documents.svg.resolve_svg_images``) —
      here, because the worker never touches the network. A link that cannot
      be fetched is blanked and becomes a ``documents[].warnings`` line; it
      never fails the request;
@@ -97,10 +97,8 @@ to ``jobs.queue``.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import json
-from dataclasses import dataclass
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -108,9 +106,10 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 
+from common.correlation.context import request_id_var
 from common.documents import UnsupportedDocumentError, detect_kind, pdf_page_count
+from common import validation
 
-from analysis import load_input_bytes, resolve_svg_images, validate_content_type
 from analysis.references import JobReferences
 from api.schemas import (
     AssessRequest,
@@ -118,36 +117,34 @@ from api.schemas import (
     ClassifierMetadata,
     CriteriaRequest,
     CriterionInput,
-    DocumentInput,
-    RequestT,
-    validation_message,
 )
-# A module, not names: SVG_FETCH_IMAGES is read at call time, so a test (or a
-# future live-reload) can flip it without re-importing this module.
-import config
 from config import (
-    FAST_DIGITS,
-    MAX_ITEMS,
     MODE_NOT_REQUEST_LEVEL,
     TEXT_ONLY_MODEL_ROLES,
     VALIDATE_BODY_NOT_OBJECT,
     VALIDATE_JSON_ONLY,
     VALUE_FAST_MAX_TOKENS,
 )
-from cv import get_detector
 # A module, not names: is_configured() reads DETECTOR_URL at call time.
 from detector import client as detector_client
-from jobs.payloads import SubmittedDocument, build_assess_payload
+from documents import intake, loading
+from documents import ocr as documents_ocr
+from documents import svg as documents_svg
+from documents.receipt import SubmittedDocument, Upload, document_label, json_filename
+from documents.settings import MAX_ITEMS, OCR_ENGINE
+from jobs.payloads import build_assess_payload
 from jobs.queue import queue
 from llm import answers as llm_answers
-# A module, not names: the registry is looked up at call time (tests swap it).
-from llm import models as llm_models
-from llm.models import ModelSpec
-from logger import logger
 from metrics import jobs_total
-from middleware import request_id_var
-from references.resolve import ReferenceResolutionError, Resolved, resolve_references
+# A module, not names: the registry is looked up at call time (tests swap it).
+from models import registry as models_registry
+from models.runtime import ModelSpec
+from opencv import registry as opencv_registry
+from references.resolve import ReferenceResolutionError, RequestT, Resolved, resolve_references
 from references.store import reference_registry
+from scoring.settings import FAST_DIGITS
+from service.log import logger
+from units import answering
 
 router = APIRouter(tags=["assess"])
 
@@ -202,15 +199,6 @@ _VALIDATE_OPENAPI = {
 _PLAN_KEYS = ("mode", "requested", "pool", "pool_truncated", "inherited", "criteria")
 
 
-@dataclass
-class _Upload:
-    """One document as submitted: its bytes and what the caller called it."""
-
-    raw: bytes
-    filename: str
-    declared: Optional[str]
-
-
 def _bad(detail: str) -> HTTPException:
     return HTTPException(status_code=400, detail=detail)
 
@@ -234,33 +222,22 @@ def _validate(body: Any, model: type[CriteriaRequest] = AssessRequest) -> Criter
     try:
         return model.model_validate(body)
     except ValidationError as exc:
-        raise _bad(f"Invalid request: {validation_message(exc)}")
+        raise _bad(f"Invalid request: {validation.validation_message(exc)}")
 
 
-def _json_filename(doc: DocumentInput) -> str:
-    """The filename recorded for a JSON document: given, derived, or a placeholder."""
-    if doc.filename:
-        return doc.filename
-    if doc.type == "url":
-        return doc.data.split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1][:120] or "download"
-    if doc.type == "text":
-        return "inline.txt"
-    return "inline"
-
-
-async def _from_json(request: Request) -> tuple[AssessRequest, list[_Upload]]:
+async def _from_json(request: Request) -> tuple[AssessRequest, list[Upload]]:
     """JSON body → (model, one upload per document, in order)."""
     body = await _json_object(
         request, "Request body must be a JSON object with 'documents' and 'criteria'")
     model = _validate(body)
     uploads = []
     for doc in model.documents:
-        raw = await load_input_bytes(doc.data, doc.type)
-        uploads.append(_Upload(raw=raw, filename=_json_filename(doc), declared=None))
+        raw = await intake.load_input_bytes(doc.data, doc.type)
+        uploads.append(Upload(raw=raw, filename=json_filename(doc), declared=None))
     return model, uploads
 
 
-async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
+async def _from_form(request: Request) -> tuple[AssessRequest, list[Upload]]:
     """Multipart form → the SAME model, each upload a base64 document."""
     form = await request.form()
     keys = list(form.keys())
@@ -279,7 +256,7 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
     if len(form.getlist("model")) > 1:
         raise _bad("Send 'model' once — one registry id for the job (GET /models)")
 
-    uploads: list[_Upload] = []
+    uploads: list[Upload] = []
     documents: list[dict] = []
     for key, value in form.multi_items():
         if key == "file":
@@ -288,12 +265,12 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
                     "'file' must be a file part, not a plain form value "
                     "(use 'text' for inline text)"
                 )
-            validate_content_type(value.content_type)
+            loading.validate_content_type(value.content_type)
             raw = await value.read()
             if not raw:
                 raise _bad(f"Empty document file {value.filename or '(unnamed)'!r}")
             filename = value.filename or "upload"
-            uploads.append(_Upload(raw=raw, filename=filename, declared=value.content_type))
+            uploads.append(Upload(raw=raw, filename=filename, declared=value.content_type))
             documents.append({
                 "type": "base64",
                 "data": base64.b64encode(raw).decode("ascii"),
@@ -303,7 +280,7 @@ async def _from_form(request: Request) -> tuple[AssessRequest, list[_Upload]]:
             text = value if isinstance(value, str) else (await value.read()).decode("utf-8")
             if not text:
                 raise _bad("A 'text' field is empty; drop it or give it the document text")
-            uploads.append(_Upload(raw=text.encode("utf-8"), filename="inline.txt", declared=None))
+            uploads.append(Upload(raw=text.encode("utf-8"), filename="inline.txt", declared=None))
             documents.append({"type": "text", "data": text, "filename": "inline.txt"})
     if not uploads:
         raise _bad(
@@ -355,10 +332,6 @@ async def _resolve(model: RequestT) -> Resolved[RequestT]:
     return resolved
 
 
-def _label(index: int, filename: str) -> str:
-    return f"#{index} {filename}"
-
-
 def _check_detector(model: CriteriaRequest) -> None:
     """Step 3's one rule that reads no document: a criterion the open-vocabulary detector
     answers (``detector``, or a ``cv`` name no OpenCV detector has, with ``fallback:
@@ -369,7 +342,10 @@ def _check_detector(model: CriteriaRequest) -> None:
             c.name
             for c in model.criteria
             if c.type == "detector"
-            or (c.type == "cv" and c.options.fallback == "detector" and get_detector(c.name) is None)
+            or (
+                c.type == "cv" and c.options.fallback == "detector"
+                and opencv_registry.get_detector(c.name) is None
+            )
         ]
         if needs:
             raise _bad(
@@ -379,7 +355,7 @@ def _check_detector(model: CriteriaRequest) -> None:
             )
 
 
-def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[SubmittedDocument]:
+def _check_documents(model: AssessRequest, uploads: list[Upload]) -> list[SubmittedDocument]:
     """Kind and page count per document, the item cap, and the rules that
     depend on what was uploaded. Returns one ``SubmittedDocument`` each."""
     submitted: list[SubmittedDocument] = []
@@ -387,16 +363,16 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
         try:
             kind = detect_kind(up.raw, filename=up.filename, content_type=up.declared)
         except UnsupportedDocumentError as exc:
-            logger.warning("assess: rejected document %s: %s", _label(index, up.filename), exc)
-            raise _bad(f"document {_label(index, up.filename)}: {exc}")
+            logger.warning("assess: rejected document %s: %s", document_label(index, up.filename), exc)
+            raise _bad(f"document {document_label(index, up.filename)}: {exc}")
         pages = 1
         if kind == "pdf":
             try:
                 pages = pdf_page_count(up.raw)
             except UnsupportedDocumentError as exc:
-                raise _bad(f"document {_label(index, up.filename)}: {exc}")
+                raise _bad(f"document {document_label(index, up.filename)}: {exc}")
             if pages < 1:
-                raise _bad(f"document {_label(index, up.filename)}: the PDF has no pages")
+                raise _bad(f"document {document_label(index, up.filename)}: the PDF has no pages")
         submitted.append(SubmittedDocument(
             raw=up.raw, filename=up.filename, content_type=up.declared, kind=kind, pages=pages,
         ))
@@ -404,7 +380,7 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
     total = sum(d.pages for d in submitted)
     if total > MAX_ITEMS:
         breakdown = ", ".join(
-            f"{_label(i, d.filename)}: {d.pages} page{'s' if d.pages != 1 else ''}"
+            f"{document_label(i, d.filename)}: {d.pages} page{'s' if d.pages != 1 else ''}"
             for i, d in enumerate(submitted)
         )
         raise _bad(
@@ -422,17 +398,18 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
     # once it is loaded; that case fails the unit at run time instead.) An
     # adaptive criterion's escalation model must answer its items too: a
     # text-only one is checked the same way.
-    photos = [_label(i, d.filename) for i, d in enumerate(submitted) if d.kind == "image"]
+    photos = [document_label(i, d.filename) for i, d in enumerate(submitted) if d.kind == "image"]
     if photos:
-        registry = llm_models.get_registry()
-        no_ocr = not config.OCR_ENGINE or config.OCR_ENGINE == "none"
+        registry = models_registry.get_registry()
+        no_ocr = not OCR_ENGINE or OCR_ENGINE == "none"
         blind_text = [
             f"{c.name!r} ({role} {spec.id!r})"
             for c in model.criteria
             if c.answered_by_model()
             and (no_ocr or c.resolved_options().get("ocr") == "never")
             for role, spec in (
-                (TEXT_ONLY_MODEL_ROLES["model"], registry.resolve(c.model_id(model.model))),
+                (TEXT_ONLY_MODEL_ROLES["model"],
+                 models_registry.model_for(c.resolved_options().get("model"), model.model)),
                 *(((TEXT_ONLY_MODEL_ROLES["escalation"], registry.escalation),)
                   if c.is_adaptive() else ()),
             )
@@ -442,29 +419,10 @@ def _check_documents(model: AssessRequest, uploads: list[_Upload]) -> list[Submi
             raise _bad(
                 f"criteria {blind_text} run on a text-only model, and the photo(s) "
                 f"{photos} have no text for it to read without OCR (CLASSIFIER_OCR_ENGINE="
-                f"{config.OCR_ENGINE or 'none'}, or options.ocr 'never'). Use a vision "
+                f"{documents_ocr.configured_engine()}, or options.ocr 'never'). Use a vision "
                 "model, or OCR."
             )
     return submitted
-
-
-async def _inline_svg_images(submitted: list[SubmittedDocument]) -> None:
-    """Step 3b: each SVG's external images fetched and inlined, in place.
-
-    A no-op unless CLASSIFIER_SVG_FETCH_IMAGES is on. Every SVG — and every
-    image inside each — is fetched concurrently, so the added submit latency
-    is about one CLASSIFIER_SVG_FETCH_TIMEOUT_S however many SVGs the request
-    carries (one after another, 20 SVGs could hold the submit for 20 of
-    them). In flight at once: at most CLASSIFIER_MAX_ITEMS ×
-    CLASSIFIER_SVG_FETCH_MAX_IMAGES, both caps the submit already enforced.
-    """
-    if not config.SVG_FETCH_IMAGES:
-        return
-    svgs = [d for d in submitted if d.kind == "svg"]
-    outcomes = await asyncio.gather(*(resolve_svg_images(d.raw) for d in svgs))
-    for d, (raw, warnings) in zip(svgs, outcomes):
-        d.raw = raw
-        d.warnings.extend(warnings)
 
 
 async def _enqueue(job_id: str, payload: dict) -> int:
@@ -514,7 +472,7 @@ async def assess(request: Request):
     resolved = await _resolve(model)
     model = resolved.request
     submitted = _check_documents(model, uploads)
-    await _inline_svg_images(submitted)
+    await documents_svg.inline_svg_images(submitted)
     logger.info(
         "assess: %d document(s) %s, %d item(s), criteria=%s",
         len(submitted),
@@ -558,7 +516,7 @@ def _readout(c: CriterionInput, spec: Optional[ModelSpec]) -> Optional[dict[str,
     (``analysis.llm_eval``'s ``_readout`` / ``_answer_readout``) — None for a reasoned
     criterion and for one no model answers:
 
-      * a rating — one digit, ``config.FAST_DIGITS`` (score = digit + FAST_SCORE_OFFSET);
+      * a rating — one digit, ``scoring.settings.FAST_DIGITS`` (score = digit + FAST_SCORE_OFFSET);
       * a label — ``llm.answers.readout_scheme``: letters, digits when a label is itself a
         readout letter, number codes (``code_lo`` / ``code_hi``) above the entry's label_cap;
       * a hits count — ``llm.answers.hits_scheme``: one digit, or the number written out;
@@ -569,12 +527,12 @@ def _readout(c: CriterionInput, spec: Optional[ModelSpec]) -> Optional[dict[str,
     if spec is None or not c.reads_out():
         return None
     answer = c.resolved_options()["answer"]
-    if llm_answers.is_value(answer):
+    if answering.is_value(answer):
         return {"kind": "written", "max_tokens": VALUE_FAST_MAX_TOKENS}
-    if llm_answers.is_hits(answer):
+    if answering.is_hits(answer):
         hits = llm_answers.hits_scheme(answer, spec.fast)
         return {"kind": hits.kind, "cap": hits.cap, "need": hits.need}
-    if llm_answers.is_label(answer):
+    if answering.is_label(answer):
         scheme = llm_answers.readout_scheme(answer, spec.fast)
         out: dict[str, Any] = {"kind": scheme.kind, "symbols": list(scheme.symbols)}
         if scheme.code_lo is not None:
@@ -591,11 +549,14 @@ def _dry_run(resolved: Resolved) -> dict[str, Any]:
     its readout (``_readout``); and the references plan's submit-time part (``_PLAN_KEYS`` of
     ``JobReferences.summary``, the job result's ``references`` block), None without
     references."""
-    registry = llm_models.get_registry()
+    registry = models_registry.get_registry()
     request = resolved.request
     criteria = []
     for c in request.criteria:
-        spec = registry.resolve(c.model_id(request.model)) if c.answered_by_model() else None
+        spec = (
+            models_registry.model_for(c.resolved_options().get("model"), request.model)
+            if c.answered_by_model() else None
+        )
         criteria.append({
             "name": c.name,
             "model": None if spec is None else spec.id,

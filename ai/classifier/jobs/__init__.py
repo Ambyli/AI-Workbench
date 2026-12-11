@@ -17,6 +17,6 @@ pending job on restart and cannot be shared across processes. With the
 registry as the queue, ``start()`` requeues rows a previous process left in
 "processing", and the payload on disk means the work can actually be redone.
 
-Layering: this package may import ``analysis`` and ``regions``;
+Layering: this package may import ``analysis`` and ``artifacts``;
 ``api`` imports it, and nothing here imports ``api`` except ``api.schemas``.
 """

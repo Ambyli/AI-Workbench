@@ -136,10 +136,10 @@ false`` and ``max_tokens: 1`` qwen3.8-solo (vLLM) and qwen3.5-4b (llama.cpp)
 write the answer token in ``content``, every digit and capital letter is one
 token, and ``[B``-style variants carry 0.5-12% of the mass.
 
-Used by: ``classifier`` (``ai/classifier/llm/client.py`` → ``llm/confidence.py``;
+Used by: ``classifier`` (``ai/classifier/inference/reading.py`` → ``llm/confidence.py``;
 ``call_readout`` → ``option_distribution``, or ``code_distribution`` for a
 typed answer over more labels than its model's one-token label cap;
-``llm/answers.py`` trims label text with ``TRIM_CHARS``; ``llm/client.py``
+``llm/answers.py`` trims label text with ``TRIM_CHARS``; ``inference/reading.py``
 ``call_written`` → ``written_tokens``, the box loop's fast marks answer).
 """
 

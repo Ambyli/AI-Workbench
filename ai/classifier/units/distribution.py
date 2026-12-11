@@ -4,14 +4,16 @@
 from, every bucket kept, values exact — and the builders every producer makes one with:
 :func:`from_buckets` (``(lo, hi, p)`` rows: a readout's, a measured one), :func:`from_probs`
 (points) and :func:`point_dist` (one point); :func:`likeliest` reads the most probable bucket.
-``_index_probs`` reads a label distribution back as ``{index: p}``.
+``index_probs`` reads a label distribution back as ``{index: p}``.
 
 Read by the rest of ``units`` (``units.unit`` builds every unit's distribution here;
 ``units.judging``, ``units.combining`` and ``units.detail`` read label distributions with
-``_index_probs``, ``units.combining`` builds a label mean's mixture with
-:func:`from_probs`, and ``units.pooling`` averages a guided mean's calls' buckets, sorted by
-``_order``), ``llm.confidence`` (a measured score distribution as buckets) and
-``llm.answers`` (a hits or label readout's). Imports the standard library and ``utils`` only.
+:func:`index_probs` (as do the aggregator's label mean and ``llm.answers.guided_mean``),
+``units.combining`` builds a label mean's mixture with :func:`from_probs`, and
+``units.pooling`` averages a guided mean's calls' buckets, sorted by
+``bucket_order``), ``llm.confidence`` (a measured score distribution as buckets) and
+``llm.answers`` (a hits or label readout's). Imports the standard library and ``common``
+(``exactness``, ``logprobs``) only.
 """
 
 from __future__ import annotations
@@ -21,7 +23,8 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Callable, Mapping, Optional, Sequence
 
-from utils import exact
+from common import exactness
+from common.logprobs import Distribution
 
 
 @dataclass(frozen=True)
@@ -41,7 +44,7 @@ class Bucket:
 Dist = tuple[Bucket, ...]
 
 
-def _order(b: Bucket) -> tuple:
+def bucket_order(b: Bucket) -> tuple:
     return (b.lo, b.hi is None, b.hi if b.hi is not None else b.lo)
 
 
@@ -59,15 +62,15 @@ def from_buckets(rows: Sequence[tuple[Any, Any, float]]) -> Dist:
             raise ValueError(f"a negative mass {p!r}")
         if p == 0:
             continue
-        lo_ = exact(lo)
-        hi_ = None if hi is None else exact(hi)
+        lo_ = exactness.exact(lo)
+        hi_ = None if hi is None else exactness.exact(hi)
         if hi_ is not None and hi_ < lo_:
             raise ValueError(f"a bucket whose hi {hi!r} is below its lo {lo!r}")
         merged[(lo_, hi_)] = merged.get((lo_, hi_), 0.0) + p
     total = math.fsum(merged.values())
     if total <= 0:
         raise ValueError("a distribution with no mass")
-    return tuple(sorted((Bucket(lo, hi, p / total) for (lo, hi), p in merged.items()), key=_order))
+    return tuple(sorted((Bucket(lo, hi, p / total) for (lo, hi), p in merged.items()), key=bucket_order))
 
 
 def from_probs(probs: Mapping[Any, float]) -> Dist:
@@ -77,7 +80,7 @@ def from_probs(probs: Mapping[Any, float]) -> Dist:
 
 def point_dist(value: Any) -> Dist:
     """One point: all the mass on ``value``."""
-    v = exact(value)
+    v = exactness.exact(value)
     return (Bucket(v, v, 1.0),)
 
 
@@ -87,12 +90,20 @@ def likeliest(dist: Dist, *, among: Optional[Callable[[Bucket], bool]] = None) -
     pool = [b for b in dist if among is None or among(b)]
     if not pool:
         return None
-    return min(pool, key=lambda b: (-b.p, _order(b)))
+    return min(pool, key=lambda b: (-b.p, bucket_order(b)))
 
 
-def _index_probs(dist: Dist) -> dict[int, float]:
+def index_probs(dist: Dist) -> dict[int, float]:
     """A label distribution as ``{index: p}``."""
     probs: dict[int, float] = {}
     for b in dist:
         probs[int(b.lo)] = probs.get(int(b.lo), 0.0) + b.p
     return probs
+
+
+def as_dist(dist: Distribution) -> Dist:
+    """A measured score distribution as a unit's buckets (``Dist``): each value a point,
+    each unresolved group the interval of its values (the mass is somewhere inside)."""
+    rows = [(v, v, p) for v, p in dist.probs.items() if p > 0.0]
+    rows += [(min(u.values), max(u.values), u.mass) for u in dist.unresolved if u.values and u.mass > 0.0]
+    return from_buckets(rows)

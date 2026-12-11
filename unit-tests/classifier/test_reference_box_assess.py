@@ -30,7 +30,7 @@ Two halves:
   * END TO END, in process: the real app (its queue, stores and routes —
     Postgres, like ``test_references_assess.py``) driven by the script's own
     ``main`` through a ``TestClient``, the model scripted at
-    ``llm.client._send``. Three repo fixture pages (two bills, one letter)
+    ``inference.transport._send``. Three repo fixture pages (two bills, one letter)
     with a SYNTHETIC truth: an amount box on every page, a usage box on two,
     a look-alike decoy on two, and the usage criterion ``absent`` on one.
     Pinned: the references are created (no model call) and become ready;
@@ -953,8 +953,8 @@ class PageModel:
 
 @pytest.fixture
 def e2e(tmp_path, monkeypatch, client):
+    from inference import transport
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
 
     images = tmp_path / "images"
     images.mkdir()
@@ -966,7 +966,7 @@ def e2e(tmp_path, monkeypatch, client):
     groups.write_text(json.dumps({"a.jpg": "p1", "b.jpg": "p2", "c.png": "p3"}),
                       encoding="utf-8")
     model = PageModel()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     # Each PATCH the run sends: (path, body, status).
     patches: list[tuple[str, dict, int]] = []
     patch = client.patch
@@ -1189,8 +1189,8 @@ def test_end_to_end_pdf_pages_are_sent_as_pdfs_and_numbered_from_their_own_lines
     import cv2
 
     from common.documents import load_document
+    from inference import transport
     from llm import boxes as llm_boxes
-    from llm import client as llm_client
 
     invoice = (DOCS / "invoice_native.pdf").read_bytes()
     images, pdfs = tmp_path / "images", tmp_path / "pdfs"
@@ -1212,7 +1212,7 @@ def test_end_to_end_pdf_pages_are_sent_as_pdfs_and_numbered_from_their_own_lines
         name: {"criteria": {AMOUNT: [_px([0, 50, 500, 250], size)]}}
         for name, size in sizes.items()}), encoding="utf-8")
     model = MarksModel()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", True)
 
     out = tmp_path / "pdf.json"

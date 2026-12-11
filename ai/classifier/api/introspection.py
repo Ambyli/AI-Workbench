@@ -28,8 +28,9 @@ document, so a caller can check before submitting a job:
 Nothing here is a per-request setting: the limits come from the container's
 environment.
 
-Process flow position: mounted by ``main``; reads ``config``, ``cv.REGISTRY``,
-``analysis.ocr``, ``api.criterion_options``, ``llm.answers`` and
+Process flow position: mounted by ``main``; reads ``config``, ``opencv.registry.REGISTRY``,
+``documents.ocr``, the ``artifacts`` / ``database`` / ``documents`` settings,
+``models.registry``, ``api.criterion_options``, ``llm.answers`` and
 ``detector.client`` and touches no job state.
 """
 
@@ -44,26 +45,24 @@ from common.documents import (
     available_image_formats,
 )
 
-from analysis.ocr import ocr_engine_status
 from api.criterion_options import criterion_types
-from config import (
+from artifacts import settings as artifacts_settings
+from artifacts.settings import (
     ARTIFACT_DIR,
     ARTIFACT_MAX_BYTES,
     ARTIFACT_SWEEP_INTERVAL_S,
-    HINT_RUBRICS,
     INLINE_REGIONS_MAX,
-    JOB_TTL_HOURS,
+    REGION_LAYER_FORMATS,
+)
+from config import (
+    HINT_RUBRICS,
     LLM_BBOX_GRID,
     LLM_BBOX_MAX_AREA,
     LLM_BBOX_MAX_ATTEMPTS,
     LLM_BBOX_MIN_AREA,
     LLM_BBOX_PRESENCE_GATE,
     LLM_BBOX_VERIFY_PASS,
-    MAX_CONCURRENT,
-    MAX_ITEMS,
     MAX_UNITS_PER_JOB,
-    OCR_WORKERS,
-    PDF_RENDER_DPI,
     QUEUE_LIMIT,
     REFERENCE_AUTO_MIN_CONFIDENCE,
     REFERENCE_AUTO_POOL_MAX,
@@ -71,19 +70,24 @@ from config import (
     REFERENCE_MAX_COUNT,
     REFERENCE_MAX_PER_CRITERION,
     REFERENCE_MAX_PER_REQUEST,
-    REGION_LAYER_FORMATS,
-    SVG_FETCH_IMAGES,
+)
+from database.settings import MAX_CONCURRENT
+from detector import client as detector_client
+from documents import ocr as documents_ocr
+from documents import settings as documents_settings
+from documents.settings import (
+    MAX_ITEMS,
+    OCR_WORKERS,
+    PDF_RENDER_DPI,
     SVG_FETCH_MAX_BYTES,
-    SVG_FETCH_MAX_IMAGES,
     SVG_FETCH_TIMEOUT_S,
 )
-from cv import REGISTRY
-from cv.result import spec_of
-from detector import client as detector_client
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
-from llm import models as llm_models
-from logger import logger
+from models import registry as models_registry
+from opencv import measurement as opencv_measurement
+from opencv.registry import REGISTRY
+from service.log import logger
 
 router = APIRouter(tags=["introspection"])
 
@@ -117,7 +121,7 @@ def list_models():
     calibrated: [answer types], escalate_below: {answer type: 0-100}}``
     (never the body extras).
     """
-    return JSONResponse(content=llm_models.get_registry().public())
+    return JSONResponse(content=models_registry.get_registry().public())
 
 
 @router.get("/criterion-types")
@@ -143,7 +147,7 @@ def list_criterion_types():
     how the rules read a label answer.
 
     Each type also carries ``result``: the shape of the ``detail`` it returns
-    (``analysis.result_specs``) — its headline ``metric``, every field with
+    (``results.specification``) — its headline ``metric``, every field with
     its JSON kind, when it appears, and whether it survives a ``mean``
     aggregate — and the payload carries ``aggregate_detail``, the block every
     aggregated ``detail`` gains. A ``cv`` criterion's measurement keys are
@@ -152,7 +156,8 @@ def list_criterion_types():
     # Merged here rather than in api.criterion_options, which the analysis
     # package imports (through api.schemas): importing analysis there would
     # close a cycle. This module is the top of the stack.
-    from analysis.result_specs import AGGREGATE_BLOCK, specs
+    from api.criterion_specs import specs
+    from results.specification import AGGREGATE_BLOCK
 
     declared = specs()  # each type's spec, declared beside its evaluator
     payload = criterion_types()
@@ -209,13 +214,13 @@ def list_cv_detectors():
         grouped.setdefault(fn_name, []).append(name)
         functions[fn_name] = fn
 
-    # Each detector's declared result shape (cv.result.describes): what its
+    # Each detector's declared result shape (opencv.measurement.describes): what its
     # `detail` carries. Test-checked against the detectors' real output.
     detectors = [
         {
             "function": fn_name,
             "names": sorted(names),
-            **(spec.as_dict() if (spec := spec_of(functions[fn_name])) else {}),
+            **(spec.as_dict() if (spec := opencv_measurement.spec_of(functions[fn_name])) else {}),
         }
         for fn_name, names in sorted(grouped.items())
     ]
@@ -234,7 +239,7 @@ def list_document_kinds():
     per-request setting — the limits come from the container's environment.
     """
     logger.debug("list_document_kinds: building capability map")
-    default_model = llm_models.get_registry().default
+    default_model = models_registry.get_registry().default
 
     kinds = [
         {
@@ -291,8 +296,8 @@ def list_document_kinds():
             # The live answer for THIS container: whether <image> links are
             # fetched at submit (CLASSIFIER_SVG_FETCH_IMAGES) and the bounds.
             "external_images": {
-                "fetch": SVG_FETCH_IMAGES,
-                "max_images": SVG_FETCH_MAX_IMAGES,
+                "fetch": documents_settings.SVG_FETCH_IMAGES,
+                "max_images": documents_settings.SVG_FETCH_MAX_IMAGES,
                 "max_bytes": SVG_FETCH_MAX_BYTES,
                 "timeout_s": SVG_FETCH_TIMEOUT_S,
                 "accepted": ["image/png", "image/jpeg"],
@@ -366,7 +371,7 @@ def list_document_kinds():
                 "multipart": ["file, repeatable", "text, repeatable"],
             },
             "ocr": {
-                **ocr_engine_status(),
+                **documents_ocr.ocr_engine_status(),
                 "modes": ["auto", "always", "never"],
                 "default": "auto",
                 "set_on": "each llm / text criterion's options.ocr",
@@ -425,7 +430,7 @@ def list_document_kinds():
                 "inline_max_per_criterion": INLINE_REGIONS_MAX,
                 "artifact_dir": ARTIFACT_DIR,
                 "artifact_max_bytes_per_item": ARTIFACT_MAX_BYTES,
-                "artifact_ttl_hours": JOB_TTL_HOURS,
+                "artifact_ttl_hours": artifacts_settings.JOB_TTL_HOURS,
                 "sweep_interval_seconds": ARTIFACT_SWEEP_INTERVAL_S,
             },
             # Saved worked examples (POST /references) and what an /assess may

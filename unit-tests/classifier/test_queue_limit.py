@@ -64,11 +64,12 @@ from prometheus_client import REGISTRY
 import config
 from api.schemas import ClassifierMetadata
 from common.jobs.model import JobBase
-from db import database
+from database import settings as database_settings
+from database.connection import database
 from jobs import queue as queue_module
 from jobs.queue import QueueFullError, retry_after_estimate
-from llm import usage as llm_usage
 from references.store import reference_registry
+from usage import attribution
 
 
 # ---------------------------------------------------------------------------
@@ -297,7 +298,7 @@ class _Gate:
         self.peak_in_flight = 0
 
     async def __call__(self, payload) -> dict:
-        job_id = llm_usage.job_id_var.get()
+        job_id = attribution.job_id_var.get()
         with self._lock:
             self.started.append(job_id)
         while True:
@@ -482,7 +483,7 @@ def test_a_limit_below_max_concurrent_narrows_how_many_jobs_run(
 ):
     caplog.set_level(logging.INFO, logger="classifier")
     workers = queue_module.queue.pool.concurrency
-    assert workers == config.MAX_CONCURRENT >= 2
+    assert workers == database_settings.MAX_CONCURRENT >= 2
     with _running_app(monkeypatch, limit=1) as (client, gate):
         assert any(
             r.levelno == logging.WARNING and "workers stay idle" in r.getMessage()
@@ -545,10 +546,10 @@ def test_a_reference_at_the_cap_is_a_429_and_leaves_nothing(need_postgres, monke
 
 
 def test_a_full_queue_answers_before_a_url_document_is_fetched(need_postgres, monkeypatch):
-    import api.assess as assess_api
+    from documents import intake
 
     fetched: list[str] = []
-    real = assess_api.load_input_bytes
+    real = intake.load_input_bytes
 
     async def recording(data, kind):
         if kind == "url":
@@ -556,7 +557,7 @@ def test_a_full_queue_answers_before_a_url_document_is_fetched(need_postgres, mo
             raise AssertionError("a URL was fetched for a submit the queue refuses")
         return await real(data, kind)
 
-    monkeypatch.setattr(assess_api, "load_input_bytes", recording)
+    monkeypatch.setattr(intake, "load_input_bytes", recording)
     with _running_app(monkeypatch, limit=1) as (client, gate):
         held = _accepted_id(_submit(client))
         gate.wait_started(1)

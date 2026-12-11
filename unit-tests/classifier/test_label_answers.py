@@ -6,7 +6,7 @@ answers module serves for every type (``GET /answer-types``). The hits answer's 
 The pure layer first (``llm/answers.py``: no model, no request), then the
 ``llm`` layer that carries it (the call kinds and bodies, ``call_readout``'s
 number codes, the reasoned validator, the prompts), then the request
-(``api/``), end to end through ``analysis.analyze_document`` with a scripted
+(``api/``), end to end through ``analysis.pipeline.analyze_document`` with a scripted
 model, aggregation through ``analysis.aggregate.aggregate_level``, and
 discovery (``GET /answer-types``, ``GET /criterion-types``, the published
 schema).
@@ -15,7 +15,7 @@ Pinned here:
 
   * **The models** — the four types, ``pass`` dumped under its alias and a
     caller's ``pass_`` refused, the dumps re-validate; ``AnswerType`` ↔
-    ``config.ANSWER_TYPES``.
+    ``vocabulary.taxonomy.ANSWER_TYPES``.
   * **The shape checks** — one ``config`` sentence per problem (never
     pydantic's union-branch error), each starting at ``answer…``.
   * **label_key** — THE normalisation (case, spaces, brackets, quotes, '.'
@@ -29,7 +29,7 @@ Pinned here:
     (0.5 and an unrounded 0.50004 FAIL), the label on the verdict side,
     calibration (Platt / temperature; never codes), the reason line.
   * **pick / combine** — judged any / worst pick by the members' VERDICTS
-    (``units.pick``) and keep the picked member's answer whole — its own
+    (``units.combining.pick``) and keep the picked member's answer whole — its own
     confidence and probability (phase 3); levels / yesno order without a verdict;
     a mean mixes distributions (a stated answer votes one-hot), nests, and
     takes the mixture's P(pass) and confidence. The distribution and P(pass)
@@ -76,14 +76,19 @@ import typing
 from types import SimpleNamespace
 
 import pytest
+from common import logprobs as common_logprobs
 from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 import config
-import units
 from common.logprobs import code_distribution, option_distribution
+from inference import calling, exceptions, transport
+from inference import measurement as inference_measurement
+from inference import metrics as inference_metrics
+from inference import naming as inference_naming
+from inference import reading as inference_reading
+from inference import settings as inference_settings
+from inference import wording as inference_wording
 from llm import answers as llm_answers
-from llm import client as llm_client
-from llm import models as llm_models
 from llm.answers import (
     AnswerSchemeError,
     check_answer,
@@ -98,9 +103,20 @@ from llm.answers import (
     stated_label_detail,
     wants_boxes,
 )
-from llm.models import load_registry, parse_registry
 from llm.prompts import ANSWER_SCAFFOLD, build_llm_prompt
 from llm.validate import label_validator
+from models import _schema, runtime
+from models import settings as models_settings
+from models.registry import load_registry, parse_registry, use_registry
+from prompt import wording as prompt_wording
+from scoring import settings as scoring_settings
+from units import answering
+from units import combining as units_combining
+from units import detail as units_detail
+from units import judging as units_judging
+from units import settings as units_settings
+from units import wording as units_wording
+from vocabulary import ruleset, taxonomy
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -140,7 +156,7 @@ def _resolved(answer) -> dict:
     return resolve(_ok(answer), criterion_type="llm")
 
 
-def _fast(label_cap: int, alphabet: str = config.FAST_DEFAULT_ALPHABET):
+def _fast(label_cap: int, alphabet: str = models_settings.FAST_DEFAULT_ALPHABET):
     return SimpleNamespace(alphabet=alphabet, label_cap=label_cap)
 
 
@@ -170,8 +186,9 @@ LEVELS = {"type": "label", "kind": "levels", "levels": ["poor", "ok", "good", "g
 
 
 def _block(answer: dict):
-    """A resolved label answer's pass block (``units.pass_block``; None without a verdict)."""
-    return units.pass_block("llm", {"answer": answer})
+    """A resolved label answer's pass block (``units.answering.pass_block``; None without a
+    verdict)."""
+    return answering.pass_block("llm", {"answer": answer})
 
 
 def _labels(answer: dict) -> list:
@@ -181,12 +198,13 @@ def _labels(answer: dict) -> list:
 def _p_pass(unit, answer: dict) -> float:
     """P(pass) — what phase 3 stored as detail.answer.pass_probability, now detail.unit's
     bands.PASS, rounded as stored."""
-    return round(units.bands(unit, _block(answer))["PASS"], config.DETAIL_FLOAT_DECIMALS)
+    return round(
+        units_judging.bands(unit, _block(answer))["PASS"], units_settings.DETAIL_FLOAT_DECIMALS)
 
 
 def _distribution(unit, answer: dict) -> dict:
     """{label: p} — phase 3's detail.answer.probabilities, now detail.unit.distribution."""
-    return units.report(unit, _block(answer), labels=_labels(answer))["distribution"]
+    return units_detail.report(unit, _block(answer), labels=_labels(answer))["distribution"]
 
 
 # ---------------------------------------------------------------------------
@@ -195,13 +213,15 @@ def _distribution(unit, answer: dict) -> dict:
 
 
 def test_the_answer_types_spell_out_config():
-    assert typing.get_args(llm_answers.AnswerType) == config.ANSWER_TYPES == ("rating", "hits", "label", "value")
-    assert typing.get_args(llm_answers.ValueFormat) == config.VALUE_FORMATS == ("text", "number", "date")
-    assert typing.get_args(llm_answers.LabelKind) == config.LABEL_KINDS == ("yesno", "choice", "levels")
-    assert tuple(llm_answers.answer_specs()) == config.ANSWER_TYPES
-    assert tuple(k.kind for k in llm_answers.answer_specs()["label"].kinds) == config.LABEL_KINDS
-    assert set(config.ANSWER_RULES) == set(config.ANSWER_TYPES)
-    assert config.ANSWER_CRITERION_TYPES == ("llm", "text") == tuple(config.ANSWER_TYPES_BY_CRITERION)
+    assert typing.get_args(taxonomy.AnswerType) == taxonomy.ANSWER_TYPES == ("rating", "hits", "label", "value")
+    assert typing.get_args(taxonomy.ValueFormat) == taxonomy.VALUE_FORMATS == ("text", "number", "date")
+    assert typing.get_args(taxonomy.LabelKind) == taxonomy.LABEL_KINDS == ("yesno", "choice", "levels")
+    assert tuple(llm_answers.answer_specs()) == taxonomy.ANSWER_TYPES
+    assert tuple(k.kind for k in llm_answers.answer_specs()["label"].kinds) == taxonomy.LABEL_KINDS
+    assert set(ruleset.ANSWER_RULES) == set(taxonomy.ANSWER_TYPES)
+    assert (
+        taxonomy.ANSWER_CRITERION_TYPES == ("llm", "text")
+        == tuple(taxonomy.ANSWER_TYPES_BY_CRITERION))
 
 
 def test_pass_is_dumped_under_its_alias_and_pass_underscore_is_refused():
@@ -223,15 +243,20 @@ def test_rating_and_null():
     assert _ok(None) is None
     assert _ok({"type": "rating"}).type == "rating"
     assert resolve(_ok({"type": "rating"}), criterion_type="llm") == {
-        "type": "rating", "pass": {"min": config.SCORE_PASS_MIN, "marginal_min": config.SCORE_MARGINAL_MIN}}
+        "type": "rating", "pass": {
+            "min": scoring_settings.SCORE_PASS_MIN,
+            "marginal_min": scoring_settings.SCORE_MARGINAL_MIN}}
     # A rating always has its verdict: the null answer resolves to the default bands too.
     assert resolve(None, criterion_type="llm") == {
-        "type": "rating", "pass": {"min": config.SCORE_PASS_MIN, "marginal_min": config.SCORE_MARGINAL_MIN}}
-    assert not llm_answers.is_label(None) and not llm_answers.is_label({"type": "rating"})
-    assert llm_answers.is_label({"type": "label", "kind": "yesno"}) and llm_answers.is_hits({"type": "hits"})
-    assert llm_answers.type_of(None, "llm") == "rating" and llm_answers.type_of(None, "text") == "hits"
-    assert llm_answers.kind_of({"type": "label", "kind": "levels"}) == "levels"
-    assert llm_answers.kind_of({"type": "rating"}) is None
+        "type": "rating", "pass": {
+            "min": scoring_settings.SCORE_PASS_MIN,
+            "marginal_min": scoring_settings.SCORE_MARGINAL_MIN}}
+    assert not answering.is_label(None) and not answering.is_label({"type": "rating"})
+    assert answering.is_label({"type": "label", "kind": "yesno"}) and answering.is_hits({"type": "hits"})
+    assert (answering.answer_type_of("llm", None) == "rating"
+            and answering.answer_type_of("text", None) == "hits")
+    assert answering.kind_of({"type": "label", "kind": "levels"}) == "levels"
+    assert answering.kind_of({"type": "rating"}) is None
     assert llm_answers.reports_answer("llm", {"type": "hits"}) and llm_answers.reports_answer("llm", YESNO)
     assert not llm_answers.reports_answer("llm", {"type": "rating"}) and not llm_answers.reports_answer("llm", None)
     assert not llm_answers.reports_answer("text", {"type": "hits"})       # a text search: the match record
@@ -331,7 +356,8 @@ def test_every_shape_problem_is_one_config_sentence(answer, fragment):
     assert fragment in message
     # pydantic adds "options.answer: "; the kind's refusal reads "a label answer names its kind: …".
     assert message.startswith(("answer", "a label answer names its kind"))
-    for tag in (*config.ANSWER_TYPES, *config.LABEL_KINDS):   # never the union branch's location
+    for tag in (
+        *taxonomy.ANSWER_TYPES, *taxonomy.LABEL_KINDS):   # never the union branch's location
         assert f"answer.{tag}." not in message and f".{tag}." not in message
 
 
@@ -407,7 +433,9 @@ def test_labels_and_pass_of_a_resolved_answer():
 @pytest.mark.parametrize("cap", [52, 19])
 def test_letters_up_to_the_label_cap_then_codes(cap):
     at_cap = readout_scheme(_resolved(_choice(cap)), _fast(cap))
-    assert at_cap.kind == "letters" and at_cap.symbols == tuple(config.FAST_DEFAULT_ALPHABET[:cap])
+    assert (
+        at_cap.kind == "letters"
+        and at_cap.symbols == tuple(models_settings.FAST_DEFAULT_ALPHABET[:cap]))
     assert at_cap.max_tokens == 1
     over = readout_scheme(_resolved(_choice(cap + 1)), _fast(cap))
     assert over.kind == "codes" and (over.code_lo, over.code_hi, over.width) == (10, 10 + cap, 2)
@@ -488,7 +516,7 @@ def test_a_judged_readout_passes_on_the_pass_labels():
     rated = rate_label(_readout({"A": 0.91, "B": 0.05, "C": 0.04}, coverage=0.98, unseen=0.004),
                        scheme, answer, judged=True)
     assert (rated["score"], rated["verdict"], rated["confidence"], rated["label"], rated["index"]) == \
-        (config.SCORE_HI, "PASS", 91, "utility bill", 0)
+        (scoring_settings.SCORE_HI, "PASS", 91, "utility bill", 0)
     assert rated["signal"] == 91
     assert rated["reason"] == ("Fast readout (no reasoning): 'utility bill' 0.9100, 'permit' 0.0500, "
                                "'other' 0.0400; P(pass) 0.9100.")
@@ -506,7 +534,7 @@ def test_a_judged_fail_names_the_best_label_on_the_fail_side():
     answer = _resolved(LEVELS)          # poor, ok, good, great; pass ok (a middle band)
     scheme = readout_scheme(answer, _fast(52))
     rated = rate_label(_readout({"A": 0.1, "B": 0.3, "C": 0.45, "D": 0.15}), scheme, answer, judged=True)
-    assert rated["verdict"] == "FAIL" and rated["score"] == config.SCORE_LO
+    assert rated["verdict"] == "FAIL" and rated["score"] == scoring_settings.SCORE_LO
     assert rated["label"] == "good" and rated["index"] == 2
     assert rated["confidence"] == 70 >= 50
     assert _p_pass(rated["unit"], answer) == 0.3
@@ -524,7 +552,8 @@ def test_the_verdict_is_read_from_the_rounded_pass_probability(p_yes, verdict, l
                        judged=True)
     assert (rated["verdict"], rated["label"], rated["confidence"]) == (verdict, label, confidence)
     assert _p_pass(rated["unit"], answer) == stored
-    assert units.judge_label(_p_pass(rated["unit"], answer)) == (rated["score"], rated["verdict"])
+    assert units_judging.judge_label(_p_pass(rated["unit"], answer)) == (
+        rated["score"], rated["verdict"])
 
 
 def test_an_unjudged_readout_reports_the_argmax_and_no_judgement():
@@ -535,7 +564,9 @@ def test_an_unjudged_readout_reports_the_argmax_and_no_judgement():
     assert rated["label"] == "permit" and rated["confidence"] == 40 == rated["signal"]   # first on a tie
     assert rated["reason"] == ("Fast readout (no reasoning): 'permit' 0.4000, 'other' 0.4000, "
                                "'utility bill' 0.2000.")
-    assert "pass_probability" not in rated["detail"] and units.bands(rated["unit"], None) is None
+    assert (
+        "pass_probability" not in rated["detail"]
+        and units_judging.bands(rated["unit"], None) is None)
     # rate_label's `judged` is the caller's predicate (CriterionInput.has_verdict): read with
     # judged=False, even an answer with a pass block reads no verdict.
     judged_answer = _resolved(UTILITY)
@@ -595,8 +626,8 @@ def test_match_label_and_the_stated_label_detail():
     with pytest.raises(ValueError, match="is not one of the labels"):
         match_label("bill", answer)
     assert match_label("YES", _resolved(YESNO)) == 0
-    parsed = {"score": config.SCORE_HI, "verdict": "PASS", "confidence": 80, "reason": "r",
-              "stated_defaulted": False, "label": "utility bill", "index": 0}
+    parsed = {"score": scoring_settings.SCORE_HI, "verdict": "PASS", "confidence": 80,
+              "reason": "r", "stated_defaulted": False, "label": "utility bill", "index": 0}
     assert stated_label_detail(parsed, answer, True) == {
         "type": "label", "kind": "choice", "label": "utility bill", "index": 0, "confidence": 80,
         "source": "stated", "calibrated": False, "coverage": None,
@@ -608,7 +639,7 @@ def test_match_label_and_the_stated_label_detail():
     other = stated_label_detail(other_parsed, answer, True)
     assert _p_pass(llm_answers.stated_label_unit(other_parsed, answer, True), answer) == 0.0
     assert other["stated_defaulted"] is True
-    assert units.bands(llm_answers.stated_label_unit(parsed, answer, False), None) is None
+    assert units_judging.bands(llm_answers.stated_label_unit(parsed, answer, False), None) is None
 
 
 def test_the_box_gate_reads_yes_only():
@@ -637,11 +668,11 @@ def _member(answer, probs, *, judged=True, **over):
 
 def _combined(members: list, rule: str, answer: dict, judged: bool):
     """A level's ``(result unit, chosen)`` over rated members — what analysis.aggregate hands
-    ``llm.answers.combine`` (``units.combine`` / ``units.pick``)."""
+    ``llm.answers.combine`` (``units.combining.combine`` / ``units.combining.pick``)."""
     block = _block(answer)
-    unit = units.combine([m["unit"] for m in members], rule, judged=judged,
-                         pass_indexes=units.pass_indexes(answer, block))
-    chosen = (units.pick([m["unit"] for m in members], rule, judged=judged)
+    unit = units_combining.combine([m["unit"] for m in members], rule, judged=judged,
+                                   pass_indexes=answering.pass_indexes(answer, block))
+    chosen = (units_combining.pick([m["unit"] for m in members], rule, judged=judged)
               if rule in ("any", "worst", "all") else None)
     return unit, chosen
 
@@ -651,10 +682,11 @@ def test_judged_any_and_worst_pick_by_the_members_verdicts():
     answer = _resolved(YESNO)
     assert [_p_pass(r["unit"], answer) for r in rated] == [0.5, 0.9, 0.2]
     member_units = [r["unit"] for r in rated]
-    assert units.pick(member_units, "any", judged=True) == 1
-    assert units.pick(member_units, "worst", judged=True) == 0     # 0.5 counts as failing
-    assert units.pick(member_units, "all", judged=True) == 0
-    assert units.pick(member_units[1:2], "worst", judged=True) == 0    # none fails: the first
+    assert units_combining.pick(member_units, "any", judged=True) == 1
+    assert units_combining.pick(member_units, "worst", judged=True) == 0     # 0.5 counts as failing
+    assert units_combining.pick(member_units, "all", judged=True) == 0
+    assert (
+        units_combining.pick(member_units[1:2], "worst", judged=True) == 0)  # none fails: the first
     details = [r["detail"] for r in rated]
     unit, chosen = _combined(rated, "any", answer, True)
     any_ = combine(details, rule="any", answer=answer, judged=True, unit=unit, chosen=chosen)
@@ -669,17 +701,20 @@ def test_unjudged_order_by_type():
     levels = {"type": "label", "kind": "levels", "levels": ["low", "mid", "high"]}
     m = [_rated(levels, p, judged=False)["unit"] for p in ([0.1, 0.8, 0.1], [0.1, 0.1, 0.8], [0.8, 0.1, 0.1],
                                                           [0.1, 0.1, 0.8])]
-    assert units.pick(m, "any", judged=False) == 1
-    assert units.pick(m, "worst", judged=False) == 2
+    assert units_combining.pick(m, "any", judged=False) == 1
+    assert units_combining.pick(m, "worst", judged=False) == 2
     yes = [_rated(YESNO, p, judged=False)["unit"] for p in ([0.2, 0.8], [0.7, 0.3])]
-    assert units.pick(yes, "any", judged=False) == 1
-    assert units.pick(yes, "worst", judged=False) == 0
+    assert units_combining.pick(yes, "any", judged=False) == 1
+    assert units_combining.pick(yes, "worst", judged=False) == 0
     # The FIRST on a tie, both ways.
     twins = [_rated(YESNO, p, judged=False)["unit"] for p in ([0.9, 0.1], [0.8, 0.2])]
-    assert units.pick(twins, "any", judged=False) == 0 and units.pick(twins, "worst", judged=False) == 0
+    assert (
+        units_combining.pick(twins, "any", judged=False) == 0
+        and units_combining.pick(twins, "worst", judged=False) == 0)
     choice = {**UTILITY, "pass": None}
     with pytest.raises(ValueError, match="aggregates by mean"):
-        units.pick([_rated(choice, [1, 0, 0], judged=False)["unit"]] * 2, "any", judged=False)
+        units_combining.pick(
+            [_rated(choice, [1, 0, 0], judged=False)["unit"]] * 2, "any", judged=False)
 
 
 def test_a_judged_mean_is_the_mixture_and_never_marginal():
@@ -694,7 +729,9 @@ def test_a_judged_mean_is_the_mixture_and_never_marginal():
     assert _distribution(unit, answer) == {"utility bill": 0.3, "permit": 0.65, "other": 0.05}
     assert unit.passed is False and mean["label"] == "permit"
     # The mixture's P(pass), 0.3 (phase 3): FAIL, its confidence 100 × the FAIL side's 0.7.
-    assert units.bands(unit, _block(answer)) == {"PASS": 0.3, "FAIL": 0.7} and mean["confidence"] == 70
+    assert (
+        units_judging.bands(unit, _block(answer)) == {"PASS": 0.3, "FAIL": 0.7}
+        and mean["confidence"] == 70)
     assert mean["source"] == "mixed" and mean["calibrated"] is False and mean["tokens"] is None
     assert mean["coverage"] == 1.0 and mean["readout"] is None and mean["stated_defaulted"] is False
     assert list(mean) == ALWAYS                       # a mean level keeps no orders
@@ -707,7 +744,7 @@ def test_a_judged_mean_is_the_mixture_and_never_marginal():
     assert _distribution(votes_unit, answer) == {"utility bill": 0.3333, "permit": 0.6667, "other": 0.0}
     assert votes["source"] == "stated" and votes["coverage"] is None and votes["label"] == "permit"
     # The levels nest: the documents level combines the per-document means.
-    docs_unit = units.combine([unit, votes_unit], "mean", judged=True, pass_indexes=[0])
+    docs_unit = units_combining.combine([unit, votes_unit], "mean", judged=True, pass_indexes=[0])
     docs = combine([mean, votes], rule="mean", answer=answer, judged=True, unit=docs_unit)
     assert docs["source"] == "mixed" and docs["label"] == "permit"
     with pytest.raises(ValueError):
@@ -734,7 +771,7 @@ def test_an_unjudged_choice_mean():
 
 
 def test_answer_detail_is_what_every_producer_emits():
-    from analysis.result_specs import KINDS
+    from results.specification import KINDS
 
     assert all(f.kind in KINDS for f in llm_answers.LABEL_DETAIL.values())
     keys = ALWAYS
@@ -764,11 +801,13 @@ def test_the_answer_types_payload():
         "cv": {"types": ["rating"], "default": "rating", "settable": False},
         "detector": {"types": ["rating"], "default": "rating", "settable": False},
     }
-    assert payload["applies_to"] == config.ANSWER_APPLIES_TO and payload["unit"] == config.UNIT_NOTE
+    assert (
+        payload["applies_to"] == config.ANSWER_APPLIES_TO
+        and payload["unit"] == units_wording.UNIT_NOTE)
     assert payload["caps"] == {"hits_max": config.HITS_CAP, "min_labels": 2, "max_labels": config.ANSWER_MAX_LABELS,
                                "fast_max_labels": 900, "label_chars": 100, "means_chars": 500, "list_chars": 12000}
     assert list(payload["result"]["unit"]) == ["rating", "hits", "label", "value"]
-    assert list(payload["result"]["unit"]["label"]) == list(units.UNIT_DETAIL["label"])
+    assert list(payload["result"]["unit"]["label"]) == list(units_detail.UNIT_DETAIL["label"])
     # A level's rule — and, phase 7b, a guided hits / label / value answer's any / all combine
     # (its unit tagged as a level's is, on an item too); a guided mean pools its calls into one
     # answer (rule C: untagged), and a guided rating's unit is never tagged.
@@ -795,24 +834,25 @@ def test_the_answer_types_payload():
     # The distribution and P(pass) are detail.unit's.
     assert "pass_probability" not in fields and "probabilities" not in fields
     assert fields["coverage"]["nullable"] is True and "nullable" not in fields["label"]
-    assert list(payload["types"]) == list(config.ANSWER_TYPES)
+    assert list(payload["types"]) == list(taxonomy.ANSWER_TYPES)
     for name, spec in llm_answers.answer_specs().items():
         entry = payload["types"][name]
         assert entry == spec.as_dict()
         assert entry["accepts"] == config.ANSWER_ACCEPTS[name]
-        assert entry["rules"] == list(config.ANSWER_RULES[name])
+        assert entry["rules"] == list(ruleset.ANSWER_RULES[name])
         assert entry["judging"] == config.ANSWER_JUDGING[name]
         assert entry["readout"]["paths"] == config.ANSWER_READOUT_SUMMARY[name]
     assert payload["types"]["rating"]["aggregate"] == {"llm": {"by_hint": config.RATING_AGGREGATE_POINTER},
-                                                       "text": config.TEXT_RATING_AGGREGATE}
-    assert payload["types"]["hits"]["aggregate"] == {"llm": config.HITS_AGGREGATE, "text": config.HITS_AGGREGATE}
-    assert payload["types"]["label"]["aggregate"] == {"llm": config.LABEL_AGGREGATE}
-    assert payload["types"]["value"]["aggregate"] == {"llm": config.VALUE_AGGREGATE}
-    assert payload["types"]["value"]["defaults"] == {"format": config.VALUE_DEFAULT_FORMAT}
+                                                       "text": ruleset.TEXT_RATING_AGGREGATE}
+    assert payload["types"]["hits"]["aggregate"] == {
+        "llm": ruleset.HITS_AGGREGATE, "text": ruleset.HITS_AGGREGATE}
+    assert payload["types"]["label"]["aggregate"] == {"llm": ruleset.LABEL_AGGREGATE}
+    assert payload["types"]["value"]["aggregate"] == {"llm": ruleset.VALUE_AGGREGATE}
+    assert payload["types"]["value"]["defaults"] == {"format": taxonomy.VALUE_DEFAULT_FORMAT}
     assert payload["types"]["rating"]["defaults"] == {"pass": {"min": 7, "marginal_min": 4}}
     assert payload["types"]["hits"]["defaults"] == {"pass": {"min": 1}}
     kinds = payload["types"]["label"]["kinds"]
-    assert list(kinds) == list(config.LABEL_KINDS)
+    assert list(kinds) == list(taxonomy.LABEL_KINDS)
     assert kinds["yesno"]["defaults"] == {"pass": {"labels": ["yes"]}} and kinds["choice"]["defaults"] == {}
     assert kinds["choice"]["accepts"] == config.ANSWER_ACCEPTS_KIND["choice"]
     assert kinds["yesno"]["answer_schema"]["properties"]["kind"]["const"] == "yesno"
@@ -820,7 +860,7 @@ def test_the_answer_types_payload():
     # (a choice / levels adds that its verdict needs pass.labels).
     assert config.ANSWER_ALLOWS_SCORE_FALSE == (
         "yes — leaves the overall verdict; its own answer, verdict and unit are reported")
-    for name in config.ANSWER_TYPES:
+    for name in taxonomy.ANSWER_TYPES:
         assert payload["types"][name]["allows"]["score_false"] == config.ANSWER_ALLOWS_SCORE_FALSE
         assert payload["types"][name]["judging"]["score_false"].startswith(config.ANSWER_SCORE_FALSE_JUDGING)
     assert kinds["yesno"]["allows"]["score_false"] == config.ANSWER_ALLOWS_SCORE_FALSE
@@ -867,17 +907,17 @@ LLM_REGISTRY = {
 @pytest.fixture
 def registry():
     reg = parse_registry(LLM_REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
 def checked_in():
     reg = load_registry()
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 class _Script:
@@ -913,8 +953,8 @@ def test_an_answer_body_spends_the_score_budget_and_asks_for_no_confidence(regis
     for key in ("logprobs", "top_logprobs", "n"):
         assert key not in answer
     assert ("logprobs" in score) if model_id == "lp" else (score["n"] == 3)
-    assert llm_models.BODY_BUDGET_KIND == {"answer": "score"}
-    assert "answer" not in llm_models.TOKEN_KINDS        # no budget of its own in models.yaml
+    assert runtime.BODY_BUDGET_KIND == {"answer": "score"}
+    assert "answer" not in _schema.TOKEN_KINDS        # no budget of its own in models.yaml
 
 
 @pytest.mark.parametrize("model_id", ["lp", "np"])
@@ -923,27 +963,27 @@ def test_an_answer_call_holds_one_slot_and_is_never_measured(registry, monkeypat
     spec.limit.reset_peak()
     answer = _resolved(UTILITY)
     script = _Script(lambda p: _json_reply({"answer": "Permit", "confidence": 70, "reason": "a stamp"}))
-    monkeypatch.setattr(llm_client, "_send", script)
-    result = asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    result = asyncio.run(calling.call_model(
         spec.body([{"role": "user", "content": "q"}], "answer"), label="answer/q",
         validator=label_validator("q", answer, True), model=spec))
     assert len(script.calls) == 1 and spec.limit.peak == 1
-    assert result == {"score": config.SCORE_LO, "verdict": "FAIL", "confidence": 70, "reason": "a stamp",
-                      "stated_defaulted": False, "label": "permit", "index": 1}
-    assert llm_client.call_kind("answer/q") == "answer"
-    assert {"answer", "escalate_answer"} <= set(llm_client.CALL_KINDS)
-    assert not {"answer", "escalate_answer"} & llm_client._SCORING_KINDS
+    assert result == {"score": scoring_settings.SCORE_LO, "verdict": "FAIL", "confidence": 70,
+                      "reason": "a stamp", "stated_defaulted": False, "label": "permit", "index": 1}
+    assert inference_naming.call_kind("answer/q") == "answer"
+    assert {"answer", "escalate_answer"} <= set(inference_naming.CALL_KINDS)
+    assert not {"answer", "escalate_answer"} & inference_measurement._SCORING_KINDS
 
 
 def test_an_unknown_label_is_retried_then_unparsed(registry, monkeypatch):
     spec = registry.get("st")
     script = _Script(lambda p: _json_reply({"answer": "invoice", "confidence": 90, "reason": "r"}))
-    monkeypatch.setattr(llm_client, "_send", script)
-    with pytest.raises(llm_client.AnswerUnparsed):
-        asyncio.run(llm_client.call_model(
+    monkeypatch.setattr(transport, "_send", script)
+    with pytest.raises(exceptions.AnswerUnparsed):
+        asyncio.run(calling.call_model(
             spec.body([{"role": "user", "content": "q"}], "answer"), label="escalate_answer/q",
             validator=label_validator("q", _resolved(UTILITY), True), model=spec))
-    assert len(script.calls) == config.MAX_LLM_RETRIES
+    assert len(script.calls) == inference_settings.MAX_LLM_RETRIES
 
 
 # ── the reasoned validator ────────────────────────────────────────────────
@@ -1012,10 +1052,11 @@ def test_a_codes_readout_is_read_digit_by_digit(registry, monkeypatch):
     assert (scheme.kind, scheme.code_lo, scheme.code_hi, scheme.max_tokens) == ("codes", 10, 69, 3)
     script = _Script(lambda p: _codes_reply([("3", 0.995), ("2", 0.003), ("4", 0.002)],
                                             [("7", 0.99), ("6", 0.01)]))
-    monkeypatch.setattr(llm_client, "_send", script)
+    monkeypatch.setattr(transport, "_send", script)
     prompt = spec.fast_body([{"role": "user", "content": "x"}], max_tokens=scheme.max_tokens)
-    readout = asyncio.run(llm_client.call_readout(prompt, labels=scheme.symbols, label="fast/q", model=spec,
-                                                  codes=(scheme.code_lo, scheme.code_hi)))
+    readout = asyncio.run(inference_reading.call_readout(prompt, labels=scheme.symbols,
+                                                         label="fast/q", model=spec,
+                                                         codes=(scheme.code_lo, scheme.code_hi)))
     assert len(script.calls) == 1 and script.calls[0]["max_tokens"] == 3
     assert readout.sampled == "37" and readout.best() == "37" and readout.tokens == 2
     rated = rate_label(readout, scheme, answer, judged=True)
@@ -1027,33 +1068,39 @@ def test_a_torn_codes_readout_is_the_codes_cap(registry, monkeypatch):
     answer = _resolved(_choice(60))
     scheme = readout_scheme(answer, spec.fast)
     script = _Script(lambda p: _codes_reply([("2", 0.6), ("5", 0.35), ("3", 0.05)], [("3", 1.0)]))
-    monkeypatch.setattr(llm_client, "_send", script)
-    before = llm_client.readout_incomplete.labels(model="lp", kind="fast", reason="cap")._value.get()
-    with pytest.raises(llm_client.ReadoutCapped) as info:
-        asyncio.run(llm_client.call_readout({"messages": []}, labels=scheme.symbols, label="fast/q", model=spec,
-                                            codes=(scheme.code_lo, scheme.code_hi)))
+    monkeypatch.setattr(transport, "_send", script)
+    before = inference_metrics.readout_incomplete.labels(
+        model="lp", kind="fast", reason="cap")._value.get()
+    with pytest.raises(exceptions.ReadoutCapped) as info:
+        asyncio.run(inference_reading.call_readout({"messages": []}, labels=scheme.symbols,
+                                                   label="fast/q", model=spec,
+                                                   codes=(scheme.code_lo, scheme.code_hi)))
     summary = info.value.summary
     assert summary.startswith("probability cap reached: the number answer (60 labels, over this model's "
                               "one-token label_cap 19) was not settled — 0.4 went to number groups the model "
                               "did not write and up to 0.0 to numbers not listed (fast.max_unseen_mass 0.02)")
-    assert summary.endswith("; " + config.CODES_CAP_KNOBS) and len(script.calls) == 1
-    assert llm_client.readout_incomplete.labels(model="lp", kind="fast", reason="cap")._value.get() == before + 1
+    assert summary.endswith("; " + inference_wording.CODES_CAP_KNOBS) and len(script.calls) == 1
+    assert (
+        inference_metrics.readout_incomplete.labels(
+            model="lp", kind="fast", reason="cap")._value.get()
+        == before + 1)
 
 
 def test_a_codes_readout_needs_the_codes_as_labels(registry, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", _Script(lambda p: pytest.fail("posted")))
+    monkeypatch.setattr(transport, "_send", _Script(lambda p: pytest.fail("posted")))
     with pytest.raises(ValueError, match="codes 10-12 as strings"):
-        asyncio.run(llm_client.call_readout({}, labels=("A", "B", "C"), label="fast/q",
-                                            model=registry.get("lp"), codes=(10, 12)))
+        asyncio.run(inference_reading.call_readout({}, labels=("A", "B", "C"), label="fast/q",
+                                                   model=registry.get("lp"), codes=(10, 12)))
 
 
 def test_a_letters_readout_still_reads_one_token(registry, monkeypatch):
     spec = registry.get("lp")
     answer = _resolved(UTILITY)
     scheme = readout_scheme(answer, spec.fast)
-    monkeypatch.setattr(llm_client, "_send", _Script(lambda p: _codes_reply([("B", 0.97), ("A", 0.03)])))
-    readout = asyncio.run(llm_client.call_readout({}, labels=scheme.symbols, label="fast/q", model=spec))
-    assert readout.best() == "B" and isinstance(readout, llm_client.OptionReadout)
+    monkeypatch.setattr(transport, "_send", _Script(lambda p: _codes_reply([("B", 0.97), ("A", 0.03)])))
+    readout = asyncio.run(
+        inference_reading.call_readout({}, labels=scheme.symbols, label="fast/q", model=spec))
+    assert readout.best() == "B" and isinstance(readout, common_logprobs.OptionReadout)
 
 
 # ── the prompts ────────────────────────────────────────────────────────────
@@ -1185,14 +1232,14 @@ def test_a_codes_prompt_and_its_system_line(checked_in):
     spec = checked_in.get("qwen3.8-solo")
     answer = _resolved(P_MANY)
     prompt = build_llm_prompt(*IMG, model=spec, style="fast", answer=answer, scheme=readout_scheme(answer, spec.fast))
-    assert prompt["messages"][0]["content"].endswith(config.FAST_CODES_SYSTEM_LINE)
+    assert prompt["messages"][0]["content"].endswith(prompt_wording.FAST_CODES_SYSTEM_LINE)
     text = _text(prompt)
     assert "  10 = utility 0" in text and "  69 = utility 59" in text
     assert text.endswith(config.FAST_LABEL_INSTRUCTION["codes"])
 
 
 def test_the_typed_prompt_refusals(checked_in):
-    from llm.prompts import ReferenceExample
+    from prompt.exemplar import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
     # A typed answer takes references (ZT-603 phase 7b): the examples open the prompt
@@ -1216,7 +1263,8 @@ def test_the_typed_prompt_refusals(checked_in):
 
 from api import schemas as api_schemas  # noqa: E402 — the module whose ANSWER_MAX_LABELS a test patches
 from api.criterion_options import default_aggregate, identity  # noqa: E402
-from api.schemas import AssessRequest, CriterionInput, check_model_rules, validation_message  # noqa: E402
+from api.schemas import AssessRequest, CriterionInput, check_model_rules  # noqa: E402
+from common import validation  # noqa: E402
 
 TXT_DOC = {"type": "text", "data": "Total due $5"}
 
@@ -1225,7 +1273,7 @@ def _request_error(*criteria, **request) -> str:
     """The 400 a request with ``criteria`` gets (``validation_message``)."""
     with pytest.raises(ValidationError) as info:
         AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": list(criteria), **request})
-    return validation_message(info.value)
+    return validation.validation_message(info.value)
 
 
 def _c(name="q", score=True, **options) -> dict:
@@ -1385,7 +1433,7 @@ def test_every_request_400_reads_as_its_config_sentence(checked_in, criterion, f
     message = _request_error(criterion)
     assert fragment in message, message
     # Never pydantic's union-branch tag, never a doubled location.
-    for tag in (*config.ANSWER_TYPES, *config.LABEL_KINDS):
+    for tag in (*taxonomy.ANSWER_TYPES, *taxonomy.LABEL_KINDS):
         assert f"options.answer.{tag}" not in message, message
     assert "options.answer: options." not in message and "answer: answer: " not in message, message
 
@@ -1473,9 +1521,10 @@ def test_depends_on_a_score_false_gate_and_never_a_verdictless_one(checked_in):
 
 
 def test_a_text_only_request_takes_an_unjudged_typed_answer(checked_in):
-    from api.assess import _check_documents, _Upload
+    from api.assess import _check_documents
+    from documents.receipt import Upload
 
-    text = [_Upload(raw=b"Total due $5", filename="t.txt", declared=None)]
+    text = [Upload(raw=b"Total due $5", filename="t.txt", declared=None)]
     req = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": [
         _c("kind", score=False, answer=_choice_answer(_LABELS))]})
     _check_documents(req, text)                          # a label needs no page image
@@ -1502,7 +1551,8 @@ ROUND_TRIP = [
 
 
 def test_typed_criteria_round_trip_through_the_payload(checked_in):
-    from jobs.payloads import SubmittedDocument, build_assess_payload
+    from documents.receipt import SubmittedDocument
+    from jobs.payloads import build_assess_payload
 
     req = AssessRequest.model_validate({"documents": [TXT_DOC], "criteria": ROUND_TRIP})
     payload = build_assess_payload(req, [SubmittedDocument(b"x", "t.txt", None, "txt", 1)])
@@ -1532,15 +1582,17 @@ def test_resolve_fills_in_the_canonical_answer_and_its_aggregate(checked_in):
     judged = by_name["judged yesno"].resolved_options()
     assert judged["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": None, "pass": {"labels": ["yes"]},
                                 "debias": False}
-    assert judged["aggregate"] == config.LABEL_AGGREGATE["judged"]
+    assert judged["aggregate"] == ruleset.LABEL_AGGREGATE["judged"]
     # score: false resolves exactly as score: true: a yesno keeps its default pass and the
     # judged aggregate; only a choice / levels without pass.labels has no verdict.
     score_false = by_name["score false yesno"].resolved_options()
     assert score_false["answer"] == {"type": "label", "kind": "yesno", "yes_means": None, "no_means": "gas bill",
                                      "pass": {"labels": ["yes"]}, "debias": False}
-    assert score_false["aggregate"] == config.LABEL_AGGREGATE["judged"]
+    assert score_false["aggregate"] == ruleset.LABEL_AGGREGATE["judged"]
     unjudged = by_name["unjudged choice"].resolved_options()
-    assert unjudged["answer"]["pass"] is None and unjudged["aggregate"] == config.LABEL_AGGREGATE["unjudged"]
+    assert (
+        unjudged["answer"]["pass"] is None
+        and unjudged["aggregate"] == ruleset.LABEL_AGGREGATE["unjudged"])
     choice = by_name["choice"].resolved_options()["answer"]
     assert choice == {"type": "label", "kind": "choice", "labels": [
         {"label": "PG&E", "means": None}, {"label": "SCE", "means": "Southern California Edison"},
@@ -1548,10 +1600,16 @@ def test_resolve_fills_in_the_canonical_answer_and_its_aggregate(checked_in):
     # The model keeps what was sent (a dump re-validates; resolve() fills in).
     assert by_name["judged yesno"].options.answer.pass_ is None
     assert by_name["rating"].resolved_options()["answer"] == {
-        "type": "rating", "pass": {"min": config.SCORE_PASS_MIN, "marginal_min": config.SCORE_MARGINAL_MIN}}
+        "type": "rating", "pass": {
+            "min": scoring_settings.SCORE_PASS_MIN,
+            "marginal_min": scoring_settings.SCORE_MARGINAL_MIN}}
     assert by_name["rating"].resolved_options()["aggregate"] == default_aggregate("llm", "auto")
     # Always carried (ZT-603 phase 3b): unset is the default bands.
-    default = {"type": "rating", "pass": {"min": config.SCORE_PASS_MIN, "marginal_min": config.SCORE_MARGINAL_MIN}}
+    default = {
+        "type": "rating",
+        "pass": {
+            "min": scoring_settings.SCORE_PASS_MIN,
+            "marginal_min": scoring_settings.SCORE_MARGINAL_MIN}}
     assert by_name["unset"].resolved_options()["answer"] == default
     assert CriterionInput.model_validate({"name": "x"}).resolved_options()["answer"] == default
 
@@ -1631,10 +1689,11 @@ import re  # noqa: E402
 
 import httpx  # noqa: E402
 
-import analysis  # noqa: E402
-from analysis.result_specs import with_metric  # noqa: E402
-from llm import usage as llm_usage  # noqa: E402
 from test_fast_mode import _png, readout_response  # noqa: E402
+from analysis import pipeline as analysis_pipeline  # noqa: E402
+from documents import loading  # noqa: E402
+from results.specification import with_metric  # noqa: E402
+from usage import ledger  # noqa: E402
 
 E2E = {
     "default": "quick",
@@ -1653,8 +1712,8 @@ _LISTED = re.compile(r'^  - (".*?")(?: — .*)?$', re.M)
 def e2e(monkeypatch):
     from llm import boxes as llm_boxes
 
-    reg = parse_registry(E2E, env={config.ESCALATION_MODEL_ENV: "reasoner"})
-    previous = llm_models.use_registry(reg)
+    reg = parse_registry(E2E, env={models_settings.ESCALATION_MODEL_ENV: "reasoner"})
+    previous = use_registry(reg)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     rows: list[dict] = []
@@ -1663,9 +1722,9 @@ def e2e(monkeypatch):
         async def record(self, row):
             rows.append(row)
 
-    monkeypatch.setattr(llm_usage, "usage_store", Store())
+    monkeypatch.setattr(ledger, "usage_store", Store())
     yield rows
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 def _user_of(prompt: dict) -> str:
@@ -1697,7 +1756,7 @@ class Typed:
         return [(m, p) for m, p in self.calls if p.get("logprobs") is True and "response_format" not in p]
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         name = _name_of(prompt)
         if prompt.get("logprobs") is True and "response_format" not in prompt:
@@ -1723,8 +1782,9 @@ class Typed:
 
 
 def _run(criteria, raw=None, **kw) -> dict:
-    doc = analysis.load_document_bytes(raw or _png(), "p.png", None, keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [CriterionInput.model_validate(c) for c in criteria], **kw))
+    doc = loading.load_document_bytes(raw or _png(), "p.png", None, keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(
+        doc, [CriterionInput.model_validate(c) for c in criteria], **kw))
     return result["assessment"]["per_criterion_scores"]
 
 
@@ -1733,11 +1793,11 @@ UTILITY_LABELS = ["utility bill", "permit", {"label": "other", "means": "anythin
 
 def test_a_fast_judged_yesno(e2e, monkeypatch):
     model = Typed(tops={"q": {"yes": 0.9, "no": 0.1}})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="fast", answer={"type": "label", "kind": "yesno"})])["q"]
     assert (entry["status"], entry["score"], entry["verdict"], entry["confidence"]) == ("ok", 10, "PASS", 90)
-    assert entry["reason"] == config.FAST_LABEL_REASON.format(top="'yes' 0.9000, 'no' 0.1000", p=0.9,
-                                                              decimals=config.DETAIL_FLOAT_DECIMALS)
+    assert entry["reason"] == config.FAST_LABEL_REASON.format(
+        top="'yes' 0.9000, 'no' 0.1000", p=0.9, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     detail = entry["detail"]
     assert list(detail) == ["metric", "value", "model", "image_sent", "text_sent", "answer", "mode", "unit"]
     assert detail["value"] == 10 and "hint" not in detail and "confidence" not in detail
@@ -1754,7 +1814,7 @@ def test_a_fast_judged_yesno(e2e, monkeypatch):
 
 
 def test_a_fast_unjudged_choice_reports_its_label(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"utility bill": 0.15, "permit": 0.8, "other": 0.05}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"utility bill": 0.15, "permit": 0.8, "other": 0.05}}))
     entry = _run([_c(score=False, model="quick", mode="fast", answer=_choice_answer(UTILITY_LABELS))])["q"]
     # No pass.labels: no verdict (score and verdict null); its confidence is the label's own
     # probability — nothing is withheld.
@@ -1778,13 +1838,13 @@ def test_a_score_false_label_keeps_its_verdict_and_leaves_the_overall(e2e, monke
                                                                       verdict, score, confidence):
     """score: false only leaves the overall: a yesno, and a choice with pass.labels, keep their
     score, verdict, confidence, value and bands — and the overall is the other criterion's."""
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = [CriterionInput.model_validate(c) for c in (
         _c(score=False, model="quick", mode="fast", answer=answer),
         {"name": "counted", "options": {"model": "quick", "mode": "fast", "answer": {"type": "label", "kind": "yesno"}}},
     )]
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": probs, "counted": {"yes": 0.2, "no": 0.8}}))
-    result = asyncio.run(analysis.analyze_document(doc, criteria))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": probs, "counted": {"yes": 0.2, "no": 0.8}}))
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, criteria))
     assessment = result["assessment"]
     entry = assessment["per_criterion_scores"]["q"]
     assert entry["scored"] is False
@@ -1800,7 +1860,7 @@ def test_a_score_false_label_keeps_its_verdict_and_leaves_the_overall(e2e, monke
 
 def test_fast_levels_with_a_middle_band(e2e, monkeypatch):
     levels = {"type": "label", "kind": "levels", "levels": ["poor", "ok", "good", "great"], "pass": {"labels": ["ok", "good"]}}
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={
+    monkeypatch.setattr(transport, "_send", Typed(tops={
         "band": {"poor": 0.1, "ok": 0.35, "good": 0.3, "great": 0.25},
         "top": {"poor": 0.05, "ok": 0.1, "good": 0.25, "great": 0.6}}))
     entries = _run([_c("band", model="quick", mode="fast", answer=levels),
@@ -1814,7 +1874,7 @@ def test_fast_levels_with_a_middle_band(e2e, monkeypatch):
 
 def test_a_reasoned_choice_is_one_answer_call(e2e, monkeypatch):
     model = Typed(answers={"q": ("Permit", 77, "a city stamp")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", answer=_choice_answer(UTILITY_LABELS, ["utility bill"]))])["q"]
     assert (entry["score"], entry["verdict"], entry["confidence"], entry["reason"]) == (1, "FAIL", 77, "a city stamp")
     answer = entry["detail"]["answer"]
@@ -1832,8 +1892,8 @@ def test_a_reasoned_choice_is_one_answer_call(e2e, monkeypatch):
 
 def test_a_codes_readout_over_the_label_cap(e2e, monkeypatch):
     labels = [f"utility {i}" for i in range(25)]                   # quick: label_cap 19 → codes 10-34
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": [[("2", 0.995), ("1", 0.003), ("3", 0.002)],
-                                                               [("7", 0.99), ("6", 0.01)]]}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": [[("2", 0.995), ("1", 0.003), ("3", 0.002)],
+                                                              [("7", 0.99), ("6", 0.01)]]}))
     entry = _run([_c(model="quick", mode="fast", answer=_choice_answer(labels, ["utility 17"]))])["q"]
     answer = entry["detail"]["answer"]
     assert (entry["verdict"], answer["label"], answer["readout"], answer["tokens"]) == (
@@ -1843,8 +1903,8 @@ def test_a_codes_readout_over_the_label_cap(e2e, monkeypatch):
 
 def test_a_torn_codes_readout_fails_the_unit(e2e, monkeypatch):
     labels = [f"utility {i}" for i in range(25)]
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": [[("2", 0.6), ("1", 0.38), ("3", 0.02)],
-                                                               [("7", 1.0)]]}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": [[("2", 0.6), ("1", 0.38), ("3", 0.02)],
+                                                              [("7", 1.0)]]}))
     entry = _run([_c(model="quick", mode="fast", answer=_choice_answer(labels, ["utility 17"]))])["q"]
     assert entry["status"] == "error"
     assert entry["error"].startswith("probability cap reached: the number answer (25 labels, over this "
@@ -1858,10 +1918,11 @@ def test_the_scheme_is_recomputed_at_run_time(e2e, monkeypatch):
     # Valid at submit on `wide` (label_cap 52: letters); the registry then
     # shrinks its top_logprobs to 20 (label_cap 19: codes 10-39, and "23" is one).
     changed = {**E2E, "models": {**E2E["models"], "wide": _model_entry("wide", fast=QUICK)}}
-    llm_models.use_registry(parse_registry(changed, env={config.ESCALATION_MODEL_ENV: "reasoner"}))
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"23": 1.0}}))
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
-    entry = asyncio.run(analysis.analyze_document(doc, [criterion]))["assessment"]["per_criterion_scores"]["q"]
+    use_registry(parse_registry(changed, env={models_settings.ESCALATION_MODEL_ENV: "reasoner"}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"23": 1.0}}))
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    entry = asyncio.run(analysis_pipeline.analyze_document(
+        doc, [criterion]))["assessment"]["per_criterion_scores"]["q"]
     assert entry["status"] == "error"
     why = config.ANSWER_READOUT_CODE_COLLIDES.format(name="q", n=30, model="wide", cap=19, lo=10, hi=39, label="23")
     assert entry["error"] == config.READOUT_SCHEME_CHANGED.format(model="wide", why=why) + config.FAST_UNIT_ERROR_FIX
@@ -1880,7 +1941,7 @@ def test_the_scheme_is_recomputed_at_run_time(e2e, monkeypatch):
 def test_the_typed_box_gate_reads_the_answer(e2e, monkeypatch, score, pass_, said, located, verdict):
     answer = {"type": "label", "kind": "yesno", **({"pass": {"labels": pass_}} if pass_ else {})}
     other = "no" if said == "yes" else "yes"
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {said: 0.9, other: 0.1}}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {said: 0.9, other: 0.1}}))
     entry = _run([_c(score=score, model="quick", mode="fast", boxes=True, answer=answer)])["q"]
     assert entry["verdict"] == verdict
     assert (entry["localization"]["calls"] > 0) is located, entry["localization"]
@@ -1889,7 +1950,7 @@ def test_the_typed_box_gate_reads_the_answer(e2e, monkeypatch, score, pass_, sai
 
 def test_an_escalated_yesno_gates_on_the_escalations_answer(e2e, monkeypatch):
     model = Typed(tops={"q": {"no": 0.55, "yes": 0.45}}, answers={"q": ("yes", 90, "a logo")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="adaptive", boxes=True, answer={"type": "label", "kind": "yesno"})])["q"]
     assert entry["detail"]["escalation"]["escalated"] is True
     assert entry["detail"]["escalation"]["fast"]["label"] == "no"
@@ -1904,7 +1965,7 @@ def test_an_escalated_yesno_gates_on_the_escalations_answer(e2e, monkeypatch):
 
 def test_a_label_readout_that_is_sure_stands(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.9, "permit": 0.05, "other": 0.05}})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS, ["utility bill"]))])["q"]
     escalation = entry["detail"]["escalation"]
     assert (escalation["escalated"], escalation["signal"], escalation["threshold"]) == (False, 90, 80)
@@ -1915,7 +1976,7 @@ def test_a_label_readout_that_is_sure_stands(e2e, monkeypatch):
 def test_an_unsure_label_readout_escalates_to_a_label_call(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.6, "permit": 0.3, "other": 0.1}},
                   answers={"q": ("utility bill", 88, "a meter number")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS, ["utility bill"]))])["q"]
     detail = entry["detail"]
     assert (entry["verdict"], entry["confidence"], entry["reason"]) == ("PASS", 88, "a meter number")
@@ -1934,7 +1995,7 @@ def test_an_unsure_label_readout_escalates_to_a_label_call(e2e, monkeypatch):
 def test_an_unjudged_typed_escalation_keeps_its_signal(e2e, monkeypatch):
     model = Typed(tops={"q": {"utility bill": 0.5, "permit": 0.4, "other": 0.1}},
                   answers={"q": ("permit", 70, "a stamp")})
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _run([_c(score=False, model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS))])["q"]
     escalation = entry["detail"]["escalation"]
     # A choice without pass.labels has no verdict: score / verdict null; the signal, the
@@ -1949,7 +2010,7 @@ def test_an_unjudged_typed_escalation_keeps_its_signal(e2e, monkeypatch):
 
 
 def test_a_failed_typed_escalation_keeps_the_readout(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"yes": 0.6, "no": 0.4}}, fail={"reasoner"}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"yes": 0.6, "no": 0.4}}, fail={"reasoner"}))
     entry = _run([_c(model="quick", mode="adaptive", answer={"type": "label", "kind": "yesno"})])["q"]
     assert entry["status"] == "ok" and entry["verdict"] == "PASS"
     assert entry["detail"]["escalation"]["escalated"] is False and entry["detail"]["escalation"]["error"]
@@ -1957,8 +2018,8 @@ def test_a_failed_typed_escalation_keeps_the_readout(e2e, monkeypatch):
 
 
 def test_an_unreadable_label_readout_whose_escalation_failed_errors(e2e, monkeypatch):
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"q": {"maybe": 0.9, "yes": 0.06, "no": 0.04}},
-                                                   fail={"reasoner"}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"q": {"maybe": 0.9, "yes": 0.06, "no": 0.04}},
+                                                  fail={"reasoner"}))
     entry = _run([_c(model="quick", mode="adaptive", answer={"type": "label", "kind": "yesno"})])["q"]
     assert entry["status"] == "error" and entry["error"].startswith("readout incomplete")
     assert "the escalation to model 'reasoner' failed" in entry["error"]
@@ -1966,15 +2027,17 @@ def test_an_unreadable_label_readout_whose_escalation_failed_errors(e2e, monkeyp
 
 def test_the_threshold_is_the_answer_types(e2e, monkeypatch):
     sure = {"utility bill": 0.9, "permit": 0.05, "other": 0.05}
-    monkeypatch.setattr(llm_client, "_send", Typed(tops={"choice": sure, "yesno": {"yes": 0.9, "no": 0.1}},
-                                                   answers={"choice": ("utility bill", 99, "x")}))
+    monkeypatch.setattr(transport, "_send", Typed(tops={"choice": sure, "yesno": {"yes": 0.9, "no": 0.1}},
+                                                  answers={"choice": ("utility bill", 99, "x")}))
     entries = _run([_c("choice", model="picky", mode="adaptive",
                        answer=_choice_answer(UTILITY_LABELS, ["utility bill"])),
                     _c("yesno", model="picky", mode="adaptive", answer={"type": "label", "kind": "yesno"})])
     # picky: fast.escalate_below.choice 95, the other types the default 80.
     assert entries["choice"]["detail"]["escalation"]["threshold"] == 95
     assert entries["choice"]["detail"]["escalation"]["escalated"] is True
-    assert entries["yesno"]["detail"]["escalation"]["threshold"] == config.FAST_DEFAULT_ESCALATE_BELOW
+    assert (
+        entries["yesno"]["detail"]["escalation"]["threshold"]
+        == models_settings.FAST_DEFAULT_ESCALATE_BELOW)
     assert entries["yesno"]["detail"]["escalation"]["escalated"] is False
 
 
@@ -1996,7 +2059,7 @@ def test_a_typed_answer_is_guided_only_with_options_reference(e2e, monkeypatch):
         _c(score=False, reference={}, answer=_choice_answer(UTILITY_LABELS)))
     # A verdict-less choice's combine defaults to its type's own: mean.
     assert unjudged.resolved_options()["reference"]["combine"] == "mean"
-    monkeypatch.setattr(llm_client, "_send", Typed())
+    monkeypatch.setattr(transport, "_send", Typed())
     entry = _run([_c(answer=_choice_answer(UTILITY_LABELS, ["permit"]))],
                  references_plan={"mode": "explicit", "criteria": {}})["q"]
     assert "reference" not in entry["detail"]
@@ -2037,10 +2100,10 @@ def test_from_job_copies_a_typed_answer_whole(client, monkeypatch):
 
     from test_fast_mode import _wait
 
-    previous = llm_models.use_registry(load_registry(env={}))
+    previous = use_registry(load_registry(env={}))
     try:
         model = Typed(tops={"fastq": {"yes": 0.9, "no": 0.1}})
-        monkeypatch.setattr(llm_client, "_send", model)
+        monkeypatch.setattr(transport, "_send", model)
         doc = {"type": "base64", "data": base64.b64encode(_png()).decode("ascii"), "filename": "p.png"}
         r = client.post("/assess", json={"document": doc, "criteria": [
             {"name": "kind", "options": {"answer": _choice_answer(UTILITY_LABELS, ["utility bill"])}},
@@ -2077,7 +2140,7 @@ def test_from_job_copies_a_typed_answer_whole(client, monkeypatch):
         assert entries["plain"]["expected"]["answer"] == {"type": "rating", "score": 8}
         assert model.calls == []
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
 
 
 # ===========================================================================
@@ -2085,7 +2148,7 @@ def test_from_job_copies_a_typed_answer_whole(client, monkeypatch):
 # ===========================================================================
 
 from analysis.aggregate import Member, aggregate_level  # noqa: E402
-from analysis.outcome import Outcome  # noqa: E402
+from results.evaluation import Outcome  # noqa: E402
 
 CHOICE3 = {"type": "label", "kind": "choice", "labels": ["utility bill", "permit", "other"], "pass": {"labels": ["utility bill"]}}
 LEVELS3 = {"type": "label", "kind": "levels", "levels": ["low", "mid", "high"], "pass": {"labels": ["mid", "high"]}}
@@ -2110,7 +2173,8 @@ def _said(c: CriterionInput, index: int, confidence=80) -> dict:
     answer = c.resolved_options()["answer"]
     parsed = {"index": index, "confidence": confidence, "stated_defaulted": False}
     unit = llm_answers.stated_label_unit(parsed, answer, c.has_verdict())
-    score, verdict = units.judge_label(1.0 if unit.passed else 0.0) if c.has_verdict() else (None, None)
+    score, verdict = (
+        units_judging.judge_label(1.0 if unit.passed else 0.0) if c.has_verdict() else (None, None))
     return {"score": score, "verdict": verdict, "confidence": confidence,
             "detail": stated_label_detail(parsed, answer, c.has_verdict()), "unit": unit}
 
@@ -2180,9 +2244,9 @@ def test_a_judged_mean_mixes_and_is_never_marginal(e2e):
     assert out.confidence == answer["confidence"] == 63
     assert "passing" not in out.detail["unit"] and out.detail["unit"]["rule"] == "mean"
     assert out.detail["aggregate"]["from"] is None and "text_sent" not in out.detail
-    assert out.reason == config.LABEL_AGGREGATE_MEAN_REASON.format(n=3, noun="item", tail="", label="permit",
-                                                                   p=0.5833,
-                                                                   decimals=config.DETAIL_FLOAT_DECIMALS)
+    assert out.reason == config.LABEL_AGGREGATE_MEAN_REASON.format(
+        n=3, noun="item", tail="", label="permit", p=0.5833,
+        decimals=units_settings.DETAIL_FLOAT_DECIMALS)
     assert out.reason.endswith(": 'permit' 0.5833.")
     # Stated members vote one-hot: the mixture is their vote shares.
     voted = _level(c, "mean", [_said(c, 0), _said(c, 0), _said(c, 2)])
@@ -2219,7 +2283,7 @@ def test_verdictless_levels_order_a_score_false_yesno_judges_and_choice_means(e2
     assert out.detail["unit"]["bands"] is None
     assert (out.score, out.verdict, out.confidence) == (None, None, 55)
     with pytest.raises(ValueError, match="aggregates by mean"):
-        units.pick([_read(choice, [0.6, 0.3, 0.1])["unit"]] * 2, "any", judged=False)
+        units_combining.pick([_read(choice, [0.6, 0.3, 0.1])["unit"]] * 2, "any", judged=False)
 
 
 def test_the_documents_level_nests(e2e):
@@ -2269,7 +2333,8 @@ def test_each_spec_serves_the_default_aggregate():
     default_aggregate (an llm rating's by its hint)."""
     specs = llm_answers.answer_specs()
     for type_, spec in specs.items():
-        assert set(spec.aggregate) == {t for t, types in config.ANSWER_TYPES_BY_CRITERION.items() if type_ in types}
+        assert set(spec.aggregate) == {
+            t for t, types in taxonomy.ANSWER_TYPES_BY_CRITERION.items() if type_ in types}
     for judged in (True, False):
         assert specs["label"].aggregate["llm"]["judged" if judged else "unjudged"] == default_aggregate(
             "llm", answer_type="label", judged=judged)
@@ -2288,24 +2353,28 @@ def test_get_answer_types_and_criterion_types(checked_in):
     app = TestClient(main.app)                          # no `with`: the lifespan opens the database
     payload = app.get("/answer-types").json()
     assert payload == json.loads(json.dumps(llm_answers.answer_types_payload()))
-    assert list(payload["types"]) == list(config.ANSWER_TYPES)
+    assert list(payload["types"]) == list(taxonomy.ANSWER_TYPES)
     assert payload["result"]["answer"]["label"] == {k: f.as_dict() for k, f in llm_answers.LABEL_DETAIL.items()}
     types = app.get("/criterion-types").json()
     assert types["answer"] == {
-        "applies_to": config.ANSWER_APPLIES_TO, "defaults": config.DEFAULT_ANSWER_TYPE_BY_CRITERION,
-        "types": {t: list(v) for t, v in config.ANSWER_TYPES_BY_CRITERION.items()},
-        "kinds": list(config.LABEL_KINDS), "rules": {t: list(v) for t, v in config.ANSWER_RULES.items()},
+        "applies_to": config.ANSWER_APPLIES_TO,
+        "defaults": taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION,
+        "types": {t: list(v) for t, v in taxonomy.ANSWER_TYPES_BY_CRITERION.items()},
+        "kinds": list(taxonomy.LABEL_KINDS),
+        "rules": {t: list(v) for t, v in ruleset.ANSWER_RULES.items()},
         "catalog": "GET /answer-types", "max_labels": config.ANSWER_MAX_LABELS, "hits_max": config.HITS_CAP,
-        "identity": config.ANSWER_IDENTITY_NOTE, "unit": config.UNIT_NOTE}
+        "identity": config.ANSWER_IDENTITY_NOTE, "unit": units_wording.UNIT_NOTE}
     aggregate = types["aggregate"]
     assert aggregate["rules"]["mean"] == config.AGGREGATE_RULE_MEAN
     assert aggregate["label_answers"] == config.LABEL_AGGREGATE_NOTE
-    assert aggregate["defaults"]["llm (label, judged)"] == config.LABEL_AGGREGATE["judged"]
-    assert aggregate["defaults"]["llm (label choice / levels, no pass.labels)"] == config.LABEL_AGGREGATE["unjudged"]
+    assert aggregate["defaults"]["llm (label, judged)"] == ruleset.LABEL_AGGREGATE["judged"]
+    assert (
+        aggregate["defaults"]["llm (label choice / levels, no pass.labels)"]
+        == ruleset.LABEL_AGGREGATE["unjudged"])
     assert "llm (label, score: false)" not in aggregate["defaults"]
     # The score / depends_on descriptions say what score means now (only the overall).
     assert types["shared_fields"]["score"].startswith("bool (default true); false = leave the criterion out")
-    assert aggregate["defaults"]["llm (hits)"] == config.HITS_AGGREGATE
+    assert aggregate["defaults"]["llm (hits)"] == ruleset.HITS_AGGREGATE
     llm = types["types"]["llm"]
     assert llm["caps"]["answer_labels"] == config.ANSWER_MAX_LABELS
     # options.answer is always resolved: the defaults carry the rating's.
@@ -2320,17 +2389,18 @@ def test_typed_results_validate_against_the_published_schema(e2e, monkeypatch):
 
     root = __import__("pathlib").Path(__file__).resolve().parents[2]
     schema_file = apidocs_schemas.load_schemas(root / "ai" / "classifier" / "classifier.schemas.json")
-    monkeypatch.setattr(llm_client, "_send", Typed(
+    monkeypatch.setattr(transport, "_send", Typed(
         tops={"fast": {"yes": 0.7, "no": 0.3},
               "adaptive": {"utility bill": 0.5, "permit": 0.499, "other": 0.001}},
         answers={"adaptive": ("other", 61, "none shown")}))
-    doc = analysis.load_document_bytes(_png(), "p.png", None, keep_source=True)
+    doc = loading.load_document_bytes(_png(), "p.png", None, keep_source=True)
     criteria = [CriterionInput.model_validate(c) for c in (
         _c("fast", model="quick", mode="fast", boxes=True, answer={"type": "label", "kind": "yesno"}),
         _c("adaptive", score=False, model="quick", mode="adaptive", answer=_choice_answer(UTILITY_LABELS)),
         _c("reasoned", answer={"type": "label", "kind": "levels", "levels": ["poor", "ok"], "pass": {"labels": ["ok"]}}),
     )]
-    result = asyncio.run(analysis.analyze_document(doc, criteria, job_id=__import__("uuid").uuid4().hex[:12]))
+    result = asyncio.run(analysis_pipeline.analyze_document(
+        doc, criteria, job_id=__import__("uuid").uuid4().hex[:12]))
     errors = apidocs_schemas.validate(
         apidocs_schemas.standalone({"$ref": "#/$defs/assess_result"}, schema_file.defs), result)
     assert errors == [], errors
@@ -2395,7 +2465,8 @@ _MARKERS = ["<|think_on|>", "<|think_low|>"]
 
 
 def _fast_markers(label_cap: int = 52):
-    return SimpleNamespace(alphabet=config.FAST_DEFAULT_ALPHABET, label_cap=label_cap, strip_markers=_MARKERS)
+    return SimpleNamespace(
+        alphabet=models_settings.FAST_DEFAULT_ALPHABET, label_cap=label_cap, strip_markers=_MARKERS)
 
 
 def test_the_readout_reads_the_labels_as_the_fast_prompt_shows_them():
@@ -2468,8 +2539,9 @@ def test_the_reason_prints_the_stored_pass_probability(p_yes, verdict, shown):
                        judged=True)
     assert rated["verdict"] == verdict and rated["reason"].endswith(f"; P(pass) {shown}.")
     # The number the verdict reads is detail.unit's bands.PASS, as stored.
-    stored = units.report(rated["unit"], _block(answer), labels=_labels(answer))["bands"]["PASS"]
-    assert f"{stored:.{config.DETAIL_FLOAT_DECIMALS}f}" == shown
+    stored = (
+        units_detail.report(rated["unit"], _block(answer), labels=_labels(answer))["bands"]["PASS"])
+    assert f"{stored:.{units_settings.DETAIL_FLOAT_DECIMALS}f}" == shown
 
 
 def test_the_label_validator_tries_each_spelling_of_a_json_number():
@@ -2499,19 +2571,24 @@ def test_a_wrong_value_is_described_from_config():
 
 
 def test_the_answer_types_per_criterion_type_are_one_table():
-    """config.ANSWER_TYPES_BY_CRITERION is the ONE table: its first entry each
+    """vocabulary.taxonomy.ANSWER_TYPES_BY_CRITERION is the ONE table: its first entry each
     criterion type's default, cv / detector in the fixed rating; default_aggregate reads the
     answer type, never the criterion type alone."""
     assert config.ANSWER_APPLIES_TO == (
         "llm / text criteria; cv / detector are judged in a fixed rating (a 400); null = the "
         "criterion type's default (llm rating, text hits)")
-    assert {t: types[0] for t, types in config.ANSWER_TYPES_BY_CRITERION.items()} == {
-        t: config.DEFAULT_ANSWER_TYPE_BY_CRITERION[t] for t in config.ANSWER_TYPES_BY_CRITERION}
-    assert config.DEFAULT_ANSWER_TYPE_BY_CRITERION["cv"] == config.DEFAULT_ANSWER_TYPE_BY_CRITERION["detector"] \
-        == config.FIXED_ANSWER_TYPE
-    assert default_aggregate("text") == default_aggregate("text", answer_type="hits") == config.HITS_AGGREGATE
-    assert default_aggregate("text", answer_type="rating") == config.TEXT_RATING_AGGREGATE
-    assert default_aggregate("llm", answer_type="hits", judged=False) == config.HITS_AGGREGATE
-    assert default_aggregate("llm", answer_type="label", judged=False) == config.LABEL_AGGREGATE["unjudged"]
+    assert {t: types[0] for t, types in taxonomy.ANSWER_TYPES_BY_CRITERION.items()} == {
+        t: taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION[t] for t in taxonomy.ANSWER_TYPES_BY_CRITERION}
+    assert (
+        taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION["cv"]
+        == taxonomy.DEFAULT_ANSWER_TYPE_BY_CRITERION["detector"] == taxonomy.FIXED_ANSWER_TYPE)
+    assert (
+        default_aggregate("text") == default_aggregate("text", answer_type="hits")
+        == ruleset.HITS_AGGREGATE)
+    assert default_aggregate("text", answer_type="rating") == ruleset.TEXT_RATING_AGGREGATE
+    assert default_aggregate("llm", answer_type="hits", judged=False) == ruleset.HITS_AGGREGATE
+    assert (
+        default_aggregate("llm", answer_type="label", judged=False)
+        == ruleset.LABEL_AGGREGATE["unjudged"])
     assert default_aggregate("cv") == {"pages": "worst", "documents": "worst"}
     assert default_aggregate("detector") == {"pages": "any", "documents": "all"}

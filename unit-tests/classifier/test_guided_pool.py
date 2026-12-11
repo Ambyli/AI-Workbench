@@ -4,10 +4,10 @@ averaged confidence).
 
 ``options.reference.combine: "mean"`` over one unit's guided calls is no aggregate level: the
 calls are several looks at the SAME page, so they POOL into one answer of the type, judged exactly
-as one answer is (``units.pool_readouts`` / ``units.pool_stated``) — it never reports a verdict no
-call supports, and its point always sits inside its verdict's band. Pinned here, without a model
-server or Postgres (the end-to-end cases script ``llm.client._send`` as
-``test_reference_guidance.py`` does):
+as one answer is (``units.pooling.pool_readouts`` / ``units.pooling.pool_stated``) — it never
+reports a verdict no call supports, and its point always sits inside its verdict's band. Pinned
+here, without a model server or Postgres (the end-to-end cases script
+``inference.transport._send`` as ``test_reference_guidance.py`` does):
 
   * **Readouts** (fast, adaptive's readout): each score / count bucket / label's probability
     averaged across the calls, then the type's OWN single-readout rule on that average — a rating
@@ -29,13 +29,14 @@ server or Postgres (the end-to-end cases script ``llm.client._send`` as
     "FAIL 2 conf 95" → FAIL 2 at 48; "PASS 9 conf 95" + "PASS 8 conf 90" → PASS 8.5 at 92; "PASS 9
     conf 95" + "MARGINAL 6 conf 60" → PASS 9 at 48 — and the hits and label analogues (a count AT
     pass.min on the PASS side). Each call's band is read under the CRITERION's pass block (a lower
-    PASS line, two bands); the mean is exact on the unit and stored as ``units.as_number`` stores
-    it (7, 7, 8 → 7.3333). A calibrated headline (muse-glimmer's) pools the calls' CALIBRATED
-    numbers — never the curve applied to the pooled one —, on ONE scale (a headline one call
-    lacks: every call's stated number, ``calibrated`` null and the note saying so); an adaptive
-    escalation's guided reasoned calls pool the same way.
-  * **The unit agrees with the answer** (``units.verdict_of``) and carries no rule; an aggregate
-    level's ``mean`` (``units.combine``) is untouched; a value has no mean.
+    PASS line, two bands); the mean is exact on the unit and stored as
+    ``units.rounding.as_number`` stores it (7, 7, 8 → 7.3333). A calibrated headline
+    (muse-glimmer's) pools the calls' CALIBRATED numbers — never the curve applied to the pooled
+    one —, on ONE scale (a headline one call lacks: every call's stated number, ``calibrated``
+    null and the note saying so); an adaptive escalation's guided reasoned calls pool the same
+    way.
+  * **The unit agrees with the answer** (``units.judging.verdict_of``) and carries no rule; an
+    aggregate level's ``mean`` (``units.combining.combine``) is untouched; a value has no mean.
 """
 
 from __future__ import annotations
@@ -47,12 +48,16 @@ from types import SimpleNamespace
 import pytest
 
 import config
-import units
+from confidence import assessment as confidence_assessment
+from confidence import wording as confidence_wording
+from inference import measurement as inference_measurement
+from inference import transport
 from llm import answers as llm_answers
-from llm import client as llm_client
 from llm import confidence as llm_confidence
 from llm.answers import HitsScheme
-from llm.models import ConfidenceConfig, FastCalibration
+from models._fast import FastCalibration
+from models.confidence import ConfidenceConfig
+from scoring import settings as scoring_settings
 from test_fast_mode import _readout, readout_response
 from test_hits_answers import _stream
 from test_label_answers import _read
@@ -77,8 +82,15 @@ from test_reference_guidance import (  # noqa: F401 -- the fixtures
     checked_in,
     e2e,
 )
+from units import answering, pooling
+from units import combining as units_combining
+from units import detail as units_detail
+from units import distribution as units_distribution
+from units import judging as units_judging
+from units import settings as units_settings
+from units import unit as units_unit
 
-BLOCK = config.DEFAULT_RATING_PASS
+BLOCK = scoring_settings.DEFAULT_RATING_PASS
 STATED = ConfidenceConfig()
 
 
@@ -100,7 +112,7 @@ def _agrees(result, block):
     """The pool's unit judged by units gives the pool's verdict, and carries no rule."""
     assert result["unit"].rule is None
     if result["verdict"] is not None:
-        assert units.verdict_of(result["unit"], block) == result["verdict"]
+        assert units_judging.verdict_of(result["unit"], block) == result["verdict"]
 
 
 # ===========================================================================
@@ -217,16 +229,17 @@ def test_an_asymmetric_fail_side_count_pool(checked_in):
     a, b = _rated_hits({1: 0.6, 5: 0.4}, answer), _rated_hits({2: 0.7, 6: 0.3}, answer)
     assert (a["count"], a["confidence"], b["count"], b["confidence"]) == (1, 60, 2, 70)
     pool = llm_answers.guided_mean([a, b], answer, judged=True, readouts=True)
-    assert (pool["score"], pool["verdict"], pool["confidence"]) == (config.SCORE_LO, "FAIL", 65)
+    assert (pool["score"], pool["verdict"], pool["confidence"]) == (
+        scoring_settings.SCORE_LO, "FAIL", 65)
     assert pool["detail"]["count"] == 2 and pool["detail"]["confidence"] == 65
     assert pool["detail"]["censored"] is False and pool["detail"]["calls"] == 2
     top = config.FAST_LABEL_REASON_SEP.join(
         config.FAST_HITS_REASON_ITEM.format(count=n, mark="", p=p,
-                                            decimals=config.DETAIL_FLOAT_DECIMALS)
+                                            decimals=units_settings.DETAIL_FLOAT_DECIMALS)
         for n, p in (("2", 0.35), ("1", 0.3), ("5", 0.2)))
     assert pool["reason"] == config.FAST_HITS_REASON.format(
-        top=top, min=3, p=0.35, decimals=config.DETAIL_FLOAT_DECIMALS)
-    report = units.report_for(pool["unit"], "llm", {"answer": answer})
+        top=top, min=3, p=0.35, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
+    report = units_detail.report_for(pool["unit"], "llm", {"answer": answer})
     assert "rule" not in report and report["bands"] == {"PASS": 0.35, "FAIL": 0.65,
                                                        "unsettled": 0.0}
     assert [(row["lo"], row["p"]) for row in report["distribution"]] == [
@@ -260,12 +273,14 @@ def test_a_count_pool_reads_its_cap_bucket_as_one_readout_does():
     """The scheme's "C or more" bucket is a count a readout may answer (censored); an
     unresolved branch below it never is."""
     block = {"min": 2}
-    a = units.hits_unit(9, units.from_buckets([(9, None, 0.6), (1, 1, 0.4)]), censored=True)
-    b = units.hits_unit(0, units.from_buckets([(9, None, 0.5), (0, 0, 0.5)]), censored=True)
-    pool = units.pool_readouts([a, b], block, cap=9)
+    a = units_unit.hits_unit(
+        9, units_distribution.from_buckets([(9, None, 0.6), (1, 1, 0.4)]), censored=True)
+    b = units_unit.hits_unit(
+        0, units_distribution.from_buckets([(9, None, 0.5), (0, 0, 0.5)]), censored=True)
+    pool = pooling.pool_readouts([a, b], block, cap=9)
     assert (pool.unit.point, pool.unit.censored, pool.verdict, pool.confidence) == (9, True, "PASS", 55)
-    branch = units.hits_unit(1, units.from_buckets([(4, None, 0.9), (1, 1, 0.1)]))
-    pool = units.pool_readouts([branch], block, cap=None)
+    branch = units_unit.hits_unit(1, units_distribution.from_buckets([(4, None, 0.9), (1, 1, 0.1)]))
+    pool = pooling.pool_readouts([branch], block, cap=None)
     assert (pool.unit.point, pool.unit.censored, pool.verdict) == (1, False, "FAIL")
 
 
@@ -284,10 +299,10 @@ def test_a_judged_label_readout_pool_is_the_single_readout_rule(checked_in):
     assert pool["reason"] == config.FAST_LABEL_REASON.format(
         top=config.FAST_LABEL_REASON_SEP.join(
             config.FAST_LABEL_REASON_LABEL.format(label=label, p=p,
-                                                  decimals=config.DETAIL_FLOAT_DECIMALS)
+                                                  decimals=units_settings.DETAIL_FLOAT_DECIMALS)
             for label, p in (("utility bill", 0.45), ("permit", 0.35), ("other", 0.2))),
-        p=0.45, decimals=config.DETAIL_FLOAT_DECIMALS)
-    _agrees(pool, units.pass_block("llm", {"answer": answer}))
+        p=0.45, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
+    _agrees(pool, answering.pass_block("llm", {"answer": answer}))
     # A yes / no: "yes 0.9" and "yes 0.3" pool to yes 0.6 — PASS, 'yes', 60.
     yn = _c(answer=YESNO)
     pool = llm_answers.guided_mean([_read(yn, [0.9, 0.1]), _read(yn, [0.3, 0.7])],
@@ -319,7 +334,7 @@ def test_a_pool_of_one_label_readout_is_that_readout(checked_in, answer, judged,
 
 def _said(score, confidence, reason=None, rating_pass=BLOCK):
     """A reasoned rating answer as the validator returns it (judged under ``rating_pass``)."""
-    from utils import verdict_from_score
+    from scoring.banding import verdict_from_score
 
     return {"score": score, "verdict": verdict_from_score(score, rating_pass),
             "confidence": confidence, "reason": reason or f"{score} at {confidence}",
@@ -329,7 +344,7 @@ def _said(score, confidence, reason=None, rating_pass=BLOCK):
 def _pooled(answers, conf=STATED, rating_pass=BLOCK):
     """``mean_stated`` and what the result reports from it (``assess``, ``rating_unit``)."""
     answer = llm_confidence.mean_stated(answers, conf, rating_pass)
-    block, headline = llm_confidence.assess(answer, conf, rating_pass)
+    block, headline = confidence_assessment.assess(answer, conf, rating_pass)
     return answer, block, headline, llm_confidence.rating_unit(answer, conf)
 
 
@@ -359,7 +374,7 @@ def test_reasoned_ratings_pool_by_support(calls, expected):
     assert block["headline"] == "stated" and block["stated"] == expected[2]
     # The unit's point is the EXACT mean the stored number stands for (26/3 for 8.6667).
     assert unit.point == Fraction(expected[0]).limit_denominator(100) and unit.rule is None
-    assert units.verdict_of(unit, BLOCK) == expected[1]
+    assert units_judging.verdict_of(unit, BLOCK) == expected[1]
 
 
 @pytest.mark.parametrize("rating_pass, calls, expected", [
@@ -378,18 +393,20 @@ def test_reasoned_ratings_pool_under_the_criterions_pass_block(rating_pass, call
     assert (answer["score"], answer["verdict"], headline, answer["reason"]) == expected
     assert block["stated"] == expected[2]
     assert unit.point == Fraction(expected[0]).limit_denominator() and unit.rule is None
-    assert units.verdict_of(unit, rating_pass) == expected[1]
-    assert units.verdict_of(unit, BLOCK) != expected[1]          # the default bands disagree
+    assert units_judging.verdict_of(unit, rating_pass) == expected[1]
+    assert (
+        units_judging.verdict_of(unit, BLOCK) != expected[1])  # the default bands disagree
 
 
 def test_a_reasoned_pools_score_is_its_exact_mean_stored_to_four_places():
-    """The winning band's mean is EXACT on the unit (22/3) and STORED as ``units.as_number`` stores
-    it — 7.3333, never a rounded 7.3 or 7 —; the reason the call nearest it (the first 7)."""
+    """The winning band's mean is EXACT on the unit (22/3) and STORED as
+    ``units.rounding.as_number`` stores it — 7.3333, never a rounded 7.3 or 7 —; the reason the
+    call nearest it (the first 7)."""
     answer, block, headline, unit = _pooled([_said(7, 90, "a"), _said(7, 90, "b"),
                                              _said(8, 90, "c")])
     assert (answer["score"], answer["verdict"], headline, answer["reason"]) == (
         7.3333, "PASS", 90, "a")
-    assert unit.point == Fraction(22, 3) and units.verdict_of(unit, BLOCK) == "PASS"
+    assert unit.point == Fraction(22, 3) and units_judging.verdict_of(unit, BLOCK) == "PASS"
 
 
 def test_a_calibrated_headline_pools_the_calls_calibrated_numbers(checked_in):
@@ -398,15 +415,15 @@ def test_a_calibrated_headline_pools_the_calls_calibrated_numbers(checked_in):
     the curve applied again to the pooled stated number (curve(0.48) is 0)."""
     conf = checked_in.get(MUSE).confidence
     assert conf.headline == "calibrated"
-    c95 = llm_confidence.assess(_said(9, 95), conf, BLOCK)[1]
+    c95 = confidence_assessment.assess(_said(9, 95), conf, BLOCK)[1]
     assert c95 == 93
     answer, block, headline, unit = _pooled([_said(9, 95), _said(2, 95)], conf)
     assert (answer["score"], answer["verdict"]) == (2, "FAIL")
     assert block["headline"] == "calibrated" and headline == block["calibrated"] == 46  # round(46.5)
     assert block["stated"] == 48
-    assert int(round(llm_confidence.apply(conf.calibration.points, 0.48))) == 0
+    assert int(round(confidence_assessment.apply(conf.calibration.points, 0.48))) == 0
     # The scale decides: stated support says FAIL (128 > 95), calibrated PASS (93 > 2 × 44).
-    c64 = llm_confidence.assess(_said(2, 64), conf, BLOCK)[1]
+    c64 = confidence_assessment.assess(_said(2, 64), conf, BLOCK)[1]
     assert c64 == 44
     answer, block, headline, _ = _pooled([_said(9, 95), _said(2, 64), _said(3, 64)], conf)
     assert (answer["score"], answer["verdict"], headline) == (9, "PASS", 31)
@@ -419,29 +436,30 @@ def test_a_headline_not_every_call_has_pools_every_calls_stated_number():
     distribution (PASS 9 stated 95; verdict_probability 0.3 → calibrated 30, its headline), call 1
     measured nothing (FAIL 2 stated 60, its headline the stated 60). Stated support: PASS 47.5
     over FAIL 30 → PASS 9 at 48 — ``calibrated`` null, the pooled stated number the headline,
-    ``config.CONFIDENCE_POOLED_STATED_NOTE`` the note. (Each call's own headline as support — 30
-    and 60 — would answer FAIL 2 at 30.)"""
+    ``confidence.wording.CONFIDENCE_POOLED_STATED_NOTE`` the note. (Each call's own headline as
+    support — 30 and 60 — would answer FAIL 2 at 30.)"""
     from common.logprobs import Distribution
 
     conf = ConfidenceConfig.model_validate({
         "method": "logprobs", "headline": "calibrated",
         "calibration": {"signal": "verdict_probability", "points": [[0.0, 0.0], [1.0, 100.0]]}})
-    measured = {**_said(9, 95), llm_confidence.DIST_KEY: Distribution(
+    measured = {**_said(9, 95), inference_measurement.DIST_KEY: Distribution(
         probs={9: 0.3, 2: 0.7}, unresolved=(), coverage=1.0, sampled=9, lo=1, hi=10)}
     bare = _said(2, 60)
-    one, top = llm_confidence.assess(measured, conf, BLOCK)
+    one, top = confidence_assessment.assess(measured, conf, BLOCK)
     assert (one["headline"], one["calibrated"], top) == ("calibrated", 30, 30)
-    one, top = llm_confidence.assess(bare, conf, BLOCK)
+    one, top = confidence_assessment.assess(bare, conf, BLOCK)
     assert (one["headline"], one["calibrated"], top) == ("stated", None, 60)
     answer, block, headline, unit = _pooled([measured, bare], conf)
     assert (answer["score"], answer["verdict"], headline, answer["reason"]) == (
         9, "PASS", 48, "9 at 95")
     assert (block["headline"], block["stated"], block["calibrated"]) == ("stated", 48, None)
     assert block["note"].endswith(
-        "; " + config.CONFIDENCE_POOLED_STATED_NOTE.format(signal="verdict_probability"))
+        "; " + confidence_wording.CONFIDENCE_POOLED_STATED_NOTE.format(
+            signal="verdict_probability"))
     assert block["note"].startswith("the mixture of 1 of 2 calls' distributions")
     assert block["verdict_probability"] == 0.3                  # the measured call's: a shadow
-    assert units.verdict_of(unit, BLOCK) == "PASS"
+    assert units_judging.verdict_of(unit, BLOCK) == "PASS"
 
 
 # ===========================================================================
@@ -470,7 +488,7 @@ def test_reasoned_counts_pool_by_support(checked_in, calls, expected):
     assert (pool["detail"]["count"], pool["verdict"], pool["confidence"], pool["reason"]) == expected
     assert pool["detail"]["confidence"] == expected[2] and pool["detail"]["source"] == "stated"
     assert pool["unit"].point == Fraction(expected[0]).limit_denominator(100)   # exact: 13/3
-    report = units.report_for(pool["unit"], "llm", {"answer": answer})
+    report = units_detail.report_for(pool["unit"], "llm", {"answer": answer})
     assert "rule" not in report and report["point"] == expected[0]
     _agrees(pool, {"min": 2})
 
@@ -503,12 +521,13 @@ def test_reasoned_labels_pool_by_support(checked_in, answer, judged, calls, expe
                                    readouts=False)
     assert (pool["verdict"], pool["detail"]["label"], pool["confidence"], pool["reason"]) == expected
     assert pool["detail"]["confidence"] == expected[2]
-    assert pool["score"] == (None if expected[0] is None else
-                             config.SCORE_HI if expected[0] == "PASS" else config.SCORE_LO)
-    report = units.report_for(pool["unit"], "llm", {"answer": c.resolved_answer()})
+    assert pool["score"] == (
+        None if expected[0] is None else scoring_settings.SCORE_HI if expected[0] == "PASS"
+        else scoring_settings.SCORE_LO)
+    report = units_detail.report_for(pool["unit"], "llm", {"answer": c.resolved_answer()})
     assert "rule" not in report and report["point"] == expected[1]
     assert report["distribution"][expected[1]] == 1.0                 # one stated answer's
-    _agrees(pool, units.pass_block("llm", {"answer": c.resolved_answer()}))
+    _agrees(pool, answering.pass_block("llm", {"answer": c.resolved_answer()}))
 
 
 # ===========================================================================
@@ -518,32 +537,34 @@ def test_reasoned_labels_pool_by_support(checked_in, answer, judged, calls, expe
 
 def test_an_aggregate_levels_mean_is_untouched():
     """Rule C is only the guided combine of one unit's calls: a pages / documents mean keeps
-    ``units.combine``'s formula — a rating's unrounded mean (9 and 2 → a MARGINAL 5.5), a count's
-    mean, a label's mixture, each tagged ``mean``."""
-    level = units.combine([units.rating_unit(9), units.rating_unit(2)], "mean", judged=True)
+    ``units.combining.combine``'s formula — a rating's unrounded mean (9 and 2 → a MARGINAL 5.5),
+    a count's mean, a label's mixture, each tagged ``mean``."""
+    level = units_combining.combine(
+        [units_unit.rating_unit(9), units_unit.rating_unit(2)], "mean", judged=True)
     assert (level.point, level.rule) == (Fraction(11, 2), "mean")
-    assert units.judge_rating(level.point, BLOCK) == "MARGINAL"
-    level = units.combine([units.hits_unit(5), units.hits_unit(0)], "mean", judged=True)
+    assert units_judging.judge_rating(level.point, BLOCK) == "MARGINAL"
+    level = units_combining.combine(
+        [units_unit.hits_unit(5), units_unit.hits_unit(0)], "mean", judged=True)
     assert (level.point, level.rule) == (Fraction(5, 2), "mean")
 
 
 def test_a_value_has_no_pool():
-    found = units.value_unit("0042", found=True, format="text")
+    found = units_unit.value_unit("0042", found=True, format="text")
     with pytest.raises(ValueError):
-        units.pool_readouts([found, found], {})
+        pooling.pool_readouts([found, found], {})
     with pytest.raises(ValueError):
-        units.pool_stated([found, found], [80, 80], {})
+        pooling.pool_stated([found, found], [80, 80], {})
 
 
 def test_pooled_support_rounds_half_to_even_over_every_call():
-    assert units.pooled_support([95, 95], [1], 2) == 48               # 47.5
-    assert units.pooled_support([95, 90], [0, 1], 2) == 92            # 92.5
-    assert units.pooled_support([95, 90], [0, 1], 2) != math.ceil(92.5)
-    assert units.pooled_support([100, 100, 100], [0, 1, 2], 3) == 100
+    assert pooling.pooled_support([95, 95], [1], 2) == 48               # 47.5
+    assert pooling.pooled_support([95, 90], [0, 1], 2) == 92            # 92.5
+    assert pooling.pooled_support([95, 90], [0, 1], 2) != math.ceil(92.5)
+    assert pooling.pooled_support([100, 100, 100], [0, 1, 2], 3) == 100
 
 
 # ===========================================================================
-# End to end (analyze_document; the model scripted at llm.client._send)
+# End to end (analyze_document; the model scripted at inference.transport._send)
 # ===========================================================================
 
 
@@ -555,7 +576,7 @@ def test_a_guided_reasoned_rating_mean_end_to_end(e2e, monkeypatch):
     ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
     said = {ex[0][1]: {"score": 9, "verdict": "PASS", "confidence": 95, "reason": "a house"},
             ex[2][1]: {"score": 2, "verdict": "FAIL", "confidence": 95, "reason": "no house"}}
-    monkeypatch.setattr(llm_client, "_send", _Model(
+    monkeypatch.setattr(transport, "_send", _Model(
         lambda prompt, _: _json(said[_user_images(prompt)[0]])))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
@@ -586,7 +607,7 @@ def test_a_guided_reasoned_rating_means_stored_score_end_to_end(e2e, monkeypatch
         score, reason = said[_user_images(prompt)[0]]
         return _json({"score": score, "verdict": "PASS", "confidence": 90, "reason": reason})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert len(entry["detail"]["reference"]["calls"]) == 3
@@ -610,7 +631,7 @@ def test_a_guided_escalations_reasoned_calls_pool_on_the_escalation_model(e2e, m
             return readout_response({"9": 0.4, "5": 0.3, "1": 0.3})         # unsure: escalates
         return _json(said[_user_images(prompt)[0]])
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["model"] == MUSE and entry["detail"]["mode"] == "reasoned"
@@ -618,7 +639,9 @@ def test_a_guided_escalations_reasoned_calls_pool_on_the_escalation_model(e2e, m
         2, "FAIL", 46, "no house")
     assert entry["detail"]["confidence"]["headline"] == "calibrated"
     assert entry["detail"]["confidence"]["stated"] == 48
-    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert (
+        entry["detail"]["reference"]["calibration"]
+        == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED)
     assert len(entry["detail"]["reference"]["escalation_calls"]) == 2
 
 
@@ -642,7 +665,7 @@ def test_a_guided_fast_judged_label_mean_end_to_end(e2e, monkeypatch):
         symbols = _symbols(prompt)
         return readout_response({symbols[k]: p for k, p in tops[_user_images(prompt)[0]].items()})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     rows = entry["detail"]["reference"]["calls"]
@@ -676,7 +699,7 @@ def test_a_guided_fast_asymmetric_count_mean_end_to_end(e2e, monkeypatch):
             return _stream([("<|im_end|>", 1.0)])
         return _stream(first[_user_images(prompt)[0]], [("<|im_end|>", 1.0)])
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     assert (entry["detail"]["answer"]["count"], entry["verdict"], entry["confidence"]) == (2, "FAIL", 65)

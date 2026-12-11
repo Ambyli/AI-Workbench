@@ -69,7 +69,7 @@ something the job declares, not something inferred from its logs.
   * **Progress can never fail a job.** A store that raises is logged and
     swallowed (the events stay buffered for the next flush, up to a cap);
     the module helpers swallow their own errors too. Same rule as the
-    classifier's ``llm.usage.record_call``.
+    classifier's ``usage.ledger.record_call``.
   * A cancelled job skips the final flush — the gauge cannot tell why it was
     cancelled. A shutdown mid-run: the queue requeues it, and the next run is
     a new ATTEMPT with its own history. A user's cancel (``POST
@@ -649,7 +649,7 @@ class ProgressGauge:
 # ---------------------------------------------------------------------------
 # The current gauge, and the helpers job code calls
 # ---------------------------------------------------------------------------
-# Same pattern as the classifier's llm.usage context vars: set once at the top
+# Same pattern as the classifier's usage.attribution context vars: set once at the top
 # of a job (``running()``), copied into every child task and to_thread worker,
 # so code four modules down can checkpoint without a gauge being threaded
 # through every signature — and two concurrent jobs never see each other's.

@@ -2,7 +2,8 @@
 
 No model server and no Postgres: prompts are built directly, plans are built by hand (their
 composites written to the session's reference store) and the model is scripted at
-``llm.client._send`` (the model's limit, the label → kind mapping and the usage rows stay real).
+``inference.transport._send`` (the model's limit, the label → kind mapping and the usage rows
+stay real).
 What is pinned:
 
   * **The fit rule** (§ 1, ``references.model.fit`` / ``api.criterion_options.answer_unfit``) —
@@ -13,7 +14,8 @@ What is pinned:
     each type's rules and default (a verdict-less choice: mean only, its default mean; a value:
     any / all, mean a 400; hits: never sum); a verdict-less LEVELS keeps any / all (its levels
     are ordered, as an aggregate level's).
-  * **The captions** (``ReferenceExample.caption``, ``config.REFERENCE_CAPTIONS``) per type and
+  * **The captions** (``prompt.exemplar.ReferenceExample.caption``,
+    ``prompt.wording.REFERENCE_CAPTIONS``) per type and
     mode — a rating's unchanged, a FAST rating's score − 1 (8 → 7, 7.5 → 6.5), a count (and "or
     more"), a label with / without its verdict, a value or "not on the page", a readout's null
     reason never quoted, the fast markers stripped.
@@ -85,36 +87,40 @@ import httpx
 import numpy as np
 import pytest
 
-import analysis
 import config
-import units
 from analysis import llm_eval
+from analysis import pipeline as analysis_pipeline
 from analysis.aggregate import Member, aggregate_level
-from analysis.outcome import Outcome
 from analysis.references import JobReferences, box_selection, plan_calls, rejudged
 from api import criterion_options
 from api.schemas import AssessRequest, CriterionInput
+from confidence import wording as confidence_wording
+from documents import loading
+from inference import transport
 from llm import answers as llm_answers
-from llm import client as llm_client
 from llm import confidence as llm_confidence
-from llm import models as llm_models
-from llm import usage as llm_usage
-from llm.models import load_registry
 from llm.prompts import (
     BoxExample,
-    ReferenceExample,
     build_bbox_prompt,
     build_llm_prompt,
     build_marks_prompt,
     build_verify_prompt,
 )
+from models.registry import load_registry, use_registry
+from prompt import wording as prompt_wording
+from prompt.exemplar import ReferenceExample
 from references.model import Reference, composite_name, fit
 from references.render import catalogue_text
 from references.resolve import ReferenceResolutionError, resolve_references
 from references.store import reference_files
+from results.evaluation import Outcome
+from scoring import headline as scoring_headline
 from test_fast_mode import readout_response
 from test_hits_answers import _stream
 from test_value_answers import _written_reply
+from units import detail as units_detail
+from units import settings as units_settings
+from usage import ledger
 
 SOLO = "qwen3.8-solo"
 MUSE = "muse-glimmer"
@@ -127,9 +133,9 @@ def checked_in():
     """The checked-in models.yaml as the process registry (qwen3.8-solo: fast, prefill, three
     images, a rating and a yes / no calibration; the escalation model muse-glimmer)."""
     reg = load_registry()
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     yield reg
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 @pytest.fixture
@@ -293,7 +299,7 @@ def test_combine_null_round_trips_through_the_payload():
 
 
 # ===========================================================================
-# The captions (config.REFERENCE_CAPTIONS)
+# The captions (prompt.wording.REFERENCE_CAPTIONS)
 # ===========================================================================
 
 
@@ -502,11 +508,12 @@ def test_a_guided_prompt_is_the_examples_then_the_types_prompt_unchanged(solo, k
         assert content[2 * i]["text"] == example.caption(
             fast=style == "fast", markers=solo.fast.strip_markers if style == "fast" else None)
         assert content[2 * i + 1]["image_url"]["url"].endswith(example.image_b64)
-    assert content[4] == {"type": "text",
-                          "text": f"{config.REFERENCE_GUARD}\n\n{config.CANDIDATE_HEADING}:"}
+    assert content[4] == {
+        "type": "text",
+        "text": f"{prompt_wording.REFERENCE_GUARD}\n\n{prompt_wording.CANDIDATE_HEADING}:"}
     assert content[5:] == before
     assert guided["messages"][0]["content"] == (
-        f"{plain['messages'][0]['content']} {config.REFERENCE_SYSTEM_SENTENCE}")
+        f"{plain['messages'][0]['content']} {prompt_wording.REFERENCE_SYSTEM_SENTENCE}")
     assert {k: v for k, v in guided.items() if k != "messages"} == {
         k: v for k, v in plain.items() if k != "messages"}
 
@@ -571,7 +578,8 @@ def test_the_guided_fast_marks_and_verify_layouts(solo):
                                   question="partial", references=[_CROP])
     for prompt in (visible, partial):
         assert prompt["messages"][0]["content"] == (
-            f"{config.VERIFY_SYSTEM_ROLE} {config.FAST_SYSTEM_LINE} {config.VERIFY_SYSTEM_SENTENCE}")
+            f"{config.VERIFY_SYSTEM_ROLE} {prompt_wording.FAST_SYSTEM_LINE} "
+            f"{config.VERIFY_SYSTEM_SENTENCE}")
         parts = prompt["messages"][1]["content"]
         assert [p["type"] for p in parts] == ["text", "image_url", "text", "image_url", "text"]
         assert parts[2]["text"] == f"{config.VERIFY_CANDIDATE_HEADING}:"
@@ -824,7 +832,7 @@ def _stated(answer: dict, raw: dict, judged: bool) -> dict:
     from the model's JSON ``raw`` (its validator, then ``_stated``)."""
     parsed = llm_eval._answer_validator("q", answer, judged)(raw)
     detail, unit = llm_eval._stated(parsed, answer, judged)
-    return {**llm_eval._answer(parsed), "detail": detail, "unit": unit}
+    return {**scoring_headline.headline_of(parsed), "detail": detail, "unit": unit}
 
 
 def _level(c: CriterionInput, rule: str, members: list[dict]) -> Outcome:
@@ -832,7 +840,7 @@ def _level(c: CriterionInput, rule: str, members: list[dict]) -> Outcome:
     outcomes = [Outcome(method="llm", score=m["score"], verdict=m["verdict"],
                         confidence=m["confidence"], reason=m["reason"],
                         detail={"answer": m["detail"],
-                                "unit": units.report_for(m["unit"], "llm", opts)},
+                                "unit": units_detail.report_for(m["unit"], "llm", opts)},
                         unit=m["unit"]) for m in members]
     return aggregate_level(c, rule, [Member(f"item {i}", i, o) for i, o in enumerate(outcomes)],
                            "item")
@@ -898,7 +906,7 @@ def test_a_verdictless_choice_mean_pools_its_reasoned_calls_by_support():
     assert combined["detail"]["label"] == "permit" and combined["detail"]["confidence"] == 47
     assert combined["reason"] == "permit 0" and combined["signal"] == 47
     assert combined["unit"].rule is None and combined["unit"].point == 1
-    assert units.report_for(combined["unit"], "llm", {"answer": answer})["distribution"] == {
+    assert units_detail.report_for(combined["unit"], "llm", {"answer": answer})["distribution"] == {
         "utility bill": 0.0, "permit": 1.0, "other": 0.0}
     assert _level(unjudged, "mean", members).confidence == 67       # the level's mixture: not this
 
@@ -995,7 +1003,7 @@ class _Model:
         self.calls: list[tuple[str, dict]] = []
 
     async def __call__(self, prompt):
-        spec = llm_client._target.get()
+        spec = transport._target.get()
         self.calls.append((spec.id, prompt))
         await asyncio.sleep(0.001)
         got = self.answer(prompt, spec.id)
@@ -1012,13 +1020,13 @@ def _json(body: dict) -> dict:
 @pytest.fixture
 def e2e(checked_in, monkeypatch):
     rows = _Rows()
-    monkeypatch.setattr(llm_usage, "usage_store", rows)
+    monkeypatch.setattr(ledger, "usage_store", rows)
     return rows
 
 
 def _run(criteria, plan, raw=None) -> dict:
-    doc = analysis.load_document_bytes(raw or _png(), "p.png", None, keep_source=True)
-    return asyncio.run(analysis.analyze_document(doc, criteria, references_plan=plan))
+    doc = loading.load_document_bytes(raw or _png(), "p.png", None, keep_source=True)
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria, references_plan=plan))
 
 
 def _entry(result, name="q") -> dict:
@@ -1032,7 +1040,7 @@ def test_a_guided_fast_rating_reads_out_once_per_pair_and_is_marked(e2e, monkeyp
     bad, bad_b64 = _example("r00000000000b", "has a house", {"type": "rating", "score": 2},
                             "FAIL", score=2, value=60)
     model = _Model(lambda prompt, _: readout_response({"9": 0.9, "8": 0.05, "1": 0.05}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     result = _run([c], _plan(c, [bad, good]))
     entry = _entry(result, "has a house")
     assert entry["status"] == "ok" and entry["verdict"] == "PASS"
@@ -1048,7 +1056,7 @@ def test_a_guided_fast_rating_reads_out_once_per_pair_and_is_marked(e2e, monkeyp
     assert reference["applied"] is True and reference["combine"] == "any"
     # A: qwen3.8-solo's fast.calibration.rating (fitted on unguided readouts) rated it.
     assert entry["detail"]["confidence"]["headline"] == "calibrated"
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
     (row,) = reference["calls"]
     assert set(row) == {"call", "images", "score", "verdict", "confidence", "verdict_probability",
                         "reason", "chosen", "error"}
@@ -1088,7 +1096,7 @@ def test_guided_reasoned_hits_combine_by_mean_with_typed_rows(e2e, recorded, mon
         return _json({"count": count, "confidence": confidence, "reason": f"{count} panels"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "solar panels")
     assert entry["status"] == "ok", entry["error"]
     # [PASS, FAIL] then [PASS]: two calls. Rule C: a 4 at 80 supports PASS (40), a 1 at 60 FAIL
@@ -1133,7 +1141,7 @@ def test_a_guided_debiased_yesno_shows_both_orders_the_same_examples(e2e, monkey
         return readout_response({symbols["yes"]: 0.8, symbols["no"]: 0.2})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [yes, no])))
     assert entry["status"] == "ok" and entry["detail"]["answer"]["label"] == "yes"
     given, reversed_ = [p for _, p in model.calls]
@@ -1160,7 +1168,7 @@ def test_a_guided_verdictless_choice_mixes_its_calls(e2e, monkeypatch):
         return readout_response({symbols[k]: p for k, p in tops[_user_images(prompt)[0]].items()})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     # The two "permit" examples in separate calls: [permit, other], [permit].
@@ -1176,7 +1184,9 @@ def test_a_guided_verdictless_choice_mixes_its_calls(e2e, monkeypatch):
     # A: qwen3.8-solo's fast.calibration.label.choice (fitted on unguided readouts) rated both
     # readouts before they mixed — calibrated, and marked so.
     assert entry["detail"]["answer"]["calibrated"] is True
-    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert (
+        entry["detail"]["reference"]["calibration"]
+        == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED)
 
 
 def test_a_guided_fast_value_under_all_keeps_the_first_not_found(e2e, monkeypatch):
@@ -1189,7 +1199,7 @@ def test_a_guided_fast_value_under_all_keeps_the_first_not_found(e2e, monkeypatc
                                           "found": True}, "PASS", value=40)]
     written = {ex[0][1]: _written_reply([("12345", 0.9)]), ex[2][1]: _written_reply([], end_p=0.7)}
     model = _Model(lambda prompt, _: written[_user_images(prompt)[0]])
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     assert sorted(len(_user_images(p)) for _, p in model.calls) == [2, 3]   # found + not found
@@ -1216,7 +1226,7 @@ def test_a_guided_reasoned_yesno_pairs_a_yes_with_a_no_and_keeps_the_worst(e2e, 
         return _json({"answer": label, "confidence": confidence, "reason": f"said {label}"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     calls = {tuple(_user_images(p)[:-1]) for _, p in model.calls}
@@ -1247,7 +1257,7 @@ def test_a_guided_adaptive_value_escalates_to_guided_reasoned_calls(e2e, monkeyp
         return _json({"value": "12345", "confidence": 90, "reason": "the account line"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [found, missing])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["mode"] == "reasoned" and entry["detail"]["model"] == MUSE
@@ -1274,7 +1284,7 @@ def test_a_hits_number_paths_continuation_carries_the_examples(e2e, monkeypatch)
         return _stream([("1", 0.6), ("4", 0.4)], [(END, 1.0)])
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [ex])))
     assert entry["status"] == "ok", entry["error"]
     first, *continuations = [p for _, p in model.calls]
@@ -1289,7 +1299,7 @@ def test_a_guided_adaptive_readout_that_stands(e2e, monkeypatch):
     ex, _ = _example("r00000000000a", "q", {"type": "hits", "count": 3, "censored": False},
                      "PASS", value=80)
     model = _Model(lambda prompt, _: _stream([("3", 0.99), ("2", 0.01)], [(END, 1.0)]))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [ex])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["mode"] == "fast" and entry["detail"]["escalation"]["escalated"] is False
@@ -1311,7 +1321,7 @@ def test_a_guided_adaptive_rating_escalates_to_a_guided_reasoned_call(e2e, monke
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [good, bad])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["model"] == MUSE and entry["detail"]["mode"] == "reasoned"
@@ -1325,7 +1335,7 @@ def test_a_guided_adaptive_rating_escalates_to_a_guided_reasoned_call(e2e, monke
     (row,) = reference["escalation_calls"]
     assert row["examples"] == [0, 1] and row["score"] == 8
     # A: muse-glimmer's headline is calibrated (fitted on unguided answers).
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
     assert result_calls(entry) == 2
 
 
@@ -1338,7 +1348,7 @@ def test_a_fast_criterion_whose_every_guided_readout_is_refused_errors(e2e, monk
     c = _c(model=SOLO, mode="fast", hint="presence", reference={})
     ex, _ = _example("r00000000000a", "q", {"type": "rating", "score": 9}, "PASS", score=9)
     model = _Model(lambda prompt, _: readout_response({"I": 0.6, "The": 0.4}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [ex])))
     assert entry["status"] == "error"
     assert entry["error"].startswith("readout incomplete") and entry["error"].endswith(
@@ -1356,7 +1366,7 @@ def test_the_examples_that_do_not_fit_are_named_in_the_note(e2e, monkeypatch):
         symbols = _symbols(prompt)
         return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [yes], skipped)))
     assert entry["detail"]["reference"]["note"] == config.REFERENCE_UNFIT_NOTE.format(
         n=1, items=config.REFERENCE_UNFIT_ITEM.format(**skipped[0]))
@@ -1391,7 +1401,7 @@ def test_the_request_pass_block_flips_what_every_guided_call_shows(e2e, recorded
                             {"type": "hits", "count": 6, "censored": False}, "PASS", score=10,
                             value=60)
     model = _Model(lambda prompt, _: _json({"count": 6, "confidence": 80, "reason": "six"}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [three, six])), "solar panels")
     assert entry["status"] == "ok", entry["error"]
     (prompt,) = [p for _, p in model.calls]
@@ -1411,7 +1421,7 @@ def test_the_request_pass_block_flips_what_every_guided_call_shows(e2e, recorded
     no, no_b64 = _example("r00000000000d", "q", {"type": "label", "kind": "yesno", "label": "no"},
                           "FAIL", score=1, value=60)
     model = _Model(lambda prompt, _: _json({"answer": "no", "confidence": 80, "reason": "none"}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [yes, no])))
     assert entry["status"] == "ok" and entry["verdict"] == "PASS"
     (prompt,) = [p for _, p in model.calls]
@@ -1431,7 +1441,7 @@ def test_the_request_pass_block_flips_what_every_guided_call_shows(e2e, recorded
                             "FAIL", score=2, value=60)
     model = _Model(lambda prompt, _: _json({"score": 9, "verdict": "PASS", "confidence": 90,
                                             "reason": "a house"}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [bad, good])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     (prompt,) = [p for _, p in model.calls]
@@ -1461,7 +1471,7 @@ def test_a_refused_guided_readout_beside_a_good_one_is_left_out_and_noted(e2e, r
         symbols = _symbols(prompt)
         return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["answer"]["label"] == "yes" and entry["verdict"] == "PASS"
@@ -1500,7 +1510,7 @@ def test_guided_escalation_calls_that_partly_or_all_fail(e2e, recorded, monkeypa
             return httpx.ConnectError("down")
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["mode"] == "reasoned" and entry["score"] == 8
@@ -1545,7 +1555,7 @@ def test_an_adaptive_unit_that_escalated_says_its_readouts_failed(e2e, monkeypat
             return readout_response(readouts[_user_images(prompt)[0]])
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     for first, second, mode, note in [
         (refused, refused, "reasoned", config.REFERENCE_READOUTS_FAILED_ESCALATED_NOTE.format(
             failed=2, calls=2)),
@@ -1568,7 +1578,7 @@ def test_a_model_that_lost_its_image_room_since_submit(e2e, checked_in, monkeypa
     stands with the reason in ``escalation.error``."""
     ex = _house_examples((9, "PASS"), (1, "FAIL"))
     model = _Model(lambda prompt, model_id: readout_response({"9": 0.4, "5": 0.3, "1": 0.3}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(checked_in.get(SOLO), "max_images_per_prompt", 1)
         c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={})
@@ -1593,7 +1603,7 @@ def test_a_guided_fast_rating_mean_of_calibrated_readouts_is_marked(e2e, monkeyp
     c = _c("has a house", model=SOLO, mode="fast", hint="presence", reference={"combine": "mean"})
     ex = _house_examples((9, "PASS"), (1, "FAIL"), (8, "PASS"))
     tops = {ex[0][1]: {"9": 0.9, "8": 0.1}, ex[2][1]: {"7": 0.8, "8": 0.2}}
-    monkeypatch.setattr(llm_client, "_send", _Model(
+    monkeypatch.setattr(transport, "_send", _Model(
         lambda prompt, _: readout_response(tops[_user_images(prompt)[0]])))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
@@ -1601,7 +1611,7 @@ def test_a_guided_fast_rating_mean_of_calibrated_readouts_is_marked(e2e, monkeyp
     assert reference["combine"] == "mean" and len(reference["calls"]) == 2
     assert entry["detail"]["confidence"]["headline"] == "calibrated"
     assert entry["detail"]["confidence"]["calibrated"] == entry["confidence"]
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
 
 
 def test_a_guided_fast_yesno_readout_is_calibrated_and_marked(e2e, monkeypatch):
@@ -1615,11 +1625,13 @@ def test_a_guided_fast_yesno_readout_is_calibrated_and_marked(e2e, monkeypatch):
         symbols = _symbols(prompt)
         return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [yes])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["answer"]["calibrated"] is True
-    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert (
+        entry["detail"]["reference"]["calibration"]
+        == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED)
 
 
 @pytest.mark.parametrize("kind", ["choice", "levels"])
@@ -1645,7 +1657,7 @@ def test_a_guided_judged_choice_or_levels_in_every_mode(e2e, monkeypatch, kind, 
         return _json({"answer": passing, "confidence": 90, "reason": "it is"})
 
     model = _Model(reply)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [good, bad])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["answer"]["label"] == passing and entry["verdict"] == "PASS"
@@ -1676,7 +1688,7 @@ def test_a_guided_adaptive_yesno_escalates_to_a_guided_reasoned_call(e2e, record
         return _json({"answer": "yes", "confidence": 85, "reason": "a meter"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [yes, no])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["mode"] == "reasoned" and entry["detail"]["model"] == MUSE
@@ -1706,7 +1718,7 @@ def test_a_guided_adaptive_hits_count_escalates(e2e, monkeypatch):
         return _stream([("3", 0.5), ("1", 0.5)], [(END, 1.0)])        # P(count >= 2) 0.5
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [three, none])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["mode"] == "reasoned" and entry["detail"]["model"] == MUSE
@@ -1722,7 +1734,7 @@ def test_a_guided_adaptive_rating_readout_that_stands(e2e, monkeypatch):
            reference={})
     ex = _house_examples((9, "PASS"), (1, "FAIL"))
     model = _Model(lambda prompt, _: readout_response({"9": 0.97, "8": 0.03}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["mode"] == "fast" and entry["detail"]["model"] == SOLO
@@ -1730,7 +1742,7 @@ def test_a_guided_adaptive_rating_readout_that_stands(e2e, monkeypatch):
     assert {m for m, _ in model.calls} == {SOLO} and len(model.calls) == 1
     reference = entry["detail"]["reference"]
     assert reference["applied"] is True and "escalation_calls" not in reference
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
 
 
 def test_a_guided_escalation_is_planned_for_the_escalation_models_image_limit(e2e, checked_in,
@@ -1747,7 +1759,7 @@ def test_a_guided_escalation_is_planned_for_the_escalation_models_image_limit(e2
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     readouts = [p for m, p in model.calls if m == SOLO]
@@ -1777,7 +1789,7 @@ def test_a_guided_adaptive_unit_escalates_on_any_refusal_whatever_the_call_order
             return got if isinstance(got, BaseException) else readout_response(got)
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     for first, second in ((down, refused), (refused, down)):
         readouts.update({ex[0][1]: first, ex[2][1]: second})
         entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
@@ -1807,7 +1819,7 @@ def test_a_fast_unit_whose_guided_readouts_all_fail_names_the_refusal_in_either_
         got = readouts[_user_images(prompt)[0]]
         return got if isinstance(got, BaseException) else readout_response(got)
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     errors = set()
     for first, second in ((down, refused), (refused, down)):
         readouts.update({ex[0][1]: first, ex[2][1]: second})
@@ -1840,7 +1852,7 @@ def test_the_first_refusal_in_plan_order_is_the_one_reported(e2e, monkeypatch, m
             return got if isinstance(got, BaseException) else readout_response(got)
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     for second, third, said in ((wrote_i, wrote_the, "'I'"), (wrote_the, wrote_i, "'The'")):
         readouts.update({ex[plan[0][0]][1]: down, ex[plan[1][0]][1]: second,
                          ex[plan[2][0]][1]: third})
@@ -1882,7 +1894,7 @@ def test_a_guided_adaptive_rating_mean_of_disagreeing_readouts_escalates(e2e, mo
             return readout_response(tops[_user_images(prompt)[0]])
         return _json({"score": 8, "verdict": "PASS", "confidence": 90, "reason": "a house"})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])), "has a house")
     assert entry["status"] == "ok", entry["error"]
     escalation = entry["detail"]["escalation"]
@@ -1936,7 +1948,7 @@ def test_a_guided_hits_mean_of_readouts_pools_them_as_one_readout(e2e, monkeypat
             return _json({"count": 3, "confidence": 85, "reason": "three panels"})
         return readouts[_user_images(prompt)[0]](prompt, model_id)
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     c = _c(model=SOLO, mode="fast", answer=HITS, reference={"combine": "mean"})
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
@@ -1949,10 +1961,10 @@ def test_a_guided_hits_mean_of_readouts_pools_them_as_one_readout(e2e, monkeypat
     assert sorted(row["confidence"] for row in rows) == [100, 100]
     item = config.FAST_HITS_REASON_ITEM
     top = config.FAST_LABEL_REASON_SEP.join(
-        item.format(count=n, mark="", p=p, decimals=config.DETAIL_FLOAT_DECIMALS)
+        item.format(count=n, mark="", p=p, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
         for n, p in (("0", 0.475), ("5", 0.475), ("1", 0.025)))
     assert entry["reason"] == config.FAST_HITS_REASON.format(
-        top=top, min=2, p=0.5, decimals=config.DETAIL_FLOAT_DECIMALS)
+        top=top, min=2, p=0.5, decimals=units_settings.DETAIL_FLOAT_DECIMALS)
 
     c = _c(model=SOLO, mode="adaptive", answer=HITS, reference={"combine": "mean"})
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
@@ -1980,14 +1992,14 @@ def test_a_guided_label_mean_of_readouts_reasons_over_the_pool(e2e, monkeypatch)
         symbols = _symbols(prompt)
         return readout_response({symbols[k]: p for k, p in tops[_user_images(prompt)[0]].items()})
 
-    monkeypatch.setattr(llm_client, "_send", _Model(answer))
+    monkeypatch.setattr(transport, "_send", _Model(answer))
     entry = _entry(_run([c], _plan(c, [e for e, _ in ex])))
     assert entry["status"] == "ok", entry["error"]
     mixed = entry["detail"]["unit"]["distribution"]
     labels = sorted(mixed, key=lambda label: -mixed[label])
     top = config.FAST_LABEL_REASON_SEP.join(
         config.FAST_LABEL_REASON_LABEL.format(label=label, p=mixed[label],
-                                              decimals=config.DETAIL_FLOAT_DECIMALS)
+                                              decimals=units_settings.DETAIL_FLOAT_DECIMALS)
         for label in labels[:config.FAST_LABEL_REASON_TOP_N])
     assert entry["reason"] == config.FAST_LABEL_REASON_UNJUDGED.format(top=top)
     assert entry["reason"] not in [row["reason"] for row in entry["detail"]["reference"]["calls"]]
@@ -2009,7 +2021,7 @@ def test_a_censored_example_below_pass_min_is_shown_unjudged_in_a_call_of_its_ow
                               {"type": "hits", "count": 0, "censored": False}, "FAIL", score=1,
                               value=60)
     model = _Model(lambda prompt, _: _json({"count": 7, "confidence": 80, "reason": "seven"}))
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [five, none])), "solar panels")
     assert entry["status"] == "ok", entry["error"]
     shown = sorted((_user_images(p)[:-1], _texts(p)[0]) for _, p in model.calls)
@@ -2047,7 +2059,7 @@ def test_a_label_caption_spells_the_label_as_the_request_criterion_does(e2e, mon
             return _json({"answer": "Utility Bill", "confidence": 90, "reason": "it is"})
 
         model = _Model(reply)
-        monkeypatch.setattr(llm_client, "_send", model)
+        monkeypatch.setattr(transport, "_send", model)
         entry = _entry(_run([c], _plan(c, [good, bad])))
         assert entry["status"] == "ok", entry["error"]
         (prompt,) = [p for _, p in model.calls]
@@ -2084,7 +2096,7 @@ def test_an_auto_pick_is_rejudged_under_the_request_criterion_end_to_end(e2e, re
         return _json({"count": 6, "confidence": 80, "reason": "six"})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], plan), "solar panels")
     assert entry["status"] == "ok", entry["error"]
     (prompt,) = [p for _, p in model.calls if not any("- id:" in t for t in _texts(p))]
@@ -2200,7 +2212,7 @@ def test_a_guided_fast_box_loop_shows_the_yes_example(e2e, monkeypatch):
         return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [yes])))
     assert entry["status"] == "ok", entry["error"]
     (located,) = entry["localization"]["references"]
@@ -2247,7 +2259,7 @@ def test_a_guided_box_loop_under_pass_no_is_shown_the_yes_example(e2e, monkeypat
         return readout_response({symbols["yes"]: 0.9, symbols["no"]: 0.1})
 
     model = _Model(answer)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     entry = _entry(_run([c], _plan(c, [no, yes])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["answer"]["label"] == "yes" and entry["verdict"] == "FAIL"
@@ -2383,7 +2395,7 @@ def test_a_guided_hits_mean_is_stored_as_its_decimal_count(e2e, monkeypatch):
           _example("r00000000000c", "solar panels", {"type": "hits", "count": 5,
                                                      "censored": False}, "PASS", value=40)]
     counts = {ex[0][1]: 4, ex[2][1]: 3}
-    monkeypatch.setattr(llm_client, "_send", _Model(lambda prompt, _: _json({
+    monkeypatch.setattr(transport, "_send", _Model(lambda prompt, _: _json({
         "count": counts[_user_images(prompt)[0]], "confidence": 80, "reason": "panels"})))
     result = _run([c], _plan(c, [e for e, _ in ex]))
     entry = _entry(result, "solar panels")

@@ -25,7 +25,7 @@ numbers compare as they are. The golden side then gets the recorded cv clamp mov
 count (:data:`KEPT_MOVERS`, rebuilt from the golden's own kept item), the
 unrounded rating means (:func:`_apply_unrounded_means`: a mean's score is its exact
 mean — the golden's own ``detail.value``), and its overall scores recomputed from its own
-per-criterion scores with TODAY's weighting (``analysis.weighting.compute_weighted_score``:
+per-criterion scores with TODAY's weighting (``weighting.overall.compute_weighted_score``:
 unrounded, band-normalised). Everything else — every score, verdict, confidence, reason and detail — is
 JSON-equal.
 
@@ -52,16 +52,20 @@ import re
 
 import pytest
 
-import analysis
+from common import exactness
+
 import config
-import units
-from analysis.outcome import Outcome
-from analysis.weighting import compute_weighted_score
+from analysis import pipeline as analysis_pipeline
 from api.schemas import CriterionInput
-from llm import client as llm_client
-from llm import models as llm_models
-from llm.models import parse_registry
-from utils import exact
+from documents import loading
+from inference import transport
+from models.registry import parse_registry, use_registry
+from results.evaluation import Outcome
+from scoring import banding
+from scoring import settings as scoring_settings
+from units import judging as units_judging
+from units import rounding
+from weighting.overall import compute_weighted_score
 
 HERE = pathlib.Path(__file__).resolve().parent
 GOLDEN_DIR = HERE / "golden"
@@ -154,14 +158,15 @@ async def _send(prompt: dict) -> dict:
 def scripted(monkeypatch):
     from common.vision import Region
     from detector import client as detector_client
+    from detector import settings as detector_settings
     from llm import boxes as llm_boxes
 
     reg = parse_registry(REGISTRY, env={})
-    previous = llm_models.use_registry(reg)
-    monkeypatch.setattr(llm_client, "_send", _send)
+    previous = use_registry(reg)
+    monkeypatch.setattr(transport, "_send", _send)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(image, labels, geometry, *, min_score, stats):
         stats.calls += 1
@@ -171,7 +176,7 @@ def scripted(monkeypatch):
 
     monkeypatch.setattr(detector_client, "detect_page", detect_page)
     yield
-    llm_models.use_registry(previous)
+    use_registry(previous)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -211,7 +216,7 @@ DOC_ONE = [(128, "Payment Terms: Net 30 MARK-7 LBL-0 TOP-0", 0.0)]
 
 
 def _docs(*pages_lists) -> list:
-    return [analysis.load_document_bytes(_pdf(pages), f"d{i}.pdf", None, keep_source=True)
+    return [loading.load_document_bytes(_pdf(pages), f"d{i}.pdf", None, keep_source=True)
             for i, pages in enumerate(pages_lists)]
 
 
@@ -319,7 +324,7 @@ def _criteria(raw: list[dict]) -> list[CriterionInput]:
 def run_scenario(name: str) -> dict:
     """The scenario's result: ``{"assessment", "items", "verdict"}``."""
     pages_lists, raw = SCENARIOS[name]
-    result = asyncio.run(analysis.analyze_document(_docs(*pages_lists), _criteria(raw)))
+    result = asyncio.run(analysis_pipeline.analyze_document(_docs(*pages_lists), _criteria(raw)))
     return {"assessment": result["assessment"], "items": result["items"], "verdict": result["verdict"]}
 
 
@@ -509,10 +514,12 @@ def _apply_unrounded_means(result: dict) -> dict:
                     or "aggregate" not in detail or "answer" in detail or "text_sent" in detail
                     or e.get("score") is None or detail.get("value") is None):
                 continue
-            mean = exact(detail["value"])
-            e["score"] = units.as_number(mean, units.rating_lines(config.DEFAULT_RATING_PASS))
-            e["verdict"] = units.judge_rating(mean, config.DEFAULT_RATING_PASS)
-            e["reason"] = _MEAN_NUMBER.sub(f"score(s) = {units.score_text(mean)}", e["reason"])
+            mean = exactness.exact(detail["value"])
+            e["score"] = rounding.as_number(
+                mean, banding.rating_lines(scoring_settings.DEFAULT_RATING_PASS),
+            )
+            e["verdict"] = units_judging.judge_rating(mean, scoring_settings.DEFAULT_RATING_PASS)
+            e["reason"] = _MEAN_NUMBER.sub(f"score(s) = {rounding.score_text(mean)}", e["reason"])
     return result
 
 

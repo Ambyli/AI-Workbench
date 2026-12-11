@@ -17,6 +17,7 @@ import math
 import pytest
 
 import config
+from confidence import settings as confidence_settings
 from llm import boxes as llm_boxes
 
 from test_grounding_experiment import _out, _run, ge
@@ -74,7 +75,7 @@ def _exact(t_true: float, *, image=OTHER, criterion=CRITERION, k=200) -> list[di
 
 
 def test_a_known_temperature_is_recovered(tmp_path, capsys):
-    t_true = min(config.CALIBRATION_TEMPERATURE_GRID, key=lambda t: abs(t - 2.0))
+    t_true = min(confidence_settings.CALIBRATION_TEMPERATURE_GRID, key=lambda t: abs(t - 2.0))
     fit_file = _out(tmp_path / "fit.json", _exact(t_true))
     check_file = _out(tmp_path / "check.json", _exact(t_true))
     truth = _truth(tmp_path)
@@ -198,7 +199,7 @@ def test_the_cli_pairs_its_flags(argv, message, capsys):
 
 
 def test_the_cli_runs_the_fit(tmp_path, capsys):
-    t_true = min(config.CALIBRATION_TEMPERATURE_GRID, key=lambda t: abs(t - 0.5))
+    t_true = min(confidence_settings.CALIBRATION_TEMPERATURE_GRID, key=lambda t: abs(t - 0.5))
     fit_file = _out(tmp_path / "fit.json", _exact(t_true, k=100))
     truth = _truth(tmp_path)
     ge.main(["--fit-verify", str(fit_file), str(fit_file), "--truth-sets", f"{truth},{truth}",

@@ -2,15 +2,15 @@
 
 Numbers are exact (``fractions.Fraction``) end to end; one is rounded only to be stored or
 printed, and then on the same side of each of its criterion's lines: :func:`as_number` (stored —
-an int when integral, else ``DETAIL_FLOAT_DECIMALS`` places), :func:`score_text` /
-:func:`count_text` (printed in a reason), :func:`value_text` (a value answer's value as printed)
+an int when integral, else ``DETAIL_FLOAT_DECIMALS`` places), :func:`score_text` (a score
+or a count, printed in a reason), :func:`value_text` (a value answer's value as printed)
 and ``_outward`` (an interval end as stored, rounded outward so the stored interval still holds
 it).
 
 Read by the evaluators (``analysis.text_eval``, ``references``), the aggregator, the weighting,
 ``api.references``, ``references.finalize``, ``llm.answers`` / ``llm.prompts`` — and by
-``units.detail`` (every number of ``detail.unit``). Imports the standard library, ``config`` and
-``utils`` only.
+``units.detail`` (every number of ``detail.unit``). Imports the standard library,
+``common.exactness`` and ``units.settings`` only.
 """
 
 from __future__ import annotations
@@ -18,10 +18,11 @@ from __future__ import annotations
 import math
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any, Sequence
+from typing import Any, Optional, Sequence
 
-from config import DETAIL_FLOAT_DECIMALS
-from utils import exact
+from common import exactness
+
+from units.settings import DETAIL_FLOAT_DECIMALS
 
 
 def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
@@ -30,13 +31,13 @@ def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
     nearest such value — a mean of 6.99996 under a line at 7 stores 6.9999, never 7.0)."""
     if x is None:
         return None
-    value = exact(x)
+    value = exactness.exact(x)
     if value.denominator == 1:
         return int(value)
     unit = Fraction(1, 10 ** DETAIL_FLOAT_DECIMALS)
     c = round(value, DETAIL_FLOAT_DECIMALS)
     for line in lines:
-        t = exact(line)
+        t = exactness.exact(line)
         if value < t <= c:
             c = math.ceil(t / unit) * unit - unit          # the largest stored value under the line
         elif c < t <= value:
@@ -45,15 +46,12 @@ def as_number(x: Any, lines: Sequence[Any] = ()) -> Any:
 
 
 def score_text(x: Any, lines: Sequence[Any] = ()) -> str:
-    """How an exact score is PRINTED in a reason: the stored number, trailing zeros stripped
-    ('7', '6.75', '0.3333')."""
+    """How an exact score or count is PRINTED in a reason: the stored number, trailing zeros
+    stripped ('7', '6.75', '0.3333')."""
     v = as_number(x, lines)
     if isinstance(v, int):
         return str(v)
     return f"{v:.{DETAIL_FLOAT_DECIMALS}f}".rstrip("0").rstrip(".")
-
-
-count_text = score_text
 
 
 def value_text(value: Any) -> str:
@@ -76,3 +74,9 @@ def _outward(x: Fraction, up: bool) -> Any:
     scale = 10 ** DETAIL_FLOAT_DECIMALS
     n = x * scale
     return float(Fraction(math.ceil(n) if up else math.floor(n), scale))
+
+
+def rounded(value: Optional[float]) -> Optional[float]:
+    """A float as STORED in a detail (a probability, a coverage, a ratio — no verdict line to keep
+    a side of): ``round(float(value), DETAIL_FLOAT_DECIMALS)``; None stays None."""
+    return None if value is None else round(float(value), DETAIL_FLOAT_DECIMALS)

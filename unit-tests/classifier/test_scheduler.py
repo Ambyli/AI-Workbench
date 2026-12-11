@@ -1,9 +1,10 @@
 """The scheduler: units, per-item gating, parallelism, isolation, the limits.
 
-Driven through ``analysis.analyze_document`` on synthetic documents, with the
-vision model scripted at the TRANSPORT (``llm.client._send``) — under the
+Driven through ``analysis.pipeline.analyze_document`` on synthetic documents, with the
+vision model scripted at the TRANSPORT (``inference.transport._send``) — under the
 model's own call limit (the default model's ``ModelSpec.limit``, models.yaml
-``max_concurrent``, held in ``llm.client._post``), so the limit is genuinely in play
+``max_concurrent``, held in ``inference.transport._post``), so the limit is genuinely
+in play
 and can be measured: the fake counts how many calls are in flight at once.
 
 Run with::
@@ -21,12 +22,13 @@ import httpx
 import numpy as np
 import pytest
 
-import analysis
+from analysis import pipeline as analysis_pipeline
 from analysis import scheduler
 from api.schemas import CriterionInput
+from documents import loading
+from inference import transport
 from llm import boxes as llm_boxes
-from llm import client as llm_client
-from llm.models import get_registry
+from models.registry import get_registry
 
 
 class SlowModel:
@@ -72,8 +74,8 @@ def _png(width=300, height=200):
 
 
 def _run(criteria, *, raw=None, name="page.png"):
-    doc = analysis.load_document_bytes(raw or _png(), name, None, keep_source=True)
-    return asyncio.run(analysis.analyze_document(doc, criteria))
+    doc = loading.load_document_bytes(raw or _png(), name, None, keep_source=True)
+    return asyncio.run(analysis_pipeline.analyze_document(doc, criteria))
 
 
 def _llm(name, **kw):
@@ -87,7 +89,7 @@ def _entries(result):
 @pytest.fixture
 def model(monkeypatch):
     fake = SlowModel()
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     return fake
 
 
@@ -115,11 +117,11 @@ def test_the_global_llm_limit_bounds_every_job_together(monkeypatch, model):
     get_registry().default.limit.reset_peak()
 
     async def two_jobs():
-        doc_a = analysis.load_document_bytes(_png(), "a.png", None)
-        doc_b = analysis.load_document_bytes(_png(), "b.png", None)
+        doc_a = loading.load_document_bytes(_png(), "a.png", None)
+        doc_b = loading.load_document_bytes(_png(), "b.png", None)
         await asyncio.gather(
-            analysis.analyze_document(doc_a, [_llm(f"a{i}") for i in range(3)]),
-            analysis.analyze_document(doc_b, [_llm(f"b{i}") for i in range(3)]),
+            analysis_pipeline.analyze_document(doc_a, [_llm(f"a{i}") for i in range(3)]),
+            analysis_pipeline.analyze_document(doc_b, [_llm(f"b{i}") for i in range(3)]),
         )
 
     asyncio.run(two_jobs())
@@ -148,7 +150,7 @@ def test_the_llm_limit_also_bounds_the_box_loop(monkeypatch, model):
         finally:
             model.in_flight -= 1
 
-    monkeypatch.setattr(llm_client, "_send", post)
+    monkeypatch.setattr(transport, "_send", post)
     result = _run([
         _llm(f"has thing {i}", options={"hint": "presence", "boxes": True}) for i in range(3)
     ])
@@ -168,7 +170,7 @@ def test_a_dependant_waits_and_runs_when_its_dependency_passes(model):
 
 def test_a_failed_dependency_skips_without_spending_a_call(monkeypatch):
     fake = SlowModel(score_for={"CRITERION: gate": 2})
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     result = _run([
         _llm("gate"),
         _llm("after", depends_on="gate"),
@@ -197,11 +199,11 @@ def test_an_independent_criterion_is_not_held_back_by_a_slow_chain(monkeypatch):
     async def slow_gate(c, ctx):
         await asyncio.sleep(0.1 if c.name == "gate" else 0)
         order.append(c.name)
-        import units
-        from analysis.outcome import Outcome
+        from results.evaluation import Outcome
+        from units import unit as units_unit
 
         return Outcome(method="text", score=10, verdict="PASS", confidence=100,
-                       unit=units.hits_unit(1, best_ratio=1.0))
+                       unit=units_unit.hits_unit(1, best_ratio=1.0))
 
     monkeypatch.setitem(scheduler.EVALUATORS, "text", slow_gate)
     monkeypatch.setattr(scheduler, "MAX_UNITS_PER_JOB", 4)
@@ -218,7 +220,7 @@ def test_an_independent_criterion_is_not_held_back_by_a_slow_chain(monkeypatch):
 
 def test_one_failure_fails_alone(monkeypatch):
     fake = SlowModel(fail_on=("CRITERION: broken",))
-    monkeypatch.setattr(llm_client, "_send", fake)
+    monkeypatch.setattr(transport, "_send", fake)
     result = _run([
         _llm("broken"),
         _llm("fine"),
@@ -242,7 +244,7 @@ def test_an_unparseable_answer_after_retries_is_an_error_not_a_score(monkeypatch
     async def garbage(prompt):
         return {"choices": [{"message": {"content": "I think it looks nice"}}]}
 
-    monkeypatch.setattr(llm_client, "_send", garbage)
+    monkeypatch.setattr(transport, "_send", garbage)
     entry = _entries(_run([_llm("x")]))["x"]
     assert entry["status"] == "error"
     assert "could not be parsed after" in entry["error"]
@@ -281,8 +283,10 @@ def test_a_cv_name_with_no_detector_falls_back_to_the_llm(model):
 
 
 def test_a_cv_name_on_a_text_document_is_skipped(model):
-    doc = analysis.load_document_bytes(b"just text here", "t.txt", None)
-    result = asyncio.run(analysis.analyze_document(doc, [CriterionInput(name="sharpness", type="cv")]))
+    doc = loading.load_document_bytes(b"just text here", "t.txt", None)
+    result = asyncio.run(
+        analysis_pipeline.analyze_document(doc, [CriterionInput(name="sharpness", type="cv")]),
+    )
     assert _entries(result)["sharpness"]["status"] == "skipped"
 
 
@@ -290,8 +294,9 @@ def test_the_detector_path_scores_from_boxes(monkeypatch):
     """A `detector` criterion with a stubbed service: boxes in, a score out."""
     from common.vision import Region
     from detector import client as detector_client
+    from detector import settings as detector_settings
 
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
     seen = {}
 
     async def detect_page(image, labels, geometry, *, min_score, stats):
@@ -311,12 +316,14 @@ def test_the_detector_path_scores_from_boxes(monkeypatch):
 
 
 def test_a_detector_outage_fails_only_its_criterion(monkeypatch):
+    from common.detector.client import DetectorUnavailable
     from detector import client as detector_client
+    from detector import settings as detector_settings
 
-    monkeypatch.setattr(detector_client, "DETECTOR_URL", "http://stub")
+    monkeypatch.setattr(detector_settings, "DETECTOR_URL", "http://stub")
 
     async def detect_page(*args, **kwargs):
-        raise detector_client.DetectorUnavailable("the detector at stub could not be reached")
+        raise DetectorUnavailable("the detector at stub could not be reached")
 
     monkeypatch.setattr(detector_client, "detect_page", detect_page)
     result = _run([CriterionInput(name="has bicycle", type="detector"),

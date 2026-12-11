@@ -5,7 +5,7 @@
 criterion errors. This test runs the script's own ``main()`` — the real app
 in-process, its queue, the reference store and renderer, the guided scoring
 path, the artifact download, the checks and the HTML — with ONE thing
-replaced: the vision model, at ``llm.client._send``.
+replaced: the vision model, at ``inference.transport._send``.
 
 The scripted model answers by what it is shown: a scoring call carrying ONE
 image (the baseline) gets 7, one carrying TWO (the reference composite and
@@ -88,10 +88,10 @@ def _llm_only_spec(tmp_path: pathlib.Path) -> tuple[pathlib.Path, str, dict]:
 
 def test_reference_guides_the_llm_criterion(monkeypatch, tmp_path, capsys, restore_environ):
     import utility_bill_reference_report as report
-    from llm import client as llm_client
+    from inference import transport
 
     model = ScriptedModel()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     spec, name, answer = _llm_only_spec(tmp_path)
     out = tmp_path / "report"
 
@@ -153,10 +153,10 @@ def test_reference_guides_the_llm_criterion(monkeypatch, tmp_path, capsys, resto
 
 def test_keep_reference_and_no_baseline(monkeypatch, tmp_path, capsys, restore_environ):
     import utility_bill_reference_report as report
-    from llm import client as llm_client
+    from inference import transport
 
     model = ScriptedModel()
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     spec, _, _ = _llm_only_spec(tmp_path)
     out = tmp_path / "report"
 
@@ -181,10 +181,10 @@ def test_spec_candidates_and_a_flipped_verdict(monkeypatch, tmp_path, capsys, re
     candidates on the command line the spec's own are run, each with its own
     expectation, and ``expect_changed`` asserts the reference flipped it."""
     import utility_bill_reference_report as report
-    from llm import client as llm_client
+    from inference import transport
 
     model = ScriptedModel(baseline=1)
-    monkeypatch.setattr(llm_client, "_send", model)
+    monkeypatch.setattr(transport, "_send", model)
     spec = json.loads((HERE / "utility_bill_k7_reference.json").read_text(encoding="utf-8"))
     # Only the bill: the scripted model cannot tell an invoice from a bill.
     spec["candidates"] = [c for c in spec["candidates"] if c["document"].endswith("utility_bill.jpeg")]
@@ -211,9 +211,9 @@ def test_spec_candidates_and_a_flipped_verdict(monkeypatch, tmp_path, capsys, re
 def test_expect_changed_fails_when_the_reference_changes_nothing(
         monkeypatch, tmp_path, capsys, restore_environ):
     import utility_bill_reference_report as report
-    from llm import client as llm_client
+    from inference import transport
 
-    monkeypatch.setattr(llm_client, "_send", ScriptedModel(baseline=9))
+    monkeypatch.setattr(transport, "_send", ScriptedModel(baseline=9))
     spec = json.loads((HERE / "utility_bill_k7_reference.json").read_text(encoding="utf-8"))
     spec["candidates"] = spec["candidates"][:1]
     path = tmp_path / "spec.json"

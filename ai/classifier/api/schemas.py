@@ -29,8 +29,8 @@ caller and a multipart caller can never be treated differently:
 
 A criterion's top level is only what every type shares — ``name``, ``type``,
 ``weight``, ``depends_on``, ``score`` (whether it counts toward the overall
-weighted score and verdict — nothing else; ``analysis.weighting`` is its one
-reader); everything type-specific is in
+weighted score and verdict — nothing else; ``weighting.overall`` weighs it);
+everything type-specific is in
 ``options``, validated per type by ``api.criterion_options`` — ``mode``
 included: a ``mode`` on the request or at a criterion's top level, and
 ``options.mode`` / ``options.escalate_below`` on a cv / text / detector
@@ -70,16 +70,17 @@ may repeat on /assess; ``check_unique_keys`` is the reference-only rule.
 the per-job blob stored in ``jobs.metadata`` and echoed by GET /jobs.
 
 Process flow position: the bottom of the ``api`` package and the one module in
-it that everything else imports — ``analysis``, ``llm``, ``regions`` and
-``jobs`` all validate against these models, which is why ``api/__init__.py``
-imports nothing (a router import there would close the cycle).
+it that everything else imports — ``analysis`` and ``jobs`` validate against
+these models (``artifacts.writing`` and ``documents.receipt`` name them in
+annotations only), which is why ``api/__init__.py`` imports nothing (a router
+import there would close the cycle).
 """
 
 from __future__ import annotations
 
 import json
 import re
-from typing import Annotated, Any, Literal, Optional, TypeVar, Union
+from typing import Annotated, Any, Literal, Optional, Union
 
 from pydantic import (
     BaseModel,
@@ -90,16 +91,16 @@ from pydantic import (
     model_validator,
 )
 
+from common import exactness
 from common.documents import Document, InvalidPatternError, match_text
+from common import validation
 
 from api.criterion_options import (
-    NAME_MAX_CHARS,
     NOT_GUIDED,
     OPTIONS_MODELS,
     TextOptions,
     answer_of,
     answered_by_llm,
-    check_model_id,
     guided_by_references,
     is_adaptive,
     is_fast,
@@ -112,7 +113,6 @@ from config import (
     # The labels maximum, a module-level name read at CALL time
     # (CriterionInput._typed_options) so a test can patch it here.
     ANSWER_MAX_LABELS,
-    ANSWER_CRITERION_TYPES,
     ANSWER_FIXED_RATING,
     ANSWER_PASS_EMPTY,
     ANSWER_PASS_REQUIRED,
@@ -121,7 +121,6 @@ from config import (
     BOX_MODE_NO_FAST_BLOCK,
     BOX_OPTION_ON_CV,
     DEFAULT_CRITERIA,
-    DEFAULT_RATING_PASS,
     DEPENDS_ON_FIELD_DESCRIPTION,
     DEPENDS_ON_NO_VERDICT,
     ESCALATE_BELOW_NOT_LLM,
@@ -144,14 +143,14 @@ from config import (
     REFERENCES_UNUSED,
     SCORE_FIELD_DESCRIPTION,
 )
-from cv import get_detector
-import units
-from utils import exact
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
-from llm import models as llm_models
-
-CriterionType = Literal["llm", "text", "cv", "detector"]
+from models import registry as models_registry
+from opencv import registry as opencv_registry
+from scoring.settings import DEFAULT_RATING_PASS
+from units import answering, rubric
+from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
+from vocabulary.taxonomy import ANSWER_CRITERION_TYPES, CriterionType
 
 
 class ClassifierMetadata(BaseModel):
@@ -180,20 +179,6 @@ class ClassifierMetadata(BaseModel):
     def model_dump_json(self, **kwargs: Any) -> str:
         kwargs.setdefault("exclude_none", True)
         return super().model_dump_json(**kwargs)
-
-
-def _format_errors(exc: ValidationError, prefix: str = "") -> str:
-    """A pydantic ValidationError as one readable sentence per problem."""
-    parts = []
-    for err in exc.errors():
-        loc = ".".join(str(p) for p in err.get("loc", ()) if p != "__root__")
-        where = f"{prefix}{loc}" if loc else prefix.rstrip(".")
-        msg = err.get("msg", "invalid")
-        # "Value error, x" → "x": the prefix is pydantic's, not ours.
-        if msg.startswith("Value error, "):
-            msg = msg[len("Value error, "):]
-        parts.append(f"{where}: {msg}" if where else msg)
-    return "; ".join(parts)
 
 
 def clean_key(value: Any, where: str = "a key", unset: str = "omit it") -> Any:
@@ -307,14 +292,14 @@ class CriterionInput(BaseModel):
         try:
             self.options = model.model_validate(raw)
         except ValidationError as exc:
-            raise ValueError(_format_errors(exc, "options.")) from None
+            raise ValueError(validation.format_errors(exc, "options.")) from None
         if self.type in ANSWER_CRITERION_TYPES:
             self._check_answer()
         if self.type == "text":
             _check_pattern(self.name, self.options)
         if self.type == "cv" and not self.answered_by_model():
             answered = (
-                "an OpenCV detector" if get_detector(self.name) is not None
+                "an OpenCV detector" if opencv_registry.get_detector(self.name) is not None
                 else "the detector service (options.fallback)"
             )
             if self.options.reference is not None:
@@ -349,7 +334,7 @@ class CriterionInput(BaseModel):
         answer = getattr(self.options, "answer", None)
         if answer is None:
             return
-        type_, kind = answer.type, llm_answers.kind_of(answer)
+        type_, kind = answer.type, answering.kind_of(answer)
         accepted = llm_answers.accepts(type_, kind)
         if kind is not None:
             n = len(llm_answers.labels_of(llm_answers.resolve(answer, criterion_type=self.type)))
@@ -365,7 +350,7 @@ class CriterionInput(BaseModel):
             raise ValueError("options.answer: " + ANSWER_PASS_EMPTY.format(
                 name=self.name, accepts=accepted))
         if type_ == "hits" and answer.up_to is not None:
-            line = units.pass_block(self.type, self.resolved_options())["min"]
+            line = answering.pass_block(self.type, self.resolved_options())["min"]
             if answer.up_to < line:
                 raise ValueError("options.answer: " + HITS_UP_TO_BELOW_PASS.format(
                     name=self.name, up_to=answer.up_to, min=line, accepts=accepted))
@@ -382,8 +367,9 @@ class CriterionInput(BaseModel):
                     name=self.name, accepts=accepted))
         if (type_ == "rating" and getattr(self.options, "mode", None) == "adaptive"
                 and getattr(self.options, "escalate_below", None) is None):
-            block = units.rating_pass(self.type, self.resolved_options())
-            if any(exact(block[k]) != exact(DEFAULT_RATING_PASS[k]) for k in DEFAULT_RATING_PASS):
+            block = answering.rating_pass(self.type, self.resolved_options())
+            if any(exactness.exact(block[k]) != exactness.exact(DEFAULT_RATING_PASS[k])
+                   for k in DEFAULT_RATING_PASS):
                 raise ValueError("options.answer: " + ADAPTIVE_RATING_PASS_THRESHOLD.format(
                     name=self.name, block=json.dumps(block), accepts=accepted))
 
@@ -420,19 +406,19 @@ class CriterionInput(BaseModel):
         return reports_answer(self.type, self.resolved_options())
 
     def has_verdict(self) -> bool:
-        """Whether it has its OWN verdict (``units.has_verdict`` on its resolved options) — a
-        property of its answer, never of ``score``: a rating (llm, text, cv, detector), a hits
-        count and a label yesno always; a label choice / levels only with ``pass.labels``.
-        Every "is it judged" site asks this (the evaluators' ``judged``, the aggregator's rule
-        and shape, ``depends_on``); ``score`` is read by the overall alone
-        (``analysis.weighting``)."""
-        return units.has_verdict(self.type, self.resolved_options())
+        """Whether it has its OWN verdict (``units.answering.has_verdict`` on its resolved
+        options) — a property of its answer, never of ``score``: a rating (llm, text, cv,
+        detector), a hits count and a label yesno always; a label choice / levels only with
+        ``pass.labels``. Every "is it judged" site asks this (the evaluators' ``judged``, the
+        aggregator's rule and shape, ``depends_on``); ``score`` is read by the overall alone
+        (``weighting.overall``)."""
+        return answering.has_verdict(self.type, self.resolved_options())
 
     def answer_type(self) -> str:
         """The unit it is judged in — ``rating``, ``hits``, ``label`` or ``value``: its resolved
         ``options.answer``'s type, else the criterion type's default
-        (``units.answer_type_of``)."""
-        return units.answer_type_of(self.type, self.resolved_options().get("answer"))
+        (``units.answering.answer_type_of``)."""
+        return answering.answer_type_of(self.type, self.resolved_options().get("answer"))
 
     def resolved_answer(self) -> dict[str, Any]:
         """Its RESOLVED answer (``llm.answers.resolve``'s canonical form): ``options_used.answer``
@@ -459,12 +445,6 @@ class CriterionInput(BaseModel):
     def reference_options(self) -> Optional[dict[str, Any]]:
         """The resolved ``options.reference``, or None when it was not sent."""
         return self.resolved_options().get("reference")
-
-    def model_id(self, job_model: Optional[str] = None) -> Optional[str]:
-        """The registry id this criterion's model calls go to: its own
-        ``options.model``, else ``job_model``; None means the registry
-        default. Only meaningful when :meth:`answered_by_model`."""
-        return self.resolved_options().get("model") or job_model
 
     def scope(self) -> str:
         """"document" for a text criterion with options.scope "document" — one
@@ -551,14 +531,10 @@ RequestReferences = Annotated[
     Optional[Union[list[str], Literal["auto"], AutoReferences]],
     Field(description=REFERENCES_FIELD_DESCRIPTION),
 ]
-RequestModel = Annotated[Optional[str], Field(
-    min_length=1,
-    max_length=64,
-    description=(
-        "The job's model — a registry id from GET /models. Used by every llm "
-        "criterion (and cv llm fallback) without its own options.model, and by "
-        "the references \"auto\" selection call. Omitted: the registry default."
-    ),
+RequestModel = Annotated[Optional[str], models_registry.model_id_field(
+    "The job's model — a registry id from GET /models. Used by every llm "
+    "criterion (and cv llm fallback) without its own options.model, and by "
+    "the references \"auto\" selection call. Omitted: the registry default."
 )]
 
 
@@ -589,7 +565,7 @@ class CriteriaRequest(BaseModel):
     @field_validator("model", check_fields=False)
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
-        return check_model_id(value)
+        return models_registry.check_model_id(value)
 
     def criteria_given(self) -> bool:
         """Whether the caller sent ``criteria`` (False = the default, or —
@@ -677,11 +653,6 @@ class CriteriaRequest(BaseModel):
             auto=self.auto_references() is not None,
         )
         return self
-
-
-# Either request model, kept by what takes one and gives it back (references.resolve._inherit,
-# resolve_references' Resolved, api.assess._resolve): an AssessRequest in, an AssessRequest out.
-RequestT = TypeVar("RequestT", bound=CriteriaRequest)
 
 
 class AssessRequest(CriteriaRequest):
@@ -866,7 +837,7 @@ def check_model_rules(
     The one rule that needs the uploaded documents (a text-only model on an
     image-only document with no OCR) is ``api.assess._check_documents``'s.
     """
-    registry = llm_models.get_registry()
+    registry = models_registry.get_registry()
     job_spec = registry.resolve(job_model)
     if require_vision and not job_spec.vision:
         raise ValueError(
@@ -882,7 +853,7 @@ def check_model_rules(
     for c in criteria:
         if not c.answered_by_model():
             continue
-        spec = registry.resolve(c.model_id(job_model))
+        spec = models_registry.model_for(c.resolved_options().get("model"), job_model)
         opts = c.resolved_options()
         where = f"criterion {c.name!r} runs on model {spec.id!r}"
         # Where the effective model came from, for the fast-block 400s.
@@ -903,13 +874,13 @@ def check_model_rules(
                 capable=registry.box_fast_ids() or READOUT_NONE_CAPABLE,
             ))
         if (c.reads_out() and c.reports_answer() and spec.fast is not None
-                and not llm_answers.is_value(opts["answer"])):
+                and not answering.is_value(opts["answer"])):
             # How the readout names the labels on THIS model — letters,
             # digits or number codes — or reads a hits count (one digit, or
             # the number written out, which needs fast.prefill); the run calls
             # the same functions on the run-time registry. A value's fast
             # answer is written out (no scheme): any fast-capable model reads it.
-            if llm_answers.is_hits(opts["answer"]):
+            if answering.is_hits(opts["answer"]):
                 try:
                     llm_answers.hits_scheme(opts["answer"], spec.fast)
                 except llm_answers.HitsSchemeError as exc:
@@ -968,8 +939,7 @@ def _check_pattern(name: str, options: TextOptions) -> None:
     rating), as the evaluator passes it.
     """
     resolved = options.resolve(name)
-    block = units.pass_block("text", resolved)
-    need = int(block["min"]) if "marginal_min" not in block else 1
+    need = rubric.text_need(resolved)
     try:
         match_text(
             Document(kind="txt", pages=[]),
@@ -981,8 +951,3 @@ def _check_pattern(name: str, options: TextOptions) -> None:
         )
     except InvalidPatternError as exc:
         raise ValueError(f"options.pattern: {exc}") from None
-
-
-def validation_message(exc: ValidationError) -> str:
-    """The 400 body for a request that failed ``AssessRequest`` validation."""
-    return _format_errors(exc)

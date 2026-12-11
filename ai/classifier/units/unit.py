@@ -7,9 +7,9 @@ read off the page, and whether it was found) build one, a point when nothing was
 
 Read by the evaluators (``analysis.cv_eval``, ``detector_eval``, ``text_eval``, ``references``;
 ``llm_eval``'s units are built in ``llm.confidence`` / ``llm.answers``), the aggregator,
-``analysis.outcome`` / ``result_specs``, ``llm.answers`` and ``llm.confidence`` — and by the rest
-of ``units``. Imports the standard library, ``config``,
-``utils`` and ``units.distribution`` only.
+``results.evaluation`` / ``specification``, ``llm.answers`` and ``llm.confidence`` — and by the
+rest of ``units``. Imports the standard library, ``common.exactness``, ``vocabulary.taxonomy`` and
+``units.distribution`` only.
 """
 
 from __future__ import annotations
@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any, Mapping, Optional
 
-from config import LABEL_KINDS, VALUE_FORMATS
+from common import exactness
+
 from units.distribution import Dist, from_probs, point_dist
-from utils import exact
+from vocabulary.taxonomy import LABEL_KINDS, VALUE_FORMATS
 
 
 @dataclass(frozen=True)
@@ -65,7 +66,7 @@ class Unit:
 def rating_unit(score: Any, dist: Optional[Dist] = None) -> Unit:
     """A rating unit: ``score`` (exact) and its measured distribution (a fast readout's, a
     logprobs / sampling one), or a point when nothing was measured."""
-    value = exact(score)
+    value = exactness.exact(score)
     return Unit(type="rating", point=value, dist=dist if dist is not None else point_dist(value))
 
 
@@ -73,9 +74,10 @@ def hits_unit(count: Any, dist: Optional[Dist] = None, *, censored: bool = False
               best_ratio: Any = None) -> Unit:
     """A hits unit: the count (exact; a lower bound when ``censored``), its distribution or a
     point, and — text — the best ratio the rubric reads."""
-    value = exact(count)
+    value = exactness.exact(count)
     return Unit(type="hits", point=value, dist=dist if dist is not None else point_dist(value),
-                censored=bool(censored), best_ratio=None if best_ratio is None else exact(best_ratio))
+                censored=bool(censored),
+                best_ratio=None if best_ratio is None else exactness.exact(best_ratio))
 
 
 def label_unit(index: int, probs: Any, *, kind: str, passed: Optional[bool] = None,
@@ -95,8 +97,9 @@ def label_unit(index: int, probs: Any, *, kind: str, passed: Optional[bool] = No
 def value_unit(value: Any, *, found: bool, format: str) -> Unit:
     """A value unit: the value read, as stored (a ``format`` text string, a JSON number — an int
     or a float in plain notation —, an ISO date string), None when it was not found, and whether
-    it was found — the one input its verdict reads (``units.judge_value``). No distribution: the
-    unit's own data is the answer (``detail.answer`` keeps how it was read)."""
+    it was found — the one input its verdict reads (``units.judging.judge_value``). No
+    distribution: the unit's own data is the answer (``detail.answer`` keeps how it was
+    read)."""
     if format not in VALUE_FORMATS:
         raise ValueError(f"value_unit: unknown format {format!r}")
     if bool(found) == (value is None):

@@ -29,10 +29,14 @@ import pytest
 from pydantic import ValidationError
 
 import config
+from confidence import wording as confidence_wording
 from llm import boxes as llm_boxes
 from llm import confidence as llm_confidence
-from llm import models as llm_models
-from llm.models import FastCalibration, FastCalibrations, FastConfig, parse_registry
+from models._fast import FastCalibrations
+from models import settings as models_settings
+from models._fast import FastCalibration, FastConfig
+from models.registry import parse_registry, use_registry
+from scoring import settings as scoring_settings
 
 from test_box_mode import (
     GOOD_BOX,
@@ -70,8 +74,8 @@ def test_the_leaf_loads_and_is_read_by_calibration_for():
     fast = {**QUICK, "calibration": {"verify": {"temperature": 1.7, "n": 1800, "fitted_on": "2026-12-01",
                                                 "ground_truth": "zt527"}}}
     block = parse_registry(_data(a=_entry("http://a:1/x", "a", fast=fast)), env={}).default.fast
-    leaf = block.calibration_for(config.FAST_VERIFY_CALIBRATION)
-    assert config.FAST_VERIFY_CALIBRATION == "verify"
+    leaf = block.calibration_for(models_settings.FAST_VERIFY_CALIBRATION)
+    assert models_settings.FAST_VERIFY_CALIBRATION == "verify"
     assert (leaf.temperature, leaf.n, leaf.ground_truth) == (1.7, 1800, "zt527")
     assert block.calibrated() == {"rating": False, "hits": False,
                                   "label": {"yesno": False, "choice": False, "levels": False}, "value": False,
@@ -102,11 +106,11 @@ def test_get_models_reports_the_verify_leaf(checked_in):
     reg = parse_registry(_data(
         a=_entry("http://a:1/x", "a", fast={**QUICK, "calibration": {"verify": {"temperature": 1.3}}}),
         b=_entry("http://b:1/x", "b", fast=QUICK)), env={})
-    previous = llm_models.use_registry(reg)
+    previous = use_registry(reg)
     try:
         payload = json.loads(list_models().body.decode("utf-8"))
     finally:
-        llm_models.use_registry(previous)
+        use_registry(previous)
     by_id = {m["id"]: m for m in payload["models"]}
     assert by_id["a"]["fast"]["calibrated"]["verify"] is True
     assert by_id["b"]["fast"]["calibrated"]["verify"] is False
@@ -135,8 +139,10 @@ def test_unset_is_byte_identical(solo, unset_solo, monkeypatch):
         record = base.as_dict()["attempts"][0]
         assert set(record["verify_readout"]) == {"distribution", "coverage", "unseen_bound"}
         # The decision is the raw rule's.
-        raw = llm_confidence.rate_readout(_option_readout({d: top.get(d, 0.0) for d in config.FAST_DIGITS}),
-                                          llm_boxes._verify_fast_pass())
+        raw = llm_confidence.rate_readout(
+            _option_readout({d: top.get(d, 0.0) for d in scoring_settings.FAST_DIGITS}),
+            llm_boxes._verify_fast_pass(),
+        )
         assert base.attempts[0].verify_score == raw["score"]
 
 
@@ -162,7 +168,7 @@ def test_a_temperature_flips_a_borderline_readout(solo, unset_solo, monkeypatch,
 
 
 def test_the_calibrated_band_mass_is_softmax_at_t(solo):
-    readout = _option_readout({d: UNDER.get(d, 0.0) for d in config.FAST_DIGITS})
+    readout = _option_readout({d: UNDER.get(d, 0.0) for d in scoring_settings.FAST_DIGITS})
     rated = llm_confidence.rate_readout(readout, llm_boxes._verify_fast_pass(),
                                         FastCalibration(temperature=0.5))
     weights = {d: p ** 2 for d, p in UNDER.items()}
@@ -239,7 +245,10 @@ def _attempt(monkeypatch, spec, *, guided, visible=UNDER, **kwargs):
 def test_a_guided_calibrated_verify_readout_is_marked_unguided(solo, monkeypatch):
     record = _attempt(monkeypatch, _with_verify(solo, 0.5), guided=True)
     assert record["verify_readout"]["calibrated"] is True
-    assert record["verify_calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED == "unguided"
+    assert (
+        record["verify_calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
+        == "unguided"
+    )
     # The checked-in qwen3.8-solo leaf (T 3.3636) marks it too; so with verify_partial on (the
     # partial readout is never calibrated, so it adds no mark of its own).
     assert _attempt(monkeypatch, solo, guided=True)["verify_calibration"] == "unguided"

@@ -114,8 +114,9 @@ class PostgresRegistry:
             the process. Give this OR ``pool``, not both.
         pool: An externally owned pool — an ``asyncpg.Pool``, or any object
             whose ``acquire()`` returns an async context manager yielding an
-            asyncpg connection (the classifier passes a facade that also
-            serves callers on a different event loop). The registry never
+            asyncpg connection (the classifier passes its
+            ``common.postgres.pool.Database``, which also serves callers on a
+            different event loop). The registry never
             creates or closes it, and ``min_size`` / ``max_size`` are
             ignored. Usable from construction on: the owner decides when it
             is ready, so a process can build the registry at import time and

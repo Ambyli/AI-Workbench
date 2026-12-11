@@ -78,9 +78,11 @@ import base64
 import pytest
 from pydantic import ValidationError
 
+from common import validation
+
 from api import criterion_options
 from api.criterion_options import box_loop_settings, criterion_types
-from api.schemas import AssessRequest, CriterionInput, validation_message
+from api.schemas import AssessRequest, CriterionInput
 from config import (
     BOX_OPTION_ON_CV,
     BOXES_NEED_LOCATABLE_HINT,
@@ -88,8 +90,8 @@ from config import (
     LLM_BBOX_MARKS_MAX,
     REFERENCE_BOXES_NEED_BOXES,
 )
+from inference import calling
 from llm import boxes as llm_boxes
-from llm import client as llm_client
 from test_llm_boxes import ScriptedModel, _analyze, _entry, _png_bytes, _scoring_call
 
 DOC = {"type": "text", "data": "hello"}
@@ -118,7 +120,7 @@ def _request(*criteria, references=None) -> AssessRequest:
 def _error(*criteria, references=None) -> str:
     with pytest.raises(ValidationError) as exc:
         _request(*criteria, references=references)
-    return validation_message(exc.value)
+    return validation.validation_message(exc.value)
 
 
 @pytest.fixture
@@ -322,7 +324,7 @@ def test_bad_loop_options_are_refused_with_the_field_named(criterion, fragment):
 def test_boxes_at_the_request_level_is_an_unknown_key():
     with pytest.raises(ValidationError) as exc:
         AssessRequest.model_validate({"document": DOC, "criteria": [_criterion()], "boxes": True})
-    assert validation_message(exc.value) == "boxes: Extra inputs are not permitted"
+    assert validation.validation_message(exc.value) == "boxes: Extra inputs are not permitted"
 
 
 def test_reference_boxes_without_references_are_refused():
@@ -362,7 +364,7 @@ def test_a_reference_criterion_takes_no_reference_boxes():
             "document": {"type": "base64", "data": "ZmFrZQ=="},
             "criteria": [_criterion(boxes=True, reference={"boxes": {"ask": False}})]})
     assert "a reference's own criteria are not guided by other references" in (
-        validation_message(exc.value))
+        validation.validation_message(exc.value))
 
 
 # ---------------------------------------------------------------------------
@@ -608,10 +610,11 @@ def test_llm_eval_passes_the_criterions_values_over_the_defaults(
 def test_two_criteria_on_one_page_run_the_loop_two_ways(monkeypatch, loop_calls):
     """An amount due by marks with a taller verify crop; a chart on the grid,
     both on one page, one job."""
-    import analysis
+    from analysis import pipeline as analysis_pipeline
+    from documents import loading
 
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(10))
-    monkeypatch.setattr(llm_client, "call_model_json", ScriptedModel(
+    monkeypatch.setattr(calling, "call_model", _scoring_call(10))
+    monkeypatch.setattr(calling, "call_model_json", ScriptedModel(
         [{"bbox": [100, 200, 300, 400]}, {"score": 9}] * 2))
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
@@ -622,8 +625,8 @@ def test_two_criteria_on_one_page_run_the_loop_two_ways(monkeypatch, loop_calls)
         CriterionInput.model_validate({"name": "the monthly usage chart", "options": {
             "hint": "presence", "boxes": True}}),
     ]
-    doc = analysis.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, criteria))
+    doc = loading.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, criteria))
     assert _loop_keywords(loop_calls["the amount due"]) == {
         "box_mode": "reasoned", "max_attempts": LLM_BBOX_MAX_ATTEMPTS,
         "refine_mode": "marks", "verify_partial": True, "verify_min_span": 0.08,
@@ -651,23 +654,24 @@ def test_a_criterions_own_marks_refine_runs_with_the_service_on_grid(monkeypatch
     """The service default stays grid; the criterion's boxes.refine: marks
     numbers its own text layer's lines — the same path test_llm_box_marks.py
     drives through the env."""
-    import analysis
-    from analysis import context
+    from analysis import pipeline as analysis_pipeline
+    from documents import loading
+    from documents import ocr as documents_ocr
 
     from test_llm_box_marks import FakeEngine
 
     assert criterion_options.LLM_BBOX_REFINE_MODE == "grid"
     engine = FakeEngine([("Amount due", (40, 100, 200, 130)), ("$193.33", (40, 140, 160, 170))])
-    monkeypatch.setattr(context, "get_ocr_engine", lambda: engine)
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(10))
+    monkeypatch.setattr(documents_ocr, "get_ocr_engine", lambda: engine)
+    monkeypatch.setattr(calling, "call_model", _scoring_call(10))
     model = ScriptedModel([{"bbox": [50, 100, 450, 350]}, {"marks": [1, 2]}, {"score": 9}])
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", True)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_GRIDLINES", False)
     criterion = CriterionInput.model_validate(_criterion(boxes={"refine": "marks"},
                                                          ocr="always"))
-    doc = analysis.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
-    result = asyncio.run(analysis.analyze_document(doc, [criterion]))
+    doc = loading.load_document_bytes(_png_bytes(), "page.png", "image/png", keep_source=True)
+    result = asyncio.run(analysis_pipeline.analyze_document(doc, [criterion]))
     assert model.labels() == [f"bbox/{NAME}#1", f"refine/marks/{NAME}#1", f"verify/{NAME}#1"]
     attempt = _entry(result)["localization"]["attempts"][0]
     assert attempt["refine_mode"] == "marks" and attempt["marks"] == [1, 2]
@@ -690,17 +694,18 @@ def test_a_criterions_verify_partial_reaches_the_verify_prompt(monkeypatch):
 def _run_payload(monkeypatch, payload: dict) -> tuple[dict, ScriptedModel]:
     from jobs.runners import run_assess
 
-    monkeypatch.setattr(llm_client, "call_model", _scoring_call(10))
+    monkeypatch.setattr(calling, "call_model", _scoring_call(10))
     model = ScriptedModel([{"bbox": [0, 0, 1000, 1000]}, {"bbox": [100, 200, 300, 400]},
                            {"score": 3, "reason": "tiles"}, {"bbox": [400, 200, 600, 400]},
                            {"score": 9, "reason": "panels"}])
-    monkeypatch.setattr(llm_client, "call_model_json", model)
+    monkeypatch.setattr(calling, "call_model_json", model)
     monkeypatch.setattr(llm_boxes, "LLM_BBOX_REFINE", False)
     return asyncio.run(run_assess(payload)), model
 
 
 def _payload(*criteria) -> dict:
-    from jobs.payloads import SubmittedDocument, build_assess_payload
+    from documents.receipt import SubmittedDocument
+    from jobs.payloads import build_assess_payload
 
     request = AssessRequest.model_validate({
         "documents": [{"type": "base64", "data": base64.b64encode(_png_bytes()).decode()}],

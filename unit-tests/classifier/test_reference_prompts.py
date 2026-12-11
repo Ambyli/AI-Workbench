@@ -44,19 +44,17 @@ import json
 import pytest
 
 from analysis.references import box_selection, combine, plan_calls
-from config import DEFAULT_RATING_PASS, DOCUMENT_TEXT_HEADING, HINT_RUBRICS
+from config import HINT_RUBRICS
 from llm.prompts import (
     BOX_CANDIDATE_HEADING,
     BOX_REFERENCE_GUARD,
     BOX_SYSTEM_SENTENCE,
-    CANDIDATE_HEADING,
     MARKS_REFERENCE_GUARD,
     VERIFY_CANDIDATE_HEADING,
     VERIFY_PARTIAL_QUESTION,
     VERIFY_REFERENCE_NOTE,
     VERIFY_SYSTEM_SENTENCE,
     BoxExample,
-    ReferenceExample,
     build_bbox_prompt,
     build_llm_prompt,
     build_marks_prompt,
@@ -64,6 +62,9 @@ from llm.prompts import (
     example_text,
 )
 from llm.validate import description_validator
+from prompt.exemplar import ReferenceExample
+from prompt.wording import CANDIDATE_HEADING, DOCUMENT_TEXT_HEADING
+from scoring.settings import DEFAULT_RATING_PASS
 
 # sha256 of json.dumps(build_llm_prompt(*args, **kwargs), sort_keys=True,
 # ensure_ascii=False), on the registry DEFAULT model (models.yaml
@@ -133,7 +134,7 @@ def _without_confidence(prompt: dict) -> dict:
     its method stated; ``logprobs: true, top_logprobs: 20`` while it measured
     logprobs), after checking they are exactly those. The hashes above pin
     everything else: the messages and the rest of the body."""
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     added = get_registry().default.confidence.score_body()
     assert {k: prompt[k] for k in added} == added
@@ -474,7 +475,7 @@ def test_example_text_collapses_quotes_and_cuts():
 
 
 def test_the_marks_prompt_asks_for_mark_numbers_on_one_image():
-    from llm.models import get_registry
+    from models.registry import get_registry
 
     prompt = build_marks_prompt("Q0FORA==", "the amount due", marks=12)
     content = _parts(prompt)
@@ -552,7 +553,7 @@ def test_plan_calls_one_per_call_at_two_images_and_the_cap():
 
 
 def _answer(score, reason="r", confidence=50):
-    from utils import verdict_from_score
+    from scoring.banding import verdict_from_score
 
     return {"score": score, "verdict": verdict_from_score(score, DEFAULT_RATING_PASS),
             "confidence": confidence, "reason": reason}
@@ -645,8 +646,8 @@ def test_whole_page_examples_never_reach_the_loop():
 def _job_refs(monkeypatch, *, gone=(), no_page=()):
     """A JobReferences whose loads are scripted: ``gone`` raise the deleted-
     reference EvaluationError, ``no_page`` have no page.jpg."""
-    from analysis.outcome import EvaluationError
     from analysis.references import JobReferences
+    from results.evaluation import EvaluationError
 
     refs = JobReferences(plan={})
 
@@ -823,8 +824,8 @@ def test_the_catalogue_lists_every_usable_criterion():
 
 
 def test_the_selection_prompt_carries_one_image_and_the_catalogue():
-    from llm.models import get_registry
     from llm.prompts import build_reference_selection_prompt
+    from models.registry import get_registry
 
     prompt = build_reference_selection_prompt(
         "Q0FORA==", "- id: r0123456789ab\n  criteria: (none)", ["has a house", "a roof"],

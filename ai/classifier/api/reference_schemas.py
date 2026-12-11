@@ -58,7 +58,6 @@ from pydantic import (
     model_validator,
 )
 
-from api.criterion_options import NAME_MAX_CHARS, check_model_id
 from api.schemas import (
     CriterionInput,
     DocumentInput,
@@ -85,9 +84,10 @@ from config import (
     REFERENCE_REGION_GRID_RANGE,
     REFERENCE_TAG_MAX_CHARS,
     REFERENCE_TITLE_MAX_CHARS,
-    SCORE_HI,
-    SCORE_LO,
 )
+from models import registry as models_registry
+from scoring.settings import SCORE_HI, SCORE_LO
+from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
 
 # A job id is common.jobs' 12 hex.
 _JOB_ID_RE = re.compile(r"^[0-9a-f]{12}$")
@@ -234,13 +234,11 @@ class ReferenceRequest(_Meta):
     region_units: Literal["px", "grid"] = Field(
         default="px", description=_REGION_UNITS_DESCRIPTION,
     )
-    model: Optional[str] = Field(
+    model: Optional[str] = models_registry.model_id_field(
+        "The creation job's model — a registry id from GET /models, and a "
+        "VISION model: it scores, locates and describes the page. Omitted: "
+        "the registry default. A criterion's options.model still wins for it.",
         default=None,
-        min_length=1,
-        max_length=64,
-        description="The creation job's model — a registry id from GET /models, and a "
-                    "VISION model: it scores, locates and describes the page. Omitted: "
-                    "the registry default. A criterion's options.model still wins for it.",
     )
 
     @model_validator(mode="before")
@@ -254,7 +252,7 @@ class ReferenceRequest(_Meta):
     @field_validator("model")
     @classmethod
     def _known_model(cls, value: Optional[str]) -> Optional[str]:
-        return check_model_id(value)
+        return models_registry.check_model_id(value)
 
     @model_validator(mode="after")
     def _shape(self) -> "ReferenceRequest":

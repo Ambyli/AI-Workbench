@@ -1,6 +1,6 @@
 """Measure which confidence signal predicts a right answer — then calibrate it.
 
-An ``llm`` result carries ``detail.confidence`` (``llm/confidence.py``): the
+An ``llm`` result carries ``detail.confidence`` (``confidence.assessment``): the
 model's stated 0-100, and — for an entry whose ``models.yaml``
 ``confidence.method`` is ``logprobs`` or ``sampling`` — the probability of its
 own verdict, the score distribution's certainty, the samples' agreement.
@@ -26,7 +26,7 @@ script answers it on real documents before anything is flipped:
      "fast verdict == label", ECE (10 bins), Brier, and a 10-bin histogram.
      Plus, per model id, the seconds per call and the response bytes (the
      size / latency check for logprobs).
-  4. **Fit.** Isotonic regression (``llm.confidence.fit_isotonic``) of
+  4. **Fit.** Isotonic regression (``confidence.assessment.fit_isotonic``) of
      correctness on the best signal by AUROC, printed as a ready-to-paste
      ``confidence.calibration`` block. Paste it only when that signal beats
      ``stated`` on AUROC; flipping ``headline: calibrated`` is a separate,
@@ -260,8 +260,9 @@ from analysis import scheduler as analysis_scheduler  # noqa: E402
 from api.criterion_options import OPTIONS_MODELS  # noqa: E402
 from api.schemas import CriterionInput  # noqa: E402
 from common.logprobs import OptionReadout, platt, softmax_temperature  # noqa: E402
+from confidence import assessment as confidence_assessment  # noqa: E402
+from confidence.settings import CALIBRATION_TEMPERATURE_GRID  # noqa: E402
 from config import (  # noqa: E402
-    CALIBRATION_TEMPERATURE_GRID,
     DEBIAS_ORDERS,
 )
 from documents import loading  # noqa: E402
@@ -286,8 +287,9 @@ SIGNALS = ("stated", "verdict_probability", "certainty", "agreement")
 RATING = DEFAULT_ANSWER_TYPE_BY_CRITERION["llm"]
 BINS = 10
 
-# --mode fast: the temperatures the log-loss fit tries (config.CALIBRATION_TEMPERATURE_GRID —
-# log-spaced, 1.0, the raw readout, one of them; bin/grounding_experiment.py --fit-verify
+# --mode fast: the temperatures the log-loss fit tries
+# (confidence.settings.CALIBRATION_TEMPERATURE_GRID — log-spaced, 1.0, the raw readout, one of
+# them; bin/grounding_experiment.py --fit-verify
 # tries the same), the floor on a probability whose log is taken, and the escalation curve's
 # thresholds.
 TEMPERATURE_GRID: tuple[float, ...] = CALIBRATION_TEMPERATURE_GRID
@@ -856,7 +858,7 @@ def _summarise(records: list[dict], fast: ModelSpec, meter: _Meter, elapsed: flo
     fit = None
     if best is not None:
         rows = [r for r in labelled if r["signals"][best] is not None]
-        points = llm_confidence.fit_isotonic(
+        points = confidence_assessment.fit_isotonic(
             [float(r["signals"][best]) for r in rows],
             [100.0 if r["correct"] else 0.0 for r in rows],
         )

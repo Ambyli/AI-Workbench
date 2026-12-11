@@ -1,48 +1,4 @@
-"""The one shape every OpenCV detector returns.
-
-Every detector builds its result here, so the numbers are data and the
-sentence is the ``reason``:
-
-    {
-      "score": 1-10, "verdict": "PASS" | "MARGINAL" | "FAIL", "confidence": 0-100,
-      "method": "cv",
-      "reason": "a sentence, for a person",
-      "detail": {
-        "detector":     the detector function's name,
-        "metric":       the ONE headline number's name,
-        "value":        that number,
-        "measurements": every number the detector counted, keyed by name,
-        "thresholds":   the lines that decide the score / verdict,
-        "parameters":   the config values it measured with,
-        "state":        a categorical outcome, when there is one
-                        ("underexposed" / "normal" / "overexposed", ...)
-      },
-      "regions": [...]      # feature detectors only
-    }
-
-``score`` is always inside its ``verdict``'s band (ZT-603 phase 3b): a detector's
-curve decides the verdict and the score's place on the scale, and ``cv_result`` clamps the
-score into the default band of the verdict the detector returned (``scoring.banding.score_band`` —
-PASS 7-10, MARGINAL 4-6, FAIL 1-3). So a cv score never contradicts its own verdict (an
-exposure PASS at 3, a vegetation MARGINAL at 9 were possible before), and no verdict moves.
-
-``metric`` / ``value`` are the same two keys on every detector, so a consumer
-comparing pages or jobs never has to know which detector ran. Names carry
-their unit: ``*_ratio`` is 0-1, ``*_px`` is pixels, ``*_count`` a count.
-Pixel figures are in the WORKING image the detector was handed (≤1000 px on
-the long side); ``analysis.cv_eval`` adds that frame as ``detail.image``.
-
-What each detector returns is also DECLARED, next to it, with the
-``@describes`` decorator: its technique, headline metric, every measurement
-key (unit and meaning), threshold and parameter keys, and its possible
-states. ``GET /cv-detectors`` serves those declarations, and
-``unit-tests/classifier/test_cv_measurements.py`` runs every detector and
-fails if its real output uses a key or state its declaration does not list —
-so the endpoint cannot drift from the code.
-
-Process flow position: imported by ``cv.quality`` and ``cv.features``; the
-specs are read by ``api.introspection``.
-"""
+"""The one shape every OpenCV detector returns."""
 
 from __future__ import annotations
 

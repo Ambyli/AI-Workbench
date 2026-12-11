@@ -67,6 +67,7 @@ from llm.validate import hits_validator
 from models import _fast
 from models import settings as models_settings
 from models.registry import DEFAULT_PATH, load_registry, parse_registry, use_registry
+from prompt import wording as prompt_wording
 from scoring import settings as scoring_settings
 from units import answering
 from units import combining as units_combining
@@ -572,8 +573,9 @@ def test_a_hits_prompt_shares_the_page_prefix(with_prefill):
     assert build_llm_prompt(*PDF, document_kind="pdf", model=spec, answer=_resolved(H_UP_TO)) == hits
     # Fast: the same prefix; one digit under FAST_SYSTEM_LINE, the number under FAST_CODES_SYSTEM_LINE.
     rating_fast = build_llm_prompt(*PDF, document_kind="pdf", model=spec, style="fast")
-    for answer, kind, line in ((H_DIGIT, "digit", config.FAST_SYSTEM_LINE),
-                               ({"type": "hits", "pass": {"min": 12}}, "number", config.FAST_CODES_SYSTEM_LINE)):
+    for answer, kind, line in ((H_DIGIT, "digit", prompt_wording.FAST_SYSTEM_LINE),
+                               ({"type": "hits", "pass": {"min": 12}}, "number",
+                                prompt_wording.FAST_CODES_SYSTEM_LINE)):
         resolved = _resolved(answer)
         scheme = (hits_scheme(resolved, _without_prefill("qwen3.8-solo").fast) if kind == "digit"
                   else hits_scheme(resolved, spec.fast))
@@ -620,7 +622,7 @@ def test_strip_markers_leave_a_fast_hits_prompt_only(checked_in):
 
 
 def test_the_hits_prompt_refusals(checked_in):
-    from llm.prompts import ReferenceExample
+    from prompt.exemplar import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
     # A hits answer takes references (ZT-603 phase 7b; test_reference_guidance.py pins them).

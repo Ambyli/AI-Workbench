@@ -7,7 +7,7 @@
 :func:`kind_of`, :func:`pass_block` (the resolved pass
 block, every key filled in — None when the answer has no verdict), :func:`has_verdict` (THE test
 for "does this criterion have its own verdict": a property of its resolved answer, never of its
-``score``, which only says whether it counts toward the overall — ``analysis.weighting``),
+``score``, which only says whether it counts toward the overall — ``weighting.overall``),
 :func:`rating_pass` (the block a rating verdict is computed under; its lines are
 ``scoring.banding.rating_lines``), :func:`labels_of` / :func:`pass_indexes` (a label answer's
 labels and its pass labels' indexes) and

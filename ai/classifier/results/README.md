@@ -26,7 +26,7 @@ None.
 and registers itself under the key its consumers look it up by:
 
     cv detectors   ``@describes(DetectorSpec(...))`` on each detector function
-                   (``cv.result``); the detector REGISTRY is the lookup;
+                   (``opencv.measurement``); the detector REGISTRY is the lookup;
                    served by ``GET /cv-detectors``
     criterion      ``@result_spec(ResultSpec(...))`` (``results.registry``) on each
     types          evaluator's ``evaluate`` (``analysis.llm_eval`` / ``text_eval`` /

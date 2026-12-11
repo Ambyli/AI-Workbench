@@ -18,7 +18,7 @@ siblings:
        cv / text / llm / detector                      analysis.*_eval
   4. Aggregate each criterion: pages → per document,   analysis.aggregate
      documents → per request
-  5. Weigh: once per item, and once over the           analysis.weighting
+  5. Weigh: once per item, and once over the           weighting.overall
      aggregates (the overall score and verdict)
   6. Store references.json (when the request listed    artifacts.writing
      references), regions.json, the base images, the
@@ -60,7 +60,6 @@ from analysis.context import (
 from analysis.outcome import empty_localization
 from analysis.references import JobReferences
 from analysis.scheduler import CriterionUnits, run_units
-from analysis.weighting import compute_weighted_score
 from api.schemas import CriterionInput
 from artifacts import inlining
 from artifacts import textlayer as artifacts_textlayer
@@ -73,6 +72,7 @@ from documents.settings import OCR_MIN_NATIVE_CHARS
 from models import registry as models_registry
 from results.evaluation import Outcome
 from service.log import logger
+from weighting import overall
 
 SCHEMA_VERSION = 3
 
@@ -180,7 +180,7 @@ async def analyze_document(
             c.name: runs[c.name].outcomes[ctx.item]
             for c in criteria if c.name not in doc_scope
         }
-        scored = compute_weighted_score(criteria, outcomes, not_applicable=doc_scope)
+        scored = overall.compute_weighted_score(criteria, outcomes, not_applicable=doc_scope)
         item_rows.append({
             "item": ctx.item,
             "document": ctx.document,
@@ -190,7 +190,7 @@ async def analyze_document(
             "overall_verdict": scored["overall_verdict"],
             "complete": scored["complete"],
         })
-    scoring = compute_weighted_score(criteria, {n: a.final for n, a in aggregated.items()})
+    scoring = overall.compute_weighted_score(criteria, {n: a.final for n, a in aggregated.items()})
 
     # Step 6 — the artifact directory.
     region_map = {c.name: list(aggregated[c.name].final.regions) for c in criteria}

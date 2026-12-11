@@ -55,11 +55,11 @@ from common.vision import codec
 
 from config import (
     CATALOGUE_LINES,
-    REFERENCE_CAPTION_CENSORED,
     REFERENCE_DESCRIPTION_MAX_CHARS,
     REFERENCE_JPEG_ENCODE_FAILED,
     REFERENCE_JPEG_QUALITY,
 )
+from prompt.wording import REFERENCE_CAPTION_CENSORED
 from references.model import PAGE_FILE, WORKING_FILE, Reference
 from units import rounding
 

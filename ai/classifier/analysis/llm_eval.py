@@ -201,7 +201,8 @@ imports ``analysis``) — left out under the criterion's ``options.ocr:
     _box_reference_entry() — what the loop was shown: the unit's
                        ``localization.references`` entry, references.json
                        rows and the metric.
-    _budgeted()      — the text layer truncated to the prompt budget.
+    ``prompt.budgeting._budgeted`` — the text layer truncated to the prompt
+                       budget (``_text_sent``: what a call is sent of it).
 
 Every call is posted by ``inference.transport._post``, which holds a slot of
 the model's ``max_concurrent`` limit, so that limit bounds them all.
@@ -230,6 +231,8 @@ from analysis.references import BoxGuide, CriterionGuide, combine, joined_note, 
 from analysis.result_specs import REFERENCE_FIELD
 from api.criterion_options import ReferenceBoxes, box_loop_settings
 from api.schemas import CriterionInput
+from confidence import assessment as confidence_assessment
+from confidence.wording import REFERENCE_CALIBRATION_UNGUIDED
 from config import (
     ADAPTIVE_BOTH_FAILED,
     DEBIAS_ORDERS,
@@ -245,7 +248,6 @@ from config import (
     READOUT_SCHEME_CHANGED,
     REFERENCE_BOX_KNOBS_OFF_NOTE,
     REFERENCE_BOX_STEPS_OFF_NOTE,
-    REFERENCE_CALIBRATION_UNGUIDED,
     REFERENCE_CALLS_FAILED_NOTE,
     REFERENCE_ESCALATION_CALLS_FAILED_NOTE,
     REFERENCE_NO_ROOM_AT_RUN,
@@ -261,12 +263,14 @@ from llm import answers as llm_answers
 from llm import boxes as llm_boxes
 from llm import client as llm_client
 from llm import confidence as llm_confidence
-from llm.prompts import ReferenceExample, build_llm_prompt
+from llm.prompts import build_llm_prompt
 from llm.validate import answer_validator, hits_validator, label_validator, value_validator
 from metrics import escalations_total, reference_calls_total
 # A module, not names: the registry is looked up at call time (tests swap it).
 from models import registry as models_registry
 from models.runtime import ModelSpec
+from prompt.budgeting import _budgeted, _Sent, _text_sent
+from prompt.exemplar import ReferenceExample
 from results import registry as results_registry
 from results.evaluation import EvaluationError, Outcome
 from results.specification import (
@@ -286,15 +290,6 @@ from units import combining as units_combining
 from units import detail as units_detail
 from units.settings import LABEL_PASS_ABOVE
 from vocabulary.modality import READOUT_MODES
-
-
-def _budgeted(text: str, budget: int) -> tuple[str, bool]:
-    """The text truncated to the model's ``text_char_budget``, and whether it was."""
-    if budget and len(text) > budget:
-        logger.info("llm_eval: truncating %d chars to the %d-char budget", len(text), budget)
-        return text[:budget], True
-    return text, False
-
 
 # The keys of detail.escalations — the adaptive tally LLM_RESULT's
 # `escalations` field describes — and of its `why`: the reasons a unit
@@ -455,7 +450,8 @@ LLM_RESULT = ResultSpec(
         ),
         "confidence": FieldSpec(
             "How sure the model was, measured per models.yaml `confidence.method` "
-            "(llm.confidence): `{method, source: logprobs | sampling | stated | readout, "
+            "(confidence.assessment.assess; a fast readout's block: llm.confidence.rate_readout): "
+            "`{method, source: logprobs | sampling | stated | readout, "
             "headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, "
             "verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: "
             "{\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, "
@@ -614,7 +610,7 @@ async def evaluate_with(
     probabilities alone (``config.FAST_LABEL_REASON_UNJUDGED`` — no P(pass)). It
     is never the criterion's ``score``: a ``score: false`` criterion runs and
     reports exactly as a ``score: true`` one (``score`` only leaves the
-    overall, ``analysis.weighting``).
+    overall, ``weighting.overall``).
 
     A hits, label or value ``opts["answer"]`` answers a count, a label or the value read: reasoned
     by its prompt and validator (call kind ``answer``), fast by
@@ -770,7 +766,9 @@ async def evaluate_with(
         # until the entry is flipped to `headline: calibrated` with a fitted
         # curve. (A hits or label call is never measured: its headline is
         # the answer's own.)
-        confidence_block, headline = llm_confidence.assess(answer, spec.confidence, rating_pass)
+        confidence_block, headline = confidence_assessment.assess(
+            answer, spec.confidence, rating_pass,
+        )
         # Its unit: the score and the distribution that block reports (a point when nothing
         # was measured; a guided combine: mean, its pool's score — rule C — and the mixture of
         # its calls' measured distributions).
@@ -902,27 +900,6 @@ async def evaluate_with(
             _box_reference_entry(name, ctx, reference, box_guide, loc, knobs_on)
         ]
     return outcome
-
-
-@dataclass
-class _Sent:
-    """The call whose answer a unit reports: its model, and what it was sent
-    (``detail.model`` / ``image_sent`` / ``text_sent``)."""
-
-    spec: ModelSpec
-    image_sent: bool
-    text_sent: dict
-
-
-def _text_sent(text: str, truncated: bool, spec: ModelSpec, layer: Any) -> dict:
-    """``detail.text_sent`` for a call that was sent ``text`` under ``spec``'s
-    budget."""
-    return {
-        "chars": len(text),
-        "truncated": truncated,
-        "budget": spec.text_char_budget,
-        "source": layer.source,
-    }
 
 
 def _answer_validator(name: str, answer: dict, judged: bool):
@@ -1427,7 +1404,7 @@ async def _guided_rating(
     band with the most support wins with its calls' mean score, and its measured distribution is
     the MIXTURE of the calls'), each answer judged under the criterion's ``rating_pass``.
     Returns ``(answer | None when every call failed, the calls, detail.reference.calls rows)``
-    — a pooled answer carries its pooled headline for ``llm.confidence.assess``."""
+    — a pooled answer carries its pooled headline for ``confidence.assessment.assess``."""
 
     async def one(k: int, shown: list[ReferenceExample]) -> dict:
         return await calling.call_model(
@@ -1450,7 +1427,9 @@ async def _guided_rating(
     elif calls.survivors:
         answer, chosen = combine(calls.survivors, rule)
     rows = _rows(calls, rule, chosen, typed=False, opts=opts, verdict_probability=lambda r:
-                 llm_confidence.assess(r, spec.confidence, rating_pass)[0]["verdict_probability"])
+                 confidence_assessment.assess(
+                     r, spec.confidence, rating_pass,
+                 )[0]["verdict_probability"])
     logger.info(
         "llm_eval: '%s' guided by %d example(s) in %d call(s) on %s, combine=%s → %s",
         name, len(guide.examples), len(calls.plan), spec.id, rule,
@@ -1878,7 +1857,9 @@ async def _adaptive(
     else:
         # The escalation model's own measurement and headline (models.yaml
         # `confidence`), as for any reasoned answer on it.
-        block, headline = llm_confidence.assess(escalated, escalation.confidence, rating_pass)
+        block, headline = confidence_assessment.assess(
+            escalated, escalation.confidence, rating_pass,
+        )
         unit = llm_confidence.rating_unit(escalated, escalation.confidence)
         answer_detail = None
         logger.info(

@@ -108,6 +108,7 @@ from llm.validate import label_validator
 from models import _schema, runtime
 from models import settings as models_settings
 from models.registry import load_registry, parse_registry, use_registry
+from prompt import wording as prompt_wording
 from scoring import settings as scoring_settings
 from units import answering
 from units import combining as units_combining
@@ -1231,14 +1232,14 @@ def test_a_codes_prompt_and_its_system_line(checked_in):
     spec = checked_in.get("qwen3.8-solo")
     answer = _resolved(P_MANY)
     prompt = build_llm_prompt(*IMG, model=spec, style="fast", answer=answer, scheme=readout_scheme(answer, spec.fast))
-    assert prompt["messages"][0]["content"].endswith(config.FAST_CODES_SYSTEM_LINE)
+    assert prompt["messages"][0]["content"].endswith(prompt_wording.FAST_CODES_SYSTEM_LINE)
     text = _text(prompt)
     assert "  10 = utility 0" in text and "  69 = utility 59" in text
     assert text.endswith(config.FAST_LABEL_INSTRUCTION["codes"])
 
 
 def test_the_typed_prompt_refusals(checked_in):
-    from llm.prompts import ReferenceExample
+    from prompt.exemplar import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
     # A typed answer takes references (ZT-603 phase 7b): the examples open the prompt

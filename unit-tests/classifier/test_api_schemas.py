@@ -190,8 +190,8 @@ def generated_schemas() -> Dict[tuple, Any]:
     from api.reference_schemas import ReferencePatch, ReferenceRequest
     from api.schemas import AssessRequest, AssessValidateRequest, CriterionInput
     from common.jobs.model import JobBase, JobsListResponse
-    from cv import REGISTRY
-    from cv.result import spec_of
+    from opencv.measurement import spec_of
+    from opencv.registry import REGISTRY
     from results.specification import AGGREGATE_FIELD
 
     out: Dict[tuple, Any] = {
@@ -296,7 +296,7 @@ def generated_schemas() -> Dict[tuple, Any]:
             spec, source=f"{fn.__module__}.{name}")
         cases[name] = f"#/$defs/measurements_{name}"
     out[("$defs", "cv_measurements")] = generate.by_discriminator(
-        "detector", "measurements", cases, source="cv.REGISTRY",
+        "detector", "measurements", cases, source="opencv.registry.REGISTRY",
         description="A cv `detail`'s `measurements` are its own detector's (GET /cv-detectors).")
     return out
 

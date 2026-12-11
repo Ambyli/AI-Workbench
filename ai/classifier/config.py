@@ -1,9 +1,9 @@
 """Central configuration for the Document Classifier service.
 
 The tuneable values not yet moved to the package that owns them live here — environment-driven
-settings AND module-level constants (the CV detectors' parameters, the LLM hint rubrics, prompt
-headings and the scoring prompt's system sentences, the reference examples' prompt wording, the
-fast readout's wording, the job queue's limits, the box loop's settings). Already in their own
+settings AND module-level constants (the LLM hint rubrics, the prompt headings, instructions and
+rubrics not in ``prompt.wording`` — the typed answers', the fast readout's, the box loop's and its
+examples' —, the job queue's limits, the box loop's settings). Already in their own
 packages: the process settings (``service.settings``: DATA_DIR, LOG_LEVEL,
 HTTP_CONNECT_TIMEOUT), the names every layer shares (``vocabulary``: the modes and prompt
 styles, the answer-type tables, the aggregate rules, the criterion name cap), the score scale,
@@ -15,10 +15,15 @@ model call's retries and refusal wording (``inference.settings`` / ``inference.w
 usage row's error cut (``usage.settings``), the detector client's (``detector.settings``), the
 document intake's (``documents.settings``: the image floor, the item cap, PDF DPI, OCR, the SVG
 fetch, the content-type allowlist, the working image size, the fetch timeout and User-Agent,
-the SSRF blocklist) and the artifact directory's (``artifacts.settings``); this module imports
-the ones its own constants are composed from. The other modules import from here and hold no
-constants of their own beyond those packages and the exceptions ai/classifier/CLAUDE.md § Rules
-lists under
+the SSRF blocklist), the artifact directory's (``artifacts.settings``), the OpenCV detectors'
+parameters and cut points (``opencv.settings``), the scoring call's system sentences, the
+DOCUMENT TEXT heading, the readout's system lines (all but the fast value call's,
+FAST_VALUE_SYSTEM_LINE, which is still here) and a reference example's guard / heading /
+captions (``prompt.wording``), the calibration temperature grid and the confidence notes
+(``confidence.settings`` / ``confidence.wording``) and the overall score's formula
+(``weighting.wording``); this module imports the ones its own constants are composed from.
+The other modules import from here and hold no constants of their own beyond those packages
+and the exceptions ai/classifier/CLAUDE.md § Rules lists under
 "Constants live in config.py" (function registries, result-shape declarations, metric
 definitions, the answer contracts the parsers read, ...). The section comments name the module
 that reads each group.
@@ -29,8 +34,9 @@ constants — edit them here and rebuild.
 
 Process flow position: loaded early by most modules at import time. It imports only the
 standard library, ``common``, the core packages' leaf modules (``service.settings``,
-``vocabulary.ruleset`` / ``taxonomy``, ``scoring.settings``, ``units.settings``), which import
-nothing of the service, and ``models.settings``, which imports only ``scoring.settings``.
+``vocabulary.ruleset`` / ``taxonomy``, ``scoring.settings``, ``units.settings``) and
+``prompt.wording`` (JSON_ONLY_SENTENCE), which import nothing of the service, and
+``models.settings``, which imports only ``scoring.settings``.
 """
 
 import os
@@ -38,6 +44,7 @@ import os
 from common import env
 
 from models.settings import ESCALATE_BELOW_MAX, ESCALATE_BELOW_MIN, ESCALATION_MODEL_ENV
+from prompt.wording import JSON_ONLY_SENTENCE
 from scoring.settings import (
     FAST_DIGITS,
     FAST_SCORE_OFFSET,
@@ -80,19 +87,6 @@ from vocabulary.taxonomy import (
 # STATED_SCORE_DEFAULT (logged).
 STATED_CONFIDENCE_DEFAULT: int = 50
 STATED_SCORE_DEFAULT: int = 5
-
-# ---------------------------------------------------------------------------
-# OpenCV pre-check thresholds
-# ---------------------------------------------------------------------------
-# These determine PASS/FAIL for the deterministic CV checks that run before
-# the LLM call.  Raise BLUR_THRESHOLD to be stricter about sharpness;
-# widen EXPOSURE_LOW/HIGH to accept a broader range of lighting conditions.
-BLUR_THRESHOLD: float = 100.0   # Laplacian variance below this → blurry → FAIL
-# The sharpness score rises linearly to 10 at this multiple of BLUR_THRESHOLD
-# (reported as detail.thresholds.full_score_at).
-BLUR_FULL_SCORE_MULTIPLE: float = 3.0
-EXPOSURE_LOW: float = 30.0      # Mean pixel intensity below this → underexposed → FAIL
-EXPOSURE_HIGH: float = 220.0    # Mean pixel intensity above this → overexposed → FAIL
 
 # ---------------------------------------------------------------------------
 # Criterion input caps
@@ -210,68 +204,6 @@ HINT_RUBRICS: dict[str, dict[str, str]] = {
 # answer takes none (config.ANSWER_HINT_REFUSED) and its options_used carries no hint.
 DEFAULT_HINT: str = "auto"
 
-# Header for the extracted-text block in the user message. The rubric text
-# above and API.md both refer to the block by this name, so change all three
-# together. The block comes BEFORE the rubric and the criterion (prefix
-# caching — see llm/prompts.py), which is why the presence rubric says
-# "provided above".
-DOCUMENT_TEXT_HEADING: str = "DOCUMENT TEXT (extracted, may contain OCR errors)"
-
-# The scoring system prompt (build_llm_prompt) is SCORING_ROLE_SENTENCE, then
-# ONE source sentence saying what the model is given (_source_sentence), then
-# SCORING_CONFIDENCE_SENTENCE and JSON_ONLY_SENTENCE — and, on a
-# reference-guided call, REFERENCE_SYSTEM_SENTENCE (§ Prompt wording below).
-# The fast readout's (_fast_prompt) shares the role sentence and the image /
-# image-and-text / no-image source sentences, swaps the text-only one for
-# FAST_TEXT_ONLY_SENTENCE and ends in FAST_SYSTEM_LINE instead of the
-# confidence and JSON sentences, so the two prompts cannot drift. Each
-# sentence carries its own trailing space except JSON_ONLY_SENTENCE (which ends
-# the BASE prompt) and REFERENCE_SYSTEM_SENTENCE (appended after it with a
-# leading space). All of it is pinned by hash (unit-tests/classifier/
-# test_reference_prompts.py GOLDEN, test_fast_mode.py REASONED_PROMPT_PINS /
-# FAST_GOLDEN): change it only on purpose. What stays inline in
-# llm/prompts.py is the user turn built around per-call values — the context
-# line, the truncation note, the "Score this one criterion…" instruction —
-# and SCORING_SCAFFOLD, the answer contract llm/validate.py parses.
-SCORING_ROLE_SENTENCE: str = "You are a document assessment expert. "
-# A text-only model (vision: false) on a page that has an image: it reads the
-# page's text only. Twin of FAST_TEXT_ONLY_SENTENCE, which differs only in
-# "answer 4 (uncertain)" for "say so and score it 5 (uncertain)".
-SCORING_TEXT_ONLY_SENTENCE: str = (
-    "You are given one page of a document as extracted text only — you cannot see the "
-    "page. Judge the criterion from that text; a criterion about how the page LOOKS cannot "
-    "be judged from it, so say so and score it 5 (uncertain). The text may be OCR output "
-    "and can contain recognition errors — judge meaning, not exact spelling. "
-)
-# The page image AND its text layer.
-SCORING_IMAGE_AND_TEXT_SENTENCE: str = (
-    "You are given a document as an image and as extracted text. Use BOTH: the image for "
-    "anything visual (legibility, lighting, framing, stamps, signatures) and the text for "
-    "anything about content (wording, amounts, dates, clauses). The text may be OCR output "
-    "and can contain recognition errors — judge meaning, not exact spelling. "
-)
-# Text with no page image at all (a .txt / .docx).
-SCORING_NO_IMAGE_SENTENCE: str = (
-    "You are given a document as extracted text only — it has no page image. Judge the "
-    "criterion from that text. It may be OCR output and can contain recognition errors — "
-    "judge meaning, not exact spelling. "
-)
-# The image with no text — and the fallback when there is neither.
-SCORING_IMAGE_ONLY_SENTENCE: str = (
-    "Analyze the provided image and score it against the criterion. "
-)
-# The scale of the answer's `confidence` (reasoned only; a readout states none).
-SCORING_CONFIDENCE_SENTENCE: str = (
-    "Set confidence to a number 0-100: 0 = completely uncertain, 100 = completely certain. "
-)
-# The last sentence of every BASE system prompt that asks for JSON (a guided
-# call's REFERENCE_ / BOX_ / VERIFY_SYSTEM_SENTENCE and a system_line model's
-# reasoning line are appended after it): the scoring
-# call's, the box loop's ask and verify (build_bbox_prompt,
-# build_verify_prompt), MARKS_SYSTEM_PROMPT below, the describe and the
-# selection call's (build_describe_prompt, build_reference_selection_prompt).
-JSON_ONLY_SENTENCE: str = "Return ONLY a valid JSON object."
-
 # ---------------------------------------------------------------------------
 # Prompt wording — the reference examples (llm/prompts.py)
 # ---------------------------------------------------------------------------
@@ -286,84 +218,12 @@ JSON_ONLY_SENTENCE: str = "Return ONLY a valid JSON object."
 # "cut off" field — each sent only behind its own setting.
 #
 # Not here on purpose: llm/prompts.py SCORING_SCAFFOLD (the answer contract
-# llm/validate.py parses, not wording). ReferenceExample.caption() only fills
-# in the wording below (REFERENCE_CAPTIONS, REFERENCE_CAPTION_WHERE / _WHY /
-# _CENSORED) with the example's answer, verdict, score and reason.
-#
-# ── The scoring call's examples (ReferenceExample; build_llm_prompt) ───────
-# The text block that separates the examples from what is being scored.
-CANDIDATE_HEADING: str = "CANDIDATE — score only this image"
-
-# Said once, beside the examples: what an example is for and what it is not.
-REFERENCE_GUARD: str = (
-    "The image(s) above are reference examples with known answers, shown so you know "
-    "what this criterion means here. Do not reward resemblance the criterion does not "
-    "ask about, and do not score the examples."
-)
-
-# Appended to a guided scoring call's system prompt, after one space (the
-# box loop's BOX_SYSTEM_SENTENCE / VERIFY_SYSTEM_SENTENCE below are its
-# siblings).
-REFERENCE_SYSTEM_SENTENCE: str = (
-    "Reference examples with known answers come first; score ONLY the image marked "
-    "CANDIDATE."
-)
-
-# The caption shown before each example image of a guided scoring call (ReferenceExample
-# .caption, llm/prompts.py), by the answer type of the example (= the request criterion's — an
-# example guides only a criterion it fits, references.model.fit) and, for a rating, its verdict.
-# Every reasoned and fast builder takes the same examples, the same guard (REFERENCE_GUARD), the
-# same CANDIDATE heading and the same system sentence (REFERENCE_SYSTEM_SENTENCE). Placeholders:
-# {criterion} the reference criterion's name, {why} REFERENCE_CAPTION_WHY or "" (no reason — a
-# readout's service sentence is never quoted: expected.reason is null for it), {where}
-# REFERENCE_CAPTION_WHERE; a rating's {score} (units.rounding.score_text — a FAST prompt prints the
-# score − FAST_SCORE_OFFSET, its 0-9 digit scale: stored 8 → "PASS (7)"); a hits {count}
-# (REFERENCE_CAPTION_CENSORED when it is a lower bound) and {verdict} — none for a lower bound
-# below the request's pass.min —; a label's {label} (the REQUEST criterion's spelling of it:
-# llm.answers.spelled_as) and, judged (the REQUEST criterion has pass.labels), {verdict}; a
-# value's {value}. Every verdict a
-# caption shows is re-judged under the REQUEST criterion's pass block
-# (analysis/references.rejudged). The rating captions are what they always were (GOLDEN /
-# test_reference_prompts.py); every other is pinned per type and mode
-# (test_reference_guidance.py GUIDED_GOLDEN).
-REFERENCE_CAPTION_WHERE: dict[bool, str] = {
-    False: "the coloured box outlines it",
-    True: "the whole image is the example",
-}
-REFERENCE_CAPTION_WHY: str = ": {reason}"
-REFERENCE_CAPTIONS: dict[str, dict[str, str]] = {
-    "rating": {
-        "PASS": "REFERENCE EXAMPLE — in this reference '{criterion}' was PASS ({score}){why}; "
-                "{where}.",
-        "MARGINAL": "REFERENCE EXAMPLE — in this reference '{criterion}' was MARGINAL ({score}) — "
-                    "a borderline case{why}; {where}.",
-        "FAIL": "REFERENCE EXAMPLE — in this reference '{criterion}' was FAIL ({score}) — an "
-                "example of what does NOT satisfy the criterion{why}; {where}.",
-    },
-    "hits": {
-        "judged": "REFERENCE EXAMPLE — in this reference '{criterion}' counted {count} "
-                  "({verdict}){why}; {where}.",
-        # A censored count ("5 or more") below the request criterion's pass.min has no verdict
-        # under that line (api/criterion_options.example_verdict).
-        "unjudged": "REFERENCE EXAMPLE — in this reference '{criterion}' counted {count}{why}; "
-                    "{where}.",
-    },
-    "label": {
-        "judged": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{label}' "
-                  "({verdict}){why}; {where}.",
-        "unjudged": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{label}'{why}; "
-                    "{where}.",
-    },
-    "value": {
-        "found": "REFERENCE EXAMPLE — in this reference '{criterion}' was '{value}'{why}; "
-                 "{where}.",
-        "not_found": "REFERENCE EXAMPLE — in this reference '{criterion}' was not on the "
-                     "page{why}; {where}.",
-    },
-}
-# A hits example's count that is a lower bound ("9 or more" — expected.answer.censored).
-REFERENCE_CAPTION_CENSORED: str = "{count} or more"
-
+# llm/validate.py parses, not wording), and the scoring call's own guard,
+# CANDIDATE heading, system sentence and captions (prompt.wording:
+# REFERENCE_GUARD, CANDIDATE_HEADING, REFERENCE_SYSTEM_SENTENCE,
+# REFERENCE_CAPTIONS, REFERENCE_CAPTION_WHERE / _WHY / _CENSORED), which
+# ReferenceExample.caption() (prompt.exemplar) only fills in with the
+# example's answer, verdict, score and reason.
 # ── The box loop's examples (BoxExample; build_bbox_prompt / build_verify_prompt)
 # All the wording the loop's guided prompts add, in one place so it is tuned
 # here. With no examples none of it is sent.
@@ -692,21 +552,6 @@ FAST_VERIFY_PARTIAL_QUESTION_GUIDED: str = (
 # every fast criterion on one page shares a cached prefix; only the rubric,
 # the CRITERION line and FAST_INSTRUCTION differ per criterion. There is no
 # JSON, no confidence and no reason in the answer.
-#
-# The system prompt is SCORING_ROLE_SENTENCE + the reasoned prompt's source
-# sentence (SCORING_IMAGE_AND_TEXT_SENTENCE / SCORING_NO_IMAGE_SENTENCE /
-# SCORING_IMAGE_ONLY_SENTENCE, § LLM prompt text) + FAST_SYSTEM_LINE, which
-# replaces SCORING_CONFIDENCE_SENTENCE + JSON_ONLY_SENTENCE; a text-only page
-# uses FAST_TEXT_ONLY_SENTENCE instead of SCORING_TEXT_ONLY_SENTENCE (which
-# says "say so and score it 5", which a one-digit answer cannot do).
-FAST_SYSTEM_LINE: str = "Answer with one character, nothing else."
-# Twin of SCORING_TEXT_ONLY_SENTENCE; only "answer 4 (uncertain)" differs.
-FAST_TEXT_ONLY_SENTENCE: str = (
-    "You are given one page of a document as extracted text only — you cannot see the "
-    "page. Judge the criterion from that text; a criterion about how the page LOOKS cannot "
-    "be judged from it, so answer 4 (uncertain). The text may be OCR output and can contain "
-    "recognition errors — judge meaning, not exact spelling. "
-)
 # The rubric per hint, on the digit scale — the same shape as HINT_RUBRICS
 # (heading, rubric, extra). GET /hints serves HINT_RUBRICS only.
 FAST_RUBRICS: dict[str, dict[str, str]] = {
@@ -749,40 +594,6 @@ FAST_INSTRUCTION: str = (
 
 # ── Label answers (options.answer {type: label}, kind yesno / choice / levels;
 #    build_llm_prompt(answer=…)) ─────────────────────────────────────────
-# A label (or hits) answer keeps the scoring prompt's prefix — system prompt, page
-# image, context line, DOCUMENT TEXT block — so a page's label, hits and rating
-# criteria share the cached prefix wherever the system prompt is the same;
-# only what follows the text block differs: the CRITERION line FIRST, then
-# the answer list (LABEL_HEADINGS + one line per label), then the
-# instruction — the list sits right before the answer position. The system
-# prompt is the rating one UNCHANGED (reasoned: SCORING_ROLE_SENTENCE + the
-# source sentence + SCORING_CONFIDENCE_SENTENCE + JSON_ONLY_SENTENCE; fast:
-# SCORING_ROLE_SENTENCE + the source sentence + FAST_SYSTEM_LINE), except on a
-# text-only page (the two *_ANSWER_TEXT_ONLY_SENTENCEs below: the rating ones
-# say "score it 5" / "answer 4") and in a number-code readout
-# (FAST_CODES_SYSTEM_LINE). SCORING_IMAGE_ONLY_SENTENCE ("…score it against
-# the criterion.") is kept on purpose: it keeps the image prefix cached, and
-# the user turn's instruction defines the answer. Pinned by hash
-# (unit-tests/classifier LABEL_GOLDEN, FAST_LABEL_GOLDEN, HITS_GOLDEN, FAST_HITS_GOLDEN): change on purpose.
-#
-# A text-only model on a page that has an image (a reasoned label or hits answer).
-SCORING_ANSWER_TEXT_ONLY_SENTENCE: str = (
-    "You are given one page of a document as extracted text only — you cannot see the "
-    "page. Answer from that text; a question about how the page LOOKS cannot be answered "
-    "from it, so say so, pick the answer that fits best and give a low confidence. The text "
-    "may be OCR output and can contain recognition errors — judge meaning, not exact "
-    "spelling. "
-)
-# Its fast twin (a readout states no confidence and no reason).
-FAST_ANSWER_TEXT_ONLY_SENTENCE: str = (
-    "You are given one page of a document as extracted text only — you cannot see the "
-    "page. Answer from that text; a question about how the page LOOKS cannot be answered "
-    "from it, so pick the answer that fits best. The text may be OCR output and can contain "
-    "recognition errors — judge meaning, not exact spelling. "
-)
-# A number-code readout's last system line (in place of FAST_SYSTEM_LINE: the
-# answer is a 2-3 digit number, not one character).
-FAST_CODES_SYSTEM_LINE: str = "Answer with one number, nothing else."
 # The heading over the answer list, per answer type.
 LABEL_HEADINGS: dict[str, str] = {
     "yesno": "Answer yes or no:",
@@ -863,23 +674,6 @@ FAST_VALUE_INSTRUCTION: str = (
 FAST_VALUE_SYSTEM_LINE: str = "Answer with the value only, nothing else."
 
 # ---------------------------------------------------------------------------
-# Measured confidence — a guided mean's note (a models.yaml `confidence:` block's
-# defaults and bounds are models.settings, the block models.confidence; read
-# through the parsed block by inference.measurement and llm/confidence.py)
-# ---------------------------------------------------------------------------
-# A guided `combine: mean` of reasoned rating calls (rule C) pools on ONE scale: the calls'
-# calibrated numbers when every call's headline is calibrated, else every call's STATED number —
-# never calibrated and stated numbers mixed (llm/confidence.py mean_stated). Under `headline:
-# calibrated` on a signal one call lacks (no logprobs in its response) the pool is therefore on
-# the stated numbers: its detail.confidence.calibrated is null, its headline the pooled stated
-# number, and this is the note assess adds ({signal} the calibration's signal). Unreachable with
-# today's models.yaml (muse-glimmer is calibrated on `stated`, which every call has).
-CONFIDENCE_POOLED_STATED_NOTE: str = (
-    "headline calibrated on {signal!r}, which not every reference-guided call has; the calls' "
-    "stated numbers are pooled and the pooled stated number is the headline"
-)
-
-# ---------------------------------------------------------------------------
 # Fast mode — an llm criterion's options.mode (api/, models/,
 # llm/prompts.py, llm/confidence.py, analysis/llm_eval.py,
 # analysis/references.py, bin/confidence_calibration.py)
@@ -905,19 +699,6 @@ DEBIAS_KINDS: tuple[str, ...] = ("yesno", "choice")
 DEBIAS_ORDERS: tuple[str, ...] = ("given", "reversed")
 
 # ── The fast readout's code constants (a `fast:` block's defaults: models.settings) ──
-# The temperatures a log-loss calibration fit tries (bin/confidence_calibration.py's
-# rating / choice temperature and its Platt grid's temperature axis,
-# bin/grounding_experiment.py --fit-verify): log-spaced from MIN to MAX, 1.0 — the raw
-# readout — one of them.
-CALIBRATION_TEMPERATURE_MIN: float = 0.25
-CALIBRATION_TEMPERATURE_MAX: float = 8.0
-CALIBRATION_TEMPERATURE_STEPS: int = 81
-CALIBRATION_TEMPERATURE_GRID: tuple[float, ...] = tuple(
-    round(CALIBRATION_TEMPERATURE_MIN
-          * (CALIBRATION_TEMPERATURE_MAX / CALIBRATION_TEMPERATURE_MIN)
-          ** (i / (CALIBRATION_TEMPERATURE_STEPS - 1)), 4)
-    for i in range(CALIBRATION_TEMPERATURE_STEPS)
-)
 # A number-code readout's token field = the code's width + this (a lead
 # token, or the end of the answer, has room).
 FAST_CODES_EXTRA_TOKENS: int = 1
@@ -1443,8 +1224,8 @@ ANSWER_IDENTITY_NOTE: str = (
 )
 # A criterion's top-level `score` and `depends_on` (api/schemas.py CriterionInput's field
 # descriptions — the generated POST /assess request schema). `score` means ONE thing: whether the
-# criterion counts toward the overall weighted score and verdict (analysis/weighting.py, its one
-# reader). Whether a criterion has its OWN verdict is its answer's (units.answering.has_verdict).
+# criterion counts toward the overall weighted score and verdict (weighting/overall.py, which
+# weighs it). Whether a criterion has its OWN verdict is its answer's (units.answering.has_verdict).
 SCORE_FIELD_DESCRIPTION: str = (
     "Whether the criterion counts toward the overall weighted score and verdict (default true). "
     "false leaves it out of the overall and changes nothing else: it is evaluated, judged and "
@@ -1466,7 +1247,7 @@ DEPENDS_ON_NO_VERDICT: str = (
 )
 # What `score: false` does, on every answer type (GET /answer-types `allows.score_false` — each
 # AnswerSpec's and each label KindSpec's — and `judging.score_false`): it ONLY leaves the overall
-# weighted score and verdict (analysis/weighting.py); nothing of the criterion's own is withheld.
+# weighted score and verdict (weighting/overall.py); nothing of the criterion's own is withheld.
 # A choice / levels has a verdict only with pass.labels (_LIST adds that).
 ANSWER_ALLOWS_SCORE_FALSE: str = (
     "yes — leaves the overall verdict; its own answer, verdict and unit are reported"
@@ -1772,10 +1553,6 @@ TEXT_REASON_NO_TEXT: str = (
     "No text available for this document under ocr={ocr} (no native text layer, and OCR did not run "
     "or found nothing — ocr=never, or the OCR engine is disabled/unavailable)."
 )
-# The overall score's breakdown (analysis/weighting.py, weighted_score_breakdown.formula): each
-# criterion's score normalised onto the default bands, weighted — the same numbers as
-# sum(score * weight) at every default block.
-WEIGHTED_SCORE_FORMULA: str = "sum(normalised * weight) / total_weight"
 HITS_AGGREGATE_REASON: str = "{rule} over {n} {noun} count(s){tail}: {count}{mark} — PASS at {min} or more."
 # A hits readout's `reason` (llm/answers.rate_hits; a reference-guided `mean` of readouts over
 # their pool, the averaged distribution — guided_mean, rule C): the likeliest count buckets, then
@@ -2010,106 +1787,13 @@ STALE_REFERENCE_PAYLOAD: str = (
     "runs schema {expected}, type 'reference'; POST /references again"
 )
 
-# ── CV detectors (cv/) ─────────────────────────────────────────────────────
-# Three kinds of number live in a detector. The MEASUREMENT parameters — which
-# hues count as green, how big a blue blob must be, the Haar cascade's search
-# settings, the text block size — are here, because they are what an operator
-# retunes for a new site or camera. The VERDICT CUT POINTS — the ratio above
-# which a detector PASSes and from which it is MARGINAL — are here too, because
-# every result REPORTS them (detail.thresholds): the scoring branch and the
-# report read the same constant, so a result can never state a threshold the
-# detector does not use. The CURVE SHAPE between the cut points (the slopes,
-# and the confidence formulas) stays inside each detector next to the
-# docstring that explains it; it is never reported, and it is the detector's
-# definition, not its configuration.
-#
-# Coverage cut points: PASS when the ratio is above *_PASS_ABOVE, MARGINAL
-# from *_MARGINAL_FROM up to it, FAIL below. The ratio is the detector's
-# headline metric (green_ratio, sky_ratio of the top band, water_ratio,
-# dense_block_ratio).
-CV_VEGETATION_PASS_ABOVE: float = 0.15
-CV_VEGETATION_MARGINAL_FROM: float = 0.05
-CV_SKY_PASS_ABOVE: float = 0.60
-CV_SKY_MARGINAL_FROM: float = 0.30
-CV_WATER_PASS_ABOVE: float = 0.15
-CV_WATER_MARGINAL_FROM: float = 0.05
-CV_TEXT_PASS_ABOVE: float = 0.10
-CV_TEXT_MARGINAL_FROM: float = 0.03
-# detect_faces PASSes (strict pass) or is MARGINAL (loose pass) at this many
-# faces or more.
-CV_FACE_PASS_MIN_COUNT: int = 1
+# ── CV detectors (the detectors and their settings are opencv/) ───────────
 # A cv criterion no OpenCV detector matches, answered by its `fallback` (analysis/cv_eval.py): the
 # note its `reason` opens with, before the answering path's own reason ({name} the criterion,
 # {fallback} detector | llm). A SERVICE sentence: a reference keeps only the model's words after
 # it as an llm fallback's expected.reason (references/finalize.py observed_expected), so a caption
 # never quotes it.
 CV_FALLBACK_NOTE: str = "No OpenCV detector matches '{name}'; answered by the {fallback} fallback."
-#
-# detect_vegetation — HSV range for "green" (H 35-85 covers grass through
-# conifer) and the open/close kernel that removes speckle from the mask.
-CV_VEGETATION_HSV_LOWER: tuple[int, int, int] = (35, 40, 40)
-CV_VEGETATION_HSV_UPPER: tuple[int, int, int] = (85, 255, 255)
-CV_VEGETATION_MORPH_KERNEL: int = 5
-
-# detect_sky — only the top CV_SKY_TOP_FRACTION of the page is examined; clear
-# sky is the blue range, overcast sky is low-saturation bright grey.
-CV_SKY_TOP_FRACTION: float = 0.35
-CV_SKY_BLUE_HSV_LOWER: tuple[int, int, int] = (100, 30, 100)
-CV_SKY_BLUE_HSV_UPPER: tuple[int, int, int] = (130, 200, 255)
-CV_SKY_GREY_HSV_LOWER: tuple[int, int, int] = (0, 0, 150)
-CV_SKY_GREY_HSV_UPPER: tuple[int, int, int] = (179, 60, 255)
-
-# detect_faces — Haar cascade search settings. The strict pass
-# (MIN_NEIGHBORS_HIGH) decides PASS; the loose pass (MIN_NEIGHBORS_LOW) only
-# runs when the strict one found nothing and can at best reach MARGINAL.
-CV_FACE_SCALE_FACTOR: float = 1.05
-CV_FACE_MIN_NEIGHBORS_HIGH: int = 5
-CV_FACE_MIN_NEIGHBORS_LOW: int = 3
-CV_FACE_MIN_SIZE: tuple[int, int] = (30, 30)
-
-# detect_water — the blue/teal range, the contour area (in working-image
-# pixels) below which a blue blob is ignored, and the Laplacian variance a
-# blob must stay UNDER to count as flat water rather than a blue car.
-CV_WATER_HSV_LOWER: tuple[int, int, int] = (90, 40, 40)
-CV_WATER_HSV_UPPER: tuple[int, int, int] = (130, 255, 255)
-CV_WATER_MIN_CONTOUR_AREA_PX: int = 500
-CV_WATER_MAX_TEXTURE_VARIANCE: float = 200.0
-
-# detect_text — Sobel magnitude threshold for an "edge" pixel, the square
-# block size the page is gridded into, and the fraction of edge pixels a block
-# needs to count as text. CV_TEXT_MERGE_KERNEL closes one-cell gaps (the space
-# between two words) before adjacent hot blocks are merged into one box, and
-# a merged block smaller than CV_TEXT_MIN_BLOCKS cells is dropped as a stray
-# high-contrast edge.
-CV_TEXT_EDGE_THRESHOLD: int = 50
-CV_TEXT_BLOCK_SIZE: int = 32
-CV_TEXT_BLOCK_DENSITY: float = 0.35
-CV_TEXT_MERGE_KERNEL: tuple[int, int] = (2, 3)
-CV_TEXT_MIN_BLOCKS: int = 2
-
-# Region extraction shared by the mask-based detectors. Detectors already
-# compute masks and contours to produce their scores; these control how much
-# of that becomes a region rather than being discarded.
-#
-# CV_REGION_MIN_AREA_FRAC drops specks: a contour under this fraction of the
-# image is noise in the mask, not a finding worth drawing.
-# CV_REGION_MAX_PER_DETECTOR bounds a pathological mask (a photo of a hedge
-# can produce thousands of contours) so one criterion cannot fill the layer.
-# CV_REGION_POLY_EPSILON_FRAC is the approxPolyDP tolerance as a fraction of
-# the contour's perimeter — higher means fewer, straighter vertices.
-CV_REGION_MIN_AREA_FRAC: float = 0.002
-CV_REGION_MAX_PER_DETECTOR: int = 40
-CV_REGION_POLY_EPSILON_FRAC: float = 0.01
-
-# How close a `cv` criterion name must be to a registered detector alias for
-# `get_detector` to treat it as that detector (difflib ratio, 0-1). 0.8 lets
-# typos and small variants through — "has textt" → "has text", "exposed" →
-# "is exposed", "has a pool" → "has pool" — while unrelated names fall
-# through to the detector service / LLM as they should. The old 0.6 mapped
-# "has solar panels" → "has plants", "has meter" → "has water", "has bicycle"
-# → "has faces", "has car" → "has water": wrong detector, wrong answer,
-# silently. Do not lower it without checking those pairs.
-CV_NAME_FUZZY_CUTOFF: float = 0.8
 
 # ── Open-vocabulary detector criteria (the service's client: detector/) ──────
 # Detector score at or above which a detector-scored `cv` criterion earns a
@@ -2755,13 +2439,6 @@ REFERENCE_NO_ROOM_AT_RUN: str = (
     "model {model!r} takes {images} image(s) per prompt now (the registry changed since this job "
     "was submitted), so no reference example fits beside the candidate; resubmit"
 )
-# detail.reference.calibration (analysis/llm_eval.py; A): the confidence of a guided answer was
-# calibrated by a curve fitted on UNGUIDED answers — a readout's fast.calibration leaf (applied to
-# every guided readout before they combine), or a reasoned answer's confidence.calibration
-# headline. Null when nothing calibrated it. Measured later. The same mark is a fast box-loop
-# attempt's `verify_calibration` (llm/boxes.py _verify_fast): its verify readout was shown
-# reference crops AND fast.calibration.verify (fitted on unguided readouts) rated it.
-REFERENCE_CALIBRATION_UNGUIDED: str = "unguided"
 
 # options.reference.combine — how several guided calls' answers become one: any / all each
 # answer type's own aggregate formula (units.combining.combine / pick and llm.answers.combine,

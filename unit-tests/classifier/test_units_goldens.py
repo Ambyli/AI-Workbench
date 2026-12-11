@@ -25,7 +25,7 @@ numbers compare as they are. The golden side then gets the recorded cv clamp mov
 count (:data:`KEPT_MOVERS`, rebuilt from the golden's own kept item), the
 unrounded rating means (:func:`_apply_unrounded_means`: a mean's score is its exact
 mean — the golden's own ``detail.value``), and its overall scores recomputed from its own
-per-criterion scores with TODAY's weighting (``analysis.weighting.compute_weighted_score``:
+per-criterion scores with TODAY's weighting (``weighting.overall.compute_weighted_score``:
 unrounded, band-normalised). Everything else — every score, verdict, confidence, reason and detail — is
 JSON-equal.
 
@@ -56,7 +56,6 @@ from common import exactness
 
 import config
 from analysis import pipeline as analysis_pipeline
-from analysis.weighting import compute_weighted_score
 from api.schemas import CriterionInput
 from documents import loading
 from inference import transport
@@ -66,6 +65,7 @@ from scoring import banding
 from scoring import settings as scoring_settings
 from units import judging as units_judging
 from units import rounding
+from weighting.overall import compute_weighted_score
 
 HERE = pathlib.Path(__file__).resolve().parent
 GOLDEN_DIR = HERE / "golden"

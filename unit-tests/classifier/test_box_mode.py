@@ -126,6 +126,7 @@ from llm import confidence as llm_confidence
 from llm import prompts as llm_prompts
 from llm.prompts import BoxExample, build_bbox_prompt, build_marks_prompt, build_verify_prompt
 from models.registry import DEFAULT_PATH, get_registry, load_registry, parse_registry, use_registry
+from prompt import wording as prompt_wording
 from scoring import settings as scoring_settings
 from test_llm_box_marks import LINES
 from units import answering
@@ -529,7 +530,7 @@ def test_the_two_verify_readouts_share_the_system_prompt_and_the_image(solo):
                                   question="partial")
     assert visible["messages"][0] == partial["messages"][0]
     assert visible["messages"][0]["content"] == (
-        f"{config.VERIFY_SYSTEM_ROLE} {config.FAST_SYSTEM_LINE}")
+        f"{config.VERIFY_SYSTEM_ROLE} {prompt_wording.FAST_SYSTEM_LINE}")
     assert [p["type"] for p in visible["messages"][1]["content"]] == ["image_url", "text"]
     assert visible["messages"][1]["content"][0] == partial["messages"][1]["content"][0]
     assert visible["messages"][1]["content"][1] != partial["messages"][1]["content"][1]

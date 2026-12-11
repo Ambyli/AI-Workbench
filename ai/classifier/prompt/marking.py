@@ -1,8 +1,11 @@
 """Text helpers: :func:`strip_markers` (a fast prompt's ``fast.strip_markers``).
 
-Read by ``llm.prompts`` (which shows the stripped text) and ``llm.answers``
+Read by ``prompt.exemplar`` (a reference example's caption), ``llm.prompts`` (which
+shows the stripped text) and ``llm.answers``
 (``readout_scheme``, which reads the labels as shown). Imports nothing.
 """
+
+from __future__ import annotations
 
 
 def strip_markers(text: str, markers) -> str:

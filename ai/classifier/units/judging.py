@@ -151,7 +151,8 @@ def _band_masses(dist: Dist, cuts: Sequence[Fraction], names: Sequence[str]) -> 
 def rating_bands(dist: Dist, rating_pass_block: Mapping[str, Any]) -> dict[str, float]:
     """A rating distribution's band masses under a rating pass block — PASS, MARGINAL (absent
     when the lines are equal), FAIL, unsettled (a bucket that straddles a line). THE one P(band)
-    of a unit's own distribution: ``llm.confidence.band_mass`` / ``rate_readout`` and
+    of a unit's own distribution: ``confidence.assessment.band_mass`` /
+    ``llm.confidence.rate_readout`` and
     :func:`bands` read it."""
     cuts = banding.rating_lines(rating_pass_block)
     names = ["FAIL", "PASS"] if len(cuts) == 1 else list(reversed(banding.BANDS))

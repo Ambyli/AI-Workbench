@@ -42,7 +42,7 @@ answer is checked here, so every consumer of an ``llm`` result can assume a
                      confidences clamped 0-100, de-duplicated, ranked.
 
 The weighted overall score is not computed here — that is
-``analysis.weighting.compute_weighted_score``, over every criterion.
+``weighting.overall.compute_weighted_score``, over every criterion.
 
 Process flow position: passed to ``inference.calling.call_model`` as its
 ``validator`` by ``analysis.llm_eval``.

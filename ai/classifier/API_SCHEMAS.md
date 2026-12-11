@@ -2424,7 +2424,7 @@ Response `200` (`application/json`):
       "type": "array",
       "items": {
         "type": "object",
-        "description": "One detector function and the names that select it, with its declaration (`cv.result.DetectorSpec.as_dict`)",
+        "description": "One detector function and the names that select it, with its declaration (`opencv.measurement.DetectorSpec.as_dict`)",
         "additionalProperties": false,
         "required": ["function", "names"],
         "properties": {
@@ -5472,7 +5472,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "verify_calibration": {
       "const": "unguided",
-      "description": "Only under options.boxes.mode 'fast', when the verify readout was GUIDED (shown reference crops — options.reference.boxes.verify) AND the entry's models.yaml fast.calibration.verify, fitted on UNGUIDED readouts, rated it (`llm.boxes._verify_fast`; decision A's mark, as detail.reference.calibration): config.REFERENCE_CALIBRATION_UNGUIDED. Absent for an unguided readout, on an entry without the leaf, and for a refused or massless readout; the partial readout is never calibrated"
+      "description": "Only under options.boxes.mode 'fast', when the verify readout was GUIDED (shown reference crops — options.reference.boxes.verify) AND the entry's models.yaml fast.calibration.verify, fitted on UNGUIDED readouts, rated it (`llm.boxes._verify_fast`; decision A's mark, as detail.reference.calibration): confidence.wording.REFERENCE_CALIBRATION_UNGUIDED. Absent for an unguided readout, on an entry without the leaf, and for a refused or massless readout; the partial readout is never calibrated"
     },
     "verify_error": {
       "type": "string",
@@ -6110,7 +6110,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.REGISTRY — do not edit",
+  "$comment": "generated from opencv.registry.REGISTRY — do not edit",
   "description": "A cv `detail`'s `measurements` are its own detector's (GET /cv-detectors).",
   "properties": {
     "detector": {
@@ -6451,7 +6451,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
     },
     "confidence": {
       "type": "object",
-      "description": "How sure the model was, measured per models.yaml `confidence.method` (llm.confidence): `{method, source: logprobs | sampling | stated | readout, headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: {\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, unresolved: [{values, mass}], samples: null | {asked, answered, agreement, stated_mean}, note}` — the distribution keys are null when source is `stated`; under options.mode 'fast' method and source are `readout` (the one-token readout's digit probabilities, score = digit + 1), `stated` is null, headline is `readout` (or `calibrated` after the entry's fast.calibration.rating), and the block adds `unseen_bound` (an estimate of what the digits missing from the top-k hold); under options.mode 'adaptive' it is the readout's block when the readout stood and the escalation model's measured block when it escalated (present only when the answer is the 1-10 rating (options.answer unset or rating))",
+      "description": "How sure the model was, measured per models.yaml `confidence.method` (confidence.assessment.assess; a fast readout's block: llm.confidence.rate_readout): `{method, source: logprobs | sampling | stated | readout, headline: stated | calibrated | readout, stated, stated_defaulted, calibrated, verdict_probability, band: {PASS, MARGINAL, FAIL}, distribution: {\"1\"..\"10\"}, expected_score, entropy_bits, certainty, coverage, unresolved: [{values, mass}], samples: null | {asked, answered, agreement, stated_mean}, note}` — the distribution keys are null when source is `stated`; under options.mode 'fast' method and source are `readout` (the one-token readout's digit probabilities, score = digit + 1), `stated` is null, headline is `readout` (or `calibrated` after the entry's fast.calibration.rating), and the block adds `unseen_bound` (an estimate of what the digits missing from the top-k hold); under options.mode 'adaptive' it is the readout's block when the readout stood and the escalation model's measured block when it escalated (present only when the answer is the 1-10 rating (options.answer unset or rating))",
       "additionalProperties": true
     },
     "answer": {
@@ -8138,7 +8138,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.quality.check_blur — do not edit",
+  "$comment": "generated from opencv._blur.check_blur — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (Laplacian variance)",
   "additionalProperties": false,
@@ -8155,7 +8155,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.quality.check_exposure — do not edit",
+  "$comment": "generated from opencv._exposure.check_exposure — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (Mean pixel intensity)",
   "additionalProperties": false,
@@ -8172,7 +8172,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.features.detect_faces — do not edit",
+  "$comment": "generated from opencv._faces.detect_faces — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (OpenCV Haar cascade)",
   "additionalProperties": false,
@@ -8197,7 +8197,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.features.detect_sky — do not edit",
+  "$comment": "generated from opencv._sky.detect_sky — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (Upper-region blue/grey analysis)",
   "additionalProperties": false,
@@ -8227,7 +8227,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.features.detect_text — do not edit",
+  "$comment": "generated from opencv._lettering.detect_text — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (Sobel edge density per block)",
   "additionalProperties": false,
@@ -8256,7 +8256,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.features.detect_vegetation — do not edit",
+  "$comment": "generated from opencv._vegetation.detect_vegetation — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (HSV green masking)",
   "additionalProperties": false,
@@ -8275,7 +8275,7 @@ The definitions (`#/$defs/<name>`) that the schemas above too large to show inli
 
 ```json
 {
-  "$comment": "generated from cv.features.detect_water — do not edit",
+  "$comment": "generated from opencv._water.detect_water — do not edit",
   "type": "object",
   "description": "`measurements` of the detector (Blue/teal hue + flat-texture)",
   "additionalProperties": false,

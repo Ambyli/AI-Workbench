@@ -1,6 +1,6 @@
 """OpenCV detector results are structured: numbers in ``detail``, words in ``reason``.
 
-Every detector returns the ``cv.result`` shape — ``detail`` carries
+Every detector returns the ``opencv.measurement`` shape — ``detail`` carries
 ``detector`` / ``metric`` / ``value`` / ``measurements`` / ``thresholds`` /
 ``parameters`` (and ``state`` where the outcome is categorical), ``reason``
 carries a sentence for a person. What is pinned here:
@@ -30,20 +30,16 @@ import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-import config
-from config import (
-    BLUR_FULL_SCORE_MULTIPLE,
-    BLUR_THRESHOLD,
-    CV_FACE_PASS_MIN_COUNT,
-    CV_VEGETATION_MARGINAL_FROM,
-    CV_VEGETATION_PASS_ABOVE,
-    EXPOSURE_HIGH,
-    EXPOSURE_LOW,
-)
-from cv import REGISTRY
-from cv.features import detect_faces, detect_sky, detect_text, detect_vegetation, detect_water
-from cv.quality import check_blur, check_exposure
-from cv.result import cv_result
+from opencv import settings as opencv_settings
+from opencv._vegetation import detect_vegetation
+from opencv._sky import detect_sky
+from opencv._faces import detect_faces
+from opencv._water import detect_water
+from opencv._lettering import detect_text
+from opencv._blur import check_blur
+from opencv._exposure import check_exposure
+from opencv.measurement import cv_result
+from opencv.registry import REGISTRY
 from scoring.settings import SCORE_LO
 from units.settings import DETAIL_FLOAT_DECIMALS
 
@@ -119,7 +115,7 @@ def test_declared_spec_matches_real_output(fn):
     """Every key and state a detector emits is declared, and every declared
     measurement / threshold / parameter key is emitted — so the endpoint that
     serves the spec cannot drift from the code."""
-    from cv.result import spec_of
+    from opencv.measurement import spec_of
 
     spec = spec_of(fn)
     assert spec is not None, f"{fn.__name__} declares no spec"
@@ -140,14 +136,14 @@ def test_declared_spec_matches_real_output(fn):
 
 
 def test_exposure_hits_all_three_declared_states():
-    from cv.result import spec_of
+    from opencv.measurement import spec_of
 
     seen = {check_exposure(img)["detail"]["state"] for img in (_flat(5), _flat(128), _flat(250))}
     assert seen == set(spec_of(check_exposure).states)
 
 
 def test_units_are_from_the_documented_vocabulary():
-    from cv.result import spec_of
+    from opencv.measurement import spec_of
 
     allowed = {"ratio", "px", "count", "variance", "intensity"}
     for fn in set(REGISTRY.values()):
@@ -200,11 +196,12 @@ def test_numpy_scalars_and_floats_are_normalised():
 def test_blur_flat_fails_and_noise_passes():
     flat = _assert_shape(check_blur(_flat()), "check_blur", "laplacian_variance")
     assert flat["value"] == 0.0
-    assert flat["thresholds"] == {"pass_at_or_above": BLUR_THRESHOLD,
-                                  "full_score_at": BLUR_THRESHOLD * BLUR_FULL_SCORE_MULTIPLE}
+    assert flat["thresholds"] == {
+        "pass_at_or_above": opencv_settings.BLUR_THRESHOLD,
+        "full_score_at": opencv_settings.BLUR_THRESHOLD * opencv_settings.BLUR_FULL_SCORE_MULTIPLE}
     sharp = check_blur(_noise())
     assert sharp["verdict"] == "PASS"
-    assert sharp["detail"]["value"] >= BLUR_THRESHOLD
+    assert sharp["detail"]["value"] >= opencv_settings.BLUR_THRESHOLD
     assert "Laplacian variance" in sharp["reason"]
 
 
@@ -217,15 +214,16 @@ def test_exposure_states(value, state, verdict):
     detail = _assert_shape(result, "check_exposure", "mean_intensity")
     assert detail["state"] == state and result["verdict"] == verdict
     assert detail["value"] == float(value)
-    assert detail["thresholds"] == {"normal_min": EXPOSURE_LOW, "normal_max": EXPOSURE_HIGH}
+    assert detail["thresholds"] == {"normal_min": opencv_settings.EXPOSURE_LOW,
+                                    "normal_max": opencv_settings.EXPOSURE_HIGH}
 
 
 def test_vegetation_counts_its_green_pixels():
     green = _assert_shape(detect_vegetation(_bgr(40, 160, 40)), "detect_vegetation", "green_ratio")
     m = green["measurements"]
     assert m["green_ratio"] == 1.0 and m["green_px"] == m["total_px"] == 400 * 300
-    assert green["thresholds"] == {"pass_above": CV_VEGETATION_PASS_ABOVE,
-                                   "marginal_from": CV_VEGETATION_MARGINAL_FROM}
+    assert green["thresholds"] == {"pass_above": opencv_settings.CV_VEGETATION_PASS_ABOVE,
+                                   "marginal_from": opencv_settings.CV_VEGETATION_MARGINAL_FROM}
     assert {"hsv_lower", "hsv_upper", "morph_kernel_px"} <= set(green["parameters"])
     grey = detect_vegetation(_flat(128))["detail"]["measurements"]
     assert grey["green_ratio"] == 0.0 and grey["green_px"] == 0
@@ -326,9 +324,9 @@ def test_assess_result_carries_structured_cv_detail(client):
 # The reported thresholds ARE the ones the verdict uses
 # ---------------------------------------------------------------------------
 #
-# The cut points live once, in config.py, and both the scoring branch and the
-# reported detail.thresholds read them. These tests pin that: every detector
-# reports config's values, and a coverage detector's verdict flips exactly
+# The cut points live once, in opencv.settings, and both the scoring branch and
+# the reported detail.thresholds read them. These tests pin that: every detector
+# reports opencv.settings' values, and a coverage detector's verdict flips exactly
 # where its reported threshold says.
 
 _CUTS = {
@@ -344,17 +342,17 @@ _CUTS = {
 def test_coverage_detectors_report_configs_cut_points(fn):
     pass_name, marginal_name = _CUTS[fn.__name__]
     assert fn(_noise())["detail"]["thresholds"] == {
-        "pass_above": getattr(config, pass_name),
-        "marginal_from": getattr(config, marginal_name),
+        "pass_above": getattr(opencv_settings, pass_name),
+        "marginal_from": getattr(opencv_settings, marginal_name),
     }
 
 
 def test_faces_and_blur_report_configs_values():
     assert detect_faces(_flat())["detail"]["thresholds"] == {
-        "pass_at_or_above": CV_FACE_PASS_MIN_COUNT
+        "pass_at_or_above": opencv_settings.CV_FACE_PASS_MIN_COUNT
     }
     assert check_blur(_flat())["detail"]["thresholds"]["full_score_at"] == (
-        BLUR_THRESHOLD * BLUR_FULL_SCORE_MULTIPLE
+        opencv_settings.BLUR_THRESHOLD * opencv_settings.BLUR_FULL_SCORE_MULTIPLE
     )
 
 
@@ -366,8 +364,8 @@ def _green_rows(rows, w=400, h=300):
 
 
 @pytest.mark.parametrize("cut, above, below", [
-    (CV_VEGETATION_PASS_ABOVE, "PASS", "MARGINAL"),
-    (CV_VEGETATION_MARGINAL_FROM, "MARGINAL", "FAIL"),
+    (opencv_settings.CV_VEGETATION_PASS_ABOVE, "PASS", "MARGINAL"),
+    (opencv_settings.CV_VEGETATION_MARGINAL_FROM, "MARGINAL", "FAIL"),
 ])
 def test_vegetation_verdict_flips_at_the_reported_threshold(cut, above, below):
     h = 300
@@ -382,7 +380,7 @@ def test_vegetation_verdict_flips_at_the_reported_threshold(cut, above, below):
 # ---------------------------------------------------------------------------
 # The cv clamp (ZT-603 phase 3b): every cv score sits inside its own verdict's band
 # ---------------------------------------------------------------------------
-# cv.result.cv_result clamps the curve's score into the default band of the
+# opencv.measurement.cv_result clamps the curve's score into the default band of the
 # verdict the detector returned (scoring.banding.score_band: PASS 7-10, MARGINAL 4-6,
 # FAIL 1-3); the verdict is the curve's own and never moves. Each sweep runs a
 # real detector over its whole input range and checks, at every point, that
@@ -433,9 +431,11 @@ def test_exposure_sweep_every_intensity():
     moved = 0
     for value in range(256):
         result = _in_band(check_exposure(_flat(value, 40, 30)))
-        curve = "PASS" if EXPOSURE_LOW <= value <= EXPOSURE_HIGH else "FAIL"
+        curve = ("PASS" if opencv_settings.EXPOSURE_LOW <= value <= opencv_settings.EXPOSURE_HIGH
+                 else "FAIL")
         assert result["verdict"] == curve, value
-        raw = int(1 + 9 * (value - EXPOSURE_LOW) / (EXPOSURE_HIGH - EXPOSURE_LOW))
+        raw = int(1 + 9 * (value - opencv_settings.EXPOSURE_LOW)
+                  / (opencv_settings.EXPOSURE_HIGH - opencv_settings.EXPOSURE_LOW))
         moved += curve == "PASS" and raw < DEFAULT_RATING_PASS["min"]
     assert moved > 100        # the low half of the normal range was a PASS at 1-6 (the clamp's movers)
 
@@ -448,9 +448,11 @@ def test_blur_sweep_noise_amplitudes():
         img = np.clip(128 + amp * noise, 0, 255).astype(np.uint8)
         result = _in_band(check_blur(img))
         variance = result["detail"]["value"]
-        assert result["verdict"] == ("PASS" if variance >= BLUR_THRESHOLD else "FAIL"), amp
+        assert result["verdict"] == ("PASS" if variance >= opencv_settings.BLUR_THRESHOLD
+                                     else "FAIL"), amp
         seen.add(result["verdict"])
-        if BLUR_THRESHOLD <= variance < 0.7 * BLUR_THRESHOLD * BLUR_FULL_SCORE_MULTIPLE:
+        if (opencv_settings.BLUR_THRESHOLD <= variance
+                < 0.7 * opencv_settings.BLUR_THRESHOLD * opencv_settings.BLUR_FULL_SCORE_MULTIPLE):
             assert result["score"] == DEFAULT_RATING_PASS["min"]   # a PASS the curve put at 3-6
     assert seen == {"PASS", "FAIL"}
 
@@ -471,7 +473,7 @@ def test_vegetation_sweep_every_row_of_green():
 
 def test_sky_sweep_the_top_band():
     seen = set()
-    band = int(300 * config.CV_SKY_TOP_FRACTION)
+    band = int(300 * opencv_settings.CV_SKY_TOP_FRACTION)
     for cols in range(0, 401, 4):
         img = _flat(40)
         img[:band, :cols] = (230, 180, 120)         # clear blue, in BGR

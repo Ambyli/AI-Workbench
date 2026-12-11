@@ -28,7 +28,7 @@ document, so a caller can check before submitting a job:
 Nothing here is a per-request setting: the limits come from the container's
 environment.
 
-Process flow position: mounted by ``main``; reads ``config``, ``cv.REGISTRY``,
+Process flow position: mounted by ``main``; reads ``config``, ``opencv.registry.REGISTRY``,
 ``documents.ocr``, the ``artifacts`` / ``database`` / ``documents`` settings,
 ``models.registry``, ``api.criterion_options``, ``llm.answers`` and
 ``detector.client`` and touches no job state.
@@ -71,8 +71,6 @@ from config import (
     REFERENCE_MAX_PER_CRITERION,
     REFERENCE_MAX_PER_REQUEST,
 )
-from cv import REGISTRY
-from cv.result import spec_of
 from database.settings import MAX_CONCURRENT
 from detector import client as detector_client
 from documents import ocr as documents_ocr
@@ -87,6 +85,8 @@ from documents.settings import (
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from models import registry as models_registry
+from opencv import measurement as opencv_measurement
+from opencv.registry import REGISTRY
 from service.log import logger
 
 router = APIRouter(tags=["introspection"])
@@ -214,13 +214,13 @@ def list_cv_detectors():
         grouped.setdefault(fn_name, []).append(name)
         functions[fn_name] = fn
 
-    # Each detector's declared result shape (cv.result.describes): what its
+    # Each detector's declared result shape (opencv.measurement.describes): what its
     # `detail` carries. Test-checked against the detectors' real output.
     detectors = [
         {
             "function": fn_name,
             "names": sorted(names),
-            **(spec.as_dict() if (spec := spec_of(functions[fn_name])) else {}),
+            **(spec.as_dict() if (spec := opencv_measurement.spec_of(functions[fn_name])) else {}),
         }
         for fn_name, names in sorted(grouped.items())
     ]

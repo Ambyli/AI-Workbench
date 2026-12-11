@@ -161,8 +161,8 @@ per-criterion loop settings and this container's defaults for them.
 
 Process flow position: the bottom of the ``api`` package next to
 ``api.schemas``, which is the only module that imports it for validation.
-Imports ``config``, ``cv`` (the detector registry, to know whether a ``cv``
-name has an OpenCV detector) and ``detector.client`` (whether DETECTOR_URL is
+Imports ``config``, ``opencv.registry`` (the detector registry, to know whether
+a ``cv`` name has an OpenCV detector) and ``detector.client`` (whether DETECTOR_URL is
 set) — none of which import back.
 """
 
@@ -262,7 +262,6 @@ from config import (
 # config.ANSWER_MAX_LABELS read at call time (caps(), the `answer` block), as
 # llm.answers.answer_types_payload reads it, so the three cannot disagree.
 import config
-from cv import get_detector
 from llm import answers as llm_answers
 # A module, not names: `detector_client.is_configured()` reads DETECTOR_URL at
 # call time, which is what lets a test point it at a stub.
@@ -278,6 +277,7 @@ from models.settings import (
     ESCALATION_MODEL_ENV,
     FAST_DEFAULT_ESCALATE_BELOW,
 )
+from opencv.registry import get_detector
 from scoring import banding
 from units import answering
 from units import judging as units_judging

@@ -16,13 +16,16 @@ resize, not the original page. ``analysis.cv_eval`` rescales them.
                       the list bounded.
     _box_region()   — one OpenCV ``(x, y, w, h)`` rectangle -> a box region.
 
-Process flow position: the bottom of the cv package; imported by
-``cv.features``.
+Process flow position: the bottom of the opencv package; imported by the
+detectors that emit regions (``opencv._vegetation``, ``_sky``, ``_faces``,
+``_lettering``).
 """
+
+from __future__ import annotations
 
 import cv2
 
-from config import (
+from opencv.settings import (
     CV_REGION_MAX_PER_DETECTOR,
     CV_REGION_MIN_AREA_FRAC,
     CV_REGION_POLY_EPSILON_FRAC,

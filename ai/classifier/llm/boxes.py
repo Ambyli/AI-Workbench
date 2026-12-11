@@ -236,6 +236,7 @@ from common.vision import (
 )
 from common.vision import codec
 
+from confidence.wording import REFERENCE_CALIBRATION_UNGUIDED
 from config import (
     BOX_ASK_NO_ANSWER,
     BOX_MODES,
@@ -271,7 +272,6 @@ from config import (
     REFERENCE_BOX_ASK,
     REFERENCE_BOX_REFINE,
     REFERENCE_BOX_VERIFY,
-    REFERENCE_CALIBRATION_UNGUIDED,
     VERIFY_PARTIAL_REJECT,
 )
 from documents.settings import MAX_WORKING_DIMENSION
@@ -396,7 +396,7 @@ class BoxAttempt:
                        ``fast.calibration.verify``, ``calibrated``: whether that
                        calibration rated this readout (false when it was
                        refused or held no mass).
-        verify_calibration: ``config.REFERENCE_CALIBRATION_UNGUIDED``
+        verify_calibration: ``confidence.wording.REFERENCE_CALIBRATION_UNGUIDED``
                        (``"unguided"``) when the verify readout was GUIDED — it
                        was shown reference crops — AND the entry's
                        ``fast.calibration.verify``, fitted on UNGUIDED readouts,

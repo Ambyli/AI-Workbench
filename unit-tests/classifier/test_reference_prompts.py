@@ -44,19 +44,17 @@ import json
 import pytest
 
 from analysis.references import box_selection, combine, plan_calls
-from config import DOCUMENT_TEXT_HEADING, HINT_RUBRICS
+from config import HINT_RUBRICS
 from llm.prompts import (
     BOX_CANDIDATE_HEADING,
     BOX_REFERENCE_GUARD,
     BOX_SYSTEM_SENTENCE,
-    CANDIDATE_HEADING,
     MARKS_REFERENCE_GUARD,
     VERIFY_CANDIDATE_HEADING,
     VERIFY_PARTIAL_QUESTION,
     VERIFY_REFERENCE_NOTE,
     VERIFY_SYSTEM_SENTENCE,
     BoxExample,
-    ReferenceExample,
     build_bbox_prompt,
     build_llm_prompt,
     build_marks_prompt,
@@ -64,6 +62,8 @@ from llm.prompts import (
     example_text,
 )
 from llm.validate import description_validator
+from prompt.exemplar import ReferenceExample
+from prompt.wording import CANDIDATE_HEADING, DOCUMENT_TEXT_HEADING
 from scoring.settings import DEFAULT_RATING_PASS
 
 # sha256 of json.dumps(build_llm_prompt(*args, **kwargs), sort_keys=True,

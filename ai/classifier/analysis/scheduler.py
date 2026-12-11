@@ -42,7 +42,7 @@ Three rules, all enforced here and nowhere else:
 ``score: false`` changes nothing here: the unit runs, is judged and is kept
 exactly as with ``score: true`` (score, verdict, confidence, its unit and its
 detail) — ``score`` only leaves the criterion out of the overall
-(``analysis.weighting``). A dependency gate reads the target's verdict, which a
+(``weighting.overall``). A dependency gate reads the target's verdict, which a
 ``score: false`` target has like any other.
 
 **The unit guard** (ZT-603 phase 3b): every evaluator judges from an

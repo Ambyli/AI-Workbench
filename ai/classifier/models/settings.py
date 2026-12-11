@@ -38,7 +38,7 @@ CONFIDENCE_LOGPROBS_DEFAULT_TOP_KEY: str = "top_logprobs"
 # (common.logprobs.NUMBER_TOKEN_MODES).
 CONFIDENCE_LOGPROBS_DEFAULT_NUMBER_TOKENS: str = "auto"
 # Below this numeric share of the score position the fallback is reported
-# (llm/confidence.py assess).
+# (confidence/assessment.py assess).
 CONFIDENCE_LOGPROBS_DEFAULT_MIN_COVERAGE: float = 0.5
 # Answers per score call, and the bounds an entry's `n` must stay inside (via
 # n_param one call holds n slots of the entry's max_concurrent).

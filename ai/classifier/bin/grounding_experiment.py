@@ -333,7 +333,7 @@ file: 1 when its box is a HIT (the box's centre in one of the criterion's truth
 boxes, the gate's own rule), 0 for a miss or any box on an absent pair; a
 ``size_mismatch`` / errored run, a pair the truth does not name, a refused
 verify and a box-less attempt are left out and counted. The temperature is the
-``config.CALIBRATION_TEMPERATURE_GRID`` value (the rating's grid) with the least
+``confidence.settings.CALIBRATION_TEMPERATURE_GRID`` value (the rating's grid) with the least
 log loss of that label under P(score ≥ ``CLASSIFIER_LLM_BBOX_VERIFY_PASS`` | T) —
 the recorded RAW distribution softmaxed at T, the band rule production applies
 (``llm.confidence.rate_readout`` under ``llm.boxes._verify_fast_pass()``) — on
@@ -507,6 +507,7 @@ from common.detector.client import DetectorUnavailable  # noqa: E402
 from common.vision import PageGeometry, Region  # noqa: E402
 from common.vision import codec  # noqa: E402
 
+from confidence.settings import CALIBRATION_TEMPERATURE_GRID  # noqa: E402
 from detector import client as detector_client  # noqa: E402
 from documents.settings import MAX_WORKING_DIMENSION  # noqa: E402
 from inference import naming as inference_naming  # noqa: E402
@@ -516,7 +517,6 @@ from config import (  # noqa: E402
     BOX_ASK_NO_ANSWER,
     BOX_MODES,
     BOX_REFINE_NO_ANSWER,
-    CALIBRATION_TEMPERATURE_GRID,
     DEFAULT_BOX_MODE,
     FAST_MARKS_CEILING,
     FAST_MARKS_EMPTY,
@@ -2698,7 +2698,7 @@ def _accept_q(attempt: dict, temperature: float) -> float:
 
 
 def fit_verify_temperature(attempts: list[dict]) -> dict | None:
-    """The ``config.CALIBRATION_TEMPERATURE_GRID`` value with the least log loss of
+    """The ``confidence.settings.CALIBRATION_TEMPERATURE_GRID`` value with the least log loss of
     ``accept`` under P(score >= the line | T) — the rating's grid (a tie to the one nearest 1).
     None without attempts."""
     if not attempts:

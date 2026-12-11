@@ -21,7 +21,7 @@ criterion AND for each of its per-unit ``items`` entries:
     verdict -- never ``score`` (a judged ``mean``'s stable keys, kept whole by
     a documents-level any / worst / all; a label without a verdict keeps its
     first member whole under ``mean``);
-  * the llm ``detail.confidence`` block (``llm.confidence.BLOCK_KEYS``) from
+  * the llm ``detail.confidence`` block (``confidence.assessment.BLOCK_KEYS``) from
     a logprob-carrying response and from the fallback (on the checked-in
     registry with its default measuring logprobs, ``muse_logprobs``) and on
     the checked-in default (stated, its headline calibrated), every key named
@@ -535,7 +535,7 @@ def test_cv_llm_fallback_guided_has_the_llm_shape(model):
 
 
 # ---------------------------------------------------------------------------
-# detail.confidence — declared on LLM_RESULT, built by llm.confidence.assess
+# detail.confidence — declared on LLM_RESULT, built by confidence.assessment.assess
 # ---------------------------------------------------------------------------
 
 
@@ -566,7 +566,7 @@ def logprob_model(monkeypatch, muse_logprobs):
 
 
 def _check_confidence(block, *, source, headline="stated"):
-    from llm.confidence import BLOCK_KEYS, SAMPLES_KEYS
+    from confidence.assessment import BLOCK_KEYS, SAMPLES_KEYS
 
     assert tuple(block) == BLOCK_KEYS
     assert block["source"] == source and block["headline"] == headline
@@ -612,7 +612,7 @@ def test_llm_confidence_fallback_matches_its_declaration(model, muse_logprobs):
 def test_llm_confidence_on_the_checked_in_default_matches_its_declaration(model):
     # muse-glimmer as checked in (ZT-603 phase 5): method stated, the headline
     # its stated number through the isotonic fit — the block's calibrated value.
-    from llm.confidence import apply
+    from confidence.assessment import apply
     from models.registry import get_registry
 
     conf = get_registry().default.confidence

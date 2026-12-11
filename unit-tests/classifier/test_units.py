@@ -1173,9 +1173,9 @@ def test_the_gate_reads_each_criterions_own_judgement(counted, monkeypatch):
 
 def _weighted(rows, **criterion):
     """compute_weighted_score over ``rows`` [(name, score, unit point, answer)]."""
-    from analysis.weighting import compute_weighted_score
     from api.schemas import CriterionInput
     from results.evaluation import Outcome
+    from weighting.overall import compute_weighted_score
 
     criteria, outcomes = [], {}
     for name, score, point, answer in rows:
@@ -1222,9 +1222,9 @@ def test_score_false_leaves_the_overall_and_only_the_overall():
     overall score, verdict and breakdown null (nothing counted) and the request complete; an
     error or an incomplete outcome on a score: false criterion never makes the request
     incomplete (one on a scored criterion does)."""
-    from analysis.weighting import compute_weighted_score
     from api.schemas import CriterionInput
     from results.evaluation import Outcome
+    from weighting.overall import compute_weighted_score
 
     def crit(name: str, score: bool = True) -> CriterionInput:
         return CriterionInput.model_validate({"name": name, "type": "llm", "score": score})

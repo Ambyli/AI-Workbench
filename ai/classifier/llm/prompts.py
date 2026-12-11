@@ -35,11 +35,12 @@ other:
                             heading, then that type's prompt unchanged, and
                             ``REFERENCE_SYSTEM_SENTENCE`` in the system prompt
                             (ZT-603 phase 7b).
-    ReferenceExample      — one example as the prompt needs it: a plain
-                            dataclass, so ``llm`` never imports ``references``;
+    ReferenceExample      — ``prompt.exemplar``'s: one example as the prompt
+                            needs it, a plain dataclass, so neither
+                            ``prompt`` nor ``llm`` imports ``references``;
                             its ``caption()`` speaks its answer type
-                            (``config.REFERENCE_CAPTIONS``; a fast rating's
-                            score − 1).
+                            (``prompt.wording.REFERENCE_CAPTIONS``; a fast
+                            rating's score − 1).
     build_bbox_prompt()   — the enforcement loop's "where is it?": one
                             criterion, one image, a box on a 0-1000 grid, and
                             the previous attempts' rejections as feedback —
@@ -87,9 +88,9 @@ other:
                             candidate page) and the text catalogue of the
                             candidate references; "which of these are useful
                             examples for this page?", ranked with confidences.
-    _system_prompt()      — the shared system prompt for the small calls (plus
-                            the model's reasoning line, for the rare
-                            ``system_line`` model).
+    _system_prompt()      — ``prompt.frame``'s: the shared system prompt for
+                            the small calls (plus the model's reasoning line,
+                            for the rare ``system_line`` model).
 
 EVERY BUILDER TAKES ``model`` — the registry entry (``models.runtime.ModelSpec``)
 the request is for; None means the registry default. The entry supplies the
@@ -149,15 +150,16 @@ from cache. A text block after the criterion would make vLLM re-prefill up to
 ~15k tokens of identical text per criterion. Keep it first;
 ``classifier_llm_cached_prompt_tokens_total{kind="score"}`` shows the saving.
 
-The rubric strings (HINT_RUBRICS), the extracted-text block heading
-(DOCUMENT_TEXT_HEADING) and the scoring system prompt's sentences — the
-opening one (SCORING_ROLE_SENTENCE), the four source sentences
-(``SCORING_*_SENTENCE``, three of them shared by the reasoned and fast
-prompts), the confidence sentence (SCORING_CONFIDENCE_SENTENCE) and
-JSON_ONLY_SENTENCE, which also ends every small call's system prompt — live
-in config.py § LLM prompt text, and the wording the examples add (captions,
-guards, headings, system sentences — ``REFERENCE_GUARD``,
-``REFERENCE_SYSTEM_SENTENCE``, ``BOX_CAPTIONS`` and the rest) in config.py
+The rubric strings (HINT_RUBRICS) live in config.py § LLM prompt text. The
+extracted-text block heading (DOCUMENT_TEXT_HEADING) and the scoring system
+prompt's sentences — the opening one (SCORING_ROLE_SENTENCE), the four source
+sentences (``SCORING_*_SENTENCE``, three of them shared by the reasoned and
+fast prompts), the confidence sentence (SCORING_CONFIDENCE_SENTENCE) and
+JSON_ONLY_SENTENCE, which also ends every small call's system prompt — and the
+wording a scoring call's examples add (``REFERENCE_GUARD``,
+``REFERENCE_SYSTEM_SENTENCE``, ``REFERENCE_CAPTIONS`` and the rest) are
+``prompt.wording``'s; the box loop's examples' wording (``BOX_CAPTIONS`` and
+the rest) is in config.py
 § Prompt wording — the reference examples, beside the box loop's opt-in
 wording (an example's text ``BOX_CAPTION_TEXT``, the marks ask ``MARKS_*``,
 the verify's shared sentences and scale ``VERIFY_SYSTEM_ROLE`` /
@@ -188,8 +190,6 @@ import json
 from dataclasses import dataclass
 from typing import Optional, Union
 
-from common import exactness
-
 from config import (
     BOX_ANSWER_CAPTIONS,
     BOX_CANDIDATE_HEADING,
@@ -197,9 +197,6 @@ from config import (
     BOX_CAPTIONS,
     BOX_REFERENCE_GUARD,
     BOX_SYSTEM_SENTENCE,
-    CANDIDATE_HEADING,
-    DOCUMENT_TEXT_HEADING,
-    FAST_CODES_SYSTEM_LINE,
     FAST_MARKS_PROMPT,
     FAST_MARKS_REFERENCE_GUARD,
     FAST_VERIFY_ANSWER,
@@ -207,19 +204,15 @@ from config import (
     FAST_VERIFY_PARTIAL_QUESTION_GUIDED,
     FAST_INSTRUCTION,
     FAST_RUBRICS,
-    FAST_SYSTEM_LINE,
-    FAST_TEXT_ONLY_SENTENCE,
     FAST_LABEL_INSTRUCTION,
     FAST_LABEL_LINE,
     FAST_LABEL_MEANS_LINE,
-    FAST_ANSWER_TEXT_ONLY_SENTENCE,
     FAST_HITS_INSTRUCTION,
     FAST_VALUE_INSTRUCTION,
     FAST_VALUE_SYSTEM_LINE,
     HITS_HEADING,
     HITS_INSTRUCTION,
     HINT_RUBRICS,
-    JSON_ONLY_SENTENCE,
     LLM_BBOX_FAST_MARKS_MAX_TOKENS,
     LLM_BBOX_GRID,
     MARKS_FEEDBACK_HEADING,
@@ -228,20 +221,7 @@ from config import (
     MARKS_SYSTEM_PROMPT,
     MARKS_SYSTEM_ROLE,
     REFERENCE_BOX_TEXT_MAX_CHARS,
-    REFERENCE_CAPTION_CENSORED,
-    REFERENCE_CAPTION_WHERE,
-    REFERENCE_CAPTION_WHY,
-    REFERENCE_CAPTIONS,
     REFERENCE_DESCRIPTION_MAX_CHARS,
-    REFERENCE_GUARD,
-    REFERENCE_SYSTEM_SENTENCE,
-    SCORING_CONFIDENCE_SENTENCE,
-    SCORING_IMAGE_AND_TEXT_SENTENCE,
-    SCORING_IMAGE_ONLY_SENTENCE,
-    SCORING_NO_IMAGE_SENTENCE,
-    SCORING_ROLE_SENTENCE,
-    SCORING_TEXT_ONLY_SENTENCE,
-    SCORING_ANSWER_TEXT_ONLY_SENTENCE,
     LABEL_HEADINGS,
     LABEL_INSTRUCTION,
     LABEL_LINE,
@@ -265,15 +245,25 @@ from config import (
 from llm import answers as llm_answers
 from models import registry as models_registry
 from models.runtime import ModelSpec
+from prompt import frame, marking
+from prompt.exemplar import ReferenceExample, _guided_parts, _guided_system
+from prompt.wording import (
+    DOCUMENT_TEXT_HEADING,
+    FAST_CODES_SYSTEM_LINE,
+    FAST_SYSTEM_LINE,
+    FAST_TEXT_ONLY_SENTENCE,
+    JSON_ONLY_SENTENCE,
+    SCORING_CONFIDENCE_SENTENCE,
+    SCORING_ROLE_SENTENCE,
+)
 from scoring.headline import SCORE_KEY
 from scoring.settings import FAST_DIGITS, FAST_SCORE_OFFSET
 from service.log import logger
-from units import answering, rounding
-from utils import text as utils_text
+from units import answering
 from vocabulary.modality import DEFAULT_MODE, PROMPT_STYLES
 
 # The answer the scoring call is asked for, verbatim in the prompt. NOT
-# wording, and deliberately not in config.py with the prompt text: it is the
+# wording, and deliberately not in prompt.wording with the prompt text: it is the
 # answer CONTRACT that llm/validate.py parses (find_answer looks for "score";
 # clamp_answer reads score / confidence / reason and recomputes verdict).
 # Renaming, adding or dropping a key here is a code change on both sides,
@@ -319,113 +309,12 @@ _VERIFY_QUESTIONS: tuple[str, ...] = ("visible", "partial")
 
 
 @dataclass(frozen=True)
-class ReferenceExample:
-    """One worked example for a scoring prompt — any answer type, any mode.
-
-    Attributes:
-        criterion:  The reference criterion's name (the example's question).
-        verdict:    Its verdict RE-JUDGED under the guided criterion's pass block
-                    (``analysis.references.rejudged``) — PASS, MARGINAL or FAIL; None for a
-                    label when the guided criterion has no verdict (a choice / levels
-                    without ``pass.labels``), and for a censored count below its
-                    ``pass.min``.
-        score:      Its expected 1-10 score, as stored (an integer, or a decimal a guided
-                    ``combine: mean`` or a text rating stored); the rating caption prints
-                    ``units.rounding.score_text``, so an integer prints as it always did. None for a
-                    typed answer without one.
-        reason:     The expected answer's reason ("" when none was given — a readout's
-                    service sentence is never one: ``expected.reason`` is null for it).
-        image_b64:  The composite: the reference's working image with the
-                    criterion's regions drawn on it.
-        whole_page: True when no region was drawn — the whole image is the
-                    example.
-        answer:     Its expected answer in its type's own fields (``expected.answer``:
-                    ``{type: rating, score}`` | ``{type: hits, count, censored}`` |
-                    ``{type: label, kind, label}`` | ``{type: value, format, value, found}``;
-                    a label in the guided criterion's spelling — ``llm.answers.spelled_as``);
-                    None is a rating (its ``score``).
-    """
-
-    criterion: str
-    verdict: Optional[str]
-    score: Optional[Union[int, float]]
-    reason: str
-    image_b64: str
-    whole_page: bool = False
-    answer: Optional[dict] = None
-
-    def caption(self, *, fast: bool = False, markers: Optional[tuple] = None) -> str:
-        """The sentence shown just before this example's image (``config.REFERENCE_CAPTIONS``,
-        by answer type): a rating its verdict and score — in a ``fast`` prompt the score −
-        ``FAST_SCORE_OFFSET``, the readout's 0-9 digit scale (stored 8 → "PASS (7)"); a hits
-        count with its verdict when it has one (a lower bound below the request's ``pass.min``
-        has none); a label with its verdict when it has one; a value, or "not on
-        the page". ``markers`` (a fast prompt's ``fast.strip_markers``) are removed from it.
-        A rating caption is byte for byte what it always was."""
-        where = REFERENCE_CAPTION_WHERE[bool(self.whole_page)]
-        why = REFERENCE_CAPTION_WHY.format(reason=self.reason) if self.reason else ""
-        answer = self.answer or {"type": "rating"}
-        type_ = answer.get("type", "rating")
-        if type_ == "hits":
-            count = rounding.score_text(answer["count"])
-            if answer.get("censored"):
-                count = REFERENCE_CAPTION_CENSORED.format(count=count)
-            text = REFERENCE_CAPTIONS["hits"]["judged" if self.verdict else "unjudged"].format(
-                criterion=self.criterion, count=count, verdict=self.verdict, why=why, where=where)
-        elif type_ == "label":
-            template = REFERENCE_CAPTIONS["label"]["judged" if self.verdict else "unjudged"]
-            text = template.format(criterion=self.criterion, label=answer["label"],
-                                   verdict=self.verdict, why=why, where=where)
-        elif type_ == "value":
-            if answer.get("found"):
-                text = REFERENCE_CAPTIONS["value"]["found"].format(
-                    criterion=self.criterion, value=rounding.value_text(answer["value"]), why=why,
-                    where=where)
-            else:
-                text = REFERENCE_CAPTIONS["value"]["not_found"].format(
-                    criterion=self.criterion, why=why, where=where)
-        else:
-            score = exactness.exact(self.score) - FAST_SCORE_OFFSET if fast else self.score
-            ratings = REFERENCE_CAPTIONS["rating"]
-            text = (ratings.get(self.verdict) or ratings["PASS"]).format(
-                criterion=self.criterion, score=rounding.score_text(score), why=why, where=where)
-        return utils_text.strip_markers(text, markers) if markers else text
-
-
-def _guided_parts(references: Optional[list["ReferenceExample"]], *, fast: bool = False,
-                  markers: Optional[tuple] = None) -> list[dict]:
-    """A guided scoring prompt's opening, before the candidate: each example's caption then its
-    image, then ``REFERENCE_GUARD`` + the CANDIDATE heading in one text part — the same in every
-    reasoned and fast builder (``fast`` / ``markers`` reach the captions). None or [] is no
-    part at all, so an unguided prompt is byte for byte what it was."""
-    parts: list[dict] = []
-    for example in references or []:
-        parts.append({"type": "text", "text": example.caption(fast=fast, markers=markers)})
-        parts.append(
-            {
-                "type": "image_url",
-                "image_url": {"url": f"data:image/jpeg;base64,{example.image_b64}"},
-            }
-        )
-    if references:
-        parts.append({"type": "text", "text": f"{REFERENCE_GUARD}\n\n{CANDIDATE_HEADING}:"})
-    return parts
-
-
-def _guided_system(system_prompt: str, references: Optional[list["ReferenceExample"]]) -> str:
-    """A scoring system prompt plus ``REFERENCE_SYSTEM_SENTENCE`` (after one space) when the call
-    is guided — before a ``system_line`` model's reasoning line, which a reasoned builder appends
-    after (``_system_prompt``)."""
-    return f"{system_prompt} {REFERENCE_SYSTEM_SENTENCE}" if references else system_prompt
-
-
-@dataclass(frozen=True)
 class BoxExample:
     """One example for the box loop's ask, refine or verify call.
 
     Only examples WITH a region reach the loop (a whole page teaches no
     location), chosen by ``analysis.references.box_selection``; like
-    ``ReferenceExample`` it is plain data, so ``llm`` never imports
+    ``prompt.exemplar.ReferenceExample`` it is plain data, so ``llm`` never imports
     ``references`` or ``analysis``.
 
     Attributes:
@@ -458,8 +347,9 @@ class BoxExample:
 
     def caption(self) -> str:
         """The sentence shown just before this example's image: a rating's by its verdict
-        (``BOX_CAPTIONS``; a verdict outside the three reads as PASS, as ``ReferenceExample``'s
-        does), a typed example's what it shows with no verdict word (``BOX_ANSWER_CAPTIONS`` —
+        (``BOX_CAPTIONS``; a verdict outside the three reads as PASS, as
+        ``prompt.exemplar.ReferenceExample``'s does), a typed example's what it shows with no
+        verdict word (``BOX_ANSWER_CAPTIONS`` —
         never contradicting the re-judged scoring caption), plus ``BOX_CAPTION_TEXT`` quoting
         ``text`` when there is any."""
         if self.answer is not None:
@@ -498,7 +388,7 @@ def _example_parts(references: list[BoxExample], markers: Optional[tuple] = None
     for example in references:
         caption = example.caption()
         parts.append({"type": "text",
-                      "text": utils_text.strip_markers(caption, markers) if markers else caption})
+                      "text": marking.strip_markers(caption, markers) if markers else caption})
         parts.append(
             {
                 "type": "image_url",
@@ -590,7 +480,7 @@ def build_llm_prompt(
         document (.txt / .docx); the content array then holds text only and
         the response format is unchanged.
       * ``references`` (worked examples) come FIRST, each as its caption then
-        its image (``ReferenceExample.caption`` — by answer type; a fast
+        its image (``prompt.exemplar.ReferenceExample.caption`` — by answer type; a fast
         rating's score − 1), followed by ``REFERENCE_GUARD``, the CANDIDATE
         heading and the candidate image, then that answer type's usual text —
         and ``REFERENCE_SYSTEM_SENTENCE`` in the system prompt — in EVERY
@@ -641,8 +531,8 @@ def build_llm_prompt(
         raise ValueError("a fast hits answer needs its readout scheme (llm.answers.hits_scheme)")
     if fast:
         spec.require_fast()
-        name = utils_text.strip_markers(name, spec.fast.strip_markers)
-        document_text = utils_text.strip_markers(document_text, spec.fast.strip_markers)
+        name = marking.strip_markers(name, spec.fast.strip_markers)
+        document_text = marking.strip_markers(document_text, spec.fast.strip_markers)
     # A text-only model reads the text of an image page; the page itself is
     # not sent.
     text_only_page = bool(image_b64) and not spec.vision
@@ -750,7 +640,7 @@ def build_llm_prompt(
         f"{scaffold}"
     )
 
-    source_sentence = _source_sentence(image_b64, document_text, text_only_page)
+    source_sentence = frame._source_sentence(image_b64, document_text, text_only_page)
 
     system_prompt = _guided_system(
         f"{SCORING_ROLE_SENTENCE}"
@@ -761,7 +651,7 @@ def build_llm_prompt(
     )
     # Reasoning depth normally rides in the body (chat_template_kwargs, see
     # the module docstring); only a `system_line` model gets a line here.
-    system_prompt = _system_prompt(system_prompt, spec)
+    system_prompt = frame._system_prompt(system_prompt, spec)
 
     user_content: list[dict] = _guided_parts(references)
     if image_b64:
@@ -789,21 +679,6 @@ def build_llm_prompt(
     )
 
 
-def _source_sentence(image_b64: str | None, document_text: str, text_only_page: bool) -> str:
-    """The scoring system prompt's sentence about what the model is given —
-    the page image, its text, or both (config.py § LLM prompt text:
-    ``SCORING_TEXT_ONLY_SENTENCE``, ``SCORING_IMAGE_AND_TEXT_SENTENCE``,
-    ``SCORING_NO_IMAGE_SENTENCE``, ``SCORING_IMAGE_ONLY_SENTENCE``; the fast
-    prompt swaps only the text-only one, ``FAST_TEXT_ONLY_SENTENCE``)."""
-    if text_only_page:
-        return SCORING_TEXT_ONLY_SENTENCE
-    if document_text.strip():
-        # Both modalities are available: say so explicitly, and warn that the
-        # text may be OCR output so the model treats near-misses sensibly.
-        return SCORING_IMAGE_AND_TEXT_SENTENCE if image_b64 else SCORING_NO_IMAGE_SENTENCE
-    return SCORING_IMAGE_ONLY_SENTENCE
-
-
 def _fast_prompt(
     spec: ModelSpec,
     image_b64: str | None,
@@ -822,7 +697,8 @@ def _fast_prompt(
     ``ModelSpec.fast_body``. The name and the text arrive with the entry's
     ``fast.strip_markers`` already removed, and ``rubric`` is the hint's
     ``FAST_RUBRICS`` entry (heading, rubric, extra). ``references`` open the user
-    turn (``_guided_parts`` — each caption's score on the digit scale, the markers
+    turn (``prompt.exemplar._guided_parts`` — each caption's score on the digit scale, the
+    markers
     removed) and add ``REFERENCE_SYSTEM_SENTENCE``."""
     user_text = (
         f"{context_line}"
@@ -833,7 +709,7 @@ def _fast_prompt(
     )
     source_sentence = (
         FAST_TEXT_ONLY_SENTENCE if text_only_page
-        else _source_sentence(image_b64, document_text, text_only_page)
+        else frame._source_sentence(image_b64, document_text, text_only_page)
     )
     # No reasoning line, even for a `system_line` model: the readout is the
     # answer with reasoning OFF (fast.chat_template_kwargs), and a reasoning
@@ -858,17 +734,6 @@ def _fast_prompt(
     )
 
 
-def _image_and_text(image_b64: str | None, user_text: str,
-                    prefix: Optional[list[dict]] = None) -> list[dict]:
-    """The user turn: ``prefix`` (a guided prompt's examples, guard and CANDIDATE heading —
-    ``_guided_parts``; none unguided), the page image (when there is one), then the text."""
-    content: list[dict] = list(prefix or [])
-    if image_b64:
-        content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}})
-    content.append({"type": "text", "text": user_text})
-    return content
-
-
 def _label_prompt(
     spec: ModelSpec,
     image_b64: str | None,
@@ -889,7 +754,7 @@ def _label_prompt(
     rating's system prompt (role, source, confidence, JSON — with
     ``SCORING_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source) plus a
     ``system_line`` model's reasoning line; body kind ``answer``. ``references``:
-    the examples first (``_guided_parts``) and ``REFERENCE_SYSTEM_SENTENCE``."""
+    the examples first (``prompt.exemplar._guided_parts``) and ``REFERENCE_SYSTEM_SENTENCE``."""
     lines = [
         (LABEL_MEANS_LINE if item["means"] else LABEL_LINE).format(
             label=json.dumps(item["label"], ensure_ascii=False), means=item["means"])
@@ -904,57 +769,7 @@ def _label_prompt(
         + f"\n\n{LABEL_INSTRUCTION}\n\n"
         + json.dumps(ANSWER_SCAFFOLD, indent=2)
     )
-    return _answer_body(spec, image_b64, document_text, user_text, text_only_page, references)
-
-
-def _answer_body(spec: ModelSpec, image_b64: str | None, document_text: str, user_text: str,
-                 text_only_page: bool, references: Optional[list[ReferenceExample]]) -> dict:
-    """A reasoned hits, label or value request: the rating's system prompt (role, source —
-    ``SCORING_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only one —, confidence, JSON, then
-    ``REFERENCE_SYSTEM_SENTENCE`` when guided) plus a ``system_line`` model's reasoning line;
-    the user turn the examples (when guided), the page image and ``user_text``; body kind
-    ``answer``."""
-    source_sentence = (
-        SCORING_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
-        else _source_sentence(image_b64, document_text, text_only_page)
-    )
-    system_prompt = _system_prompt(
-        _guided_system(
-            f"{SCORING_ROLE_SENTENCE}{source_sentence}{SCORING_CONFIDENCE_SENTENCE}"
-            f"{JSON_ONLY_SENTENCE}", references),
-        spec,
-    )
-    return spec.body(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user",
-             "content": _image_and_text(image_b64, user_text, _guided_parts(references))},
-        ],
-        "answer",
-    )
-
-
-def _fast_body(spec: ModelSpec, image_b64: str | None, document_text: str, user_text: str,
-               text_only_page: bool, last: str, max_tokens: int,
-               references: Optional[list[ReferenceExample]]) -> dict:
-    """A fast hits, label or value request: the fast system prompt (role, source —
-    ``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only one —, ``last``, then
-    ``REFERENCE_SYSTEM_SENTENCE`` when guided), no reasoning line; the user turn the examples
-    (when guided — the entry's ``fast.strip_markers`` out of every caption), the page image and
-    ``user_text``; ``fast_body(max_tokens=max_tokens)``."""
-    source_sentence = (
-        FAST_ANSWER_TEXT_ONLY_SENTENCE if text_only_page
-        else _source_sentence(image_b64, document_text, text_only_page)
-    )
-    system_prompt = _guided_system(f"{SCORING_ROLE_SENTENCE}{source_sentence}{last}", references)
-    prefix = _guided_parts(references, fast=True, markers=spec.fast.strip_markers)
-    return spec.fast_body(
-        [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": _image_and_text(image_b64, user_text, prefix)},
-        ],
-        max_tokens=max_tokens,
-    )
+    return frame._answer_body(spec, image_b64, document_text, user_text, text_only_page, references)
 
 
 def _fast_label_prompt(
@@ -982,7 +797,7 @@ def _fast_label_prompt(
     scheme.max_tokens)``. ``reverse``: the labels listed last first
     (``_fast_label_list``), everything else the same — the examples of a guided
     debiased answer too (both orders are shown the same ones). ``references``:
-    ``_fast_body``'s."""
+    ``prompt.frame._fast_body``'s."""
     user_text = (
         f"{context_line}"
         f"{text_block}\n\n"
@@ -990,8 +805,8 @@ def _fast_label_prompt(
         + _fast_label_list(spec, answer, scheme, reverse=reverse)
     )
     last = FAST_CODES_SYSTEM_LINE if scheme.kind == "codes" else FAST_SYSTEM_LINE
-    return _fast_body(spec, image_b64, document_text, user_text, text_only_page, last,
-                      scheme.max_tokens, references)
+    return frame._fast_body(spec, image_b64, document_text, user_text, text_only_page, last,
+                            scheme.max_tokens, references)
 
 
 def _fast_label_list(spec: ModelSpec, answer: dict, scheme: "llm_answers.ReadoutScheme", *,
@@ -1011,8 +826,8 @@ def _fast_label_list(spec: ModelSpec, answer: dict, scheme: "llm_answers.Readout
         items = items[::-1]
     lines = []
     for symbol, item in zip(scheme.symbols, items):
-        label = utils_text.strip_markers(item["label"], markers)
-        means = utils_text.strip_markers(item["means"], markers) if item["means"] else None
+        label = marking.strip_markers(item["label"], markers)
+        means = marking.strip_markers(item["means"], markers) if item["means"] else None
         lines.append((FAST_LABEL_MEANS_LINE if means else FAST_LABEL_LINE).format(
             symbol=symbol, label=label, means=means))
     return (
@@ -1039,8 +854,8 @@ def _hits_prompt(
     prompt's prefix, then ``CRITERION:``, ``HITS_HEADING``, ``HITS_INSTRUCTION`` and
     ``HITS_SCAFFOLD`` — no cap stated (a stated count is exact); the label prompts' system
     prompt (``SCORING_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source) plus a
-    ``system_line`` model's reasoning line; body kind ``answer`` (``_answer_body``, which
-    opens a guided one with its examples)."""
+    ``system_line`` model's reasoning line; body kind ``answer`` (``prompt.frame._answer_body``,
+    which opens a guided one with its examples)."""
     user_text = (
         f"{context_line}"
         f"{text_block}\n\n"
@@ -1049,7 +864,7 @@ def _hits_prompt(
         f"{HITS_INSTRUCTION}\n\n"
         + json.dumps(HITS_SCAFFOLD, indent=2)
     )
-    return _answer_body(spec, image_b64, document_text, user_text, text_only_page, references)
+    return frame._answer_body(spec, image_b64, document_text, user_text, text_only_page, references)
 
 
 def _fast_hits_prompt(
@@ -1070,7 +885,8 @@ def _fast_hits_prompt(
     (one digit, "9 or more" → 9; or the number, digits only); the fast system prompt
     (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only source) ending in ``FAST_SYSTEM_LINE``
     (digit) or ``FAST_CODES_SYSTEM_LINE`` (number), no reasoning line; ``fast_body(max_tokens=
-    scheme.max_tokens)`` (``_fast_body``, which opens a guided one with its examples). A
+    scheme.max_tokens)`` (``prompt.frame._fast_body``, which opens a guided one with its
+    examples). A
     continuation readout is this body's messages plus the prefilled assistant message
     (``ModelSpec.prefill_body`` — ``llm.client.call_hits_readout``), so a guided one carries
     the same examples."""
@@ -1082,8 +898,8 @@ def _fast_hits_prompt(
         f"{FAST_HITS_INSTRUCTION[scheme.kind]}"
     )
     last = FAST_CODES_SYSTEM_LINE if scheme.kind == "number" else FAST_SYSTEM_LINE
-    return _fast_body(spec, image_b64, document_text, user_text, text_only_page, last,
-                      scheme.max_tokens, references)
+    return frame._fast_body(spec, image_b64, document_text, user_text, text_only_page, last,
+                            scheme.max_tokens, references)
 
 
 def _value_lines(answer: dict) -> str:
@@ -1108,7 +924,7 @@ def _value_prompt(
     ``CRITERION:``, ``VALUE_HEADING`` and the format's line, ``VALUE_INSTRUCTION`` and
     ``VALUE_SCAFFOLD``; the label prompts' system prompt (``SCORING_ANSWER_TEXT_ONLY_SENTENCE``
     as the text-only source) plus a ``system_line`` model's reasoning line; body kind
-    ``answer`` (``_answer_body``, which opens a guided one with its examples)."""
+    ``answer`` (``prompt.frame._answer_body``, which opens a guided one with its examples)."""
     user_text = (
         f"{context_line}"
         f"{text_block}\n\n"
@@ -1117,7 +933,7 @@ def _value_prompt(
         f"{VALUE_INSTRUCTION}\n\n"
         + json.dumps(VALUE_SCAFFOLD, indent=2)
     )
-    return _answer_body(spec, image_b64, document_text, user_text, text_only_page, references)
+    return frame._answer_body(spec, image_b64, document_text, user_text, text_only_page, references)
 
 
 def _fast_value_prompt(
@@ -1139,7 +955,8 @@ def _fast_value_prompt(
     on the page); the fast system prompt (``FAST_ANSWER_TEXT_ONLY_SENTENCE`` as the text-only
     source) ending in
     ``FAST_VALUE_SYSTEM_LINE``, no reasoning line; ``fast_body(max_tokens=
-    VALUE_FAST_MAX_TOKENS)`` — greedy, posted once (``_fast_body``, which opens a guided one
+    VALUE_FAST_MAX_TOKENS)`` — greedy, posted once (``prompt.frame._fast_body``, which opens a
+    guided one
     with its examples). The name and the text arrive with ``fast.strip_markers`` already
     removed."""
     user_text = (
@@ -1149,24 +966,8 @@ def _fast_value_prompt(
         f"{_value_lines(answer)}\n\n"
         f"{FAST_VALUE_INSTRUCTION}"
     )
-    return _fast_body(spec, image_b64, document_text, user_text, text_only_page,
-                      FAST_VALUE_SYSTEM_LINE, VALUE_FAST_MAX_TOKENS, references)
-
-
-def _system_prompt(instruction: str, model: Optional[ModelSpec] = None) -> str:
-    """A system prompt, plus the model's reasoning line when it has one.
-
-    Only a registry entry with ``reasoning.style: system_line`` (a model whose
-    chat template has no reasoning variable) has a line. Muse Glimmer's depth
-    is ``chat_template_kwargs.reasoning_strength`` in the body, which its
-    template renders into the system text itself — a line here would OVERRIDE
-    that variable, so it never gets one (``models.registry`` refuses the
-    combination at load).
-    """
-    line = models_registry.spec_or_default(model).reasoning_line
-    if line:
-        return f"{instruction}\n{line}"
-    return instruction
+    return frame._fast_body(spec, image_b64, document_text, user_text, text_only_page,
+                            FAST_VALUE_SYSTEM_LINE, VALUE_FAST_MAX_TOKENS, references)
 
 
 def _box_style(style: str, spec: ModelSpec) -> bool:
@@ -1258,8 +1059,8 @@ def build_bbox_prompt(
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
-        name = utils_text.strip_markers(name, markers)
-        feedback = [utils_text.strip_markers(line, markers) for line in feedback or []]
+        name = marking.strip_markers(name, markers)
+        feedback = [marking.strip_markers(line, markers) for line in feedback or []]
     span = int(grid)
     # How the prompt names the image it asks about. Unguided these are the
     # exact strings it always had; with examples the candidate is one image
@@ -1345,7 +1146,7 @@ def build_bbox_prompt(
     prompt = spec.body(
         [
             {"role": "system",
-             "content": system_prompt if fast else _system_prompt(system_prompt, model)},
+             "content": system_prompt if fast else frame._system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
         ],
         "box",
@@ -1399,7 +1200,7 @@ def _fast_verify_prompt(crop_b64: str, name: str, spec: ModelSpec, question: str
     scale, the partial one ``VERIFY_GUIDED_CROP_NOTE`` + ``FAST_VERIFY_PARTIAL_QUESTION_GUIDED``
     and its list."""
     markers = spec.fast.strip_markers
-    name = utils_text.strip_markers(name, markers)
+    name = marking.strip_markers(name, markers)
     if question == "visible":
         opening = (_guided_verify_opening(name) if references
                    else VERIFY_QUESTION.format(name=name) + VERIFY_CROP_NOTE)
@@ -1421,7 +1222,7 @@ def _fast_verify_prompt(crop_b64: str, name: str, spec: ModelSpec, question: str
     return spec.fast_body(
         [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": _image_and_text(crop_b64, text, prefix)},
+            {"role": "user", "content": frame._image_and_text(crop_b64, text, prefix)},
         ],
         max_tokens=max_tokens,
     )
@@ -1557,7 +1358,7 @@ def build_verify_prompt(
     user_content.append({"type": "text", "text": user_text})
     return models_registry.spec_or_default(model).body(
         [
-            {"role": "system", "content": _system_prompt(system_prompt, model)},
+            {"role": "system", "content": frame._system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
         ],
         "box",
@@ -1627,8 +1428,8 @@ def build_marks_prompt(
     fast = _box_style(style, spec)
     markers = spec.fast.strip_markers if fast else None
     if fast:
-        name = utils_text.strip_markers(name, markers)
-        feedback = [utils_text.strip_markers(line, markers) for line in feedback or []]
+        name = marking.strip_markers(name, markers)
+        feedback = [marking.strip_markers(line, markers) for line in feedback or []]
     if references:
         attached, crop_is, this_image = (
             "the zoomed CANDIDATE image", "The CANDIDATE image is", "the CANDIDATE image",
@@ -1685,7 +1486,7 @@ def build_marks_prompt(
     # The same small budget as the ask it replaces (models.yaml max_tokens.box).
     return models_registry.spec_or_default(model).body(
         [
-            {"role": "system", "content": _system_prompt(system_prompt, model)},
+            {"role": "system", "content": frame._system_prompt(system_prompt, model)},
             {"role": "user", "content": user_content},
         ],
         "box",
@@ -1726,7 +1527,7 @@ def build_describe_prompt(
         [
             {
                 "role": "system",
-                "content": _system_prompt(
+                "content": frame._system_prompt(
                     "You write short, factual catalogue descriptions of images. "
                     f"{JSON_ONLY_SENTENCE}",
                     model,
@@ -1803,7 +1604,7 @@ def build_reference_selection_prompt(
         [
             {
                 "role": "system",
-                "content": _system_prompt(
+                "content": frame._system_prompt(
                     "You match an image to stored reference examples. You rank catalogue "
                     f"entries; you do not score the image. {JSON_ONLY_SENTENCE}",
                     model,

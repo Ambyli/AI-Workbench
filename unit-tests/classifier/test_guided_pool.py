@@ -48,6 +48,8 @@ from types import SimpleNamespace
 import pytest
 
 import config
+from confidence import assessment as confidence_assessment
+from confidence import wording as confidence_wording
 from inference import measurement as inference_measurement
 from inference import transport
 from llm import answers as llm_answers
@@ -342,7 +344,7 @@ def _said(score, confidence, reason=None, rating_pass=BLOCK):
 def _pooled(answers, conf=STATED, rating_pass=BLOCK):
     """``mean_stated`` and what the result reports from it (``assess``, ``rating_unit``)."""
     answer = llm_confidence.mean_stated(answers, conf, rating_pass)
-    block, headline = llm_confidence.assess(answer, conf, rating_pass)
+    block, headline = confidence_assessment.assess(answer, conf, rating_pass)
     return answer, block, headline, llm_confidence.rating_unit(answer, conf)
 
 
@@ -413,15 +415,15 @@ def test_a_calibrated_headline_pools_the_calls_calibrated_numbers(checked_in):
     the curve applied again to the pooled stated number (curve(0.48) is 0)."""
     conf = checked_in.get(MUSE).confidence
     assert conf.headline == "calibrated"
-    c95 = llm_confidence.assess(_said(9, 95), conf, BLOCK)[1]
+    c95 = confidence_assessment.assess(_said(9, 95), conf, BLOCK)[1]
     assert c95 == 93
     answer, block, headline, unit = _pooled([_said(9, 95), _said(2, 95)], conf)
     assert (answer["score"], answer["verdict"]) == (2, "FAIL")
     assert block["headline"] == "calibrated" and headline == block["calibrated"] == 46  # round(46.5)
     assert block["stated"] == 48
-    assert int(round(llm_confidence.apply(conf.calibration.points, 0.48))) == 0
+    assert int(round(confidence_assessment.apply(conf.calibration.points, 0.48))) == 0
     # The scale decides: stated support says FAIL (128 > 95), calibrated PASS (93 > 2 × 44).
-    c64 = llm_confidence.assess(_said(2, 64), conf, BLOCK)[1]
+    c64 = confidence_assessment.assess(_said(2, 64), conf, BLOCK)[1]
     assert c64 == 44
     answer, block, headline, _ = _pooled([_said(9, 95), _said(2, 64), _said(3, 64)], conf)
     assert (answer["score"], answer["verdict"], headline) == (9, "PASS", 31)
@@ -434,8 +436,8 @@ def test_a_headline_not_every_call_has_pools_every_calls_stated_number():
     distribution (PASS 9 stated 95; verdict_probability 0.3 → calibrated 30, its headline), call 1
     measured nothing (FAIL 2 stated 60, its headline the stated 60). Stated support: PASS 47.5
     over FAIL 30 → PASS 9 at 48 — ``calibrated`` null, the pooled stated number the headline,
-    ``config.CONFIDENCE_POOLED_STATED_NOTE`` the note. (Each call's own headline as support — 30
-    and 60 — would answer FAIL 2 at 30.)"""
+    ``confidence.wording.CONFIDENCE_POOLED_STATED_NOTE`` the note. (Each call's own headline as
+    support — 30 and 60 — would answer FAIL 2 at 30.)"""
     from common.logprobs import Distribution
 
     conf = ConfidenceConfig.model_validate({
@@ -444,16 +446,17 @@ def test_a_headline_not_every_call_has_pools_every_calls_stated_number():
     measured = {**_said(9, 95), inference_measurement.DIST_KEY: Distribution(
         probs={9: 0.3, 2: 0.7}, unresolved=(), coverage=1.0, sampled=9, lo=1, hi=10)}
     bare = _said(2, 60)
-    one, top = llm_confidence.assess(measured, conf, BLOCK)
+    one, top = confidence_assessment.assess(measured, conf, BLOCK)
     assert (one["headline"], one["calibrated"], top) == ("calibrated", 30, 30)
-    one, top = llm_confidence.assess(bare, conf, BLOCK)
+    one, top = confidence_assessment.assess(bare, conf, BLOCK)
     assert (one["headline"], one["calibrated"], top) == ("stated", None, 60)
     answer, block, headline, unit = _pooled([measured, bare], conf)
     assert (answer["score"], answer["verdict"], headline, answer["reason"]) == (
         9, "PASS", 48, "9 at 95")
     assert (block["headline"], block["stated"], block["calibrated"]) == ("stated", 48, None)
     assert block["note"].endswith(
-        "; " + config.CONFIDENCE_POOLED_STATED_NOTE.format(signal="verdict_probability"))
+        "; " + confidence_wording.CONFIDENCE_POOLED_STATED_NOTE.format(
+            signal="verdict_probability"))
     assert block["note"].startswith("the mixture of 1 of 2 calls' distributions")
     assert block["verdict_probability"] == 0.3                  # the measured call's: a shadow
     assert units_judging.verdict_of(unit, BLOCK) == "PASS"
@@ -636,7 +639,9 @@ def test_a_guided_escalations_reasoned_calls_pool_on_the_escalation_model(e2e, m
         2, "FAIL", 46, "no house")
     assert entry["detail"]["confidence"]["headline"] == "calibrated"
     assert entry["detail"]["confidence"]["stated"] == 48
-    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert (
+        entry["detail"]["reference"]["calibration"]
+        == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED)
     assert len(entry["detail"]["reference"]["escalation_calls"]) == 2
 
 

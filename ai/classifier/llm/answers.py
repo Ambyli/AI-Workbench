@@ -36,8 +36,8 @@ and combines every unit. ``options.hint`` belongs to the rating alone: it picks 
 fills it).
 
 Everything here is pure (no I/O, no model call) and imports only ``config``, pydantic,
-``common.logprobs``, ``scoring``, ``units``, ``utils`` and ``vocabulary`` — never ``llm.client`` /
-``llm.validate`` and never ``api`` / ``analysis`` (they import this):
+``common.logprobs``, ``scoring``, ``units``, ``prompt.marking`` and ``vocabulary`` — never
+``llm.client`` / ``llm.validate`` and never ``api`` / ``analysis`` (they import this):
 
     The models        ``RatingAnswer`` (``RatingPass``), ``HitsAnswer`` (``HitsPass``),
                       ``YesNoAnswer`` / ``ChoiceAnswer`` / ``LevelsAnswer`` (``LabelPass``),
@@ -190,6 +190,7 @@ from config import (
     VALUE_THOUSANDS_SEPARATOR,
     VALUE_UNPARSED,
 )
+from prompt import marking
 from scoring import banding
 from scoring import clamping as scoring_clamping
 from scoring.settings import (
@@ -210,7 +211,6 @@ from units.distribution import Dist, from_buckets, index_probs
 from units.settings import DETAIL_FLOAT_DECIMALS, LABEL_PASS_ABOVE
 from units.unit import Unit, hits_unit, label_unit, value_unit
 from units.wording import HITS_CENSORED_MARK, UNIT_NOTE
-from utils import text as utils_text
 from vocabulary.ruleset import (
     ANSWER_RULES,
     HITS_AGGREGATE,
@@ -1270,7 +1270,7 @@ def readout_scheme(resolved: Mapping[str, Any], fast: Any) -> ReadoutScheme:
     """How a fast readout names ``resolved``'s labels on a model whose
     ``fast:`` block is ``fast`` (its ``alphabet``, ``label_cap`` and
     ``strip_markers``). Every rule reads the labels AS THE FAST PROMPT SHOWS
-    THEM — ``fast.strip_markers`` removed (``utils.text.strip_markers``, as
+    THEM — ``fast.strip_markers`` removed (``prompt.marking.strip_markers``, as
     ``llm.prompts`` does) — by :func:`label_key`:
 
     0. a label blank without the markers is ``marker_blank``, two the same
@@ -1295,7 +1295,7 @@ def readout_scheme(resolved: Mapping[str, Any], fast: Any) -> ReadoutScheme:
     """
     labels = answering.labels_of(resolved)
     markers = getattr(fast, "strip_markers", None) or ()
-    keys = [label_key(utils_text.strip_markers(text, markers)) for text in labels]
+    keys = [label_key(marking.strip_markers(text, markers)) for text in labels]
     if markers:
         shown: dict[str, str] = {}
         for text, key in zip(labels, keys):

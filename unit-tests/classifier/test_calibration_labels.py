@@ -35,6 +35,7 @@ import yaml
 
 import config
 from common.logprobs import platt
+from confidence import settings as confidence_settings
 from inference import reading as inference_reading
 from inference import transport
 from llm import client as llm_client
@@ -296,7 +297,10 @@ def test_the_choice_temperature_fit_flattens_an_overconfident_readout():
             + [_label_record([0.9, 0.05, 0.05], truth=1, answer="choice", judged=False, n=3)] * 5)
     fit = cc._fit_label_temperature(rows)
     assert fit["temperature"] > 1.0 and fit["log_loss"] < fit["log_loss_raw"]
-    assert fit["temperature"] in cc.TEMPERATURE_GRID == config.CALIBRATION_TEMPERATURE_GRID
+    assert (
+        fit["temperature"] in cc.TEMPERATURE_GRID
+        == confidence_settings.CALIBRATION_TEMPERATURE_GRID
+    )
 
 
 def test_order_stability_on_a_scripted_lean():

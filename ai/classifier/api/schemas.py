@@ -29,8 +29,8 @@ caller and a multipart caller can never be treated differently:
 
 A criterion's top level is only what every type shares — ``name``, ``type``,
 ``weight``, ``depends_on``, ``score`` (whether it counts toward the overall
-weighted score and verdict — nothing else; ``analysis.weighting`` is its one
-reader); everything type-specific is in
+weighted score and verdict — nothing else; ``weighting.overall`` weighs it);
+everything type-specific is in
 ``options``, validated per type by ``api.criterion_options`` — ``mode``
 included: a ``mode`` on the request or at a criterion's top level, and
 ``options.mode`` / ``options.escalate_below`` on a cv / text / detector
@@ -143,10 +143,10 @@ from config import (
     REFERENCES_UNUSED,
     SCORE_FIELD_DESCRIPTION,
 )
-from cv import get_detector
 from llm import answers as llm_answers
 # A module, not names: the registry is looked up at call time (tests swap it).
 from models import registry as models_registry
+from opencv import registry as opencv_registry
 from scoring.settings import DEFAULT_RATING_PASS
 from units import answering, rubric
 from vocabulary.settings import CRITERION_NAME_MAX_CHARS as NAME_MAX_CHARS
@@ -299,7 +299,7 @@ class CriterionInput(BaseModel):
             _check_pattern(self.name, self.options)
         if self.type == "cv" and not self.answered_by_model():
             answered = (
-                "an OpenCV detector" if get_detector(self.name) is not None
+                "an OpenCV detector" if opencv_registry.get_detector(self.name) is not None
                 else "the detector service (options.fallback)"
             )
             if self.options.reference is not None:
@@ -411,7 +411,7 @@ class CriterionInput(BaseModel):
         detector), a hits count and a label yesno always; a label choice / levels only with
         ``pass.labels``. Every "is it judged" site asks this (the evaluators' ``judged``, the
         aggregator's rule and shape, ``depends_on``); ``score`` is read by the overall alone
-        (``analysis.weighting``)."""
+        (``weighting.overall``)."""
         return answering.has_verdict(self.type, self.resolved_options())
 
     def answer_type(self) -> str:

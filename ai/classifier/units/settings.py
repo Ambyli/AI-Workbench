@@ -5,7 +5,7 @@ FUZZY_CREDIT_FLOOR (the text rubric's near-miss floor).
 from __future__ import annotations
 
 # Decimal places every float in a structured result is rounded to — the cv
-# measurements (cv/result.py) and aggregated values (analysis/result_specs.py,
+# measurements (opencv/measurement.py) and aggregated values (analysis/result_specs.py,
 # analysis/aggregate.py). Enough to compare two pages; not so many that a
 # job result is noise.
 DETAIL_FLOAT_DECIMALS: int = 4

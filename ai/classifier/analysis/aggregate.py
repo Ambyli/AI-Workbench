@@ -63,7 +63,7 @@ The branch is by answer type (``CriterionInput.answer_type``):
 "Judged" here is whether the criterion's answer has a verdict
 (``CriterionInput.has_verdict`` — a choice / levels without ``pass.labels`` has
 none), never its ``score``: a ``score: false`` criterion aggregates exactly as
-a ``score: true`` one (``score`` only leaves the overall, ``analysis.weighting``).
+a ``score: true`` one (``score`` only leaves the overall, ``weighting.overall``).
 
 Defaults (``api.criterion_options.default_aggregate``): llm presence and
 detector ``any`` / ``all``; llm quality / auto and cv ``worst`` / ``worst``;

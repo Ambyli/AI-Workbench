@@ -14,12 +14,13 @@ from __future__ import annotations
 # (the readout's digits are this scale moved down by one), the AnswerPatch
 # score description (api/reference_schemas.py), classifier.schemas.json's score
 # bounds and API.md — and each CV detector's curve places its scores in these
-# bands (cv/features.py, cv/quality.py: the curve is the detector's own, only
+# bands (opencv/_*.py: the curve is the detector's own, only
 # its clamp to the scale reads these). Change all of them together. A clamp
 # to the scale reads SCORE_LO / SCORE_HI (llm/validate.py, llm/boxes.py,
-# llm/confidence.py, inference/measurement.py, analysis/aggregate.py, analysis/weighting.py,
+# llm/confidence.py, confidence/assessment.py, inference/measurement.py, analysis/aggregate.py,
+# weighting/overall.py,
 # analysis/references.py, analysis/text_eval.py, analysis/detector_eval.py,
-# api/reference_schemas.py, cv/quality.py, cv/features.py); a line that IS the
+# api/reference_schemas.py, the opencv/ detectors); a line that IS the
 # PASS line reads SCORE_PASS_MIN (config.LLM_BBOX_VERIFY_PASS's default, a
 # detector hit under config.DETECTOR_STRONG_SCORE, a fuzzy near miss's ceiling).
 # Each criterion's own rating pass block (options.answer.pass — ZT-603 phase
@@ -35,11 +36,11 @@ SCORE_PASS_MIN: int = 7
 # The lowest MARGINAL score; below it is FAIL, from SCORE_LO.
 SCORE_MARGINAL_MIN: int = 4
 # The default rating pass block (options.answer {"type": "rating"} with no pass; every cv /
-# detector criterion; the request-level overall verdict, analysis/weighting.py).
+# detector criterion; the request-level overall verdict, weighting/overall.py).
 # scoring.banding.verdict_from_score takes a pass block as a REQUIRED argument: a site with no
 # criterion of its own passes this. scoring.banding.score_band reads it too: the integer scores each
 # default verdict spans (a cv detector's score is clamped into its verdict's band,
-# cv/result.cv_result — ZT-603 phase 3b).
+# opencv/measurement.cv_result — ZT-603 phase 3b).
 DEFAULT_RATING_PASS: dict[str, int] = {"min": SCORE_PASS_MIN, "marginal_min": SCORE_MARGINAL_MIN}
 
 # The confidence scale. A model's STATED confidence (llm/validate.py clamp_answer /
@@ -57,7 +58,7 @@ CONFIDENCE_MAX: int = 100
 # score scale (SCORE_LO / SCORE_HI — ten digits for ten scores, digit 0 is
 # SCORE_LO) and the verdict bands (SCORE_PASS_MIN / SCORE_MARGINAL_MIN, above),
 # and "score = digit + 1" is also written out in config's FAST_RUBRICS,
-# FAST_INSTRUCTION, FAST_TEXT_ONLY_SENTENCE's "answer 4", the LLMOptions.mode
+# FAST_INSTRUCTION, prompt.wording's FAST_TEXT_ONLY_SENTENCE "answer 4", the LLMOptions.mode
 # description (LLM_MODE_FIELD_DESCRIPTION) and criterion_types()'s mode block
 # (MODE_FAST_SUMMARY), LLM_RESULT's confidence FieldSpec (analysis/llm_eval.py),
 # the fast verify scale (llm/prompts.py, from config.VERIFY_SCALE_ANCHORS) and

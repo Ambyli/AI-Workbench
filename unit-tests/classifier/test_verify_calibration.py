@@ -29,6 +29,7 @@ import pytest
 from pydantic import ValidationError
 
 import config
+from confidence import wording as confidence_wording
 from llm import boxes as llm_boxes
 from llm import confidence as llm_confidence
 from models._fast import FastCalibrations
@@ -244,7 +245,10 @@ def _attempt(monkeypatch, spec, *, guided, visible=UNDER, **kwargs):
 def test_a_guided_calibrated_verify_readout_is_marked_unguided(solo, monkeypatch):
     record = _attempt(monkeypatch, _with_verify(solo, 0.5), guided=True)
     assert record["verify_readout"]["calibrated"] is True
-    assert record["verify_calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED == "unguided"
+    assert (
+        record["verify_calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
+        == "unguided"
+    )
     # The checked-in qwen3.8-solo leaf (T 3.3636) marks it too; so with verify_partial on (the
     # partial readout is never calibrated, so it adds no mark of its own).
     assert _attempt(monkeypatch, solo, guided=True)["verify_calibration"] == "unguided"

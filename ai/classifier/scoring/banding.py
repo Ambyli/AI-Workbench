@@ -6,7 +6,7 @@ score under a rating pass block, which every caller passes (its criterion's,
 or ``scoring.settings.DEFAULT_RATING_PASS`` for a site with none of its own); read by
 ``units.judging.judge_rating``, ``llm.validate``, ``analysis.detector_eval`` and
 ``bin/confidence_calibration.py``. :func:`score_band` — the integer scores
-each verdict spans under the default bands; read by ``cv.result``.
+each verdict spans under the default bands; read by ``opencv.measurement``.
 :func:`rating_lines` — a rating pass block's lines, low to high, as exact values.
 :func:`verdict_score` — the score a verdict-only answer (hits, label, value) reports: 10 / 1.
 
@@ -45,7 +45,7 @@ def score_band(verdict: str) -> tuple[int, int]:
     """``(lo, hi)``: the INTEGER scores (``SCORE_LO``..``SCORE_HI``) whose verdict under
     the default bands (``scoring.settings.DEFAULT_RATING_PASS``) is ``verdict`` — PASS 7-10,
     MARGINAL 4-6, FAIL 1-3. A cv detector's score is clamped into its verdict's band
-    (``cv.result.cv_result``; cv scores are integers).
+    (``opencv.measurement.cv_result``; cv scores are integers).
 
     Raises:
         ValueError: ``verdict`` is not PASS / MARGINAL / FAIL.

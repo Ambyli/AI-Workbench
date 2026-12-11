@@ -768,7 +768,7 @@ def test_strip_markers_leave_a_fast_value_prompt_only(checked_in):
 
 
 def test_the_value_prompt_refusals(checked_in):
-    from llm.prompts import ReferenceExample
+    from prompt.exemplar import ReferenceExample
 
     spec = checked_in.get("qwen3.8-solo")
     # A value answer takes references (ZT-603 phase 7b; test_reference_guidance.py pins them).

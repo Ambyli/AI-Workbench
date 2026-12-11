@@ -77,12 +77,12 @@ import yaml
 import config
 from analysis import llm_eval, pipeline, scheduler
 from api.schemas import AssessRequest, CriterionInput
+from confidence import assessment as confidence_assessment
 from documents import loading
 from inference import naming as inference_naming
 from inference import reading as inference_reading
 from inference import transport
 from llm import client as llm_client
-from llm import confidence as llm_confidence
 from metrics import escalations_total
 from models import _fast
 from models import settings as models_settings
@@ -659,7 +659,7 @@ def test_low_confidence_escalates_to_the_reasoned_call(registry, monkeypatch):
     assert entry["reason"] == "escalated: no"
     detail = _detail(entry)
     assert detail["mode"] == "reasoned" and detail["model"] == "reasoner"
-    assert tuple(detail["confidence"]) == llm_confidence.BLOCK_KEYS
+    assert tuple(detail["confidence"]) == confidence_assessment.BLOCK_KEYS
     assert detail["confidence"]["source"] == "stated" and detail["confidence"]["stated"] == 70
     assert detail["escalation"] == {
         "escalated": True, "model": "reasoner", "threshold": 80, "signal": 60,

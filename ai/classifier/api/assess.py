@@ -125,7 +125,6 @@ from config import (
     VALIDATE_JSON_ONLY,
     VALUE_FAST_MAX_TOKENS,
 )
-from cv import get_detector
 # A module, not names: is_configured() reads DETECTOR_URL at call time.
 from detector import client as detector_client
 from documents import intake, loading
@@ -140,6 +139,7 @@ from metrics import jobs_total
 # A module, not names: the registry is looked up at call time (tests swap it).
 from models import registry as models_registry
 from models.runtime import ModelSpec
+from opencv import registry as opencv_registry
 from references.resolve import ReferenceResolutionError, RequestT, Resolved, resolve_references
 from references.store import reference_registry
 from scoring.settings import FAST_DIGITS
@@ -342,7 +342,10 @@ def _check_detector(model: CriteriaRequest) -> None:
             c.name
             for c in model.criteria
             if c.type == "detector"
-            or (c.type == "cv" and c.options.fallback == "detector" and get_detector(c.name) is None)
+            or (
+                c.type == "cv" and c.options.fallback == "detector"
+                and opencv_registry.get_detector(c.name) is None
+            )
         ]
         if needs:
             raise _bad(

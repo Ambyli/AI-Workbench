@@ -1,6 +1,6 @@
 """ModelSpec — one entry ready to call: its request bodies (body, fast_body, prefill_body), limits,
 capabilities (require_fast: the no-fast-block refusal) and its reasoning line (reasoning_line, which
-llm.prompts._system_prompt appends); BODY_BUDGET_KIND.
+prompt.frame._system_prompt appends); BODY_BUDGET_KIND.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ class ModelSpec:
     unavailable_reason: Optional[str] = None
     # The parsed `confidence:` block (defaults = method stated). Read by
     # body() for score calls, by inference.measurement (what to extract) and by
-    # llm.confidence (the signals, the headline).
+    # confidence.assessment (the signals, the headline).
     confidence: ConfidenceConfig = field(default_factory=ConfidenceConfig)
     # The parsed `fast:` block, or None (fast / adaptive are then a 400 on
     # this entry). Read by fast_body(), inference.reading.call_readout (top_logprobs,

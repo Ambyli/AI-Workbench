@@ -1,6 +1,6 @@
 # `models`
 
-The model registry, models.yaml: its schema (each block beside its keys: models.confidence for confidence:, models._fast for fast:, the entry and the file), the load checks, Registry / get_registry / use_registry (models.registry), ModelSpec (an entry ready to call, its reasoning line included), check_model_id and model_id_field. Which model a unit runs on is models.registry.model_for; the system prompt that carries a reasoning line is llm.prompts._system_prompt.
+The model registry, models.yaml: its schema (each block beside its keys: models.confidence for confidence:, models._fast for fast:, the entry and the file), the load checks, Registry / get_registry / use_registry (models.registry), ModelSpec (an entry ready to call, its reasoning line included), check_model_id and model_id_field. Which model a unit runs on is models.registry.model_for; the system prompt that carries a reasoning line is prompt.frame._system_prompt.
 
 ## Modules
 
@@ -11,7 +11,7 @@ The model registry, models.yaml: its schema (each block beside its keys: models.
 | `_schema.py` (internal to the package) | The rest of an entry and the file: ModelEntry, RegistryFile, ReasoningConfig, MaxTokens, the id / env-name grammars, TOKEN_KINDS. |
 | `confidence.py` | The confidence: block — ConfidenceConfig and its LogprobsConfig / SamplingConfig / CalibrationConfig leaves, SIGNALS_BY_METHOD, CONFIDENCE_METHODS. |
 | `registry.py` | Loading and holding the registry: parse_registry / load_registry (the load checks), Registry (resolve, fast_ids, escalation, …), get_registry / use_registry, startup_check, DEFAULT_PATH, the default entry (spec_or_default), which entry a unit runs on (model_for), a request's model-id field (model_id_field) and check_model_id (known AND available); the plain-http key check asks common.net.locality.dotted_host. |
-| `runtime.py` | ModelSpec — one entry ready to call: its request bodies (body, fast_body, prefill_body), limits, capabilities (require_fast: the no-fast-block refusal) and its reasoning line (reasoning_line, which llm.prompts._system_prompt appends); BODY_BUDGET_KIND. |
+| `runtime.py` | ModelSpec — one entry ready to call: its request bodies (body, fast_body, prefill_body), limits, capabilities (require_fast: the no-fast-block refusal) and its reasoning line (reasoning_line, which prompt.frame._system_prompt appends); BODY_BUDGET_KIND. |
 | `settings.py` | Every models.yaml default and bound: the confidence: block's (CONFIDENCE_*), the fast: block's (FAST_DEFAULT_*, FAST_MIN_*, FAST_PREFILL_*, FAST_DEFAULT_RESOLVE_*, FAST_VERIFY_CALIBRATION), the escalation thresholds (ESCALATE_BELOW_MIN / _MAX, FAST_DEFAULT_ESCALATE_BELOW) and ESCALATION_MODEL_ENV. |
 
 ## Environment variables
@@ -22,7 +22,7 @@ The model registry, models.yaml: its schema (each block beside its keys: models.
 
 - models.yaml is the model config, not env vars; validated at startup (unknown keys refused) — the full load-check list
 - Keys never live in the YAML (api_key_env names a var also listed in the compose environment)
-- Muse Glimmer reasoning rides as chat_template_kwargs; load refuses system_line on Muse (the line itself is appended by llm.prompts._system_prompt)
+- Muse Glimmer reasoning rides as chat_template_kwargs; load refuses system_line on Muse (the line itself is appended by prompt.frame._system_prompt)
 - max_images_per_prompt never exceeds the server's image limit
 - DEFAULT_PATH = models.yaml in the service root (models/registry.py is one directory below it)
 - Which model a unit runs on: options.model -> the job's model -> the registry default (models.registry.model_for — the evaluator and the submit-side checks)

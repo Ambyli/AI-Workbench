@@ -70,6 +70,7 @@ import pytest
 import config
 from analysis import pipeline as analysis_pipeline
 from api.schemas import AssessRequest, CriterionInput
+from confidence import assessment as confidence_assessment
 from documents import loading
 from inference import exceptions, transport
 from inference import metrics as inference_metrics
@@ -636,8 +637,9 @@ def _user_text(prompt: dict) -> str:
 
 def test_the_fast_prompt_keeps_the_reasoned_prefix_and_asks_for_one_digit(registry):
     from config import (
-        DOCUMENT_TEXT_HEADING, FAST_INSTRUCTION, FAST_RUBRICS, FAST_SYSTEM_LINE, HINT_RUBRICS,
+        FAST_INSTRUCTION, FAST_RUBRICS, HINT_RUBRICS,
     )
+    from prompt.wording import DOCUMENT_TEXT_HEADING, FAST_SYSTEM_LINE
 
     spec = registry.get("quick")
     args = ("ZmFrZQ==", "has a house", "presence", "Total due $5")
@@ -697,7 +699,7 @@ def test_a_system_line_model_gets_no_reasoning_line_in_a_fast_prompt():
 
 
 def test_a_text_only_fast_prompt_answers_4_when_it_cannot_judge(registry):
-    from config import FAST_TEXT_ONLY_SENTENCE
+    from prompt.wording import FAST_TEXT_ONLY_SENTENCE
 
     prompt = build_llm_prompt("ZmFrZQ==", "has a house", "presence", "Total due $5",
                               document_kind="pdf", model=registry.get("quicktext"), style="fast")
@@ -707,7 +709,7 @@ def test_a_text_only_fast_prompt_answers_4_when_it_cannot_judge(registry):
 
 
 def test_fast_prompt_refusals(registry):
-    from llm.prompts import ReferenceExample
+    from prompt.exemplar import ReferenceExample
 
     # A fast prompt takes references (ZT-603 phase 7b): the examples open it, the caption's
     # score on the readout's 0-9 scale (test_reference_guidance.py pins the bytes).
@@ -983,7 +985,7 @@ def test_the_readout_block_keeps_the_shape_and_adds_unseen_bound():
     readout = _readout(CONFIDENT_9)
     rated = llm_confidence.rate_readout(readout, scoring_settings.DEFAULT_RATING_PASS)
     block = rated["block"]
-    assert tuple(block) == llm_confidence.READOUT_BLOCK_KEYS
+    assert tuple(block) == confidence_assessment.READOUT_BLOCK_KEYS
     assert block["method"] == block["source"] == "readout" and block["headline"] == "readout"
     assert block["stated"] is None and block["stated_defaulted"] is False
     assert block["calibrated"] is None and block["samples"] is None
@@ -1007,12 +1009,12 @@ def test_a_fitted_temperature_moves_the_headline_and_says_so(registry):
 
 
 def test_signals_accepts_no_stated_number():
-    block = llm_confidence.signals(
+    block = confidence_assessment.signals(
         None, "PASS", None, False, rating_pass=scoring_settings.DEFAULT_RATING_PASS,
         method="readout", source="readout",
     )
     assert block["stated"] is None
-    assert llm_confidence.signal_value(block, "stated") is None
+    assert confidence_assessment.signal_value(block, "stated") is None
 
 
 # ---------------------------------------------------------------------------
@@ -1040,7 +1042,7 @@ def test_a_fast_criterion_end_to_end(registry, monkeypatch):
     assert len(model.readouts()) == 1
     # Unset: exactly as before — no mode anywhere, the reasoned block.
     assert "mode" not in plain["detail"] and "mode" not in plain["options_used"]
-    assert tuple(plain["detail"]["confidence"]) == llm_confidence.BLOCK_KEYS
+    assert tuple(plain["detail"]["confidence"]) == confidence_assessment.BLOCK_KEYS
     assert plain["reason"] == "the model reasoned"
     # Explicit reasoned: the reasoned call, and the echo of what was sent.
     assert reasoned["detail"]["mode"] == "reasoned" and reasoned["reason"] == "the model reasoned"
@@ -1055,7 +1057,7 @@ def test_the_fast_detail_matches_its_declaration(registry, monkeypatch):
     spec = specs()["llm"]
     assert set(detail) <= set(spec.fields) and spec.required() <= set(detail)
     assert spec.fields["mode"].stable and spec.fields["mode"].when
-    for key in llm_confidence.READOUT_BLOCK_KEYS:
+    for key in confidence_assessment.READOUT_BLOCK_KEYS:
         assert key in spec.fields["confidence"].description, key
 
 

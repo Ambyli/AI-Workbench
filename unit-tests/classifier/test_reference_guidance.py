@@ -14,7 +14,8 @@ What is pinned:
     each type's rules and default (a verdict-less choice: mean only, its default mean; a value:
     any / all, mean a 400; hits: never sum); a verdict-less LEVELS keeps any / all (its levels
     are ordered, as an aggregate level's).
-  * **The captions** (``ReferenceExample.caption``, ``config.REFERENCE_CAPTIONS``) per type and
+  * **The captions** (``prompt.exemplar.ReferenceExample.caption``,
+    ``prompt.wording.REFERENCE_CAPTIONS``) per type and
     mode — a rating's unchanged, a FAST rating's score − 1 (8 → 7, 7.5 → 6.5), a count (and "or
     more"), a label with / without its verdict, a value or "not on the page", a readout's null
     reason never quoted, the fast markers stripped.
@@ -93,19 +94,21 @@ from analysis.aggregate import Member, aggregate_level
 from analysis.references import JobReferences, box_selection, plan_calls, rejudged
 from api import criterion_options
 from api.schemas import AssessRequest, CriterionInput
+from confidence import wording as confidence_wording
 from documents import loading
 from inference import transport
 from llm import answers as llm_answers
 from llm import confidence as llm_confidence
 from llm.prompts import (
     BoxExample,
-    ReferenceExample,
     build_bbox_prompt,
     build_llm_prompt,
     build_marks_prompt,
     build_verify_prompt,
 )
 from models.registry import load_registry, use_registry
+from prompt import wording as prompt_wording
+from prompt.exemplar import ReferenceExample
 from references.model import Reference, composite_name, fit
 from references.render import catalogue_text
 from references.resolve import ReferenceResolutionError, resolve_references
@@ -296,7 +299,7 @@ def test_combine_null_round_trips_through_the_payload():
 
 
 # ===========================================================================
-# The captions (config.REFERENCE_CAPTIONS)
+# The captions (prompt.wording.REFERENCE_CAPTIONS)
 # ===========================================================================
 
 
@@ -505,11 +508,12 @@ def test_a_guided_prompt_is_the_examples_then_the_types_prompt_unchanged(solo, k
         assert content[2 * i]["text"] == example.caption(
             fast=style == "fast", markers=solo.fast.strip_markers if style == "fast" else None)
         assert content[2 * i + 1]["image_url"]["url"].endswith(example.image_b64)
-    assert content[4] == {"type": "text",
-                          "text": f"{config.REFERENCE_GUARD}\n\n{config.CANDIDATE_HEADING}:"}
+    assert content[4] == {
+        "type": "text",
+        "text": f"{prompt_wording.REFERENCE_GUARD}\n\n{prompt_wording.CANDIDATE_HEADING}:"}
     assert content[5:] == before
     assert guided["messages"][0]["content"] == (
-        f"{plain['messages'][0]['content']} {config.REFERENCE_SYSTEM_SENTENCE}")
+        f"{plain['messages'][0]['content']} {prompt_wording.REFERENCE_SYSTEM_SENTENCE}")
     assert {k: v for k, v in guided.items() if k != "messages"} == {
         k: v for k, v in plain.items() if k != "messages"}
 
@@ -574,7 +578,8 @@ def test_the_guided_fast_marks_and_verify_layouts(solo):
                                   question="partial", references=[_CROP])
     for prompt in (visible, partial):
         assert prompt["messages"][0]["content"] == (
-            f"{config.VERIFY_SYSTEM_ROLE} {config.FAST_SYSTEM_LINE} {config.VERIFY_SYSTEM_SENTENCE}")
+            f"{config.VERIFY_SYSTEM_ROLE} {prompt_wording.FAST_SYSTEM_LINE} "
+            f"{config.VERIFY_SYSTEM_SENTENCE}")
         parts = prompt["messages"][1]["content"]
         assert [p["type"] for p in parts] == ["text", "image_url", "text", "image_url", "text"]
         assert parts[2]["text"] == f"{config.VERIFY_CANDIDATE_HEADING}:"
@@ -1051,7 +1056,7 @@ def test_a_guided_fast_rating_reads_out_once_per_pair_and_is_marked(e2e, monkeyp
     assert reference["applied"] is True and reference["combine"] == "any"
     # A: qwen3.8-solo's fast.calibration.rating (fitted on unguided readouts) rated it.
     assert entry["detail"]["confidence"]["headline"] == "calibrated"
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
     (row,) = reference["calls"]
     assert set(row) == {"call", "images", "score", "verdict", "confidence", "verdict_probability",
                         "reason", "chosen", "error"}
@@ -1179,7 +1184,9 @@ def test_a_guided_verdictless_choice_mixes_its_calls(e2e, monkeypatch):
     # A: qwen3.8-solo's fast.calibration.label.choice (fitted on unguided readouts) rated both
     # readouts before they mixed — calibrated, and marked so.
     assert entry["detail"]["answer"]["calibrated"] is True
-    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert (
+        entry["detail"]["reference"]["calibration"]
+        == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED)
 
 
 def test_a_guided_fast_value_under_all_keeps_the_first_not_found(e2e, monkeypatch):
@@ -1328,7 +1335,7 @@ def test_a_guided_adaptive_rating_escalates_to_a_guided_reasoned_call(e2e, monke
     (row,) = reference["escalation_calls"]
     assert row["examples"] == [0, 1] and row["score"] == 8
     # A: muse-glimmer's headline is calibrated (fitted on unguided answers).
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
     assert result_calls(entry) == 2
 
 
@@ -1604,7 +1611,7 @@ def test_a_guided_fast_rating_mean_of_calibrated_readouts_is_marked(e2e, monkeyp
     assert reference["combine"] == "mean" and len(reference["calls"]) == 2
     assert entry["detail"]["confidence"]["headline"] == "calibrated"
     assert entry["detail"]["confidence"]["calibrated"] == entry["confidence"]
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
 
 
 def test_a_guided_fast_yesno_readout_is_calibrated_and_marked(e2e, monkeypatch):
@@ -1622,7 +1629,9 @@ def test_a_guided_fast_yesno_readout_is_calibrated_and_marked(e2e, monkeypatch):
     entry = _entry(_run([c], _plan(c, [yes])))
     assert entry["status"] == "ok", entry["error"]
     assert entry["detail"]["answer"]["calibrated"] is True
-    assert entry["detail"]["reference"]["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert (
+        entry["detail"]["reference"]["calibration"]
+        == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED)
 
 
 @pytest.mark.parametrize("kind", ["choice", "levels"])
@@ -1733,7 +1742,7 @@ def test_a_guided_adaptive_rating_readout_that_stands(e2e, monkeypatch):
     assert {m for m, _ in model.calls} == {SOLO} and len(model.calls) == 1
     reference = entry["detail"]["reference"]
     assert reference["applied"] is True and "escalation_calls" not in reference
-    assert reference["calibration"] == config.REFERENCE_CALIBRATION_UNGUIDED
+    assert reference["calibration"] == confidence_wording.REFERENCE_CALIBRATION_UNGUIDED
 
 
 def test_a_guided_escalation_is_planned_for_the_escalation_models_image_limit(e2e, checked_in,

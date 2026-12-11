@@ -27,11 +27,12 @@ NOTE_KEY = "_confidence_note"
 # A guided `combine: mean` answer (llm.confidence.mean_stated, rule C): the EXACT mean of its
 # winning band's scores its stored `score` was rounded from (ZT-603 phase 3b) — the unit's
 # point. Its measured distribution is DIST_KEY, the mixture of the calls'
-# (llm.confidence.combined_answer).
+# (confidence.assessment.combined_answer).
 EXACT_SCORE_KEY = "_score_exact"
 # The same answer's calibrated headline, POOLED (llm.confidence.mean_stated: the winning band's
 # support in the calls' calibrated numbers, or None when not every call had one) —
-# llm.confidence.assess reports it as `calibrated` instead of applying the curve again to the
+# confidence.assessment.assess reports it as `calibrated` instead of applying the curve again to
+# the
 # pooled stated number.
 POOLED_CALIBRATED_KEY = "_calibrated_pooled"
 PRIVATE_KEYS: tuple[str, ...] = (DIST_KEY, SAMPLES_KEY, NOTE_KEY, EXACT_SCORE_KEY,

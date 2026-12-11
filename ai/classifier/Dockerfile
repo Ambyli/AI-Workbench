@@ -68,7 +68,7 @@ COPY ai/classifier/models.yaml ./ai/classifier/
 COPY ai/classifier/analysis ./ai/classifier/analysis
 COPY ai/classifier/api ./ai/classifier/api
 COPY ai/classifier/artifacts ./ai/classifier/artifacts
-COPY ai/classifier/cv ./ai/classifier/cv
+COPY ai/classifier/confidence ./ai/classifier/confidence
 COPY ai/classifier/database ./ai/classifier/database
 COPY ai/classifier/detector ./ai/classifier/detector
 COPY ai/classifier/documents ./ai/classifier/documents
@@ -76,14 +76,16 @@ COPY ai/classifier/inference ./ai/classifier/inference
 COPY ai/classifier/jobs ./ai/classifier/jobs
 COPY ai/classifier/llm ./ai/classifier/llm
 COPY ai/classifier/models ./ai/classifier/models
+COPY ai/classifier/opencv ./ai/classifier/opencv
+COPY ai/classifier/prompt ./ai/classifier/prompt
 COPY ai/classifier/references ./ai/classifier/references
 COPY ai/classifier/results ./ai/classifier/results
 COPY ai/classifier/scoring ./ai/classifier/scoring
 COPY ai/classifier/service ./ai/classifier/service
 COPY ai/classifier/units ./ai/classifier/units
 COPY ai/classifier/usage ./ai/classifier/usage
-COPY ai/classifier/utils ./ai/classifier/utils
 COPY ai/classifier/vocabulary ./ai/classifier/vocabulary
+COPY ai/classifier/weighting ./ai/classifier/weighting
 
 # The operator tools. `bin/` is not imported by the service — it holds scripts
 # that have to run WHERE THE MODEL IS (grounding_experiment.py talks to a

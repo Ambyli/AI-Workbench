@@ -126,7 +126,7 @@ distribution from them and the payload is dropped — it is never stored
 model's limit (``ConcurrencyLimit.hold``; the registry refuses n above
 ``max_concurrent``); via ``repeat`` n requests each hold one. The reported
 answer is the first parseable sample. Either way the answer dict gains the
-private keys ``llm.confidence.assess`` reads; a missing or unreadable
+private keys ``confidence.assessment.assess`` reads; a missing or unreadable
 measurement is a note and the fallback, never a failed call. A test that
 replaces ``call_model`` returns plain answers and gets the fallback.
 
